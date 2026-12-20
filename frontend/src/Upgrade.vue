@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats } from './library'
+import { formatBytes } from './fileSize'
 import LoadingStatus from './LoadingStatus.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
@@ -243,8 +244,7 @@ const extra = computed(() => {
   const n = current.value?.assessment.extra
   if (n == null) return '库内或候选体积未知'
   if (!n) return '与库内版本同样大小'
-  const amount = Math.abs(n) / 1024 ** 3
-  return '比当前文件' + (n > 0 ? '大 ' : '小 ') + (amount < 0.1 ? '不到 0.1' : amount.toFixed(1)) + ' GB'
+  return '比当前文件' + (n > 0 ? '大 ' : '小 ') + formatBytes(n, 'difference')
 })
 watch([text, onlyRecent], () => {
   limit.value = 10

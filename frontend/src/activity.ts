@@ -17,6 +17,7 @@ import {
 } from '@lucide/vue'
 import type { Specs } from './library'
 import type { Download } from './api'
+import { formatBytes } from './fileSize.ts'
 
 export const status = {
   match: ['订阅找到资源', BookmarkCheck, 'saved'],
@@ -168,9 +169,5 @@ export function timelineSteps(events: Activity['events'], live?: Download) {
   })
 }
 export function volume(bytes: number) {
-  return bytes >= 1024 ** 3
-    ? (bytes / 1024 ** 3).toFixed(1) + ' GB'
-    : bytes >= 1024 ** 2
-      ? (bytes / 1024 ** 2).toFixed(1) + ' MB'
-      : Math.round(bytes / 1024) + ' KB'
+  return formatBytes(bytes, 'activity')
 }

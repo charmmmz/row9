@@ -29,6 +29,7 @@ import {
 } from '@lucide/vue'
 import { imageUrl } from './api'
 import { activityLabel } from './activity'
+import { formatBytes } from './fileSize'
 import type { Candidate } from './resourceScore'
 import type { Shelf } from './resourceData'
 import { useConfirmation, type Options } from './downloadConfirmation'
@@ -85,12 +86,7 @@ const title = computed(() => {
   if (review.value?.task) return '已有下载任务'
   return ['running', 'queued', 'paused', 'submitted'].includes(task.value.state) ? '已添加下载' : '下载任务'
 })
-function money(value: number) {
-  const amount = Math.abs(value)
-  if (amount >= 1024 ** 4) return (amount / 1024 ** 4).toFixed(2) + ' TB'
-  if (amount >= 1024 ** 3) return (amount / 1024 ** 3).toFixed(1) + ' GB'
-  return Math.ceil(amount / 1024 ** 2) + ' MB'
-}
+const space = (value: number) => formatBytes(value, 'space')
 function select(changes: Partial<Options>) {
   modal.value = undefined
   preview(changes)
@@ -128,7 +124,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
       <div class="dc-block">
         <div class="dc-topline">
           <h1>{{ title }}</h1>
-          <span class="dc-size">{{ review?.size ? money(review.size) : item.specs.size }}</span>
+          <span class="dc-size">{{ review?.size ? space(review.size) : item.specs.size }}</span>
         </div>
         <div v-if="!canDownload" class="dc-alert" role="alert">
           <CircleAlert />需要资源搜索和下载管理权限才能添加任务。
@@ -164,7 +160,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
             </div>
             <div>
               <strong>{{ activityLabel(task) }}</strong><small v-if="task.live && review?.size"
-                >{{ money((review.size * progress) / 100) }} / {{ money(review.size) }}</small
+                >{{ space((review.size * progress) / 100) }} / {{ space(review.size) }}</small
               >
             </div>
           </div>
@@ -241,8 +237,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
                 <i :style="{ width: Math.min(100, (100 * review.size) / Math.max(1, disk.free)) + '%' }" />
               </div>
               <div class="dc-diskkey">
-                <span>本次 {{ review.size ? money(review.size) : '未知' }}</span
-                ><span :class="{ 'dc-error': short }">当前可用 {{ money(disk.free) }}</span>
+                <span>本次 {{ review.size ? space(review.size) : '未知' }}</span
+                ><span :class="{ 'dc-error': short }">当前可用 {{ space(disk.free) }}</span>
               </div>
             </div>
           </div>
@@ -259,7 +255,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
             <CircleAlert />
             <div>
               <strong>{{
-                error || (short && remaining != null ? '空间不足，还差 ' + money(remaining) : review.issue)
+                error || (short && remaining != null ? '空间不足，还差 ' + space(remaining) : review.issue)
               }}</strong>
               <template v-if="review.conflict"
                 ><code>{{ filename(review.conflict) }}</code>
@@ -318,7 +314,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               <ArrowLeft />更换版本
             </button>
             <div v-else-if="!busy && remaining != null">
-              <small>下载后预计可用</small><strong>{{ money(remaining) }}</strong>
+              <small>下载后预计可用</small><strong>{{ space(remaining) }}</strong>
             </div>
             <button class="dc-primary" :disabled="!!busy || !review.ticket || !!error" @click="submit">
               <ArrowDownToLine />添加下载
@@ -378,8 +374,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
           <HardDrive /><span
             ><b>{{ d.label }}</b>
             <small v-if="d.free != null && review"
-              >可用 {{ money(d.free) }} · {{ d.free >= review.size ? '下载后剩余' : '还差' }}
-              {{ money(d.free - review.size) }}</small
+              >可用 {{ space(d.free) }} · {{ d.free >= review.size ? '下载后剩余' : '还差' }}
+              {{ space(d.free - review.size) }}</small
             >
             <small v-else>可用空间未知</small></span
           ><Check v-if="d.id === disk?.id" />

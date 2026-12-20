@@ -5,6 +5,9 @@ import { allowed, request, type Download } from './api'
 import { listFormats, releaseFormats } from './library'
 import { scheduleActions, type ScheduleAction } from './queueModel'
 import type { Activity, Stage } from './activity'
+import { digits, formatBytes as bytes } from './fileSize'
+
+export { bytes, digits }
 
 export type Job = Download & {
   identity: string
@@ -60,12 +63,6 @@ export const destination = (job?: Job) => ({
 export const payload = (job: Job) => ({ client: job.client, id: job.id, identity: job.identity })
 export const act = <T = unknown>(op: string, params: Record<string, unknown>, signal?: AbortSignal) =>
   request<T>('downloads/manager/' + op, signal, params)
-export const digits = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 1 })
-export function bytes(n?: number) {
-  if (!Number.isFinite(n) || n! < 0) return '—'
-  const power = Math.min(4, Math.floor(Math.log2(Math.max(1, n!)) / 10))
-  return digits(n! / 1024 ** power) + ' ' + ['B', 'KB', 'MB', 'GB', 'TB'][power]
-}
 export const speed = (n?: number) => bytes(n || 0) + '/s'
 export const eta = (n?: number) =>
   !n || n < 0 || n >= 8640000

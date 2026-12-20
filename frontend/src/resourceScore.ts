@@ -1,4 +1,5 @@
 import type { Version, VersionSpecs } from './filmDetail'
+import { formatBytes } from './fileSize.ts'
 
 export type Resource = {
   available?: boolean
@@ -86,7 +87,7 @@ export function bytes(size: string) {
 }
 function sizeLabel(value: Resource['size']) {
   if (!value) return unknown
-  if (typeof value === 'number') return (value / 1024 ** 3).toFixed(1) + ' GB'
+  if (typeof value === 'number') return formatBytes(value, 'release')
   return value.replace(/^(\d+(?:\.\d+)?)\s*([KMGT])(?:i?B)?$/i, '$1 $2B')
 }
 // Older servers still supply some parsed fields. Never reparse filenames on the client.
