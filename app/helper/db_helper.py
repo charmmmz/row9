@@ -396,13 +396,6 @@ class DbHelper:
             return False
 
     @DbPersist(_db)
-    def delete_transfer_log_by_id(self, logid):
-        """
-        根据logid删除记录
-        """
-        self._db.query(TRANSFERHISTORY).filter(TRANSFERHISTORY.ID == int(logid)).delete()
-
-    @DbPersist(_db)
     def delete_transfer_logs_by_ids(self, logids):
         deleted = self._db.query(TRANSFERHISTORY).filter(TRANSFERHISTORY.ID.in_(logids)).delete()
         if deleted != len(logids):
@@ -760,17 +753,6 @@ class DbHelper:
         else:
             return ""
 
-    def get_rss_movie_sites(self, rssid):
-        """
-        获取订阅电影站点
-        """
-        if not rssid:
-            return ""
-        ret = self._db.query(RSSMOVIES.DESC).filter(RSSMOVIES.ID == int(rssid)).first()
-        if ret:
-            return ret[0]
-        return ""
-
     @DbPersist(_db)
     def update_rss_movie_tmdb(self, rid, tmdbid, title, year, image, desc, note):
         """
@@ -975,17 +957,6 @@ class DbHelper:
                 return items[0].ID
         else:
             return ""
-
-    def get_rss_tv_sites(self, rssid):
-        """
-        获取订阅电视剧站点
-        """
-        if not rssid:
-            return ""
-        ret = self._db.query(RSSTVS).filter(RSSTVS.ID == int(rssid)).first()
-        if ret:
-            return ret
-        return ""
 
     @DbPersist(_db)
     def update_rss_tv_tmdb(self, rid, tmdbid, title, year, total, lack, image, desc, note):
@@ -1495,18 +1466,6 @@ class DbHelper:
                     }
                 )
 
-    def is_site_user_statistics_exists(self, url):
-        """
-        判断站点用户数据是否存在
-        """
-        if not url:
-            return False
-        count = self._db.query(SITEUSERINFOSTATS).filter(SITEUSERINFOSTATS.URL == url).count()
-        if count > 0:
-            return True
-        else:
-            return False
-
     def get_site_user_statistics(self, num=100, strict_urls=None):
         """
         查询站点数据历史
@@ -1837,18 +1796,6 @@ class DbHelper:
             offset = (int(page) - 1) * int(num)
             return self._db.query(DOWNLOADHISTORY).order_by(
                 DOWNLOADHISTORY.DATE.desc()).limit(num).offset(offset).all()
-
-    def is_media_downloaded(self, title, tmdbid):
-        """
-        根据标题和年份检查是否下载过
-        """
-        if self.is_exists_download_history(title, tmdbid):
-            return True
-        count = self._db.query(TRANSFERHISTORY).filter(TRANSFERHISTORY.TITLE == title).count()
-        if count > 0:
-            return True
-        else:
-            return False
 
     @DbPersist(_db)
     def insert_brushtask(self, brush_id, item):
@@ -2341,18 +2288,6 @@ class DbHelper:
             return self._db.query(RSSHISTORY).filter(RSSHISTORY.TYPE == rtype) \
                 .order_by(RSSHISTORY.FINISH_TIME.desc()).all()
         return self._db.query(RSSHISTORY).order_by(RSSHISTORY.FINISH_TIME.desc()).all()
-
-    def is_exists_rss_history(self, rssid):
-        """
-        判断RSS历史是否存在
-        """
-        if not rssid:
-            return False
-        count = self._db.query(RSSHISTORY).filter(RSSHISTORY.RSSID == rssid).count()
-        if count > 0:
-            return True
-        else:
-            return False
 
     @DbPersist(_db)
     def insert_rss_history(self, rssid, rtype, name, year, tmdbid, image, desc, season=None, total=None, start=None):

@@ -400,41 +400,6 @@ def normalize_mdblist_ratings(data, imdbid=None, media_type=None):
                   key=lambda rating: MDBLIST_RATING_ORDER.get(rating.get("source"), 999))
 
 
-def fetch_omdb_ratings(imdbid, api_key, request=None):
-    if not imdbid or not api_key:
-        return []
-    if request is None:
-        from app.utils import RequestUtils
-        request = RequestUtils(timeout=5)
-    url = "https://www.omdbapi.com/?%s" % urlencode({
-        "apikey": api_key,
-        "i": imdbid,
-        "r": "json"
-    })
-    try:
-        response = request.get_res(url)
-        if not response or response.status_code != 200:
-            return []
-        data = response.json() or {}
-    except Exception:
-        return []
-
-    source_map = {
-        "Internet Movie Database": "imdb",
-        "Rotten Tomatoes": "rotten_tomatoes",
-        "Metacritic": "metacritic"
-    }
-    ratings = []
-    for item in data.get("Ratings") or []:
-        source = source_map.get(item.get("Source"))
-        if not source:
-            continue
-        rating = build_rating(source=source, value=item.get("Value"))
-        if rating:
-            ratings.append(rating)
-    return ratings
-
-
 def _mdblist_media_type(media_type):
     value = getattr(media_type, "value", media_type)
     text = str(value or "").strip().lower()

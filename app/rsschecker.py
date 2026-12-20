@@ -652,12 +652,3 @@ class RssChecker(object):
                     self.message.send_download_fail_message(media, ret_msg)
                 return False
         return True
-
-    def get_userrss_mediainfos(self):
-        taskinfos = self.dbhelper.get_userrss_tasks()
-        mediainfos_all = []
-        for taskinfo in taskinfos:
-            mediainfos = json.loads(taskinfo.MEDIAINFOS) if taskinfo.MEDIAINFOS else []
-            if mediainfos:
-                mediainfos_all += mediainfos
-        return mediainfos_all

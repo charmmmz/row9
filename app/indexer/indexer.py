@@ -6,7 +6,7 @@ from app.conf import ModuleConf
 from app.helper import ProgressHelper, SubmoduleHelper
 from app.indexer.client import BuiltinIndexer
 from app.indexer_search_config import resolve_search_workers
-from app.utils import ExceptionUtils, StringUtils
+from app.utils import ExceptionUtils
 from app.utils.commons import singleton
 from app.utils.types import SearchType, IndexerType
 from config import Config
@@ -61,20 +61,6 @@ class Indexer(object):
                 "name": index.name
             } for index in self.get_indexers()
         ]
-
-    def get_indexer_hash_dict(self):
-        """
-        获取索引器Hash字典
-        """
-        IndexerDict = {}
-        for item in self.get_indexers() or []:
-            IndexerDict[StringUtils.md5_hash(item.name)] = {
-                "id": item.id,
-                "name": item.name,
-                "public": item.public,
-                "builtin": item.builtin
-            }
-        return IndexerDict
 
     def get_indexer_names(self):
         """

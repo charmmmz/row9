@@ -21,7 +21,7 @@ class TmdbLanguageTest(TestCase):
         japanese = Media()
         for media, expected in ((english, "en-US"), (japanese, "ja-JP")):
             clients = (media.tmdb, media.search, media.movie, media.tv, media.episode,
-                       media.find, media.person, media.trending, media.discover, media.genre)
+                       media.find, media.person, media.trending, media.discover)
             self.assertEqual({client.language for client in clients}, {expected})
 
         response = Mock(headers={}, json=Mock(return_value={"id": 45, "title": "Example", "results": []}))

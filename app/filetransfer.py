@@ -1134,43 +1134,6 @@ class FileTransfer:
                             break
         return dir_exist_flag, ret_dir_path, file_exist_flag, ret_file_path
 
-    def transfer_embyfav(self, item_path):
-        """
-        Emby/Jellyfin点红星后转移电影文件到精选分类
-        :param item_path: 文件路径
-        """
-        if not item_path:
-            return False
-        if not self._movie_category_flag or not self._movie_path:
-            return False
-        if os.path.isdir(item_path):
-            movie_dir = item_path
-        else:
-            movie_dir = os.path.dirname(item_path)
-        # 已经是精选下的不处理
-        movie_type = os.path.basename(os.path.dirname(movie_dir))
-        if movie_type == RMT_FAVTYPE \
-                or movie_type not in self.category.get_movie_categorys():
-            return False
-        movie_name = os.path.basename(movie_dir)
-        movie_path = self.__get_best_target_path(mtype=MediaType.MOVIE, in_path=movie_dir)
-        # 开始转移文件，转移到同目录下的精选目录
-        org_path = os.path.join(movie_path, movie_type, movie_name)
-        new_path = os.path.join(movie_path, RMT_FAVTYPE, movie_name)
-        if os.path.exists(org_path):
-            log.info("【Rmt】开始转移文件 %s 到 %s ..." % (org_path, new_path))
-            if os.path.exists(new_path):
-                log.info("【Rmt】目录 %s 已存在" % new_path)
-                return False
-            ret, retmsg = SystemUtils.move(org_path, new_path)
-            if ret == 0:
-                return True
-            else:
-                log.error("【Rmt】%s" % retmsg)
-        else:
-            log.error("【Rmt】%s 目录不存在" % org_path)
-        return False
-
     def get_dest_path_by_info(self, dest, meta_info):
         """
         拼装转移重命名后的新文件地址

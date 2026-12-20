@@ -14,7 +14,7 @@ from app.helper import MetaHelper
 from app.media.meta.metainfo import MetaInfo
 from app.media.ratings import build_rating
 from app.media.tmdb_release_cache import TMDBReleaseDatesCache
-from app.media.tmdbv3api import TMDb, Search, Movie, TV, Person, Find, TMDbException, Discover, Trending, Episode, Genre
+from app.media.tmdbv3api import TMDb, Search, Movie, TV, Person, Find, TMDbException, Discover, Trending, Episode
 from app.utils import PathUtils, EpisodeFormat, RequestUtils, NumberUtils, StringUtils, cacheman
 from app.utils.types import MediaType, MatchMode
 from config import Config, KEYWORD_BLACKLIST, KEYWORD_SEARCH_WEIGHT_3, KEYWORD_SEARCH_WEIGHT_2, KEYWORD_SEARCH_WEIGHT_1, \
@@ -33,7 +33,6 @@ class Media:
     find = None
     trending = None
     discover = None
-    genre = None
     meta = None
     release_dates_cache = None
     _rmt_match_mode = None
@@ -66,7 +65,6 @@ class Media:
                 self.person = Person(language=language)
                 self.trending = Trending(language=language)
                 self.discover = Discover(language=language)
-                self.genre = Genre(language=language)
                 self.meta = MetaHelper()
                 self.release_dates_cache = TMDBReleaseDatesCache()
             rmt_match_mode = app.get('rmt_match_mode', 'normal')
@@ -1725,22 +1723,6 @@ class Media:
         genres_list = [genre.get("name") for genre in genres]
         return ", ".join(genres_list) if genres_list else ""
 
-    def get_tmdb_genres(self, mtype):
-        """
-        获取TMDB的风格列表
-        :param: mtype: 媒体类型
-        """
-        if not self.genre:
-            return []
-        try:
-            if mtype == MediaType.MOVIE:
-                return self.genre.movie_list()
-            else:
-                return self.genre.tv_list()
-        except Exception as err:
-            print(str(err))
-        return []
-
     @staticmethod
     def get_get_production_country_names(tmdbinfo):
         """
@@ -2072,30 +2054,6 @@ class Media:
                 if title and StringUtils.is_chinese(title) and zhconv.convert(title, "zh-hans") == title:
                     return title
         return tmdbinfo.get("title") if tmdbinfo.get("media_type") == MediaType.MOVIE else tmdbinfo.get("name")
-
-    def get_tmdbperson_chinese_name(self, person_id):
-        """
-        查询TMDB人物中文名称
-        """
-        if not self.person:
-            return ""
-        alter_names = []
-        name = ""
-        try:
-            aka_names = self.person.details(person_id).get("also_known_as", []) or []
-        except Exception as err:
-            print(str(err))
-            return ""
-        for aka_name in aka_names:
-            if StringUtils.is_chinese(aka_name):
-                alter_names.append(aka_name)
-        if len(alter_names) == 1:
-            name = alter_names[0]
-        elif len(alter_names) > 1:
-            for alter_name in alter_names:
-                if alter_name == zhconv.convert(alter_name, 'zh-hans'):
-                    name = alter_name
-        return name
 
     def get_tmdbperson_aka_names(self, person_id):
         """

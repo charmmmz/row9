@@ -744,16 +744,6 @@ class Sites:
         return ret_attr
 
     @staticmethod
-    def is_public_site(url):
-        """
-        判断是否为公开BT站点
-        """
-        _, netloc = StringUtils.get_url_netloc(url)
-        if netloc in SiteConf.PUBLIC_TORRENT_SITES.keys():
-            return True
-        return False
-
-    @staticmethod
     def get_public_sites(url=None):
         """
         查询所有公开BT站点

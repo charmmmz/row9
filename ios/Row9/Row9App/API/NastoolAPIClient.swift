@@ -37,10 +37,6 @@ final class NastoolAPIClient: @unchecked Sendable {
         self.onSessionExpired = onSessionExpired
     }
 
-    func withToken(_ token: String) -> NastoolAPIClient {
-        NastoolAPIClient(baseURL: baseURL, session: session, token: token, fallbackToken: fallbackToken, decoder: decoder)
-    }
-
     // This surface is always personal. Never retry a failed session with the server API key.
     func companion<Value: Decodable>(
         _ path: String, query: [String: String] = [:], body: [String: any Sendable]? = nil
@@ -382,10 +378,6 @@ final class NastoolAPIClient: @unchecked Sendable {
             }
             continuation.onTermination = { @Sendable _ in receiveTask.cancel() }
         }
-    }
-
-    func fetchDownloadInfo(ids: [String]) async throws -> DownloadInfoResponse {
-        try await postForm(path: "/api/v1/download/info", fields: ["ids": ids.joined(separator: ",")])
     }
 
     func startDownload(id: String) async throws -> NastoolCommandResponse {

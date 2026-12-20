@@ -31,14 +31,6 @@ class ModuleConf(object):
         "rclonecopy": RmtMode.RCLONECOPY
     }
 
-    # 精简版转移模式
-    RMT_MODES_LITE = {
-        "copy": RmtMode.COPY,
-        "link": RmtMode.LINK,
-        "softlink": RmtMode.SOFTLINK,
-        "move": RmtMode.MOVE
-    }
-
     # 下载器
     DOWNLOADER_DICT = {
         "qbittorrent": DownloaderType.QB,
@@ -67,7 +59,6 @@ class ModuleConf(object):
         "client": {
             "telegram": {
                 "name": "Telegram",
-                "img_url": "../static/img/telegram.png",
                 "search_type": SearchType.TG,
                 "config": {
                     "token": {
@@ -111,7 +102,6 @@ class ModuleConf(object):
             },
             "wechat": {
                 "name": "微信",
-                "img_url": "../static/img/wechat.png",
                 "search_type": SearchType.WX,
                 "config": {
                     "corpid": {
@@ -165,7 +155,6 @@ class ModuleConf(object):
             },
             "serverchan": {
                 "name": "Server酱",
-                "img_url": "../static/img/serverchan.png",
                 "config": {
                     "sckey": {
                         "id": "serverchan_sckey",
@@ -179,7 +168,6 @@ class ModuleConf(object):
             },
             "bark": {
                 "name": "Bark",
-                "img_url": "../static/img/bark.webp",
                 "config": {
                     "server": {
                         "id": "bark_server",
@@ -209,7 +197,6 @@ class ModuleConf(object):
             },
             "pushdeer": {
                 "name": "PushDeer",
-                "img_url": "../static/img/pushdeer.png",
                 "config": {
                     "server": {
                         "id": "pushdeer_server",
@@ -231,7 +218,6 @@ class ModuleConf(object):
             },
             "pushplus": {
                 "name": "PushPlus",
-                "img_url": "../static/img/pushplus.jpg",
                 "config": {
                     "token": {
                         "id": "pushplus_token",
@@ -270,7 +256,6 @@ class ModuleConf(object):
             },
             "iyuu": {
                 "name": "爱语飞飞",
-                "img_url": "../static/img/iyuu.png",
                 "config": {
                     "token": {
                         "id": "iyuumsg_token",
@@ -284,7 +269,6 @@ class ModuleConf(object):
             },
             "slack": {
                 "name": "Slack",
-                "img_url": "../static/img/slack.png",
                 "search_type": SearchType.SLACK,
                 "config": {
                     "bot_token": {
@@ -315,7 +299,6 @@ class ModuleConf(object):
             },
             "gotify": {
                 "name": "Gotify",
-                "img_url": "../static/img/gotify.png",
                 "config": {
                     "server": {
                         "id": "gotify_server",
@@ -344,7 +327,6 @@ class ModuleConf(object):
             },
             "chanify": {
                 "name": "Chanify",
-                "img_url": "../static/img/chanify.png",
                 "config": {
                     "server": {
                         "id": "chanify_server",
@@ -366,7 +348,6 @@ class ModuleConf(object):
             },
             "synologychat": {
                 "name": "Synology Chat",
-                "img_url": "../static/img/synologychat.png",
                 "search_type": SearchType.SYNOLOGY,
                 "config": {
                     "webhook_url": {
@@ -444,7 +425,6 @@ class ModuleConf(object):
     TORRENTREMOVER_DICT = {
         "Qb": {
             "name": "Qbittorrent",
-            "img_url": "../static/img/qbittorrent.png",
             "downloader_type": DownloaderType.QB,
             "torrent_state": {
                 "downloading": "正在下载_传输数据",
@@ -470,7 +450,6 @@ class ModuleConf(object):
         },
         "Tr": {
             "name": "Transmission",
-            "img_url": "../static/img/transmission.png",
             "downloader_type": DownloaderType.TR,
             "torrent_state": {
                 "downloading": "正在下载",
@@ -517,23 +496,10 @@ class ModuleConf(object):
         }
     }
 
-    # 网络测试对象
-    NETTEST_TARGETS = [
-        "www.themoviedb.org",
-        "api.themoviedb.org",
-        "api.tmdb.org",
-        "image.tmdb.org",
-        "webservice.fanart.tv",
-        "api.telegram.org",
-        "qyapi.weixin.qq.com",
-        "www.opensubtitles.org"
-    ]
-
     # 下载器
     DOWNLOADER_CONF = {
         "qbittorrent": {
             "name": "Qbittorrent",
-            "img_url": "../static/img/qbittorrent.png",
             "background": "bg-blue",
             "test_command": "app.downloader.client.qbittorrent|Qbittorrent",
             "config": {
@@ -584,7 +550,6 @@ class ModuleConf(object):
         },
         "transmission": {
             "name": "Transmission",
-            "img_url": "../static/img/transmission.png",
             "background": "bg-danger",
             "test_command": "app.downloader.client.transmission|Transmission",
             "config": {
@@ -621,7 +586,6 @@ class ModuleConf(object):
         },
         "client115": {
             "name": "115网盘",
-            "img_url": "../static/img/115.jpg",
             "background": "bg-azure",
             "test_command": "app.downloader.client.client115|Client115",
             "config": {
@@ -637,7 +601,6 @@ class ModuleConf(object):
         },
         "aria2": {
             "name": "Aria2",
-            "img_url": "../static/img/aria2.png",
             "background": "bg-green",
             "test_command": "app.downloader.client.aria2|Aria2",
             "config": {
@@ -667,7 +630,6 @@ class ModuleConf(object):
         },
         "pikpak": {
             "name": "PikPak",
-            "img_url": "../static/img/pikpak.png",
             "background": "bg-indigo",
             "test_command": "app.downloader.client.pikpak|PikPak",
             "config": {
@@ -703,7 +665,6 @@ class ModuleConf(object):
     MEDIASERVER_CONF = {
         "emby": {
             "name": "Emby",
-            "img_url": "../static/img/emby.png",
             "background": "bg-green",
             "test_command": "app.mediaserver.client.emby|Emby",
             "config": {
@@ -735,7 +696,6 @@ class ModuleConf(object):
         },
         "jellyfin": {
             "name": "Jellyfin",
-            "img_url": "../static/img/jellyfin.jpg",
             "background": "bg-purple",
             "test_command": "app.mediaserver.client.jellyfin|Jellyfin",
             "config": {
@@ -767,7 +727,6 @@ class ModuleConf(object):
         },
         "plex": {
             "name": "Plex",
-            "img_url": "../static/img/plex.png",
             "background": "bg-yellow",
             "test_command": "app.mediaserver.client.plex|Plex",
             "config": {
@@ -817,7 +776,6 @@ class ModuleConf(object):
     INDEXER_CONF = {
         "jackett": {
             "name": "Jackett",
-            "img_url": "./static/img/jackett.png",
             "background": "bg-black",
             "test_command": "app.indexer.client.jackett|Jackett",
             "config": {
@@ -865,7 +823,6 @@ class ModuleConf(object):
         },
         "prowlarr": {
             "name": "Prowlarr",
-            "img_url": "../static/img/prowlarr.png",
             "background": "bg-orange",
             "test_command": "app.indexer.client.prowlarr|Prowlarr",
             "config": {
@@ -1053,19 +1010,6 @@ class ModuleConf(object):
             }
         }
     }
-
-    @staticmethod
-    def get_enum_name(enum, value):
-        """
-        根据Enum的value查询name
-        :param enum: 枚举
-        :param value: 枚举值
-        :return: 枚举名或None
-        """
-        for e in enum:
-            if e.value == value:
-                return e.name
-        return None
 
     @staticmethod
     def get_enum_item(enum, value):

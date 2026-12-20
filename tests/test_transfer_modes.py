@@ -10,6 +10,8 @@ from app.filetransfer import FileTransfer
 from app.sync import FileMonitorHandler, Sync
 from app.utils.types import DownloaderType, RmtMode, SyncType
 from web.action import WebAction
+from web.backend.studio import CONFIG
+from web.backend.studio_records import schema
 
 
 class TransferModesTest(unittest.TestCase):
@@ -73,9 +75,11 @@ class TransferModesTest(unittest.TestCase):
             self.assertNotIn(str(path), sync._waiting_for_size)
 
     def test_removed_modes_are_absent_from_settings(self):
-        with patch('web.action.SystemUtils.is_lite_version', return_value=False):
-            modes = {mode['value'] for mode in WebAction.get_rmt_modes()}
-        self.assertEqual(modes, {'copy', 'link', 'softlink', 'move', 'rclone', 'rclonecopy'})
+        local_modes = {'copy', 'link', 'softlink', 'move'}
+        defaults = next(f for _, _, fields in CONFIG['library'] for f in fields if f['key'] == 'pt.rmt_mode')
+        sync = next(f for f in schema(None, 'directorysync', '') if f['key'] == 'MODE')
+        self.assertEqual(set(defaults['options']), local_modes)
+        self.assertEqual(set(sync['options']), local_modes | {'rclone', 'rclonecopy'})
 
     def test_removed_default_mode_stops_transfer_before_looking_up_files(self):
         transfer = object.__new__(FileTransfer)

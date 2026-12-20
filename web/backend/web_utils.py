@@ -5,7 +5,7 @@ import cn2an
 
 from app.media import Media, Bangumi, DouBan
 from app.media.meta import MetaInfo
-from app.utils import StringUtils, ExceptionUtils, SystemUtils, RequestUtils
+from app.utils import StringUtils, ExceptionUtils, RequestUtils
 from app.utils.types import MediaType
 from config import Config
 from version import APP_VERSION
@@ -131,16 +131,6 @@ class WebUtils:
         except Exception as err:
             ExceptionUtils.exception_traceback(err)
             return ""
-
-    @staticmethod
-    def get_current_version():
-        """
-        获取当前版本号
-        """
-        commit_id = SystemUtils.execute('git rev-parse HEAD')
-        if commit_id and len(commit_id) > 7:
-            commit_id = commit_id[:7]
-        return "%s %s" % (APP_VERSION, commit_id)
 
     @staticmethod
     def get_latest_version():

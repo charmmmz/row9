@@ -155,31 +155,6 @@ final class NastoolModelDecodingTests: XCTestCase {
         XCTAssertEqual(response.result.first?.displayTitle, "Identified Movie")
     }
 
-    func testDownloadInfoResponseDecodesApiActionWrappedTorrents() throws {
-        let data = Data("""
-        {
-          "code": 0,
-          "success": true,
-          "message": "",
-          "data": {
-            "torrents": [
-              {
-                "id": "torrent-hash",
-                "speed": "已暂停",
-                "state": "Stoped",
-                "progress": 12
-              }
-            ]
-          }
-        }
-        """.utf8)
-
-        let response = try JSONDecoder().decode(DownloadInfoResponse.self, from: data)
-
-        XCTAssertEqual(response.retcode, 0)
-        XCTAssertEqual(response.torrents.first?.id, "torrent-hash")
-    }
-
     func testDownloadSnapshotEventDecodesWebSocketPayload() throws {
         let data = Data("""
         {
@@ -656,6 +631,6 @@ final class NastoolModelDecodingTests: XCTestCase {
         XCTAssertEqual(result.posterPath, "https://image.tmdb.org/t/p/w500/poster.jpg")
         XCTAssertEqual(result.torrents.map(\.id), ["301"])
         XCTAssertEqual(result.torrents.first?.torrentName, "Arrival.2016.1080p.WEB-DL")
-        XCTAssertEqual(result.torrents.first?.freeText, "FREE")
+        XCTAssertEqual(result.torrents.first?.downloadValue, 0)
     }
 }

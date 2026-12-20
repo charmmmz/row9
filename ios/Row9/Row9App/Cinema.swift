@@ -125,23 +125,6 @@ struct AppearanceButton: View {
     }
 }
 
-struct OrbitMark: View {
-    var body: some View {
-        ZStack {
-            ForEach([-54.0, -31.0, -7.0], id: \.self) { degrees in
-                Ellipse().stroke(lineWidth: 0.85).frame(width: 60, height: 21)
-                    .rotationEffect(.degrees(degrees))
-            }
-            Circle().stroke(lineWidth: 0.9).frame(width: 40)
-            Circle().frame(width: 8)
-            Circle().frame(width: 5).offset(x: 15, y: -22)
-        }
-        .frame(width: 64, height: 54)
-        .foregroundStyle(Cinema.vermilion)
-        .accessibilityHidden(true)
-    }
-}
-
 struct SectionHeading: View {
     let title: String
     let eyebrow: String

@@ -542,42 +542,6 @@ struct MobilePlaybackSession: Decodable, Equatable, Identifiable {
     }
 }
 
-struct DownloadInfoResponse: Decodable, Equatable {
-    let retcode: Int
-    let torrents: [DownloadTask]
-
-    enum CodingKeys: String, CodingKey {
-        case retcode
-        case code
-        case torrents
-        case data
-    }
-
-    init(retcode: Int, torrents: [DownloadTask]) {
-        self.retcode = retcode
-        self.torrents = torrents
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let dataContainer = try? container.nestedContainer(keyedBy: CodingKeys.self, forKey: .data)
-
-        retcode = (try? container.decode(Int.self, forKey: .retcode))
-            ?? (try? container.decode(Int.self, forKey: .code))
-            ?? (try? dataContainer?.decode(Int.self, forKey: .retcode))
-            ?? (try? dataContainer?.decode(Int.self, forKey: .code))
-            ?? 0
-
-        if let topLevelTorrents = try? container.decode([DownloadTask].self, forKey: .torrents) {
-            torrents = topLevelTorrents
-        } else if let nestedTorrents = try? dataContainer?.decode([DownloadTask].self, forKey: .torrents) {
-            torrents = nestedTorrents
-        } else {
-            torrents = try container.decode([DownloadTask].self, forKey: .torrents)
-        }
-    }
-}
-
 struct DownloadSnapshotEvent: Decodable {
     let type: String
     let data: NastoolResultResponse<[DownloadTask]>
@@ -2123,10 +2087,6 @@ struct SearchMediaResult: Decodable, Equatable, Hashable, Identifiable {
         torrents = torrentSections.flatMap(\.torrents)
     }
 
-    private static func decodeTorrents(from container: KeyedDecodingContainer<CodingKeys>) -> [SearchTorrent] {
-        decodeTorrentSections(from: container).flatMap(\.torrents)
-    }
-
     private static func decodeTorrentSections(from container: KeyedDecodingContainer<CodingKeys>) -> [SearchTorrentSeasonSection] {
         if let seasonEntries = try? container.decode([SearchOrderedSeasonTorrentEntry].self, forKey: .torrentOrder) {
             return seasonEntries.map { entry in
@@ -2348,28 +2308,6 @@ struct SearchTorrent: Decodable, Equatable, Hashable, Identifiable {
     let seeders: Int?
     let uploadValue: Double?
     let downloadValue: Double?
-
-    var qualityText: String {
-        [restype, respix, videoEncode, reseffect].compactMap { value in
-            guard let value, !value.isEmpty else {
-                return nil
-            }
-            return value
-        }.joined(separator: " / ")
-    }
-
-    var freeText: String? {
-        if downloadValue == 0 {
-            return "FREE"
-        }
-        if let downloadValue, downloadValue != 1 {
-            return "\(Int((downloadValue * 100).rounded()))%DL"
-        }
-        if let uploadValue, uploadValue != 1 {
-            return "\(Int((uploadValue * 100).rounded()))%UL"
-        }
-        return nil
-    }
 
     enum CodingKeys: String, CodingKey {
         case id

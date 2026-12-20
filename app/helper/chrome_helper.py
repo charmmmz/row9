@@ -106,26 +106,6 @@ class ChromeHelper(object):
             print(str(err))
             return False
 
-    def new_tab(self, url, ua=None, cookie=None):
-        if not self._chrome:
-            return False
-        # 新开一个标签页
-        try:
-            self._chrome.switch_to.new_window('tab')
-        except Exception as err:
-            print(str(err))
-            return False
-        # 访问URL
-        return self.visit(url=url, ua=ua, cookie=cookie)
-
-    def close_tab(self):
-        try:
-            self._chrome.close()
-            self._chrome.switch_to.window(self._chrome.window_handles[0])
-        except Exception as err:
-            print(str(err))
-            return False
-
     def pass_cloudflare(self, waittime=10):
         cloudflare = False
         for i in range(0, waittime):

@@ -2731,35 +2731,6 @@ class WebAction:
         }
 
     @staticmethod
-    def __hydrate_mobile_home_external_ratings(card, media):
-        """
-        为 TMDB 首页列表项补充外部评分，供移动端详情弹层直接展示。
-        """
-        if not isinstance(card, dict):
-            return
-
-        mtype = MediaType.MOVIE if card.get("type") in MovieTypes else MediaType.TV
-        imdbid = card.get("imdbid")
-        tmdbid = card.get("tmdbid") or card.get("tmdb_id") or card.get("id")
-
-        if not imdbid and tmdbid:
-            try:
-                tmdbinfo = media.get_tmdb_info(mtype=mtype, tmdbid=tmdbid)
-                external_ids = (tmdbinfo or {}).get("external_ids") or {}
-                imdbid = external_ids.get("imdb_id") or (tmdbinfo or {}).get("imdb_id")
-                if imdbid:
-                    card["imdbid"] = imdbid
-            except Exception:
-                imdbid = None
-
-        if not imdbid:
-            return
-
-        external_ratings = fetch_external_ratings(imdbid, mtype)
-        if external_ratings:
-            card["ratings"] = merge_ratings(card.get("ratings"), external_ratings)
-
-    @staticmethod
     def get_mobile_settings(data=None):
         """
         移动端设置页摘要。
@@ -2850,106 +2821,6 @@ class WebAction:
             } for item in Items]}
         else:
             return {"code": 0, "Items": []}
-
-    @staticmethod
-    def parse_brush_rule_string(rules: dict):
-        if not rules:
-            return ""
-        rule_filter_string = {"gt": ">", "lt": "<", "bw": ""}
-        rule_htmls = []
-        if rules.get("size"):
-            sizes = rules.get("size").split("#")
-            if sizes[0]:
-                if sizes[1]:
-                    sizes[1] = sizes[1].replace(",", "-")
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-blue me-1 mb-1" title="种子大小">种子大小: %s %sGB</span>'
-                    % (rule_filter_string.get(sizes[0]), sizes[1]))
-        if rules.get("pubdate"):
-            pubdates = rules.get("pubdate").split("#")
-            if pubdates[0]:
-                if pubdates[1]:
-                    pubdates[1] = pubdates[1].replace(",", "-")
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-blue me-1 mb-1" title="发布时间">发布时间: %s %s小时</span>'
-                    % (rule_filter_string.get(pubdates[0]), pubdates[1]))
-        if rules.get("upspeed"):
-            rule_htmls.append('<span class="badge badge-outline text-blue me-1 mb-1" title="上传限速">上传限速: %sB/s</span>'
-                              % StringUtils.str_filesize(int(rules.get("upspeed")) * 1024))
-        if rules.get("downspeed"):
-            rule_htmls.append('<span class="badge badge-outline text-blue me-1 mb-1" title="下载限速">下载限速: %sB/s</span>'
-                              % StringUtils.str_filesize(int(rules.get("downspeed")) * 1024))
-        if rules.get("include"):
-            rule_htmls.append(
-                '<span class="badge badge-outline text-green me-1 mb-1 text-wrap text-start" title="包含规则">包含: %s</span>'
-                % rules.get("include"))
-        if rules.get("hr"):
-            rule_htmls.append(
-                '<span class="badge badge-outline text-red me-1 mb-1" title="排除HR">排除: HR</span>')
-        if rules.get("exclude"):
-            rule_htmls.append(
-                '<span class="badge badge-outline text-red me-1 mb-1 text-wrap text-start" title="排除规则">排除: %s</span>'
-                % rules.get("exclude"))
-        if rules.get("dlcount"):
-            rule_htmls.append('<span class="badge badge-outline text-blue me-1 mb-1" title="同时下载数量限制">同时下载: %s</span>'
-                              % rules.get("dlcount"))
-        if rules.get("peercount"):
-            peer_counts = None
-            if rules.get("peercount") == "#":
-                peer_counts = None
-            elif "#" in rules.get("peercount"):
-                peer_counts = rules.get("peercount").split("#")
-                peer_counts[1] = peer_counts[1].replace(",", "-") if (len(peer_counts) >= 2 and peer_counts[1]) else \
-                    peer_counts[1]
-            else:
-                try:
-                    # 兼容性代码
-                    peer_counts = ["lt", int(rules.get("peercount"))]
-                except Exception as err:
-                    ExceptionUtils.exception_traceback(err)
-                    pass
-            if peer_counts:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-blue me-1 mb-1" title="当前做种人数限制">做种人数: %s %s</span>'
-                    % (rule_filter_string.get(peer_counts[0]), peer_counts[1]))
-        if rules.get("time"):
-            times = rules.get("time").split("#")
-            if times[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="做种时间">做种时间: %s %s小时</span>'
-                    % (rule_filter_string.get(times[0]), times[1]))
-        if rules.get("ratio"):
-            ratios = rules.get("ratio").split("#")
-            if ratios[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="分享率">分享率: %s %s</span>'
-                    % (rule_filter_string.get(ratios[0]), ratios[1]))
-        if rules.get("uploadsize"):
-            uploadsizes = rules.get("uploadsize").split("#")
-            if uploadsizes[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="上传量">上传量: %s %sGB</span>'
-                    % (rule_filter_string.get(uploadsizes[0]), uploadsizes[1]))
-        if rules.get("dltime"):
-            dltimes = rules.get("dltime").split("#")
-            if dltimes[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="下载耗时">下载耗时: %s %s小时</span>'
-                    % (rule_filter_string.get(dltimes[0]), dltimes[1]))
-        if rules.get("avg_upspeed"):
-            avg_upspeeds = rules.get("avg_upspeed").split("#")
-            if avg_upspeeds[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="平均上传速度">平均上传速度: %s %sKB/S</span>'
-                    % (rule_filter_string.get(avg_upspeeds[0]), avg_upspeeds[1]))
-        if rules.get("iatime"):
-            iatimes = rules.get("iatime").split("#")
-            if iatimes[0]:
-                rule_htmls.append(
-                    '<span class="badge badge-outline text-orange me-1 mb-1" title="未活动时间">未活动时间: %s %s小时</span>'
-                    % (rule_filter_string.get(iatimes[0]), iatimes[1]))
-
-        return "<br>".join(rule_htmls)
 
     @staticmethod
     def __clear_tmdb_cache(data):
@@ -5161,15 +5032,6 @@ class WebAction:
         image = data.get("image") or ""
         Message().send_custom_message(title=title, text=text, image=image)
         return {"code": 0}
-
-    @staticmethod
-    def get_rmt_modes():
-        RmtModes = ModuleConf.RMT_MODES_LITE if SystemUtils.is_lite_version(
-        ) else ModuleConf.RMT_MODES
-        return [{
-            "value": value,
-            "name": name.value
-        } for value, name in RmtModes.items()]
 
     def __cookiecloud_sync(self, data):
         """

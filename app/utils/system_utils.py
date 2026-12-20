@@ -77,16 +77,6 @@ class SystemUtils:
         return local_date_str
 
     @staticmethod
-    def check_process(pname):
-        """
-        检查进程序是否存在
-        """
-        if not pname:
-            return False
-        text = subprocess.Popen('ps -ef | grep -v grep | grep %s' % pname, shell=True).communicate()
-        return True if text else False
-
-    @staticmethod
     def execute(cmd):
         """
         执行命令，获得返回结果

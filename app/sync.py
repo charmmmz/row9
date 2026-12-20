@@ -126,14 +126,6 @@ class Sync(object):
                 else:
                     log.error("【Sync】%s 目录不存在！" % monpath)
 
-    def get_sync_dirs(self):
-        """
-        返回所有的同步监控目录
-        """
-        if not self.sync_dir_config:
-            return []
-        return [os.path.normpath(key) for key in self.sync_dir_config.keys()]
-
     def forget_size_retry(self, path):
         self._waiting_for_size.discard(path)
 

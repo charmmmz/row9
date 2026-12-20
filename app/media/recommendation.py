@@ -21,46 +21,7 @@ __OG_IMAGE_XPATH = (
     "'abcdefghijklmnopqrstuvwxyz')='og:image']/@content"
 )
 __DOUBAN_IMAGE_PROXY_PATH = "/douban/image"
-__POSTER_CACHE = {}
-__POSTER_CACHE_MAXSIZE = 2048
 _POSTER_CACHE_TYPE = "RecommendationPosterCache"
-
-
-def hydrate_recommendation_posters(cards, source, media=None):
-    """
-    为推荐卡片补充更稳定的海报图，保持原有卡片结构不变。
-    """
-    if not cards:
-        return cards
-
-    service = RecommendationService(media_factory=lambda: media or Media(),
-                                    poster_cache=ProcessPosterCache(),
-                                    max_workers=1)
-    hydrated_cards = service.normalize_items(cards, source=source)
-    for index, card in enumerate(cards):
-        if isinstance(card, dict) and index < len(hydrated_cards):
-            card.update(hydrated_cards[index])
-    return cards
-
-
-def clear_recommendation_poster_cache():
-    __POSTER_CACHE.clear()
-
-
-class ProcessPosterCache:
-    def get(self, key):
-        return globals()["__POSTER_CACHE"].get(key)
-
-    def set(self, key, value):
-        if not key or not value:
-            return
-        poster_cache = globals()["__POSTER_CACHE"]
-        if len(poster_cache) >= globals()["__POSTER_CACHE_MAXSIZE"]:
-            poster_cache.pop(next(iter(poster_cache)))
-        poster_cache[key] = value
-
-    def clear(self):
-        globals()["__POSTER_CACHE"].clear()
 
 
 class RecommendationPosterCache:
@@ -88,9 +49,6 @@ class RecommendationPosterCache:
         self._dict_helper.set(_POSTER_CACHE_TYPE,
                               key,
                               json.dumps(value, ensure_ascii=False))
-
-    def clear(self):
-        ProcessPosterCache().clear()
 
 
 class RecommendationService:
@@ -530,18 +488,6 @@ def _tmdb_detail_url(mtype, tmdbid):
     return "https://www.themoviedb.org/%s/%s" % (media_path, tmdbid)
 
 
-def __get_cached_poster(cache_key):
-    return __POSTER_CACHE.get(cache_key)
-
-
-def __set_cached_poster(cache_key, value):
-    if not cache_key or not value:
-        return
-    if len(__POSTER_CACHE) >= __POSTER_CACHE_MAXSIZE:
-        __POSTER_CACHE.pop(next(iter(__POSTER_CACHE)))
-    __POSTER_CACHE[cache_key] = value
-
-
 def _proxy_douban_image(card):
     image_url = card.get("image")
     if not _is_douban_image_url(image_url):
@@ -585,12 +531,3 @@ def _extract_tmdb_og_image(html_text):
         return ""
     return images[0].replace("https://media.themoviedb.org/t/p/",
                              "https://image.tmdb.org/t/p/")
-
-
-__card_media_type = _card_media_type
-__is_numeric_id = _is_numeric_id
-__poster_cache_key = _poster_cache_key
-__proxy_douban_image = _proxy_douban_image
-__is_douban_image_url = _is_douban_image_url
-__get_tmdb_web_poster = _get_tmdb_web_poster
-__extract_tmdb_og_image = _extract_tmdb_og_image

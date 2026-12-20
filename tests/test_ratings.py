@@ -4,21 +4,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from app.media.ratings import fetch_douban_ratings, fetch_external_ratings, fetch_mdblist_ratings, fetch_omdb_ratings
+from app.media.ratings import fetch_douban_ratings, fetch_external_ratings, fetch_mdblist_ratings
 from app.utils.types import MediaType
-
-
-class FakeOMDbResponse:
-    status_code = 200
-
-    def json(self):
-        return {
-            "Ratings": [
-                {"Source": "Internet Movie Database", "Value": "7.6/10"},
-                {"Source": "Rotten Tomatoes", "Value": "86%"},
-                {"Source": "Metacritic", "Value": "72/100"}
-            ]
-        }
 
 
 class FakeMDBListResponse:
@@ -97,40 +84,6 @@ class RatingProviderTest(TestCase):
         for field, value in (("value", 0), ("value", 11), ("max", 100), ("count", 0)):
             with patch.dict(target["rating"], {field: value}):
                 self.assertEqual(fetch_douban_ratings("tt0111161", "MOV"), [])
-
-    def test_fetch_omdb_ratings_normalizes_supported_sources(self):
-        request = FakeRequest(FakeOMDbResponse())
-
-        ratings = fetch_omdb_ratings(imdbid="tt1234567",
-                                     api_key="omdb-key",
-                                     request=request)
-
-        query = parse_qs(urlparse(request.urls[0]).query)
-        self.assertEqual(query["apikey"], ["omdb-key"])
-        self.assertEqual(query["i"], ["tt1234567"])
-        self.assertEqual(ratings, [
-            {
-                "source": "imdb",
-                "label": "IMDb",
-                "value": 7.6,
-                "max": 10,
-                "display": "7.6"
-            },
-            {
-                "source": "rotten_tomatoes",
-                "label": "RT",
-                "value": 86.0,
-                "max": 100,
-                "display": "86%"
-            },
-            {
-                "source": "metacritic",
-                "label": "MC",
-                "value": 72.0,
-                "max": 100,
-                "display": "72%"
-            }
-        ])
 
     def test_fetch_mdblist_ratings_normalizes_supported_sources(self):
         request = FakeRequest(FakeMDBListResponse())

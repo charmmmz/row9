@@ -195,22 +195,6 @@ class Filter:
             return False, 0, rulegroup.get("name")
         return True, order_seq, rulegroup.get("name")
 
-    def is_rule_free(self, rulegroup=None):
-        """
-        判断规则中是否需要Free检测
-        """
-        if not rulegroup:
-            rulegroup = self.get_rule_groups(default=True)
-            if not rulegroup:
-                return True, 0, ""
-        else:
-            rulegroup = self.get_rule_groups(groupid=rulegroup)
-        filters = self.get_rules(groupid=rulegroup.get("id"))
-        for filter_info in filters:
-            if filter_info.get("free"):
-                return True
-        return False
-
     @staticmethod
     def is_torrent_match_sey(media_info, s_num, e_num, year_str):
         """

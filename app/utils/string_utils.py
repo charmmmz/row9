@@ -116,13 +116,6 @@ class StringUtils:
         return s if s else ''
 
     @staticmethod
-    def str_sql(in_str):
-        """
-        转化SQL字符
-        """
-        return "" if not in_str else str(in_str)
-
-    @staticmethod
     def str_int(text):
         """
         web字符串转int

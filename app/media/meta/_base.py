@@ -341,13 +341,6 @@ class MetaBase(object):
         if self.resource_effect:
             ret_string = f"{ret_string} {self.resource_effect}"
         return ret_string.strip()
-    
-    # 返回发布组/字幕组字符串
-    def get_resource_team_string(self):
-        if self.resource_team:
-            return self.resource_team
-        else:
-            return ""
 
     # 返回视频编码
     def get_video_encode_string(self):
