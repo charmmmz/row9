@@ -9,7 +9,8 @@ import {
   X,
   RefreshCw,
 } from '@lucide/vue'
-import { allowed, facts, subtitle, title, type Film } from './api'
+import { allowed, facts, title, type Film } from './api'
+import FilmHeading from './FilmHeading.vue'
 import { useLibraryBackdrop } from './artwork'
 import { useFilmDetail } from './filmDetail'
 import {
@@ -57,7 +58,7 @@ const tv = props.item.type === 'TV'
 const target = props.start || pick(props.item, props.filters)
 const season = ref(props.part?.season || target?.season || 1),
   episode = ref(props.part?.episode || target?.episode || 0)
-const { film, library, info, currentSub, canFollow, subs } = useFilmDetail(props.item, season)
+const { film, library, info, logos, currentSub, canFollow, subs } = useFilmDetail(props.item, season)
 const stock = library.data
 const catalog = info.data
 const seasons = computed(() =>
@@ -103,8 +104,9 @@ function showOverview() {
   })
 }
 const guide = computed(() => active.value ? editionFormats(active.value) : listFormats(preview.value))
-const { art, reject } = useLibraryBackdrop(props.item, catalog)
-const showPoster = computed(() => !art.value && !info.isLoading.value)
+const { art, reject } = useLibraryBackdrop(props.item, catalog,
+  computed(() => stock.value?.metadata?.backdrop), library.isFetching)
+const showPoster = computed(() => !art.value && !info.isLoading.value && !library.isFetching.value)
 const canSearch = allowed('资源搜索') && canIdentify(props.item)
 const episodeCount = computed(() => episodes.value.length || props.item.seasons[season.value])
 const meta = computed(() =>
@@ -186,7 +188,7 @@ watch(
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      <span class="cc-mini"><Poster :src="film.image" /></span>
+      <span class="cc-mini"><Poster :src="film.image" :fallback="catalog?.image" /></span>
       <span
         ><strong>{{ title(film) }}</strong>
         <small>{{
@@ -197,7 +199,7 @@ watch(
     </button>
     <div v-else class="lib-still" :class="{ blurred: showPoster }">
       <FramedStill v-if="art" :key="art" class="lib-scenery" :src="art" mode="cover" @error="reject" />
-      <div v-else-if="showPoster" class="lib-scenery"><Poster :src="film.image" /></div>
+      <div v-else-if="showPoster" class="lib-scenery"><Poster :src="film.image" :fallback="catalog?.image" /></div>
       <button
         v-if="!managing"
         class="lib-icon lib-exit"
@@ -207,12 +209,11 @@ watch(
         <Settings2 v-if="mobile" /><X v-else />
       </button>
       <button class="lib-title" aria-label="影片详情" @click="showOverview">
-        <span v-if="showPoster" class="lib-mini"><Poster :src="film.image" /></span>
-        <span
-          ><em v-if="subtitle(film)">{{ subtitle(film) }}</em
-          ><strong>{{ title(film) }}</strong
-          ><small>{{ meta.join(' · ') }}</small></span
-        >
+        <span v-if="showPoster" class="lib-mini"><Poster :src="film.image" :fallback="catalog?.image" /></span>
+        <span class="lib-heading">
+          <FilmHeading compact :film="film" :logos="logos" />
+          <small>{{ meta.join(' · ') }}</small>
+        </span>
       </button>
       <button
         class="lib-rail"

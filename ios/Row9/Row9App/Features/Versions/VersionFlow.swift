@@ -102,7 +102,7 @@ struct VersionFlow: View {
         ZStack {
             HomeAuthenticatedRemoteImage(
                 path: store.backdrop ?? store.entry.poster, baseURL: store.session.api.baseURL,
-                api: store.session.api, fallbackPath: store.entry.poster, framed: store.backdrop != nil
+                api: store.session.api, fallbackPath: store.entry.poster, framing: store.backdrop != nil ? .cover : nil
             )
             .blur(radius: store.backdrop == nil ? 16 : 0)
             .scaleEffect(store.backdrop != nil || wide || height < 100 ? 1 : 1.32, anchor: .topLeading)

@@ -160,7 +160,9 @@ class IOSHomeViewSourceTest(TestCase):
 
     def test_detail_rating_badges_wait_for_lazy_detail_when_missing(self):
         detail = (HOME_DIR / "HomeMediaDetailView.swift").read_text(encoding="utf-8")
-        self.assertIn(".task(id: item.id) { await loadDetail() }", detail)
+        self.assertIn('companion.libraryMetadata && companion.can("我的媒体库") && item.libraryItemID != nil', detail)
+        self.assertIn(".task(id: item.id) { if !useLibrary { await loadDetail() } }", detail)
+        self.assertIn("seed.catalogID == nil || useLibrary ? nil : HomeDetailStatus(", detail)
         summary = (HOME_DIR.parent / "Companion/FilmSummary.swift").read_text(encoding="utf-8")
         self.assertIn("FilmSummary(", detail)
         self.assertNotIn("legacyDetail", detail)
@@ -171,7 +173,7 @@ class IOSHomeViewSourceTest(TestCase):
     def test_detail_rating_badges_prefer_loaded_detail_and_keep_fallback_on_failure(self):
         detail = (HOME_DIR / "HomeMediaDetailView.swift").read_text(encoding="utf-8")
         summary = (HOME_DIR.parent / "Companion/FilmSummary.swift").read_text(encoding="utf-8")
-        self.assertIn("let film = detail.map(item.merged) ?? item", detail)
+        self.assertIn("let film = useLibrary ? item : detail.map(item.merged) ?? item", detail)
         self.assertIn("home: film, detail: detail", detail)
         self.assertIn("detail = result", detail)
         self.assertIn("loadFailed = true", detail)

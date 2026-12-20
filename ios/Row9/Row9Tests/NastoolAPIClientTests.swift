@@ -274,6 +274,93 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testJellyfinFilmUsesItsOwnCopyAndVersionedArtwork() async throws {
+        try await checkLibraryArtwork(kind: "MOV", failLogo: false)
+    }
+
+    @MainActor
+    func testSeriesFallsBackToOnlineLogoWithoutChangingBackdrop() async throws {
+        try await checkLibraryArtwork(kind: "TV", failLogo: true)
+    }
+
+    @MainActor
+    private func checkLibraryArtwork(kind: String, failLogo: Bool) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let session = CompanionSession(api: api)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let loaded = expectation(description: "Versioned Jellyfin artwork")
+        let requested = expectation(description: "External supplements")
+        let logo = expectation(description: "Authenticated title logo")
+        let fallback = XCTestExpectation(description: "Optional TMDB logo")
+        let pixels = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 9)).pngData { ctx in
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 9))
+        }
+        MockURLProtocol.requestHandler = { @Sendable request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            switch url.path {
+            case "/api/v1/mobile/companion/capabilities":
+                return (response, Data(#"{"permissions":["我的媒体库"],"libraryMetadata":true}"#.utf8))
+            case "/api/v1/mobile/companion/films/\(kind)/42/info":
+                requested.fulfill()
+                return (response, Data("""
+                {"title":"Remote","backdrop":"https://image.tmdb.org/t/p/w780/other.jpg","logo":"/tmdb/logo?kind=\(kind)&id=42"}
+                """.utf8))
+            case "/api/v1/mobile/companion/films/\(kind)/42/library":
+                XCTAssertTrue(url.query?.contains("metadata=1") == true)
+                XCTAssertTrue(url.query?.contains("item=copy2") == true)
+                return (response, Data("""
+                {"local":true,"complete":true,"versions":[],"episodes":{},"item_id":"copy2","media_server":"jellyfin",
+                 "metadata":{"title":"自定片名","etag":"v2","backdrop":"/mediaserver/image?item_id=copy2&image_type=Backdrop&tag=art2",
+                 "logo":"/mediaserver/image?item_id=copy2&image_type=Logo&tag=logo2"}}
+                """.utf8))
+            case "/mediaserver/image", "/tmdb/logo":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+                if url.path == "/tmdb/logo" {
+                    XCTAssertTrue(failLogo)
+                    XCTAssertEqual(url.query, "kind=\(kind)&id=42")
+                    fallback.fulfill()
+                } else if url.query?.contains("image_type=Logo") == true {
+                    XCTAssertEqual(url.query, "item_id=copy2&image_type=Logo&tag=logo2")
+                    logo.fulfill()
+                    if failLogo { return (response, Data()) }
+                } else {
+                    XCTAssertTrue(url.query?.contains("tag=art2") == true)
+                    loaded.fulfill()
+                }
+                return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                      headerFields: ["Content-Type": "image/png"])), pixels)
+            default:
+                XCTFail("Unexpected request for \(url.path)")
+                return (response, Data())
+            }
+        }
+        await session.connect()
+        XCTAssertTrue(session.libraryMetadata)
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data("""
+        {"key":"\(kind):42","tmdbid":"42","title":"Seed","type":"\(kind)","item_id":"copy2","media_server":"jellyfin",
+         "backdrop":"https://image.tmdb.org/t/p/w780/seed.jpg"}
+        """.utf8))
+        let host = UIHostingController(rootView: MovieSheet(session: session, film: film))
+        window.rootViewController = host
+        window.isHidden = false
+        let waits = [loaded, requested, logo] + (failLogo ? [fallback] : [])
+        let result = await XCTWaiter.fulfillment(of: waits, timeout: 4)
+        XCTAssertEqual(result, .completed)
+    }
+
+    @MainActor
     func testFilmSummaryKeepsLibraryBackdropAfterCatalogArrives() async throws {
         try await checkSummaryBackdrop(source: "/mediaserver/image")
     }

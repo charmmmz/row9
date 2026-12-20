@@ -80,9 +80,8 @@ struct HomeView: View {
                 }
 
                 if !forYouStore.inProgress.isEmpty {
-                    ContinueRail(items: forYouStore.inProgress, api: authenticatedImageAPI, baseURL: imageBaseURL) { film in
-                        if let url = film.playbackLink { openURL(url) } else { openFilm(film) }
-                    }
+                    ContinueRail(items: forYouStore.inProgress, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                 show: showDetail)
                 }
                 if !playbackStore.sessions.isEmpty {
                     CurrentPlaybackSection(
@@ -203,11 +202,15 @@ struct HomeView: View {
 
     private func openFilm(_ film: ForYouItem) {
         if let item = film.mediaDetailItem {
-            selectedDetailDetent = .medium
-            if fullLineupStart != nil { lineupDetail = item } else { selectedItem = item }
+            showDetail(item)
         } else if let url = film.playbackLink {
             openURL(url)
         }
+    }
+
+    private func showDetail(_ item: MediaDetailItem) {
+        selectedDetailDetent = .medium
+        if fullLineupStart != nil { lineupDetail = item } else { selectedItem = item }
     }
 
     private func selectFeed(_ filter: HomeFeedFilter) {

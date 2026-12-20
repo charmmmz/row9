@@ -743,6 +743,76 @@ class WebUiTest(TestCase):
 
     @patch("web.backend.film_detail.MediaDb")
     @patch("web.backend.film_detail.MediaServer")
+    def test_jellyfin_metadata_reuses_movie_request_and_is_scoped_to_selected_version(self, server, db):
+        self.login()
+        path = "/films/MOV/42/library?item=b&metadata=1"
+        self.user.pris = "资源搜索"
+        self.assertEqual(self.client.get("/api/web" + path).status_code, 403)
+        server.assert_not_called()
+        self.user.pris = "我的媒体库"
+        db.return_value.film_rows.side_effect = lambda *a, **kw: [
+            SimpleNamespace(ITEM_ID="a", PATH="/private/a.mkv"), SimpleNamespace(ITEM_ID="b", PATH="/private/b.mkv")]
+        ms = server.return_value
+        ms.get_type.return_value.value = "Jellyfin"
+        ms.get_web_item_url.side_effect = lambda i: "https://library.test/" + i
+        version = {"Id": "b", "Type": "Movie", "Name": "自定片名", "Overview": "馆藏简介",
+                   "ProductionYear": 2002, "RunTimeTicks": 72000000000, "Etag": "version1",
+                   "Genres": ["动画", "冒险"], "ProviderIds": {"Tmdb": "42", "Imdb": "tt1234567"},
+                   "UserData": {"IsFavorite": True}, "Path": "/private/b.mkv", "ImageTags": {"Primary": "P1"},
+                   "BackdropImageTags": ["B1"], "People": [
+                       {"Type": "Actor", "Id": "99999", "Name": "成龙", "Role": "主角"},
+                       {"Type": "Director", "Name": "导演甲", "ProviderIds": {"Tmdb": "12"}}]}
+        ms.get_iteminfo.side_effect = lambda i: version if i == "b" else {"Name": "other copy", "OriginalTitle": "other"}
+        result = self.client.get("/api/web" + path).json
+        self.assertEqual(ms.get_iteminfo.call_count, 2)
+        data = result["metadata"]
+        self.assertEqual(data["title"], "自定片名")
+        self.assertEqual(data["overview"], "馆藏简介")
+        self.assertEqual(data["year"], "2002")
+        self.assertEqual(data["runtime_minutes"], 120)
+        self.assertEqual(data["imdb_id"], "tt1234567")
+        self.assertEqual(data["people"][0]["id"], "12")
+        self.assertEqual(data["people"][1]["id"], "name:成龙")
+        self.assertEqual(data["people"][1]["character"], "主角")
+        self.assertEqual(data["image"], "/mediaserver/image?item_id=b&image_type=Primary&tag=P1")
+        self.assertTrue(data["backdrop"].endswith("&tag=B1"))
+        for key in ("private", "UserData", "99999", "other"):
+            self.assertNotIn(key, str(data))
+        with patch("web.security.token_user", return_value=self.user):
+            def mobile():
+                return self.client.get("/api/v1/mobile/companion" + path, headers={"Authorization": "personal-test"}).json
+            self.assertEqual(mobile()["metadata"], data)
+            version.update(Overview="新版简介", Etag="version2")
+            self.assertEqual(mobile()["metadata"]["overview"], "新版简介")
+        self.assertNotIn("metadata", self.client.get("/api/web" + path.replace("item=b", "item=gone")).json)
+        self.assertNotIn("metadata", self.client.get("/api/web" + path.replace("&metadata=1", "")).json)
+        ms.get_type.return_value.value = "Emby"
+        self.assertNotIn("metadata", self.client.get("/api/web" + path).json)
+
+    @patch("web.backend.film_detail.MediaDb")
+    @patch("web.backend.film_detail.MediaServer")
+    def test_series_metadata_is_independent_of_episode_data_and_tmdb(self, server, db):
+        self.login()
+        self.user.pris = "我的媒体库"
+        path = "/api/web/films/TV/local/library?item=series&season=2&metadata=1"
+        db.return_value.film_rows.return_value = [SimpleNamespace(ITEM_ID="series")]
+        ms = server.return_value
+        ms.get_type.return_value.value = "Jellyfin"
+        ms.get_web_item_url.side_effect = lambda i: "https://library.test/" + i
+        ms.server.film_episodes.return_value = {"Items": [
+            {"Id": "ep1", "ParentIndexNumber": 2, "IndexNumber": 1, "Overview": "分集简介", "Path": "/tv/E01.mkv"}]}
+        ms.get_iteminfo.return_value = {"Id": "series", "Type": "Series", "Overview": "全剧简介"}
+        result = self.client.get(path).json
+        self.assertEqual(result["metadata"], {"overview": "全剧简介"})
+        ms.get_iteminfo.assert_called_once_with("series")
+        self.assertIn("1", result["episodes"])
+        ms.get_iteminfo.side_effect = TimeoutError
+        offline = self.client.get(path).json
+        self.assertNotIn("metadata", offline)
+        self.assertEqual(offline["episodes"], result["episodes"])
+
+    @patch("web.backend.film_detail.MediaDb")
+    @patch("web.backend.film_detail.MediaServer")
     def test_movie_files_filter_paths_stream_urls_and_playback_history(self, server, db):
         self.login()
         path = "/api/web/films/MOV/1/library"

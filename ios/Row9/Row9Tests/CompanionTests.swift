@@ -1,9 +1,66 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Row9
 
 struct CompanionTests {
+    @Test func titleLogosPreferTheSelectedCopyAndRecoverFromMissingArt() throws {
+        let base = try #require(URL(string: "https://example.invalid"))
+        let decoder = JSONDecoder()
+        let online = try decoder.decode(FilmCatalog.self, from: Data(
+            #"{"title":"Online","logo":"/tmdb/logo?kind=TV&id=7&original=en&lang=zh"}"#.utf8))
+        let local = try decoder.decode(FilmCatalog.self, from: Data(
+            #"{"logo":"/mediaserver/image?item_id=series&image_type=Logo&tag=V1"}"#.utf8))
+        let old = try decoder.decode(FilmCatalog.self, from: Data(#"{"title":"Old"}"#.utf8))
+        #expect(online.supplementingLibrary(local).logo == local.logo)
+        #expect(online.supplementingLibrary(old).logo == online.logo)
+        let primary = try #require(FilmCatalog.titleLogo(local: local.logo, online: online.logo,
+                                                        baseURL: base, failed: []))
+        #expect(primary.absoluteString == base.absoluteString + (local.logo ?? ""))
+        let backup = try #require(FilmCatalog.titleLogo(local: local.logo, online: online.logo,
+                                                       baseURL: base, failed: [primary]))
+        #expect(backup.absoluteString == base.absoluteString + (online.logo ?? ""))
+        #expect(FilmCatalog.titleLogo(local: local.logo, online: online.logo, baseURL: base,
+                                      failed: [primary, backup]) == nil)
+        #expect(FilmCatalog.titleLogo(local: old.logo, online: "https://other.invalid/logo.png",
+                                      baseURL: base, failed: []) == nil)
+    }
+
+    @Test func jellyfinFillsCatalogByFieldAndKeepsOnlyConfirmedPeople() throws {
+        let decoder = JSONDecoder()
+        let online = try decoder.decode(FilmCatalog.self, from: Data("""
+            {"title":"Online","year":2001,"overview":"External","genres":["Drama"],"runtime_minutes":105,
+             "directors":["Jane"],"cast":["Jackie Chan","Guest"],"vote":8.6,"related":[{"key":"MOV:2","title":"Other","type":"MOV"}],
+             "people":[{"role":"creator","id":"2","name":"Jane"},
+                       {"role":"actor","id":"3","name":"Jackie Chan","image":"portrait","character":"Character"},
+                       {"role":"actor","id":"4","name":"Guest","image":"guest"}]}
+            """.utf8))
+        let holdings = try decoder.decode(FilmHoldings.self, from: Data("""
+            {"local":true,"complete":true,"versions":[],"episodes":{},
+             "metadata":{"etag":"j1","title":"自定片名","overview":"馆藏简介","year":"2002","cast":["成龙","Guest","新演员"],
+             "people":[{"role":"actor","name":"成龙","id":"3","character":"自定角色"},
+                       {"role":"actor","name":"Guest","id":"name:Guest"},
+                       {"role":"actor","name":"新演员","id":"name:新演员"}]}}
+            """.utf8))
+        let merged = online.supplementingLibrary(try #require(holdings.metadata))
+        #expect(merged.title == "自定片名")
+        #expect(merged.year == "2002")
+        #expect(merged.overview == "馆藏简介")
+        #expect(merged.etag == "j1")
+        #expect(merged.runtime_minutes == 105)
+        #expect(merged.genres == ["Drama"])
+        #expect(merged.people?.map(\.name) == ["Jane", "成龙", "Guest", "新演员"])
+        #expect(merged.people?.map(\.personID) == [2, 3, 4, nil])
+        #expect(merged.people?[1].image == "portrait")
+        #expect(merged.people?[1].character == "自定角色")
+        #expect(merged.related?.first?.title == "Other")
+        #expect(online.overview == "External")
+        let old = try decoder.decode(FilmHoldings.self, from: Data(
+            #"{"local":true,"complete":true,"versions":[],"episodes":{}}"#.utf8))
+        #expect(old.metadata == nil)
+    }
+
     @Test func watchableActivityRequiresConfirmationAndKeepsTheOriginalMilestones() throws {
         let decoder = JSONDecoder()
         let row = try decoder.decode(InboxItem.self, from: Data("""

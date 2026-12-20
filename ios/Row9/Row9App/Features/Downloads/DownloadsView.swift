@@ -93,6 +93,7 @@ struct DownloadsView: View {
                 },
                 onOpenMediaDetail: openMediaDetail
             )
+            .detailSheet()
         }
         .sheet(item: $selectedMediaDetailItem) { item in
             if let detailAPI {
@@ -434,6 +435,7 @@ private struct DownloadTaskDetailView: View {
                     .frame(maxWidth: 180)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .frame(maxWidth: .infinity)
+                    .detailSheetCover()
 
                     Text(task.displayTitle)
                         .font(.title2.weight(.bold))

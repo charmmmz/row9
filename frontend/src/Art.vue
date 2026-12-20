@@ -4,15 +4,18 @@ import { computed, ref } from 'vue'
 import { backdrop, type Film } from './api'
 import Poster from './Poster.vue'
 
-const props = defineProps<{ item: Film; fallback?: Film }>()
+const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
 // Keep the artwork the user opened, even when the catalog supplies a different backdrop.
-const source = computed(() => {
-  const primary = backdrop(props.item)
-  if (primary && !failed.value.has(primary)) return primary
-  const alternate = props.fallback && backdrop(props.fallback)
-  return alternate && !failed.value.has(alternate) ? alternate : ''
+const source = computed<string>((previous) => {
+  if (previous && ready.value && !failed.value.has(previous)) return previous
+  if (props.checking && !previous) return ''
+  const jellyfin = props.item.media_server === 'jellyfin' && props.item.item_id
+  const local = props.library?.backdrop || (jellyfin ? backdrop({ ...props.item, backdrop: undefined }) : '')
+  const seed = backdrop(props.item)
+  return [local, local && seed.startsWith('/mediaserver/image?') ? '' : seed, props.fallback && backdrop(props.fallback)]
+    .find(url => url && !failed.value.has(url)) || ''
 })
 function onError() {
   failed.value.add(source.value)
@@ -22,9 +25,9 @@ function onError() {
 <template>
   <div class="scene" aria-hidden="true">
     <div class="orbit-lines"></div>
-    <div class="print" v-if="!source"><Poster :src="item.image || fallback?.image" /></div>
+    <div class="print" v-if="!source && !checking"><Poster :src="library?.image || item.image" :fallback="fallback?.image" /></div>
     <FramedStill
-      v-else
+      v-else-if="source"
       class="shot"
       :class="{ ready }"
       :src="source"

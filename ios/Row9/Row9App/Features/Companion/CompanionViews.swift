@@ -193,10 +193,17 @@ struct FilmActionLabel: View {
     }
 }
 
-/// A sheet can resize a film overview. Task and download sheets always open at full height.
+private extension EnvironmentValues {
+    @Entry var detailSheetDetent: Binding<PresentationDetent>?
+}
+
 extension View {
     func detailSheet(detent: Binding<PresentationDetent>? = nil) -> some View {
         modifier(DetailSheetStyle(detent: detent))
+    }
+
+    func detailSheetCover(underGrabber: Bool = false) -> some View {
+        modifier(DetailSheetCover(underGrabber: underGrabber))
     }
 }
 
@@ -209,18 +216,17 @@ private struct DetailPageSize: PresentationSizing {
 
 private struct DetailSheetStyle: ViewModifier {
     let detent: Binding<PresentationDetent>?
+    @State private var localDetent = PresentationDetent.large
 
     func body(content: Content) -> some View {
+        let selection = detent ?? $localDetent
         let card = content
+            .environment(\.detailSheetDetent, selection)
             .presentationBackground(Cinema.paper)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(28)
             .presentationContentInteraction(.resizes)
-        if let detent {
-            sized(card).presentationDetents([.medium, .large], selection: detent)
-        } else {
-            sized(card).presentationDetents([.large])
-        }
+        sized(card).presentationDetents([.medium, .large], selection: selection)
     }
 
     @ViewBuilder private func sized(_ card: some View) -> some View {
@@ -228,6 +234,103 @@ private struct DetailSheetStyle: ViewModifier {
             card.presentationSizing(DetailPageSize())
         } else {
             card
+        }
+    }
+}
+
+enum DetailSheetGesture {
+    static let grabber = CGSize(width: 108, height: 44)
+
+    static func startsInHeader(_ point: CGPoint, sheet: CGRect, cover: CGRect) -> Bool {
+        let handle = CGRect(x: sheet.midX - grabber.width / 2, y: sheet.minY,
+                            width: grabber.width, height: grabber.height)
+        return handle.contains(point) || cover.contains(point)
+    }
+
+    static func shouldCollapse(_ detent: PresentationDetent, translation: CGPoint) -> Bool {
+        detent == .large && translation.y >= 56 && translation.y > abs(translation.x)
+    }
+}
+
+private struct DetailSheetCover: ViewModifier {
+    let underGrabber: Bool
+    @Environment(\.detailSheetDetent) private var detent
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    func body(content: Content) -> some View {
+        if let detent, verticalSizeClass != .compact {
+            content
+                .overlay(alignment: .top) {
+                    // Scroll away with the cover so the hit area never blocks pinned tabs.
+                    if underGrabber {
+                        let size = DetailSheetGesture.grabber
+                        Color.clear.frame(width: size.width, height: size.height).contentShape(Rectangle())
+                            .onTapGesture {
+                                detent.wrappedValue = detent.wrappedValue == .large ? .medium : .large
+                            }
+                            .accessibilityHidden(true)
+                    }
+                }
+                .background(DetailPullArea(detent: detent))
+        } else {
+            content
+        }
+    }
+}
+
+// Observe only this presentation. A SwiftUI drag on the cover can consume the sheet's own pan.
+private struct DetailPullArea: UIViewRepresentable {
+    let detent: Binding<PresentationDetent>
+
+    func makeUIView(context: Context) -> Area {
+        let area = Area()
+        area.isUserInteractionEnabled = false
+        return area
+    }
+
+    func updateUIView(_ area: Area, context: Context) {
+        area.detent = detent
+    }
+
+    final class Area: UIView, UIGestureRecognizerDelegate {
+        var detent: Binding<PresentationDetent>?
+        private lazy var pull = UIPanGestureRecognizer(target: self, action: #selector(finished))
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            pull.view?.removeGestureRecognizer(pull)
+            guard window != nil else { return }
+            var responder = next
+            while let current = responder {
+                if let controller = current as? UIViewController,
+                   let sheet = controller.sheetPresentationController?.presentedView, isDescendant(of: sheet) {
+                    pull.delegate = self
+                    pull.cancelsTouchesInView = false
+                    pull.maximumNumberOfTouches = 1
+                    sheet.addGestureRecognizer(pull)
+                    return
+                }
+                responder = current.next
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard detent?.wrappedValue == .large, let sheet = pull.view else { return false }
+            return DetailSheetGesture.startsInHeader(touch.location(in: sheet), sheet: sheet.bounds,
+                                                     cover: convert(bounds, to: sheet))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+
+        @objc private func finished() {
+            // Use the stationary window, since the sheet itself moves with the finger.
+            guard pull.state == .ended, let window, let detent else { return }
+            if DetailSheetGesture.shouldCollapse(detent.wrappedValue, translation: pull.translation(in: window)) {
+                detent.wrappedValue = .medium
+            }
         }
     }
 }
@@ -244,6 +347,7 @@ struct DetailCard<Cover: View, Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             cover
                 .frame(height: columnWidth.map { min(390, $0 * 0.94) })
+                .detailSheetCover(underGrabber: columnWidth == nil)
                 .overlay(alignment: backTitle == nil ? .topTrailing : .topLeading) {
                     if let close {
                         Button(action: close) {
@@ -273,6 +377,8 @@ struct FilmBanner: View {
     var formats: FilmFormats?
     var showsDetailLink = false
     var onBackdropFailure: (() -> Void)? = nil
+    var fallbackPoster: String? = nil
+    var titleLogo: UIImage? = nil
 
     @ViewBuilder private var byline: some View {
         if let kind {
@@ -297,6 +403,20 @@ struct FilmBanner: View {
                         Image(systemName: "arrow.up.right").font(.headline.bold()).accessibilityHidden(true)
                     }
                 }
+                // Keep the same text measurement when the artwork arrives. The
+                // overlay can grow upward without moving the byline or actions.
+                .opacity(titleLogo == nil ? 1 : 0)
+                .accessibilityHidden(titleLogo != nil)
+                .frame(maxWidth: titleLogo == nil ? nil : .infinity, alignment: .leading)
+                .overlay(alignment: .bottomLeading) {
+                    if let titleLogo {
+                        Image(uiImage: titleLogo).resizable().scaledToFit()
+                            .frame(maxWidth: 244, alignment: .leading)
+                            .frame(height: 72, alignment: .bottomLeading)
+                            .accessibilityLabel(Text(title))
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
                 if let formats, !formats.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
@@ -315,16 +435,17 @@ struct FilmBanner: View {
             }.foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 6)
             Spacer(minLength: 0)
             if backdrop?.filmText == nil, let image = image?.filmText {
-                HomeAuthenticatedRemoteImage(path: image, baseURL: api.baseURL, api: api)
+                HomeAuthenticatedRemoteImage(path: image, baseURL: api.baseURL, api: api, fallbackPath: fallbackPoster)
                     .frame(width: 82, height: 123).clipShape(RoundedRectangle(cornerRadius: 7))
             }
         }
         .padding(Self.inset).frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
         .background {
             HomeAuthenticatedRemoteImage(
-                path: backdrop?.filmText ?? image, baseURL: api.baseURL, api: api, fallbackPath: image,
+                path: backdrop?.filmText ?? image, baseURL: api.baseURL, api: api,
+                fallbackPath: backdrop?.filmText == nil ? fallbackPoster : image,
                 onPrimaryFailure: backdrop?.filmText == nil ? nil : onBackdropFailure,
-                framed: backdrop?.filmText != nil
+                framing: backdrop?.filmText != nil ? .cover : nil
             )
             .blur(radius: backdrop?.filmText == nil ? 18 : 0)
             .overlay(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))

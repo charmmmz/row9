@@ -5,6 +5,15 @@ import XCTest
 
 @MainActor
 final class HomeStoreTests: XCTestCase {
+    func testLocalOnlyMetadataKeepsLibraryRatingWithoutInventingTMDBLink() throws {
+        let local = try JSONDecoder().decode(CompanionFilm.self, from: Data(
+            #"{"key":"library:m","title":"Local","type":"MOV","item_id":"m","media_server":"jellyfin"}"#.utf8))
+        let scores = FilmDetailScores(film: local, home: nil, vote: nil, douban: nil, external: [], libraryRating: 8.2)
+        XCTAssertEqual(scores.primary.map(\.displayText), ["8.2"])
+        XCTAssertEqual(scores.primary.first?.source, "library")
+        XCTAssertNil(scores.primary.first?.url)
+    }
+
     func testCreditsAndProfileFrameTheSameSquareAndHandleMissingBounds() {
         let box = StillResponse(Data(), header: "[0.125,0.5,0.875,0.875]").region
         for edge: CGFloat in [58, 80] {
@@ -183,6 +192,32 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(detail, topRated.mediaDetailItem)
     }
 
+    func testContinueWatchingKeepsPlaybackOnTheDetailCard() throws {
+        let link = try XCTUnwrap(URL(string: "https://media.example.com/web/#/details?id=42"))
+        let item = ForYouItem(key: "local:42", local: true, itemID: "42", tmdbID: "329",
+                              title: "Jurassic Park", displayTitle: "侏罗纪公园", backdropPath: "/scene",
+                              mediaServer: "jellyfin", mediaServerURL: link, progressPercent: 32)
+        let card = item.resumeDetailItem
+        XCTAssertEqual(card.title, "侏罗纪公园")
+        XCTAssertEqual(card.backdropPath, "/scene")
+        let film = CompanionFilm(home: card.merged(with: HomeMediaDetail(tmdbID: "329")))
+        XCTAssertEqual(film.catalogID, "329")
+        XCTAssertEqual(film.item_id, "42")
+        XCTAssertEqual(film.media_server_url, link.absoluteString)
+    }
+
+    func testContinueWatchingAlwaysProvidesDetailsWithoutACatalogMatch() {
+        let item = ForYouItem(key: "local:5", local: true, itemID: "5", tmdbID: "", title: "本地影片",
+                              mediaServer: "jellyfin", mediaServerURL: URL(string: "https://media.example.com/play/5"))
+        let card = item.resumeDetailItem
+        XCTAssertEqual(card.id, "local:5")
+        let film = CompanionFilm(home: card)
+        XCTAssertNil(film.catalogID)
+        XCTAssertEqual(film.title, "本地影片")
+        XCTAssertEqual(film.item_id, "5")
+        XCTAssertEqual(film.media_server_url, item.playbackLink?.absoluteString)
+    }
+
     func testCinemaTitleArtworkAndLinksSupportOldAndNewServers() throws {
         let data = Data(#"{"key":"k","title":"Arrival","display_title":"降临","media_server":"jellyfin","local":true,"item_id":"42","media_server_url":"javascript:void(0)"}"#.utf8)
         let film = try JSONDecoder().decode(ForYouItem.self, from: data)
@@ -190,6 +225,7 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(film.secondTitle, "Arrival")
         XCTAssertEqual(film.heroPath, "/mediaserver/image?item_id=42&image_type=Backdrop")
         XCTAssertNil(film.playbackLink)
+        XCTAssertNil(CompanionFilm(home: film.resumeDetailItem).media_server_url)
         let old = makeForYouItem(id: "7", title: "Arrival")
         XCTAssertEqual(old.headline, "Arrival")
         XCTAssertNil(old.secondTitle)
@@ -544,13 +580,6 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(HomeDetailActionLayout.preferred(for: nil), .vertical)
     }
 
-    func testHomeDetailSearchActionDoesNotShowLongRunningSpinner() {
-        XCTAssertFalse(HomeDetailSearchActionPresentation.showsSubmittingSpinner(isSubmitting: true))
-        XCTAssertFalse(HomeDetailSearchActionPresentation.showsSubmittingSpinner(isSubmitting: false))
-        XCTAssertTrue(HomeDetailSearchActionPresentation.isDisabled(isSubmitting: true))
-        XCTAssertFalse(HomeDetailSearchActionPresentation.isDisabled(isSubmitting: false))
-    }
-
     func testHomeDetailSearchActionShowsSubmittedSuccessStateInline() {
         XCTAssertEqual(HomeDetailSearchActionPresentation.title(for: .idle), "查找资源")
         XCTAssertEqual(HomeDetailSearchActionPresentation.title(for: .submitting), "提交中…")
@@ -561,7 +590,26 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(HomeDetailSearchActionPresentation.title(for: .submitted), "已提交")
         XCTAssertEqual(HomeDetailSearchActionPresentation.systemImageName(for: .submitted), "checkmark.circle.fill")
         XCTAssertFalse(HomeDetailSearchActionPresentation.isDisabled(state: .submitted))
-        XCTAssertFalse(HomeDetailSearchActionPresentation.showsSuccessAlert)
+    }
+
+    func testDetailSheetPullStartsOnTheVisibleCoverOrGrabber() {
+        let sheet = CGRect(x: 0, y: 0, width: 402, height: 800)
+        let cover = CGRect(x: 0, y: 0, width: sheet.width, height: 220)
+        let scrolled = cover.offsetBy(dx: 0, dy: -300)
+        let point = CGPoint(x: 75, y: 110)
+        XCTAssertTrue(DetailSheetGesture.startsInHeader(point, sheet: sheet, cover: cover))
+        XCTAssertFalse(DetailSheetGesture.startsInHeader(point, sheet: sheet, cover: scrolled))
+        XCTAssertTrue(DetailSheetGesture.startsInHeader(CGPoint(x: sheet.midX, y: 10), sheet: sheet, cover: scrolled))
+        XCTAssertFalse(DetailSheetGesture.startsInHeader(CGPoint(x: 75, y: 300), sheet: sheet, cover: cover))
+    }
+
+    func testDetailSheetShortPullOnlyCollapsesFromLargeAndMostlyDownward() {
+        let pull = CGPoint(x: -12, y: 70)
+        XCTAssertTrue(DetailSheetGesture.shouldCollapse(.large, translation: pull))
+        XCTAssertFalse(DetailSheetGesture.shouldCollapse(.medium, translation: pull))
+        XCTAssertFalse(DetailSheetGesture.shouldCollapse(.large, translation: CGPoint(x: 0, y: 25)))
+        XCTAssertFalse(DetailSheetGesture.shouldCollapse(.large, translation: CGPoint(x: 0, y: -100)))
+        XCTAssertFalse(DetailSheetGesture.shouldCollapse(.large, translation: CGPoint(x: -125, y: 80)))
     }
 
     func testDetailOnlyOffersPullToRefreshOutsideResizableSheets() throws {
@@ -593,94 +641,10 @@ final class HomeStoreTests: XCTestCase {
         }
     }
 
-    func testDetailPaddedContentWidthStaysInsideContainer() {
-        XCTAssertEqual(HomeDetailLayout.contentWidth(for: 390), 350)
-        XCTAssertEqual(HomeDetailLayout.contentWidth(for: 31), 0)
-    }
-
     func testDetailActionsKeepLargerTouchTargetsThanTheirVisibleShapes() {
         XCTAssertEqual(FilmActionMetrics.height, 36)
         XCTAssertGreaterThanOrEqual(FilmActionMetrics.target, 44)
         XCTAssertGreaterThan(FilmActionMetrics.target, FilmActionMetrics.height)
-    }
-
-    func testDetailHeroFitsImagesToAvoidBackdropCropping() {
-        XCTAssertEqual(HomeDetailLayout.heroImageContentMode(hasBackdrop: true), .fit)
-        XCTAssertEqual(HomeDetailLayout.heroImageContentMode(hasBackdrop: false), .fit)
-    }
-
-    func testDetailBackdropHeroHeightUsesWideAspectRatio() {
-        XCTAssertEqual(HomeDetailLayout.heroHeight(for: 358, hasBackdrop: true), 201.375, accuracy: 0.001)
-        XCTAssertEqual(HomeDetailLayout.heroHeight(for: 200, hasBackdrop: true), 180, accuracy: 0.001)
-        XCTAssertEqual(HomeDetailLayout.heroHeight(for: 800, hasBackdrop: true), 450, accuracy: 0.001)
-        XCTAssertEqual(HomeDetailLayout.heroHeight(for: 358, hasBackdrop: false), 260, accuracy: 0.001)
-    }
-
-    func testDetailHeroKeepsInitialBackdropWhenRatingsHydrate() {
-        let initial = makeItem(
-            id: "278",
-            title: "Initial",
-            posterPath: "/poster.jpg",
-            backdropPath: "/initial-backdrop.jpg"
-        )
-        let hydrated = HomePosterItem(
-            id: "278",
-            tmdbID: "278",
-            title: "Hydrated",
-            type: "MOV",
-            ratings: [
-                HomeMediaRating(source: "tmdb", label: "TMDB", value: 8.7, maxValue: 10, displayText: "8.7")
-            ],
-            posterPath: "/detail-poster.jpg",
-            backdropPath: "/detail-backdrop.jpg"
-        )
-
-        let selection = HomeDetailHeroMedia.selection(for: initial, hydratedItem: hydrated)
-
-        XCTAssertEqual(selection.path, "/initial-backdrop.jpg")
-        XCTAssertTrue(selection.hasBackdrop)
-        XCTAssertEqual(HomeDetailHeroMedia.themeImageKey(for: initial, hydratedItem: hydrated),
-                       "/initial-backdrop.jpg|278")
-    }
-
-    func testDetailHeroUsesHydratedBackdropWhenInitialBackdropIsMissing() {
-        let initial = makeItem(id: "278", title: "Initial", posterPath: "/poster.jpg")
-        let hydrated = HomePosterItem(
-            id: "278",
-            tmdbID: "278",
-            title: "Hydrated",
-            type: "MOV",
-            posterPath: "/detail-poster.jpg",
-            backdropPath: "/detail-backdrop.jpg"
-        )
-
-        let selection = HomeDetailHeroMedia.selection(for: initial, hydratedItem: hydrated)
-
-        XCTAssertEqual(selection.path, "/detail-backdrop.jpg")
-        XCTAssertTrue(selection.hasBackdrop)
-    }
-
-    func testDetailThemeSeedIsStableAndPosterSpecific() {
-        let first = makeItem(id: "1", title: "First", posterPath: "/first.jpg")
-        let same = makeItem(id: "1", title: "First", posterPath: "/first.jpg")
-        let second = makeItem(id: "2", title: "Second", posterPath: "/second.jpg")
-
-        XCTAssertEqual(HomeDetailTheme.seed(for: first), HomeDetailTheme.seed(for: same))
-        XCTAssertNotEqual(HomeDetailTheme.seed(for: first), HomeDetailTheme.seed(for: second))
-    }
-
-    func testDetailThemeSamplesAverageColorFromImageData() throws {
-        let data = try XCTUnwrap(makePNGData(red: 0.82, green: 0.12, blue: 0.10))
-        let color = try XCTUnwrap(HomeDetailTheme.averageColor(from: data))
-
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        var alpha: CGFloat = 0
-        XCTAssertTrue(color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha))
-        XCTAssertTrue(hue < 0.05 || hue > 0.95)
-        XCTAssertGreaterThan(saturation, 0.6)
-        XCTAssertGreaterThan(brightness, 0.7)
     }
 
     func testHomeDetailRatingUsesExplicitRatingBadges() {
@@ -947,12 +911,9 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(rows.last?.jobs, ["Lighting"])
     }
 
-    func testDetailUsesPosterUntilARealBackdropArrives() {
-        let film = makeItem(id: "1", title: "One", posterPath: "/p", backdropPath: "/p")
-        XCTAssertFalse(HomeDetailHeroMedia.selection(for: film, hydratedItem: nil).hasBackdrop)
-        let detail = HomeMediaDetail(tmdbID: "1", backdropPath: "/scene", genres: ["Drama", "History", "Other"], runtime: "128 分钟")
-        let item = film.mediaDetailItem
-        XCTAssertEqual(HomeDetailHeroMedia.selection(for: item, hydratedItem: item.merged(with: detail)).path, "/scene")
+    func testDetailSubtitleUsesYearRuntimeAndLocalizedGenres() {
+        let item = makeItem(id: "1", title: "One").mediaDetailItem
+        let detail = HomeMediaDetail(tmdbID: "1", genres: ["Drama", "History", "Other"], runtime: "128 分钟")
         XCTAssertEqual(HomeDetailSubtitle.text(for: item, detail: detail), "2026 · 128 分钟 · 剧情 / 历史 / Other")
     }
 
@@ -1590,13 +1551,4 @@ private func makePlaybackSession(
         durationSeconds: durationSeconds,
         progress: progress
     )
-}
-
-private func makePNGData(red: CGFloat, green: CGFloat, blue: CGFloat) -> Data? {
-    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2))
-    let image = renderer.image { context in
-        UIColor(red: red, green: green, blue: blue, alpha: 1).setFill()
-        context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
-    }
-    return image.pngData()
 }

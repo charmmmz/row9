@@ -8,11 +8,13 @@ from pathlib import PurePosixPath
 import log
 from app.db.media_db import MediaDb
 from app.media import DouBan, Media
+from app.media.jellyfin_metadata import film_metadata
 from app.mediaserver import MediaServer
 from app.utils.types import MediaType
 from app.library_specs import source_specs
 from app.stream_details import probe_fields, stream_fields, stream_key
 from app.version_specs import library_comparison
+from web.backend.clearlogo import tmdb_logo_path
 
 
 def _names(values, limit):
@@ -73,8 +75,9 @@ def catalog(kind, mid, *, portraits=False):
             "genres": _names(info.get("genres"), 3), "directors": _names(info.get("directors"), 3),
             "cast": _names(info.get("actors"), 5), "vote": (info.get("rating") or {}).get("value"),
         }
-    info = Media().get_tmdb_info(mtype=media_type, tmdbid=mid,
-                                 append_to_response="credits,recommendations,alternative_titles,external_ids")
+    media = Media()
+    info = media.get_tmdb_info(mtype=media_type, tmdbid=mid,
+                               append_to_response="credits,recommendations,alternative_titles,external_ids")
     if not info or str(info.get("id")) != mid:
         return None
     imdb_id = (info.get("external_ids") or {}).get("imdb_id") or info.get("imdb_id")
@@ -104,6 +107,7 @@ def catalog(kind, mid, *, portraits=False):
         "cast": _names(credits.get("cast"), 5), "seasons": seasons, "people": people,
         "last_aired": {"season": last.get("season_number"), "episode": last.get("episode_number")} if last else None,
         "image": _art(info.get("poster_path")), "backdrop": _art(info.get("backdrop_path"), "w1280"),
+        "logo": tmdb_logo_path(kind, mid, info.get("original_language"), media.tmdb.language),
         "related": _related(info, kind, mid),
     }
 
@@ -159,7 +163,7 @@ def version_sources(info, path):
         yield hashlib.sha256(repr(identity).encode()).hexdigest(), source, streams, file
 
 
-def _versions(info, path, url, expose_paths, *, probe=None):
+def _versions(info, path, url, expose_paths, *, probe=None, item_id=None):
     for key, source, streams, file in version_sources(info, path):
         spec = source_specs(source, streams, file)
         audio = [s for s in streams or [] if s.get("Type") == "Audio"]
@@ -182,6 +186,10 @@ def _versions(info, path, url, expose_paths, *, probe=None):
             # Jellyfin also returns an empty stream list before probing a file.
             "subtitles": [subtitle_track(s) for s in streams if s.get("Type") == "Subtitle"] if streams else None,
         }
+        # A TMDB result may combine several library rows. Keep the owning movie
+        # or series on each file, even before probing or when MediaInfo is absent.
+        if item_id and info:
+            version["item_id"] = item_id
         if probe and file and streams:
             version["stream_probe"] = dict(probe, key=stream_key(key, streams))
         version["specs"] = library_comparison(version)
@@ -247,7 +255,7 @@ def subscription_inventory(kind, mid, types):
     return owned
 
 
-def holdings(kind, mid, item_id, season, expose_paths, types):
+def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False):
     media = MediaServer()
     server = media.get_type()
     if not server:
@@ -263,6 +271,9 @@ def holdings(kind, mid, item_id, season, expose_paths, types):
               "versions": [], "episodes": {}, "local": bool(matches),
               "url": "", "complete": bool(matches) and server.value in ("Emby", "Jellyfin")}
     can_probe = server.value in ("Emby", "Jellyfin") and shutil.which("mediainfo")
+    # With no explicit selection use the same first copy as the file list.
+    # Never mix fields from different copies or follow a removed selection.
+    source = item_id or (matches[0].ITEM_ID if matches else None)
     # The synchronized database can contain several copies in different libraries.
     for row in matches:
         if not re.fullmatch(r"[a-zA-Z0-9-]+", row.ITEM_ID or ""):
@@ -271,23 +282,34 @@ def holdings(kind, mid, item_id, season, expose_paths, types):
         url = media.get_web_item_url(row.ITEM_ID)
         result["url"] = result["url"] or url
         probe = {"kind": kind, "item": row.ITEM_ID, "season": season if kind == "TV" else 0} if can_probe else None
+        info = None
         try:
-            if kind == "TV":
-                if server.value not in ("Jellyfin", "Emby"):
-                    continue
+            if kind == "TV" and server.value in ("Jellyfin", "Emby"):
                 for number, item in _episode_items(media, row, season):
                     eid = str(item.get("Id") or "")
                     link = media.get_web_item_url(eid) if re.fullmatch(r"[a-zA-Z0-9-]+", eid) else ""
                     versions = result["episodes"].setdefault(str(number), [])
-                    versions.extend(_versions(item, item.get("Path"), link, expose_paths, probe=probe))
-                continue
-            info = media.get_iteminfo(row.ITEM_ID) if server.value in ("Jellyfin", "Emby") else {}
-            if not info:
-                result["complete"] = False
-            result["versions"].extend(_versions(info or {}, row.PATH, url, expose_paths, probe=probe))
+                    versions.extend(_versions(item, item.get("Path"), link, expose_paths,
+                                              probe=probe, item_id=row.ITEM_ID))
+            elif kind == "MOV":
+                info = media.get_iteminfo(row.ITEM_ID) if server.value in ("Jellyfin", "Emby") else {}
+                if not info:
+                    result["complete"] = False
+                result["versions"].extend(_versions(info or {}, row.PATH, url, expose_paths,
+                                                    probe=probe, item_id=row.ITEM_ID))
         except Exception as exc:
             log.warn(f"【影片详情】无法读取完整馆藏：{type(exc).__name__}")
             result["complete"] = False
             if kind == "MOV":
                 result["versions"].extend(_versions({}, row.PATH, url, expose_paths))
+        if metadata and server.value == "Jellyfin" and row.ITEM_ID == source:
+            try:
+                # Movie versions already supplied the item. Episodes do not describe their series.
+                if kind == "TV":
+                    info = media.get_iteminfo(source)
+                details = film_metadata(info, source, kind, mid, url)
+                if details:
+                    result["metadata"] = details
+            except Exception as exc:
+                log.warn(f"【影片详情】无法读取馆藏资料：{type(exc).__name__}")
     return result

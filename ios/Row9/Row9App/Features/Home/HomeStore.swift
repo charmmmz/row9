@@ -74,9 +74,13 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
     let ratings: [HomeMediaRating]
     let isFavorite: Bool
     let rssID: String?
+    var libraryItemID: String? = nil
+    var libraryServer: String? = nil
+    var libraryURL: URL? = nil
 
     var id: String {
-        "\(mediaType.uppercased())-\(tmdbID)"
+        if tmdbID.isEmpty, let libraryItemID { return "local:" + libraryItemID }
+        return "\(mediaType.uppercased())-\(tmdbID)"
     }
 
     func merged(with detail: HomeMediaDetail) -> MediaDetailItem {
@@ -91,7 +95,8 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
             voteText: detail.voteText?.nilIfEmpty ?? voteText,
             ratings: detail.ratings.isEmpty ? ratings : detail.ratings,
             isFavorite: detail.isFavorite ?? isFavorite,
-            rssID: detail.rssID ?? rssID
+            rssID: detail.rssID ?? rssID, libraryItemID: libraryItemID, libraryServer: libraryServer,
+            libraryURL: libraryURL
         )
     }
 }
@@ -129,7 +134,7 @@ extension LibraryFeaturedMovie {
             }?.displayText,
             ratings: ratings,
             isFavorite: true,
-            rssID: nil
+            rssID: nil, libraryItemID: id.nilIfEmpty, libraryServer: mediaServer
         )
     }
 }
@@ -141,9 +146,18 @@ extension ForYouItem {
     }
 
     var mediaDetailItem: MediaDetailItem? {
-        guard let tmdbID = tmdbID.nilIfEmpty else {
-            return nil
-        }
+        guard let tmdbID = tmdbID.nilIfEmpty else { return nil }
+        return makeDetail(tmdbID: tmdbID)
+    }
+
+    // Continue Watching can include local files with no catalog match.
+    var resumeDetailItem: MediaDetailItem {
+        var item = makeDetail(tmdbID: tmdbID.nilIfEmpty ?? "")
+        item.libraryURL = playbackLink
+        return item
+    }
+
+    private func makeDetail(tmdbID: String) -> MediaDetailItem {
         let rating = visibleRating
         return MediaDetailItem(
             tmdbID: tmdbID,
@@ -156,7 +170,7 @@ extension ForYouItem {
             voteText: rating?.displayText.nilIfEmpty,
             ratings: rating.map { [$0] } ?? [],
             isFavorite: local,
-            rssID: nil
+            rssID: nil, libraryItemID: local ? itemID.nilIfEmpty : nil, libraryServer: local ? mediaServer : nil
         )
     }
 }

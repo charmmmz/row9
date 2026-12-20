@@ -6,6 +6,7 @@ import { useDownloadFeed } from './downloadFeed'
 import type { FilmSubscription, Specs } from './filmStatus'
 import type { Caption } from './subtitles'
 import type { Credit } from './discoverModel'
+import { filmPresentation, libraryCatalog, type LibraryMetadata } from './libraryMetadata'
 
 // The search list and the phone sheet can be mounted at the same time.
 const filmFeed: InjectionKey<{ feed: ReturnType<typeof useDownloadFeed>; viewers: Ref<number> }> =
@@ -36,6 +37,7 @@ export function useFilmFeed(enabled: () => boolean) {
 export const streamPreferences = createStreamPreferences(session.scope)
 export type FilmTab = '概览' | '季集' | '版本与文件' | '任务记录'
 export type Catalog = Film & {
+  logo?: string
   premiere?: string
   countries?: string[]
   languages?: string[]
@@ -97,6 +99,7 @@ export type Version = Specs & {
   url: string
 }
 export type Holdings = {
+  metadata?: LibraryMetadata
   server: string
   media_server?: string
   item_id?: string
@@ -137,14 +140,15 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
   const libraryId = numeric ? id : 'local'
   const canLoad = allowed('我的媒体库') && (numeric || !!seed.item_id)
   const library = useQuery({
-    queryKey: ['film-library', kind, libraryId, seed.item_id, season] as const,
+    queryKey: ['film-library', kind, libraryId, seed.item_id, season, 'metadata'] as const,
     enabled: canLoad,
     queryFn: ({ queryKey, signal }) => {
-      const params = new URLSearchParams({ season: String(queryKey[4]) })
+      const params = new URLSearchParams({ season: String(queryKey[4]), metadata: '1' })
       if (seed.item_id) params.set('item', seed.item_id)
       return request<Holdings>('films/' + kind + '/' + libraryId + '/library?' + params, signal)
     },
-    staleTime: 30000,
+    // Recheck the current Jellyfin revision when reopening a detail, even within 30 seconds.
+    staleTime: 0,
     refetchOnWindowFocus: true,
   })
   const canFollow = valid && allowed('订阅管理')
@@ -155,20 +159,18 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
       request<{ items: FilmSubscription[]; mid?: string }>('films/' + kind + '/' + id + '/subscriptions', signal),
     staleTime: 15000,
   })
+  const metadata = computed(() => canLoad ? library.data.value?.metadata : undefined)
+  // The logo belongs to the series, not the season being refreshed.
+  const logos = computed<{ local?: string; online?: string }>((previous) => {
+    if (canLoad && library.isPending.value) return previous ?? {}
+    return { local: metadata.value?.logo, online: info.data.value?.logo }
+  })
+  const catalog = computed(() => libraryCatalog(seed, info.data.value, metadata.value))
   const film = computed<Film>(() => {
-    const meta = info.data.value
     const stock = library.data.value
     return {
-      ...seed,
+      ...filmPresentation(seed, info.data.value, metadata.value),
       type: kind,
-      title: seed.title || meta?.title || '未命名',
-      original_title: meta?.original_title || seed.original_title,
-      image: seed.image || meta?.image,
-      backdrop: seed.backdrop || meta?.backdrop,
-      year: seed.year || meta?.year,
-      overview: seed.overview || meta?.overview,
-      runtime_minutes: seed.runtime_minutes || meta?.runtime_minutes,
-      genres: seed.genres?.length ? seed.genres : meta?.genres,
       local: stock?.local ?? seed.local,
       item_id: stock?.item_id ?? seed.item_id,
       media_server: stock?.media_server || stock?.server || seed.media_server,
@@ -188,6 +190,9 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
     canLoad,
     canFollow,
     film,
+    catalog,
+    metadata,
+    logos,
     info,
     library,
     subs,

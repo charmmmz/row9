@@ -524,7 +524,7 @@ struct ContinueRail: View {
     let items: [ForYouItem]
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
-    let show: (ForYouItem) -> Void
+    let show: (MediaDetailItem) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -533,7 +533,7 @@ struct ContinueRail: View {
                 LazyHStack(spacing: 12) {
                     ForEach(items) { item in
                         Button {
-                            show(item)
+                            show(item.resumeDetailItem)
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HomeAuthenticatedRemoteImage(
@@ -549,6 +549,7 @@ struct ContinueRail: View {
                             }.frame(width: 190, alignment: .leading)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("查看影片详情")
                     }
                 }.scrollTargetLayout()
             }

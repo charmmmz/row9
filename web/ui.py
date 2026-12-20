@@ -562,10 +562,13 @@ def suggestions():
 def companion_capabilities():
     if not account_key():
         return {"msg": "请使用个人账号登录"}, 401
-    return {"permissions": sorted(permissions(request_user()) & PAGE_PERMISSIONS), "resourceReview": True,
+    allowed = permissions(request_user()) & PAGE_PERMISSIONS
+    server = ViewingProfiles().kind
+    jellyfin = server == "jellyfin"
+    return {"permissions": sorted(allowed), "resourceReview": True,
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
-            "watchableActivity": True, "watchLater": ViewingProfiles().kind == "jellyfin"}
+            "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
 
 @ui.get("/api/v1/mobile/companion/locations")
@@ -738,7 +741,8 @@ def film_library(kind, mid):
         return {"msg": "无效的馆藏编号或季号"}, 400
     try:
         return holdings(kind, mid, item, int(season), ORGANIZE in permissions(request_user()),
-                        LIBRARY_TYPES["movie" if kind == "MOV" else "series"])
+                        LIBRARY_TYPES["movie" if kind == "MOV" else "series"],
+                        metadata=request.args.get("metadata") == "1")
     except Exception as err:
         log.warn(f"【影片详情】无法核对馆藏：{type(err).__name__}")
         return {"msg": "无法核对馆藏，请稍后重试"}, 503

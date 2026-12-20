@@ -43,7 +43,7 @@ struct FilmOverview: View {
             guard let value = value?.filmText, !rows.contains(where: { $0.title == title || $0.value == value }) else { return }
             rows.append(HomeMediaFact(title: title, value: value))
         }
-        if let original = catalog?.original_title ?? film.original_title, original != film.title { add("原名", original) }
+        if let original = catalog?.original_title ?? film.original_title, original != (catalog?.title ?? film.title) { add("原名", original) }
         add("首映", catalog?.premiere)
         add("地区", catalog?.countries?.joined(separator: "、"))
         add("语言", catalog?.languages?.joined(separator: "、"))
@@ -54,7 +54,7 @@ struct FilmOverview: View {
     }
 
     var body: some View {
-        let summary = home?.overview?.filmText ?? catalog?.overview?.filmText
+        let summary = catalog?.overview?.filmText ?? home?.overview?.filmText
         let rows = facts
         let hasFacts = !rows.isEmpty || !additionalScores.isEmpty || detail?.link != nil || detail?.doubanLink != nil
         let cast = people

@@ -34,12 +34,13 @@ from config import Config
 from web.action import WebAction
 from web.apiv1 import apiv1_bp
 from web.backend import web_home
+from web.backend.clearlogo import prepare_logo, tmdb_logo
 from web.backend.WXBizMsgCrypt3 import WXBizMsgCrypt
 from web.backend.user import User
 from web.backend.wallpaper import get_login_wallpaper
 from web.mobile_ws import register_mobile_websocket
-from web.security import require_auth, login_required as api_login_required, is_admin
-from web.ui import ui
+from web.security import require_auth, login_required as api_login_required, is_admin, request_user
+from web.ui import LIBRARY, PAGE_PERMISSIONS, permissions, ui
 
 # 配置文件锁
 ConfigLock = Lock()
@@ -142,14 +143,41 @@ def _tmdb_image(framed=False):
     return attach_frame(response, data, portrait=portrait) if framed else response
 
 
+@App.route('/tmdb/logo', methods=['GET'])
+@session_or_api_login_required
+def tmdb_title_logo():
+    user = request_user()
+    if user is not None and not permissions(user).intersection(PAGE_PERMISSIONS):
+        return make_response("", 403)
+    kind = request.args.get("kind")
+    mid = request.args.get("id", "")
+    if kind not in ("MOV", "TV") or not re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+        return make_response("", 400)
+    try:
+        data = tmdb_logo(kind, mid, request.args.get("original"))
+    except Exception as exc:
+        log.warn(f"【影片详情】无法读取片名标志：{type(exc).__name__}")
+        return make_response("", 204)
+    if not data:
+        return make_response("", 204)
+    response = make_response(data)
+    response.mimetype = "image/png"
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    return response
+
+
 @App.route('/mediaserver/image', methods=['GET'])
 @session_or_api_login_required
 def mediaserver_image():
     item_id = str(request.args.get("item_id") or "").strip()
     image_type = str(request.args.get("image_type") or "Primary").strip()
     if not re.fullmatch(r"[A-Za-z0-9-]+", item_id) \
-            or image_type not in ("Primary", "Backdrop"):
+            or image_type not in ("Primary", "Backdrop", "Logo"):
         return make_response("", 400)
+    if image_type == "Logo":
+        user = request_user()
+        if user is not None and LIBRARY not in permissions(user):
+            return make_response("", 403)
 
     media_config = Config().get_config("media") or {}
     server_type = str(
@@ -173,9 +201,11 @@ def mediaserver_image():
         image_type
     )
     image_params = {
-        "maxWidth": 780 if image_type == "Primary" else 1600,
+        "maxWidth": 1600 if image_type == "Backdrop" else 780,
         "quality": 88
     }
+    if image_type == "Logo":
+        image_params["format"] = "Png"
     image_headers = None
     if server_type == "jellyfin":
         image_headers = Jellyfin.auth_headers(api_key)
@@ -187,9 +217,15 @@ def mediaserver_image():
     )
     if not res or res.status_code != 200 or not res.content:
         return make_response("", 404)
-    response = make_response(res.content)
-    response.headers["Content-Type"] = \
-        res.headers.get("content-type") or "image/jpeg"
+    if image_type == "Logo":
+        data = prepare_logo(res.content)
+        if not data:
+            return make_response("", 204)
+        response = make_response(data)
+        response.mimetype = "image/png"
+    else:
+        response = make_response(res.content)
+        response.headers["Content-Type"] = res.headers.get("content-type") or "image/jpeg"
     response.headers["Cache-Control"] = "private, max-age=604800"
     if image_type == "Backdrop" and request.args.get("framing") == "1":
         return attach_frame(response, res.content)

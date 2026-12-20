@@ -24,13 +24,25 @@ struct FilmSummary: View {
     @State private var holdingsSeason: Int?
     @State private var tabsPinned = false
     @State private var related: CompanionFilm?
-    @State private var info: FilmCatalog?
+    @State private var online: FilmCatalog?
     @State private var extraRatings: [HomeMediaRating] = []
     @State private var doubanRating: HomeMediaRating?
     @State private var scoreWidth: CGFloat = 0
     @State private var firstBackdrop: String?
-    @State private var backdropFailed = false
+    @State private var failedBackdrops = Set<String>()
+    @State private var loadedLogo: (url: URL, image: UIImage)?
+    @State private var failedLogos = Set<URL>()
+    // Keep the series artwork while holdings are refreshed for another season.
+    @State private var libraryLogo: String?
+    @State private var checkedLibrary = false
     @State private var holdings: FilmHoldings?
+    private var libraryInfo: FilmCatalog? {
+        session.can("我的媒体库") ? holdings?.metadata : nil
+    }
+    private var info: FilmCatalog? {
+        guard let libraryInfo else { return online }
+        return online?.supplementingLibrary(libraryInfo) ?? libraryInfo
+    }
     @State private var notice: WatchNotice?
     @Environment(\.dynamicTypeSize) private var typeSize
     private var target: WatchTarget? {
@@ -54,10 +66,32 @@ struct FilmSummary: View {
     @Environment(\.openURL) private var openURL
     // CompanionColumns keys the detail by film ID. Keep its first image source
     // even when online and library rows for this same film arrive separately.
+    private var waitingForArtwork: Bool {
+        !checkedLibrary && session.libraryMetadata && session.can("我的媒体库")
+            && film.media_server == "jellyfin" && film.item_id != nil
+    }
+
     private var backdrop: String? {
-        let initial = firstBackdrop ?? film.art
-        if !backdropFailed, let initial { return initial }
-        return info?.backdrop?.filmText ?? home?.backdropPath?.filmText ?? initial
+        guard !waitingForArtwork else { return nil }
+        let primary = firstBackdrop ?? libraryInfo?.backdrop?.filmText ?? film.art
+        return [primary, online?.backdrop, film.backdrop, home?.backdropPath]
+            .compactMap { $0?.filmText }.first { !failedBackdrops.contains($0) }
+    }
+
+    private var logoURL: URL? {
+        FilmCatalog.titleLogo(local: session.can("我的媒体库") ? libraryLogo : nil,
+                              online: online?.logo, baseURL: session.api.baseURL, failed: failedLogos)
+    }
+
+    private func loadLogo(_ url: URL?) async {
+        guard let url, loadedLogo?.url != url else { return }
+        let data = try? await session.api.fetchAuthenticatedImage(from: url)
+        guard !Task.isCancelled, url == logoURL else { return }
+        guard let data, let image = UIImage(data: data), image.size.width > image.size.height else {
+            failedLogos.insert(url)
+            return
+        }
+        loadedLogo = (url, image)
     }
 
     private var number: Int { season ?? film.seasonNumber }
@@ -113,7 +147,8 @@ struct FilmSummary: View {
     }
 
     private var scores: FilmDetailScores {
-        FilmDetailScores(film: film, home: home, vote: info?.vote, douban: doubanRating, external: extraRatings)
+        FilmDetailScores(film: film, home: home, vote: online?.vote, douban: doubanRating,
+                         external: extraRatings, libraryRating: libraryInfo?.library_rating)
     }
 
     private func fetchScores(douban: Bool) async -> [HomeMediaRating] {
@@ -134,9 +169,10 @@ struct FilmSummary: View {
                 scrollingDetail
                     .background(Cinema.paper).foregroundStyle(Cinema.ink)
                     .onChange(of: home?.backdropPath, initial: true) { _, path in
-                        if firstBackdrop == nil { firstBackdrop = film.art ?? path?.filmText }
+                        if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art ?? path?.filmText }
                     }
                     .task(id: LoadKey(season: number, permissions: session.permissions, legacy: session.legacy)) { await load() }
+                    .task(id: logoURL) { await loadLogo(logoURL) }
                     .task(id: info?.imdb_id) {
                         let values = await fetchScores(douban: false)
                         if !Task.isCancelled { extraRatings = values }
@@ -210,10 +246,24 @@ struct FilmSummary: View {
                     if let message { Text(message).foregroundStyle(Cinema.accent).font(.footnote) }
                     if sidebar != nil || detent?.wrappedValue == .medium { ratings }
                     if let detent, detent.wrappedValue == .medium {
-                        Button { detent.wrappedValue = .large } label: {
-                            Label("完整详情", systemImage: "chevron.up")
-                                .font(.footnote.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46)
+                        HStack(spacing: 0) {
+                            if let url = home?.libraryURL, session.legacy || session.can("我的媒体库") {
+                                Link(destination: url) {
+                                    HStack(spacing: 5) {
+                                        MediaServerBrandLabel(mediaServer: home?.libraryServer?.lowercased())
+                                        Image(systemName: "arrow.up.right").accessibilityHidden(true)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                                }
+                                .accessibilityHint("在媒体服务器中打开")
+                                Divider().frame(height: 18)
+                            }
+                            Button { detent.wrappedValue = .large } label: {
+                                Label("完整详情", systemImage: "chevron.up")
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                            }
                         }
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(Cinema.accent)
                         .overlay(alignment: .top) { Divider() }
                         .padding(.top, 12)
@@ -233,11 +283,15 @@ struct FilmSummary: View {
     }
 
     private var cover: some View {
-        FilmBanner(
-            api: session.api, image: film.image ?? home?.posterPath, backdrop: backdrop,
-            original: nil, title: home?.title ?? film.title,
-            subtitle: filmLine(film.released ?? home?.year, runtime, HomeDetailSubtitle.genres(info?.genres ?? detail?.genres)),
-            kind: film.kind, onBackdropFailure: { backdropFailed = true })
+        let art = backdrop
+        let poster = libraryInfo?.image ?? film.image?.filmText ?? online?.image ?? home?.posterPath
+        return FilmBanner(
+            api: session.api, image: waitingForArtwork ? nil : poster, backdrop: art,
+            original: nil, title: libraryInfo == nil ? home?.title ?? film.title : info?.title ?? film.title,
+            subtitle: filmLine((libraryInfo == nil ? nil : info?.year) ?? film.released ?? home?.year, runtime,
+                               HomeDetailSubtitle.genres(info?.genres ?? detail?.genres)),
+            kind: film.kind, onBackdropFailure: { if let art { failedBackdrops.insert(art) } },
+            fallbackPoster: online?.image, titleLogo: loadedLogo?.url == logoURL ? loadedLogo?.image : nil)
     }
 
     @ViewBuilder private var ratings: some View {
@@ -314,7 +368,7 @@ struct FilmSummary: View {
                     })
                 }.padding(.top, 18)
             }
-            FilmOverview(session: session, film: film, catalog: info, home: home, detail: detail,
+            FilmOverview(session: session, film: film, catalog: info, home: home, detail: libraryInfo == nil ? detail : nil,
                          additionalScores: scores.facts) { related = $0 }
             if !fetching && info == nil && film.catalogID != nil && home == nil && !session.legacy {
                 Button("重新获取影片资料") { Task { await load() } }.padding(.vertical)
@@ -559,7 +613,7 @@ struct FilmSummary: View {
 
     private func load() async {
         let requested = number
-        if firstBackdrop == nil { firstBackdrop = film.art }
+        if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art }
         fetching = true
         message = nil
         if holdingsSeason != requested || !session.can("我的媒体库") {
@@ -572,12 +626,15 @@ struct FilmSummary: View {
         guard !session.legacy else { return }
         async let catalog = try? session.api.catalog(film)
         if session.can("我的媒体库"), film.mediaID != nil || film.item_id?.filmText != nil {
-            let result = try? await session.api.holdings(film, season: requested)
+            let result = try? await session.api.holdings(film, season: requested, metadata: true)
             guard !Task.isCancelled else { return }
+            checkedLibrary = true
             if let result {
                 let selectedKey = currentFile?.file_key?.filmText
                 if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
                 holdings = result
+                libraryLogo = result.metadata?.logo
+                if firstBackdrop == nil { firstBackdrop = result.metadata?.backdrop?.filmText }
                 let files = currentEpisode.map { result.episodes[String($0)] ?? [] } ?? result.versions
                 if let selectedKey {
                     version = files.firstIndex { $0.file_key == selectedKey } ?? 0
@@ -601,7 +658,7 @@ struct FilmSummary: View {
         }
         let data = await catalog
         if !Task.isCancelled, let data {
-            info = data
+            online = data
             if firstBackdrop == nil { firstBackdrop = film.art ?? data.backdrop?.filmText }
         }
     }

@@ -9,6 +9,14 @@ export function imageUrl(url?: string) {
   return ''
 }
 
+// Both sources are optional, authenticated Row 9 image routes. Only try the
+// online lookup after the library has answered or its image failed.
+export function titleLogo(local: string | undefined, online: string | undefined, failed: Set<string>) {
+  if (local?.startsWith('/mediaserver/image?') && !failed.has(local)
+    && new URLSearchParams(local.split('?')[1]).get('image_type') === 'Logo') return local
+  return online?.startsWith('/tmdb/logo?') && !failed.has(online) ? online : ''
+}
+
 function serverBackdrop(item: Film) {
   if (item.local && ['jellyfin', 'emby'].includes(item.media_server || '') && item.item_id)
     return '/mediaserver/image?item_id=' + encodeURIComponent(item.item_id) + '&image_type=Backdrop'
@@ -28,12 +36,14 @@ export function previewBackdrop(item: Film) {
 
 // LibraryDetail is keyed by work. Keep the current image until it fails, even
 // when the catalog fills in a different URL or the holdings query refreshes.
-export function useLibraryBackdrop(item: Film, catalog: Ref<Film | undefined>) {
+export function useLibraryBackdrop(item: Film, catalog: Ref<Film | undefined>,
+  version?: Ref<string | undefined>, checking?: Ref<boolean>) {
   const primary = serverBackdrop(item)
   const failed = ref(new Set<string>())
   const art = computed<string>((current) => {
     if (current && !failed.value.has(current)) return current
-    const candidates = [primary, imageUrl(item.backdrop), imageUrl(catalog.value?.backdrop)]
+    if (checking?.value && item.media_server === 'jellyfin' && !failed.value.size) return ''
+    const candidates = [version?.value || primary, imageUrl(item.backdrop), imageUrl(catalog.value?.backdrop)]
     return candidates.find((url) => url && !failed.value.has(url)) || ''
   })
   function reject(url: string) {

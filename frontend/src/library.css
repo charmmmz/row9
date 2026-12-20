@@ -395,6 +395,9 @@
 .lib-title span {
   min-width: 0;
 }
+.lib-heading {
+  flex: 1;
+}
 .lib-mini {
   display: block;
   overflow: hidden;

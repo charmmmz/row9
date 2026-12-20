@@ -62,6 +62,10 @@ struct CompanionFilm: Decodable, Identifiable {
         return (1...999).contains(value) ? value : 1
     }
     var art: String? {
+        if media_server?.lowercased() == "jellyfin", let item_id,
+           item_id.wholeMatch(of: /[a-zA-Z0-9-]{1,128}/) != nil {
+            return "/mediaserver/image?item_id=\(item_id)&image_type=Backdrop"
+        }
         if let path = backdrop?.filmText { return path }
         guard let item_id, ["jellyfin", "emby"].contains(media_server ?? ""),
             item_id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" })
@@ -132,9 +136,9 @@ extension CompanionFilm {
         image = home.posterPath
         backdrop = home.backdropPath
         original_title = nil
-        media_server_url = nil
-        item_id = nil
-        media_server = nil
+        media_server_url = home.libraryURL?.absoluteString
+        item_id = home.libraryItemID
+        media_server = home.libraryServer
         resolution = nil
         effect = nil
         sound = nil
@@ -198,24 +202,28 @@ struct FilmCatalog: Decodable {
             return Int(id)
         }
     }
-    let people: [Credit]?
+    private(set) var people: [Credit]?
     let related: [CompanionFilm]?
-    let premiere, original_title: String?
-    let countries, languages: [String]?
-    let imdb_id: String?
+    private(set) var title, year, image, premiere, original_title, logo: String?
+    private(set) var countries: [String]?
+    let languages: [String]?
+    private(set) var imdb_id: String?
     let vote: Double?
-    let runtime_minutes: Int?
-    let directors, cast: [String]?
+    private(set) var runtime_minutes: Int?
+    private(set) var directors, cast: [String]?
     struct Season: Decodable {
         let number: Int
         let total: Int?
     }
     let seasons: [Season]?
-    let backdrop: String?
-    let genres: [String]?
-    let overview: String?
+    private(set) var backdrop: String?
+    private(set) var genres: [String]?
+    private(set) var overview: String?
+    private(set) var etag: String?
+    private(set) var library_rating: Double?
 
     private enum CodingKeys: String, CodingKey {
+        case title, year, image, logo, etag, library_rating
         case people, related, premiere, original_title, countries, languages
         case imdb_id, vote, runtime_minutes, directors, cast, seasons, backdrop, genres, overview
     }
@@ -223,6 +231,12 @@ struct FilmCatalog: Decodable {
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         people = try fields.decodeIfPresent([Credit].self, forKey: .people)
+        title = try fields.decodeIfPresent(String.self, forKey: .title)
+        year = try fields.decodeIfPresent(FilmString.self, forKey: .year)?.value
+        image = try fields.decodeIfPresent(String.self, forKey: .image)
+        logo = try? fields.decode(String.self, forKey: .logo)
+        etag = try fields.decodeIfPresent(String.self, forKey: .etag)
+        library_rating = try fields.decodeFlexibleDoubleIfPresent(forKey: .library_rating)
         related = try fields.decodeIfPresent([CompanionFilm].self, forKey: .related)
         premiere = try fields.decodeIfPresent(String.self, forKey: .premiere)
         original_title = try fields.decodeIfPresent(String.self, forKey: .original_title)
@@ -237,6 +251,53 @@ struct FilmCatalog: Decodable {
         backdrop = try fields.decodeIfPresent(String.self, forKey: .backdrop)
         genres = try fields.decodeIfPresent([String].self, forKey: .genres)
         overview = try fields.decodeIfPresent(String.self, forKey: .overview)
+    }
+
+    // Keep provider-only data (seasons, ratings and related films) when filling library gaps.
+    func supplementingLibrary(_ local: FilmCatalog) -> FilmCatalog {
+        var result = self
+        result.etag = local.etag
+        result.library_rating = local.library_rating
+        result.title = local.title ?? title
+        result.original_title = local.original_title ?? original_title
+        result.year = local.year ?? year
+        result.image = local.image ?? image
+        result.logo = local.logo?.filmText ?? logo
+        result.backdrop = local.backdrop ?? backdrop
+        result.overview = local.overview ?? overview
+        result.premiere = local.premiere ?? premiere
+        result.countries = local.countries ?? countries
+        result.runtime_minutes = local.runtime_minutes ?? runtime_minutes
+        result.genres = local.genres ?? genres
+        result.imdb_id = local.imdb_id ?? imdb_id
+        result.directors = local.directors ?? directors
+        result.cast = local.cast ?? cast
+        result.people = ["creator", "actor"].flatMap { role -> [Credit] in
+            let remote = (people ?? []).filter { $0.role == role }
+            let entries = (local.people ?? []).filter { $0.role == role }
+            guard !entries.isEmpty else { return remote }
+            return entries.map { entry in
+                let matches = remote.filter {
+                    entry.personID == nil ? $0.name.lowercased() == entry.name.lowercased() : $0.id == entry.id
+                }
+                guard matches.count == 1, let match = matches.first else { return entry }
+                return Credit(id: match.id, name: entry.name, role: role, image: match.image,
+                              character: entry.character ?? match.character)
+            }
+        }
+        return result
+    }
+
+    static func titleLogo(local: String?, online: String?, baseURL: URL, failed: Set<URL>) -> URL? {
+        if let local, local.hasPrefix("/mediaserver/image?"),
+           URLComponents(string: local)?.queryItems?.contains(URLQueryItem(name: "image_type", value: "Logo")) == true,
+           let url = HomeImageURLResolver.resolvedURL(path: local, baseURL: baseURL), !failed.contains(url) {
+            return url
+        }
+        guard let online, online.hasPrefix("/tmdb/logo?"),
+              let url = HomeImageURLResolver.resolvedURL(path: online, baseURL: baseURL), !failed.contains(url)
+        else { return nil }
+        return url
     }
 }
 
@@ -301,6 +362,7 @@ struct FilmHoldings: Decodable {
         }
     }
     let local, complete: Bool
+    let metadata: FilmCatalog?
     let item_id, media_server: String?
     let server: String?
     let url: String?
@@ -484,6 +546,7 @@ final class CompanionSession {
     private(set) var subscriptionSettings = false
     private(set) var activityTools = false
     private(set) var watchableActivity = false
+    private(set) var libraryMetadata = false
     private(set) var connectionError: String?
     private(set) var unread = 0
     private(set) var revision = 0
@@ -509,6 +572,7 @@ final class CompanionSession {
             let subscriptionSettings: Bool?
             let activityTools: Bool?
             let watchableActivity: Bool?
+            let libraryMetadata: Bool?
         }
         do {
             let access: Access = try await api.companion("capabilities")
@@ -516,6 +580,7 @@ final class CompanionSession {
             permissions = access.permissions
             activityTools = access.activityTools == true
             watchableActivity = access.watchableActivity == true
+            libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
             watchLater.setAccess(canWatchLater)
             supportsFavorites = access.favorites == true
@@ -533,6 +598,7 @@ final class CompanionSession {
             legacy = true
             activityTools = false
             watchableActivity = false
+            libraryMetadata = false
             canWatchLater = false
             watchLater.setAccess(false)
             supportsFavorites = false
@@ -592,8 +658,9 @@ extension NastoolAPIClient {
                             query: ["season": String(probe.season), "key": probe.key])
     }
 
-    func holdings(_ film: CompanionFilm, season: Int) async throws -> FilmHoldings {
+    func holdings(_ film: CompanionFilm, season: Int, metadata: Bool = false) async throws -> FilmHoldings {
         var fields = ["season": String(season)]
+        if metadata { fields["metadata"] = "1" }
         fields["item"] = film.item_id?.filmText
         return try await companion("films/\(film.type)/\(film.mediaID ?? "local")/library", query: fields)
     }

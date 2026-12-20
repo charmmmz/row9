@@ -10,18 +10,21 @@ struct HomeMediaDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var detail: HomeMediaDetail?
     @State private var loadFailed = false
+    private var useLibrary: Bool {
+        companion.libraryMetadata && companion.can("我的媒体库") && item.libraryItemID != nil
+    }
 
     var body: some View {
         let seed = CompanionFilm(home: item)
-        let film = detail.map(item.merged) ?? item
+        let film = useLibrary ? item : detail.map(item.merged) ?? item
         FilmSummary(
             session: companion, film: seed, detent: $selectedDetent, home: film, detail: detail,
-            homeStatus: seed.catalogID == nil ? nil : HomeDetailStatus(
+            homeStatus: seed.catalogID == nil || useLibrary ? nil : HomeDetailStatus(
                 failed: loadFailed, loading: detail == nil, retry: { Task { await loadDetail() } }),
             legacyActions: companion.legacy && seed.catalogID != nil
                 ? HomeDetailActions(film: film, api: api) : nil
         ) { dismiss() }
-        .task(id: item.id) { await loadDetail() }
+        .task(id: item.id) { if !useLibrary { await loadDetail() } }
         .detailSheet(detent: $selectedDetent)
     }
 

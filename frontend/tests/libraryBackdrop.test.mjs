@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ref } from 'vue'
-import { backdrop, imageUrl, previewBackdrop, useLibraryBackdrop } from '../src/artwork.ts'
+import { backdrop, imageUrl, previewBackdrop, titleLogo, useLibraryBackdrop } from '../src/artwork.ts'
 
 const item = { key: 'MOV:10', local: true, media_server: 'jellyfin', item_id: 'movie-1' }
 const server = '/mediaserver/image?item_id=movie-1&image_type=Backdrop'
 const tmdb = 'https://image.tmdb.org/t/p/w1280/scene.jpg'
 const proxy = '/tmdb/image?url=' + encodeURIComponent(tmdb)
+
+test('only use title artwork from the selected library copy or the authenticated catalog', () => {
+  const local = server.replace('Backdrop', 'Logo') + '&tag=one'
+  const online = '/tmdb/logo?kind=MOV&id=10&original=en&lang=zh'
+  assert.equal(titleLogo(local, online, new Set()), local)
+  assert.equal(titleLogo(undefined, online, new Set()), online)
+  const failed = new Set([local])
+  assert.equal(titleLogo(local, online, failed), online)
+  failed.add(online)
+  assert.equal(titleLogo(local, online, failed), '')
+  assert.equal(titleLogo(local + '2', online, failed), local + '2')
+  assert.equal(titleLogo(server, 'https://untrusted.example/logo.png', failed), '')
+  assert.equal(titleLogo(undefined, undefined, failed), '')
+})
 
 test('library keeps the media server backdrop when metadata arrives or is already cached', () => {
   const catalog = ref()

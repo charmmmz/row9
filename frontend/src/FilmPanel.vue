@@ -36,7 +36,6 @@ import {
   playLink,
   request,
   serverName,
-  subtitle,
   title,
   type Film,
 } from './api'
@@ -50,6 +49,7 @@ import {
 } from './filmDetail'
 import { taskLabel } from './filmStatus'
 import Art from './Art.vue'
+import FilmHeading from './FilmHeading.vue'
 import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
@@ -86,9 +86,9 @@ const tag = props.seed.episode?.match(/^S(\d{1,3})(?:\s*E(\d{1,4}))?$/i)
 const season = ref(seasonNumber(tag?.[1] || props.seed.season) || 1)
 const selected = ref(Number(tag?.[2]) || 0)
 const onlyMissing = ref(false)
-const { key, id, numeric, valid, film, info, library, subs, canLoad, canFollow, subscriptions, currentSub } =
+const { key, id, numeric, valid, film, info, catalog, metadata, logos, library, subs, canLoad, canFollow, subscriptions, currentSub } =
   useFilmDetail(props.seed, season)
-const { data: catalog, error: metadataError, isFetching: reading } = info
+const { error: metadataError, isFetching: reading } = info
 const { data: stock, error: libraryError, isFetching: syncing } = library
 const { data: followData, error: followError } = subs
 const { saving, error: saveError, change } = useSubscriptionChange()
@@ -118,9 +118,12 @@ function useScores(source: 'mdblist' | 'douban') {
 const externalScores = useScores('mdblist')
 const douban = useScores('douban')
 const scores = computed(() => detailScores({
-  seed: film.value.rating,
+  seed: metadata.value?.library_rating
+    ? { label: '媒体库', source: 'library', display: metadata.value.library_rating.toFixed(1) }
+    : film.value.rating,
   vote: catalog.value?.vote,
-  extra: [...(douban.data.value?.ratings ?? []), ...(externalScores.data.value?.ratings ?? [])],
+  extra: [...(metadata.value?.library_rating && film.value.rating ? [film.value.rating] : []),
+    ...(douban.data.value?.ratings ?? []), ...(externalScores.data.value?.ratings ?? [])],
   id: valid ? id : '',
   tv,
   media: playLink(film.value),
@@ -337,10 +340,10 @@ function finishSwipe(e: TouchEvent) {
       @touchend.passive="finishSwipe"
       @touchcancel.passive="touch = undefined"
     >
-      <Art :item="seed" :fallback="catalog" />
+      <Art :item="seed" :library="metadata" :fallback="info.data.value"
+        :checking="syncing && (seed.media_server === 'jellyfin' || !!metadata)" />
       <div class="fd-title">
-        <em v-if="subtitle(film)">{{ subtitle(film) }}</em>
-        <h2>{{ title(film) }}</h2>
+        <FilmHeading :film="film" :logos="logos" />
         <div class="fd-metadata">
           <span>{{ tv ? '剧集' : '电影' }}</span><span v-for="fact in facts(film)" :key="fact">{{
             fact
@@ -513,20 +516,24 @@ function finishSwipe(e: TouchEvent) {
             </InlineReveal>
           </section>
           <DiscoveryActions v-if="allowed('探索') && film.media_server === 'emby'" :film="film" />
-          <div v-if="film.overview || valid" class="fd-section-head">
+          <div v-if="film.overview || valid || metadata" class="fd-section-head">
             <h3 class="fd-heading">简介</h3>
-            <button v-if="valid" class="inline-toggle" :aria-expanded="fullInfo" @click="fullInfo = !fullInfo">
+            <button v-if="valid || metadata" class="inline-toggle" :aria-expanded="fullInfo" @click="fullInfo = !fullInfo">
               {{ fullInfo ? '收起资料' : '完整资料' }} <ChevronDown />
             </button>
           </div>
           <p v-if="film.overview" class="fd-story">{{ film.overview }}</p>
           <p v-else class="fd-muted">
-            <LoadingStatus v-if="reading" label="正在读取简介" />
+            <LoadingStatus v-if="reading || (syncing && !stock)" label="正在读取简介" />
             <template v-else>暂无简介</template>
           </p>
           <InlineReveal :open="fullInfo">
             <dl class="fd-data" aria-label="作品资料">
-              <dt>来源</dt><dd>{{ numeric ? 'TMDB' : '豆瓣' }} · {{ numeric ? id : id.slice(3) }}</dd>
+              <dt>来源</dt>
+              <dd>
+                <template v-if="metadata">Jellyfin{{ valid ? ' · ' : '' }}</template>
+                <template v-if="valid">{{ numeric ? 'TMDB' : '豆瓣' }} · {{ numeric ? id : id.slice(3) }}</template>
+              </dd>
               <template v-for="score in scores.facts" :key="score.name">
                 <dt>{{ score.label }}</dt>
                 <dd><a v-if="score.href" :href="score.href" target="_blank" rel="noopener noreferrer">{{ score.display }}</a>
