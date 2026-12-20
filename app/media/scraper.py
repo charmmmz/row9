@@ -360,8 +360,8 @@ class Scraper:
                         self.__save_image(thumb_image, dir_path, "thumb")
             # 电视剧
             else:
-                scraper_tv_nfo = scraper_nfo.get("tv")
-                scraper_tv_pic = scraper_pic.get("tv")
+                scraper_tv_nfo = scraper_nfo.get("tv") or {}
+                scraper_tv_pic = scraper_pic.get("tv") or {}
                 # tv nfo
                 if not os.path.exists(os.path.join(os.path.dirname(dir_path), "tvshow.nfo")):
                     if scraper_tv_nfo.get("basic") or scraper_tv_nfo.get("credits"):
@@ -394,7 +394,7 @@ class Scraper:
                         self.__save_image(logo_image, dir_path, "logo")
                 # clearart
                 if scraper_tv_pic.get("clearart"):
-                    clearart_image = media.fanart.get_disc(media_type=media.type, queryid=media.tvdb_id)
+                    clearart_image = media.fanart.get_clearart(media_type=media.type, queryid=media.tvdb_id)
                     if clearart_image:
                         self.__save_image(clearart_image, dir_path, "clearart")
                 # banner

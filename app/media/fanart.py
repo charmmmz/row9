@@ -21,7 +21,8 @@ class Fanart:
                        'seasonbanner',
                        'seasonthumb',
                        'tvposter',
-                       'hdclearart']
+                       'hdclearart',
+                       'clearart']
     _images = {}
 
     def __init__(self):
@@ -36,27 +37,20 @@ class Fanart:
         try:
             ret = self.__request_fanart(media_type=media_type, queryid=queryid)
             if ret and ret.status_code == 200:
-                if media_type == MediaType.MOVIE:
-                    for image_type in self._movie_image_types:
-                        images = ret.json().get(image_type)
-                        if isinstance(images, list):
-                            self._images[image_type] = images[0].get('url') if isinstance(images[0], dict) else ""
-                        else:
-                            self._images[image_type] = ""
-                else:
-                    for image_type in self._tv_image_types:
-                        images = ret.json().get(image_type)
-                        if isinstance(images, list):
-                            if image_type in ['seasonposter', 'seasonthumb', 'seasonbanner']:
-                                if not self._images.get(image_type):
-                                    self._images[image_type] = {}
-                                for image in images:
-                                    if image.get("season") not in self._images[image_type].keys():
-                                        self._images[image_type][image.get("season")] = image.get("url")
-                            else:
-                                self._images[image_type] = images[0].get('url') if isinstance(images[0], dict) else ""
-                        else:
-                            self._images[image_type] = ""
+                data = ret.json()
+                types = self._movie_image_types if media_type == MediaType.MOVIE else self._tv_image_types
+                for image_type in types:
+                    images = data.get(image_type)
+                    if not isinstance(images, list):
+                        images = []
+                    valid = (image for image in images if isinstance(image, dict) and image.get("url"))
+                    if image_type in ('seasonposter', 'seasonthumb', 'seasonbanner'):
+                        seasons = {}
+                        for image in valid:
+                            seasons.setdefault(image.get("season"), image["url"])
+                        self._images[image_type] = seasons
+                    else:
+                        self._images[image_type] = next((image["url"] for image in valid), "")
         except Exception as e2:
             ExceptionUtils.exception_traceback(e2)
 
@@ -168,14 +162,11 @@ class Fanart:
         """
         获取clearart
         """
-        if not media_type or not queryid:
+        if media_type not in (MediaType.TV, MediaType.ANIME) or not queryid:
             return None
         if not self._images:
             self.__get_fanart_images(media_type=media_type, queryid=queryid)
-        if media_type == MediaType.TV:
-            return self._images.get("hdclearart", default)
-        else:
-            return None
+        return self._images.get("hdclearart") or self._images.get("clearart") or default
 
     def get_seasonposter(self, media_type, queryid, season, default=None):
         """
