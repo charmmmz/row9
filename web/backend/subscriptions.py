@@ -1,5 +1,6 @@
 """Advanced shared subscriptions. A preview never fetches a feed or runs a downloader."""
 
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -144,6 +145,7 @@ def read(db, tab):
                     keyword=r.KEYWORD or "",
                     upgrade=r.OVER_EDITION == 1 or (stored_rule(r.WISH_RULE) or {}).get("library") == "upgrade",
                     quality=r.FILTER_PIX or "",
+                    **({"selection": base["rules"]["selection"]} if "selection" in base["rules"] else {}),
                     include=r.FILTER_INCLUDE or "",
                     exclude=display(r.FILTER_EXCLUDE),
                     group=r.FILTER_RULE or 0,
@@ -154,6 +156,7 @@ def read(db, tab):
     return {
         "items": items,
         "qualities": list(following.FILTERS["pix"]),
+        "selection": following.selection_options(),
         "groups": {str(g.ID): g.GROUP_NAME for g in db.query(CONFIGFILTERGROUP)},
     }
 
@@ -244,6 +247,7 @@ def update_feed(db, data, row, action):
 
 
 def rules(data):
+    following.check_selection(data)
     kind = data.get("type")
     keyword, word, quality = string(data, "keyword"), string(data, "include", 40), string(data, "quality")
     upgrade, group = data.get("upgrade"), data.get("group")
@@ -268,6 +272,8 @@ def rules(data):
         filter_rule=group or None,
         keyword=keyword or None,
     )
+    if "selection" in data:
+        values["selection"] = data["selection"]
     if kind == "TV":
         start, end = data.get("first") or None, data.get("last") or None
         if any(v is not None and (type(v) is not int or not 1 <= v <= 9999) for v in (start, end)):
@@ -381,7 +387,7 @@ def change(data, action, permissions):
                 if row.WISH_RULE is not None:
                     values["over_edition"] = False
             for key, value in values.items():
-                setattr(row, key.upper(), value)
+                setattr(row, key.upper(), json.dumps(value) if key == "selection" else value)
             record_subscription(db, row, "edit")
         elif action in ("parser", "remove-parser"):
             failure = feed_formats.write(db, data, action == "remove-parser")

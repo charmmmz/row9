@@ -91,7 +91,12 @@ class SettingsTest(TestCase):
     def test_mixed_seasons_are_separate_in_search_and_one_rss_poll(self):
         items = [dict(number=1, start=1, upgrade=True), dict(number=2, start=2, upgrade=False),
                  dict(number=4, start=3, upgrade=False)]
-        self.assertEqual(self.post(items).status_code, 200)
+        choice = {"mode": "score", "weight": 5}
+        self.assertEqual(self.post(items, rules=dict(self.rules, selection=choice)).status_code, 200)
+        entry = next(r for r in self.get()["entries"] if r["number"] == 4)
+        edit = dict(items[-1], id=entry["id"], revision=entry["revision"])
+        self.assertEqual(self.post([edit], "edit", rules=dict(self.rules, selection={"mode": "site"})).status_code, 200)
+        strategies = {1: choice, 2: choice, 4: {"mode": "site"}}
         sub = object.__new__(Subscribe)
         sub.dbhelper = DbHelper()
         sub.sites, sub.indexer, sub.downloader, sub.searcher = Mock(), Mock(), Mock(), Mock()
@@ -108,6 +113,9 @@ class SettingsTest(TestCase):
             return {item["season"]: item["episodes"] for need in calls for item in need[41]}
         self.assertEqual(ranges(call.kwargs["no_exists"] for call in sub.searcher.search_one_media.call_args_list),
                          expected)
+        for call in sub.searcher.search_one_media.call_args_list:
+            season = call.kwargs["no_exists"][41][0]["season"]
+            self.assertEqual(call.kwargs["filters"]["selection"], strategies[season])
         rss = object.__new__(Rss)
         rss._sites = [dict(name="A", rssurl="example")]
         rss.subscribe, rss.downloader = sub, sub.downloader
@@ -122,7 +130,7 @@ class SettingsTest(TestCase):
             return item
         rss.media.get_media_info.side_effect = release
         rss.filter.check_torrent_filter.return_value = True, 1, ""
-        rss.parse_rssxml = Mock(return_value=[dict(title="Sample." + tag, enclosure=tag)
+        rss.parse_rssxml = Mock(return_value=[dict(title="Sample." + tag, enclosure=tag, seeders=15)
                                               for tag in ("S01", "S02E04", "S04E04")])
         rss.downloader.batch_download.return_value = [], {}
         rss.rssdownload()
@@ -131,6 +139,8 @@ class SettingsTest(TestCase):
         self.assertEqual(ranges(call.args[2] for call in calls), expected)
         for call in calls:
             self.assertEqual(call.args[1][0].get_season_string(), "S%02d" % call.args[2][41][0]["season"])
+            self.assertEqual(call.args[1][0]._subscription_selection, strategies[call.args[2][41][0]["season"]])
+            self.assertEqual(call.args[1][0].seeders, 15)
 
     def test_no_overlap_is_not_an_entire_season(self):
         self.assertEqual(season_need(41, 2, 6, 3, None, {41: [dict(season=2, episodes=[1, 2])]}), {})
@@ -161,7 +171,7 @@ class SettingsTest(TestCase):
         for bad in (dict(number=3), dict(number=0), dict(number=True), dict(start=7),
                     dict(start=True), dict(upgrade=1), dict(start=0)):
             self.assertEqual(self.post([dict(item, **bad)]).status_code, 400)
-        for bad in (dict(source=["X"]), dict(quality="2160"), dict(team="https://secret"),
+        for bad in (dict(selection={"mode": "score"}), dict(source=["X"]), dict(quality="2160"), dict(team="https://secret"),
                     dict(rss=["other"]), dict(audio=["unknown"]), dict(word="x"*41)):
             self.assertEqual(self.post([item], rules=dict(self.rules, **bad)).status_code, 400)
         self.assertEqual(self.post([item, item]).status_code, 400)
@@ -185,6 +195,23 @@ class SettingsTest(TestCase):
         self.assertEqual(self.post(self.get("MOV")["entries"], "cancel", "MOV").status_code, 200)
         self.assertFalse(self.get("MOV")["entries"])
 
+    def test_selection_change_keeps_upgrade_threshold_and_survives_legacy_edit(self):
+        self.media.type = MediaType.MOVIE
+        self.library.return_value = True
+        item = dict(number=0, start=1, upgrade=True)
+        self.assertEqual(self.post([item], kind="MOV").status_code, 200)
+        with Session(self.engine) as db, db.begin():
+            db.query(RSSMOVIES).one().FILTER_ORDER = 88
+        rules = dict(self.rules, selection={"mode": "score", "weight": 20})
+        row = self.get("MOV")["entries"][0]
+        self.assertEqual(self.post([row], "edit", "MOV", rules=rules).status_code, 200)
+        with Session(self.engine) as db:
+            self.assertEqual(db.query(RSSMOVIES).one().FILTER_ORDER, 88)
+        self.assertEqual(self.post(self.get("MOV")["entries"], "edit", "MOV").status_code, 200)
+        self.assertEqual(self.get("MOV")["entries"][0]["rules"], rules)
+        with Session(self.engine) as db:
+            self.assertEqual(db.query(RSSMOVIES).one().FILTER_ORDER, 88)
+
     def test_edit_range_clears_cached_missing_and_preserves_other_seasons(self):
         self.assertEqual(self.post([dict(number=n, start=1, upgrade=False) for n in (2, 4)]).status_code, 200)
         row = self.get()["entries"][0]
@@ -197,8 +224,9 @@ class SettingsTest(TestCase):
             self.assertEqual(db.query(RSSTVS).count(), 2)
 
     def test_future_seasons_survive_completion_and_skip_duplicates(self):
+        rules = dict(self.rules, selection={"mode": "score", "weight": 20})
         self.assertEqual(self.post([dict(number=2, start=1, upgrade=False)],
-                                   future=dict(enabled=True, revision="")).status_code, 200)
+                                   rules=rules, future=dict(enabled=True, revision="")).status_code, 200)
         with Session(self.engine) as db, db.begin():
             db.query(RSSTVS).delete()
         self.seasons.append(dict(season_number=5, episode_count=0))
@@ -213,7 +241,7 @@ class SettingsTest(TestCase):
         editor.refresh_new_seasons()
         settings = self.get()
         self.assertEqual([r["number"] for r in settings["entries"]], [5])
-        self.assertEqual(settings["entries"][0]["rules"], self.rules)
+        self.assertEqual(settings["entries"][0]["rules"], rules)
         self.assertEqual(self.post([], future=dict(enabled=False, revision=settings["future"])).status_code, 200)
         with Session(self.engine) as db:
             self.assertIsNone(db.get(SeriesFollow, "41"))

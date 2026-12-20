@@ -4,11 +4,12 @@ import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Copy, Check } from '@lucide/vue'
 import { request } from './api'
-import { labels } from './following'
+import { labels, strategies, type Selection } from './following'
 const props = defineProps<{ kind: string; rid: number; revision: string }>()
 type Compatible = {
   title: string
   quality: string
+  selection?: Selection
   keyword: string
   include: string
   exclude: string
@@ -38,6 +39,7 @@ const kept = computed(() => {
     ['对象', props.kind === 'TV' ? (r.season ? '第 ' + r.season + ' 季' : '剧集 · 季号待核对') : '电影'],
     ['集数', r.last ? (r.first || 1) + '–' + r.last : ''],
     ['分辨率', r.quality],
+    ['资源选择策略', r.selection && strategies[r.selection.mode]],
     ['片源', r.source.map((x) => labels[x] || x).join('、')],
     ['订阅站点', r.rss.join('、')],
     ['搜索站点', r.search.join('、')],

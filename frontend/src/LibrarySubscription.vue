@@ -42,7 +42,7 @@ async function save(rules: Rules) {
   try {
     await request('following/change', undefined, { type: work.type, ...body, rules })
     emit('done', sub ? '订阅条件已保存' : '已添加共享订阅')
-    for (const name of ['following', 'film-subscriptions', 'films'])
+    for (const name of ['following', 'film-subscriptions', 'films', 'subscriptions'])
       cache.invalidateQueries({ queryKey: [name] })
   } catch (e) {
     error.value = (e as Error).message

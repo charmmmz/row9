@@ -29,8 +29,10 @@ def _options():
 
 
 def _rules(data, options):
-    if not isinstance(data, dict) or set(data) != {"quality", "word", "team", "source", "audio", "rss", "search"}:
+    required = {"quality", "word", "team", "source", "audio", "rss", "search"}
+    if not isinstance(data, dict) or set(data) - {"selection"} != required:
         raise Invalid("请核对订阅条件")
+    following.check_selection(data)
     if not following.condition_text(data["word"], 40) or not following.condition_text(data["team"], 40):
         raise Invalid("请核对发布组和关键词")
     if not isinstance(data["quality"], str) or data["quality"] and data["quality"] not in options["quality"]:
@@ -111,7 +113,9 @@ def settings(kind, mid, library_types):
                 movieOwned=inventory if kind == "MOV" else None)
 
 
-def _apply(row, rules, upgrade):
+def _apply(row, rules, upgrade, *, reset_order=True):
+    if "selection" in rules:
+        row.SELECTION = json.dumps(rules["selection"])
     row.FILTER_PIX = rules["quality"] or None
     row.FILTER_RESTYPE = serialize_filter_values(rules["source"])
     row.FILTER_AUDIO = serialize_filter_values(rules["audio"])
@@ -120,7 +124,8 @@ def _apply(row, rules, upgrade):
     row.FILTER_TEAM = re.escape(rules["team"].strip()) or None
     row.FILTER_INCLUDE = rules["word"].strip() or None
     row.OVER_EDITION = int(upgrade)
-    row.FILTER_ORDER = None
+    if reset_order:
+        row.FILTER_ORDER = None
 
 
 def _range(row, total, start):
@@ -219,8 +224,13 @@ def change(kind, mid, data, user, library_types):
             if row is None:
                 _insert(db, kind, media, user.account_key, rules, n, start, upgrade, totals.get(n))
                 continue
-            if _stored(kind, row, options) is None:
+            previous = _stored(kind, row, options)
+            if previous is None:
                 raise Conflict("该订阅包含其他规则，请在原入口编辑")
+            # A change of ordering alone must not reopen an already matched upgrade tier.
+            only_order = (bool(row.OVER_EDITION) == upgrade
+                          and (getattr(row, "CURRENT_EP", None) or 1) == start
+                          and dict(previous, selection=None) == dict(rules, selection=None))
             if n:
                 total = row.TOTAL_EP or totals[n]
                 if start > total:
@@ -228,7 +238,7 @@ def change(kind, mid, data, user, library_types):
                 if (row.CURRENT_EP or 1) != start or bool(row.OVER_EDITION) != upgrade or row.TOTAL != total:
                     _range(row, total, start)
                     db.query(RSSTVEPISODES).filter_by(RSSID=str(row.ID)).delete()
-            _apply(row, rules, upgrade)
+            _apply(row, rules, upgrade, reset_order=not only_order)
             if row.STATE not in PAUSED:
                 row.STATE = "D"
             record_subscription(db, row, "edit")

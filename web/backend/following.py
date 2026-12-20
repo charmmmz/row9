@@ -10,14 +10,17 @@ from app.conf import ModuleConf
 from app.douban_wish import edited_rule
 from app.db.main_db import _Engine
 from app.db.models import RSSHISTORY, RSSMOVIES, RSSTVS, RSSTVEPISODES, SubscriptionEvent
-from app.helper.db_helper import PAUSED, record_subscription
+from app.helper.db_helper import DbHelper, PAUSED, record_subscription
 from app.indexer import Indexer
 from app.media import Media
 from app.sites import Sites
 from app.subscribe import Subscribe
 from app.subscription_filters import normalize_filter_values, serialize_filter_values, subscription_revision
+from app.subscription_selection import DEFAULT_WEIGHT, WEIGHTS, stored_selection, valid_selection
 from app.utils.types import MediaType
+from config import Config
 from web.action import WebAction
+from web.security import account_key
 
 MODELS = {"TV": RSSTVS, "MOV": RSSMOVIES}
 FILTERS = ModuleConf.TORRENT_SEARCH_PARAMS
@@ -39,10 +42,27 @@ def _safe_sites(names):
                               and re.fullmatch(r"[^/?#@\\&=\x00-\x1f]{1,100}", name)))
 
 
+def score_selection():
+    owner = account_key()
+    weight = DbHelper().resource_preferences(owner)["weight"] if owner else DEFAULT_WEIGHT
+    return {"mode": "score", "weight": weight if weight in WEIGHTS else DEFAULT_WEIGHT}
+
+
+def selection_options():
+    order = Config().get_config("pt").get("download_order")
+    return {"order": "seeder" if order == "seeder" else "site", "weight": score_selection()["weight"]}
+
+
+def check_selection(data):
+    if "selection" in data and not valid_selection(data["selection"]):
+        raise InvalidRule("请选择有效的资源选择策略")
+
+
 def options():
     return {"rss": _safe_sites(Sites().get_site_names(rss=True)),
             "search": _safe_sites(Indexer().get_indexer_names()),
-            "quality": list(FILTERS["pix"]), "source": list(FILTERS["restype"])}
+            "quality": list(FILTERS["pix"]), "source": list(FILTERS["restype"]),
+            "selection": selection_options()}
 
 
 def _decode(value, expected):
@@ -75,6 +95,8 @@ def _item(kind, row):
     search = _decode(row.SEARCH_SITES or "[]", list)
     rules = {"quality": row.FILTER_PIX or "", "source": normalize_filter_values(row.FILTER_RESTYPE),
              "rss": _safe_sites(rss or []), "search": _safe_sites(search or []), "word": row.FILTER_INCLUDE or ""}
+    if selection := stored_selection(row.SELECTION):
+        rules["selection"] = selection
     editable = ("{" not in (row.DESC or "") and rss == rules["rss"] and search == rules["search"]
                 and condition_text(rules["word"], 40)
                 and (not row.FILTER_PIX or row.FILTER_PIX in FILTERS["pix"])
@@ -123,8 +145,9 @@ def schedule(kind, mid, season):
 
 
 def _rules(data):
-    if not isinstance(data, dict) or set(data) != {"quality", "word", "rss", "search", "source"}:
+    if not isinstance(data, dict) or set(data) - {"selection"} != {"quality", "word", "rss", "search", "source"}:
         raise InvalidRule("请核对订阅条件")
+    check_selection(data)
     word, quality = data["word"], data["quality"]
     if (not condition_text(word, 40) or not isinstance(quality, str)
             or quality and quality not in FILTERS["pix"]):
@@ -136,6 +159,7 @@ def _rules(data):
                 or any(v not in choices[field] for v in values) or len(set(values)) != len(values)):
             raise InvalidRule("站点或片源不可用，请重新选择")
     return {"rss_sites": data["rss"], "search_sites": data["search"], "filter_restype": data["source"],
+            "selection": data.get("selection"),
             "filter_pix": quality or None, "filter_include": word.strip() or None}
 
 
@@ -175,6 +199,8 @@ def change(body):
             if _item(kind, row)["rules"] is None:
                 raise InvalidRule("这条订阅包含只读条件，请重新打开核对后复制为个人草稿。")
             row.FILTER_INCLUDE = rules["filter_include"]
+            if rules["selection"] is not None:
+                row.SELECTION = json.dumps(rules["selection"])
             row.WISH_RULE = edited_rule(row, rules["filter_pix"])
             row.FILTER_PIX = rules["filter_pix"]
             row.FILTER_RESTYPE = serialize_filter_values(rules["filter_restype"])

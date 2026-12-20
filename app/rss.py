@@ -245,6 +245,9 @@ class Rss:
                         # 设置种子信息
                         media_info._activity_subscription = match_info.get("_owner")
                         media_info._rss_revision = match_info.get("_revision")
+                        media_info._subscription_selection = match_info.get("selection")
+                        if media_info._subscription_selection and article.get("seeders") is not None:
+                            media_info.seeders = article["seeders"]
                         media_info.set_torrent_info(res_order=match_info.get("res_order"),
                                                     filter_rule=match_info.get("filter_rule"),
                                                     over_edition=match_info.get("over_edition"),
@@ -350,6 +353,12 @@ class Rss:
                                     'description': description,
                                     'link': link,
                                     'pubdate': pubdate}
+                        # Some feeds expose a plain count, others use a Torznab attribute.
+                        seeds = DomUtils.tag_value(item, "seeders") or next(
+                            (attr.getAttribute("value") for attr in item.getElementsByTagNameNS("*", "attr")
+                             if attr.getAttribute("name") == "seeders"), "")
+                        if re.fullmatch(r"[0-9]{1,10}", seeds.strip()):
+                            tmp_dict["seeders"] = int(seeds)
                         ret_array.append(tmp_dict)
                     except Exception as e1:
                         ExceptionUtils.exception_traceback(e1)

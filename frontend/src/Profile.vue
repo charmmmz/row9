@@ -342,42 +342,17 @@ const {
         <h3>会话</h3>
         <button class="r9-entry accent" @click="logout = true"><LogOut />退出登录</button>
       </template>
-      <template v-else-if="current.id === 'viewing'">
-        <h3>观看历史</h3>
-        <Viewing />
-        <template v-if="allowed('资源搜索')">
-          <h3>播放</h3>
-          <SettingRow
-            v-if="mobile && ready"
-            label="播放设备"
-            :icon="TvMinimal"
-            :summary="device"
-            :disabled="saving"
-            name="player"
-          >
-            <ResourceProfile
-              inline
-              :profile="preferences.profile"
-              :busy="saving"
-              :error="message"
-              @close="expanded = ''"
-              @save="profile"
-            />
-          </SettingRow>
-          <button v-else-if="ready" class="r9-entry" @click="edit = true">
-            播放设备<small>{{ device }}</small
-            ><ChevronRight />
-          </button>
-          <button class="link" v-else-if="failed" @click="retry()">重新读取设备设置</button>
-        </template>
-      </template>
       <template v-else-if="current.id === 'subtitles'">
         <h3>手动字幕搜索</h3>
         <SubtitlePreferences profile />
       </template>
-      <template v-else-if="current.id === 'downloads'">
+      <template v-else-if="current.id === 'viewing' || current.id === 'downloads'" :key="current.id">
+        <template v-if="current.id === 'viewing'">
+          <h3>观看历史</h3>
+          <Viewing />
+        </template>
         <template v-if="allowed('资源搜索')">
-          <h3>资源选择</h3>
+          <h3>{{ current.id === 'viewing' ? '播放' : '资源选择' }}</h3>
           <SettingRow
             v-if="mobile && ready"
             label="播放设备"
@@ -399,75 +374,79 @@ const {
             播放设备<small>{{ device }}</small
             ><ChevronRight />
           </button>
-          <SettingRow
-            v-if="ready"
-            label="做种权重"
-            :summary="preferences.weight + ' 分'"
-            :icon="ArrowDown"
-            :disabled="saving"
-          >
-            <label :class="{ 'r9-entry': !mobile }"
-              ><span v-if="!mobile">做种权重</span>
-              <select
-                aria-label="做种权重"
-                :value="preferences.weight"
-                :disabled="saving"
-                @change="
-                  save({
-                    weight: Number(($event.target as HTMLSelectElement).value) as (typeof weights)[number],
-                  }).then((ok) => {
-                    if (ok) expanded = ''
-                  })
-                "
-              >
-                <option v-for="v in weights" :value="v" :key="v">{{ v }} 分</option>
-              </select>
-            </label>
-          </SettingRow>
           <button class="link" v-if="failed" @click="retry()">重新读取设备设置</button>
-          <template v-if="titles">
-            <h3>资源标题</h3>
+          <template v-if="current.id === 'downloads'">
             <SettingRow
-              v-for="(label, key) of layouts"
-              :key="key"
-              :label="label"
-              :icon="Type"
-              :disabled="pending"
-              :summary="titles[key] === 'release' ? '完整发布名' : '解析规格'"
+              v-if="ready"
+              label="做种权重"
+              :summary="preferences.weight + ' 分'"
+              :icon="ArrowDown"
+              :disabled="saving"
             >
               <label :class="{ 'r9-entry': !mobile }"
-                ><span v-if="!mobile">{{ label }}</span>
+                ><span v-if="!mobile">做种权重</span>
                 <select
-                  :aria-label="label"
-                  :value="titles[key]"
-                  :disabled="pending"
-                  @change="selectMode(key, $event)"
+                  aria-label="做种权重"
+                  :value="preferences.weight"
+                  :disabled="saving"
+                  @change="
+                    save({
+                      weight: Number(($event.target as HTMLSelectElement).value) as (typeof weights)[number],
+                    }).then((ok) => {
+                      if (ok) expanded = ''
+                    })
+                  "
                 >
-                  <option value="release">完整发布名</option>
-                  <option value="specs">解析规格</option>
+                  <option v-for="v in weights" :value="v" :key="v">{{ v }} 分</option>
                 </select>
               </label>
             </SettingRow>
+            <template v-if="titles">
+              <h3>资源标题</h3>
+              <SettingRow
+                v-for="(label, key) of layouts"
+                :key="key"
+                :label="label"
+                :icon="Type"
+                :disabled="pending"
+                :summary="titles[key] === 'release' ? '完整发布名' : '解析规格'"
+              >
+                <label :class="{ 'r9-entry': !mobile }"
+                  ><span v-if="!mobile">{{ label }}</span>
+                  <select
+                    :aria-label="label"
+                    :value="titles[key]"
+                    :disabled="pending"
+                    @change="selectMode(key, $event)"
+                  >
+                    <option value="release">完整发布名</option>
+                    <option value="specs">解析规格</option>
+                  </select>
+                </label>
+              </SettingRow>
+            </template>
+            <button v-if="titleError" @click="loadTitles()">重试读取标题偏好</button>
+            <p role="alert" v-if="message && !edit && expanded !== 'player'">{{ message }}</p>
           </template>
-          <button v-if="titleError" @click="loadTitles()">重试读取标题偏好</button>
-          <p role="alert" v-if="message && !edit && expanded !== 'player'">{{ message }}</p>
         </template>
-        <h3>任务与管理</h3>
-        <RouterLink class="r9-entry" to="/resources" v-if="allowed('资源搜索')"
-          ><History />资源搜索与历史<ChevronRight
-        /></RouterLink>
-        <RouterLink class="r9-entry" to="/activity?tools=1" v-if="allowed('下载管理')"
-          ><Download />下载管理<ChevronRight
-        /></RouterLink>
-        <RouterLink class="r9-entry" to="/files" v-if="allowed('媒体整理')"
-          ><Folder />文件与整理<ChevronRight
-        /></RouterLink>
-        <RouterLink
-          class="r9-entry"
-          to="/manage?item=download_setting"
-          v-if="session.admin || allowed('系统设置')"
-          ><Settings />下载设置<ChevronRight
-        /></RouterLink>
+        <template v-if="current.id === 'downloads'">
+          <h3>任务与管理</h3>
+          <RouterLink class="r9-entry" to="/resources" v-if="allowed('资源搜索')"
+            ><History />资源搜索与历史<ChevronRight
+          /></RouterLink>
+          <RouterLink class="r9-entry" to="/downloads" v-if="allowed('下载管理')"
+            ><Download />下载管理<ChevronRight
+          /></RouterLink>
+          <RouterLink class="r9-entry" to="/files" v-if="allowed('媒体整理')"
+            ><Folder />文件与整理<ChevronRight
+          /></RouterLink>
+          <RouterLink
+            class="r9-entry"
+            to="/manage?item=download_setting"
+            v-if="session.admin || allowed('系统设置')"
+            ><Settings />下载设置<ChevronRight
+          /></RouterLink>
+        </template>
       </template>
       <template v-else-if="current.id === 'status'">
         <h3>当前连接</h3>

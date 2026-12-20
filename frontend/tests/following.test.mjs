@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { calendarDays, dayName, episodes, key, matchesPart, moveDay, pickEpisode } from '../src/following.ts'
+import {
+  calendarDays, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
+} from '../src/following.ts'
+
+test('resource selection is independent of resolution and freezes the chosen score weight', () => {
+  const options = { order: 'seeder', weight: 5 }
+  const rules = { quality: '4k', source: [] }
+  assert.equal(ruleLabel(rules), '4K')
+  const saved = selection('score', options)
+  options.weight = 20
+  assert.deepEqual(saved, { mode: 'score', weight: 5 })
+  assert.equal(ruleLabel({ ...rules, selection: saved }), '4K · 评分优先')
+  for (const mode of ['site', 'seeder']) {
+    assert.deepEqual(selection(mode, options), { mode })
+  }
+})
 
 const show = { type: 'TV', tmdbid: '11', season: 2, total: 7 }
 const dates = ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05', '2026-01-06', ''].map(

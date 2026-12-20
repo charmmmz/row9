@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ChevronLeft, ChevronRight, Plus, Rss, Clock3, Pause, Play, Check, Search } from '@lucide/vue'
 import { request, allowed, session } from './api'
-import type { Work } from './following'
+import {
+  selection, strategies, type Selection, type SelectionOptions, type Strategy, type Work,
+} from './following'
 import Poster from './Poster.vue'
 import ResourceModal from './ResourceModal.vue'
 import FollowPicker from './FollowPicker.vue'
@@ -23,6 +25,7 @@ type Rule = {
   include?: string
   exclude?: string
   quality?: string
+  selection?: Selection
   upgrade?: boolean
   first?: number
   last?: number
@@ -59,6 +62,7 @@ type Page = {
   items: Item[]
   more?: boolean
   qualities?: string[]
+  selection?: SelectionOptions
   groups?: Record<string, string>
   parsers?: Record<string, string>
   formats?: Item[]
@@ -146,11 +150,20 @@ function show(view: keyof typeof views, item?: Item | Work) {
     ...item,
   }
   if (item && 'interval' in item) draft.value.interval = Number(item.interval)
-  if (view === 'add') draft.value.tmdbid = String(item?.tmdbid || '')
+  if (view === 'add') {
+    draft.value.tmdbid = String(item?.tmdbid || '')
+    if (data.value?.selection) draft.value.selection = selection('score', data.value.selection)
+  }
   modal.value = view
   note.value = errorText.value = sample.value = result.value = xml.value = find.value = ''
   parsed.value = []
 }
+const strategy = computed<Strategy>({
+  get: () => draft.value.selection?.mode || data.value?.selection?.order || 'site',
+  set: (mode) => {
+    if (data.value?.selection) draft.value.selection = selection(mode, data.value.selection)
+  },
+})
 function removeParser() {
   if (window.confirm('确认删除解析器「' + draft.value.title + '」？')) void save('remove-parser')
 }
@@ -283,6 +296,7 @@ function dropDraft(){
               r.type === 'TV' ? '第 ' + r.season + ' 季' : '电影',
               r.last ? (r.first || 1) + '–' + r.last + ' 集' : '',
               r.quality,
+              r.selection && strategies[r.selection.mode],
               r.upgrade ? '允许升级' : '',
               tab==='drafts'?'已停用':r.state === 'P' ? '已暂停' : '',
               tab==='rules'&&!r.rules?'条件只读':'',
@@ -499,6 +513,11 @@ function dropDraft(){
                 </select></label
               >
             </div>
+            <label v-if="data?.selection">资源选择策略
+              <select v-model="strategy" :disabled="busy">
+                <option v-for="(name, mode) in strategies" :key="mode" :value="mode">{{ name }}</option>
+              </select>
+            </label>
             <label class="sub-check"
               ><input type="checkbox" v-model="draft.upgrade" />允许版本升级（洗版）</label
             >

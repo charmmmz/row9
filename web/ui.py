@@ -852,6 +852,7 @@ def film_subscription():
     code, message, _ = Subscribe().add_rss_subscribe(
         mtype=MediaType.MOVIE if kind == "MOV" else MediaType.TV, name=title.strip(),
         year=None, mediaid=mid, season=season if kind == "TV" else None,
+        selection=follow.score_selection(),
     )
     if code:
         return {"msg": message}, 409 if code == 9 else 400

@@ -3,6 +3,7 @@ import json
 
 from app.db.models import CONFIGFILTERGROUP, SYSTEMDICT
 from app.subscription_filters import normalize_filter_values, subscription_revision
+from app.subscription_selection import stored_selection, valid_selection
 from web.backend import following
 
 KIND = "row9-subscription-draft"
@@ -26,6 +27,8 @@ def read(db, owner):
         # Drafts can outlive the editor version that wrote them. Send only known fields.
         item = {k: saved.get(k) for k in ("title", "type", "tmdbid", "year", "season", "image",
                                           "first", "last", "group", "quality", "upgrade")}
+        if valid_selection(saved.get("selection")):
+            item["selection"] = saved["selection"]
         for key in ("rss", "search"):
             item[key] = following._safe_sites(saved[key]) if isinstance(saved.get(key), list) else []
         item["source"] = [s for s in normalize_filter_values(saved.get("source"))
@@ -40,6 +43,7 @@ def read(db, owner):
         items.append({**item, "id": row.ID, "revision": subscription_revision(row), "enabled": False, "state": "P"})
     return {
         "items": items, "qualities": list(following.FILTERS["pix"]),
+        "selection": following.selection_options(),
         "groups": {str(g.ID): g.GROUP_NAME for g in db.query(CONFIGFILTERGROUP)},
     }
 
@@ -82,6 +86,8 @@ def compatible(db, kind, row):
         omitted.append("非标准分辨率")
         quality = ""
     item["quality"] = quality or ""
+    if selection := stored_selection(row.SELECTION):
+        item["selection"] = selection
     for name, key, label, limit in (
         ("keyword", "keyword", "自定义搜索词", 120), ("include", "filter_include", "包含词", 40),
         ("exclude", "filter_exclude", "排除表达式", 120),
@@ -141,6 +147,8 @@ def change(db, owner, action, data):
     if item["type"] != kind or action != "save-draft":
         raise ValueError()
     values = rules(data)
+    if "selection" in values:
+        item["selection"] = values["selection"]
     item.update(quality=values["filter_pix"] or "", keyword=values["keyword"] or "",
                 include=values["filter_include"] or "", exclude=data.get("exclude", "").strip(),
                 group=values["filter_rule"] or 0, upgrade=values["over_edition"])

@@ -635,9 +635,12 @@ class WebUiTest(TestCase):
         self.assertEqual(self.post(path, {**body, "id": "DB:7"}).status_code, 400)
         service.assert_not_called()
         service.return_value.add_rss_subscribe.return_value = (0, "", None)
-        self.assertEqual(self.post(path, body).status_code, 201)
+        with patch("web.backend.following.DbHelper") as prefs:
+            prefs.return_value.resource_preferences.return_value = {"weight": 10}
+            self.assertEqual(self.post(path, body).status_code, 201)
         service.return_value.add_rss_subscribe.assert_called_once_with(
-            mtype=MediaType.TV, name="Film", year=None, mediaid="7", season=1)
+            mtype=MediaType.TV, name="Film", year=None, mediaid="7", season=1,
+            selection={"mode": "score", "weight": 10})
         helper.return_value.search_subscriptions.return_value = [SimpleNamespace(ID=8, SEASON="S02")]
         remove = {**body, "operation": "remove", "subscription": 8, "season": "S01"}
         self.assertEqual(self.post(path, remove).status_code, 409)

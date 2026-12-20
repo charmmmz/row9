@@ -109,6 +109,7 @@ class Searcher:
             first_search_name, second_search_name = media_search_titles(media_info)
         rule = filter_args.pop("wish_rule", None)
         floor = filter_args.pop("wish_floor", 0)
+        selection = filter_args.pop("selection", None)
 
         def candidates(name):
             items = self.search_medias(key_word=name, filter_args=filter_args,
@@ -158,6 +159,7 @@ class Searcher:
             if in_from == SearchType.RSS:
                 for item in media_list:
                     item._activity_subscription = getattr(media_info, "_activity_subscription", None)
+                    item._subscription_selection = selection
             download_items, left_medias = self.downloader.batch_download(in_from=in_from,
                                                                          media_list=media_list,
                                                                          need_tvs=no_exists,

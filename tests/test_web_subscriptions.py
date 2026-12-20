@@ -16,6 +16,7 @@ class AdvancedSubscriptions(ReviewFixture):
         p.start()
         self.addCleanup(p.stop)
         self.checker = self.mock("web.backend.subscriptions.RssChecker").return_value
+        self.mock("web.backend.following.DbHelper").return_value.resource_preferences.return_value = {"weight": 10}
         with self.store.writer() as db:
             db.add(
                 RSSTVS(
@@ -43,14 +44,18 @@ class AdvancedSubscriptions(ReviewFixture):
         self.assertNotIn("hidden", r.text)
         self.assertNotIn("/private", r.text)
         row = r.json["items"][0]
+        self.assertEqual(r.json["selection"]["weight"], 10)
+        self.post("edit", dict(row, selection={"mode": "unknown"}), 400)
         self.post("edit", dict(row, first=10, last=4), 400)
         self.post(
             "edit",
-            dict(row, first=2, last=10, include="test", exclude="CAM | TS", keyword="alias", upgrade=True),
+            dict(row, first=2, last=10, include="test", exclude="CAM | TS", keyword="alias", upgrade=True,
+                 selection={"mode": "score", "weight": 10}),
         )
         self.post("edit", row, 409)
         with Session(self.engine) as db:
             value = db.get(RSSTVS, 3)
+            self.assertEqual(json.loads(value.SELECTION), {"mode": "score", "weight": 10})
             self.assertEqual((value.TOTAL, value.LACK), (10, 9))
             self.assertEqual(db.query(RSSTVEPISODES).count(), 0)
             self.assertEqual(

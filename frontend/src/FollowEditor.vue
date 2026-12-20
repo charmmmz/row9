@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
 import InlineReveal from './InlineReveal.vue'
-import { computed, nextTick, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { BookmarkPlus, Check, ChevronDown, Pencil, UsersRound } from '@lucide/vue'
 import { request } from './api'
-import { labels, seasonLabel, type Rules, type Sub, type Work } from './following'
+import {
+  labels, seasonLabel, selection, strategies,
+  type Rules, type SelectionOptions, type Strategy, type Sub, type Work,
+} from './following'
 import LegacySubscription from './LegacySubscription.vue'
 const props = defineProps<{ work: Work; sub?: Sub; busy: boolean; seasons: number[]; adding: boolean }>()
 const emit = defineEmits<{ back: []; save: [rules: Rules]; season: [n: number] }>()
@@ -21,13 +24,23 @@ const rules = ref<Rules>(
     ? JSON.parse(JSON.stringify(original.rules))
     : { quality: '', source: [], rss: [], search: [], word: '' },
 )
-type Options = Record<Field | 'quality', string[]>
+type Options = Record<Field | 'quality', string[]> & { selection?: SelectionOptions }
 const { data, error, refetch } = useQuery({
   queryKey: ['following-options'],
   queryFn: ({ signal }) => request<Options>('following/options', signal),
   enabled: original?.rules !== null,
   staleTime: 60000,
 })
+// Preserve inherited ordering when editing a legacy subscription without changing this field.
+watch(data, (options) => {
+  if (!original && !rules.value.selection && options?.selection)
+    rules.value.selection = selection('score', options.selection)
+}, { immediate: true })
+const modes = Object.keys(strategies) as Strategy[]
+const strategy = computed(() => rules.value.selection?.mode ?? data.value?.selection?.order)
+function choose(mode: Strategy) {
+  if (data.value?.selection) rules.value.selection = selection(mode, data.value.selection)
+}
 // The API lists resolutions from highest to lowest.
 const qualities = computed(() => ['', ...(data.value?.quality || []).slice().reverse()])
 const unavailable = computed(
@@ -102,6 +115,21 @@ function escape(event: KeyboardEvent) {
           <label v-for="q in qualities" :key="q" class="rule-option">
             <input type="radio" :name="id + '-quality'" v-model="rules.quality" :value="q" :disabled="busy" />
             {{ labels[q] || q || '不限' }}
+          </label>
+        </div>
+      </div>
+      <div v-if="data.selection && strategy" class="rule-quality" @focusin="open = undefined">
+        <span>资源选择策略</span>
+        <div
+          role="radiogroup"
+          aria-label="资源选择策略"
+          class="quality-rail"
+          :style="{ '--count': modes.length, '--index': modes.indexOf(strategy) }"
+        >
+          <label v-for="mode in modes" :key="mode" class="rule-option">
+            <input type="radio" :name="id + '-strategy'" :value="mode" :checked="strategy === mode"
+              :disabled="busy" @change="choose(mode)" />
+            {{ strategies[mode] }}
           </label>
         </div>
       </div>

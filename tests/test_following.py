@@ -121,6 +121,24 @@ class FollowingTest(TestCase):
         with Session(self.engine) as db:
             self.assertEqual(db.query(RSSTVEPISODES).count(), 0)
 
+    def test_selection_scoped_to_subscription_and_preserved_for_legacy_edits(self):
+        options = self.client.get("/api/web/following/options").json["selection"]
+        self.assertEqual(options["weight"], 15)
+        self.assertIn(options["order"], ("site", "seeder"))
+        tv, movie = self.items()
+        for bad in (None, {}, {"mode": "score", "weight": 33}, {"mode": "site", "weight": 15}):
+            self.assertEqual(self.change("edit", tv, rules=dict(self.rules, selection=bad)).status_code, 400)
+        for choice in ({"mode": "seeder"}, {"mode": "site"}, {"mode": "score", "weight": 5}):
+            edited = dict(self.rules, selection=choice)
+            self.assertEqual(self.change("edit", tv, rules=edited).status_code, 200)
+            saved, other = self.items()
+            self.assertEqual(saved["rules"], edited)
+            self.assertEqual(other, movie)
+            self.assertEqual(self.change("edit", tv, rules=self.rules).status_code, 409)
+            tv = saved
+        self.assertEqual(self.change("edit", tv, rules=self.rules).status_code, 200)
+        self.assertEqual(self.items()[0]["rules"]["selection"], choice)
+
     def test_pause_protects_against_scheduler_and_rss_snapshot(self):
         sub = object.__new__(Subscribe)
         sub.dbhelper = self.helper
@@ -171,12 +189,13 @@ class FollowingTest(TestCase):
                                year="2024", overview="", get_message_image=lambda:"", get_poster_image=lambda:"",
                                get_season_string=lambda:"S03", release_date="", vote_average=0)
         self.replace("app.subscribe.WebUtils.get_mediainfo_from_id").return_value = film
-        body = dict(type="TV", title="Test", tmdbid="11", season=3, rules=self.rules)
+        rules = dict(self.rules, selection={"mode": "score", "weight": 15})
+        body = dict(type="TV", title="Test", tmdbid="11", season=3, rules=rules)
         self.assertEqual(self.change("add", **{**body, "season": True}).status_code, 400)
         self.assertEqual(self.change("add", **body).status_code, 201)
         self.assertEqual(self.change("add", **body).status_code, 409)
         self.assertEqual(self.items()[0]["season"], 3)
-        self.assertEqual(self.items()[0]["rules"], self.rules)
+        self.assertEqual(self.items()[0]["rules"], rules)
         self.assertEqual(following.board()["history"][0]["action"], "added")
 
     def test_completion_does_not_collide_on_reused_rss_ids(self):
@@ -188,7 +207,8 @@ class FollowingTest(TestCase):
 
     def test_title_constraint_is_literal_for_both_search_and_rss(self):
         movie = self.items()[1]
-        self.assertEqual(self.change("edit", movie, rules=self.rules).status_code, 200)
+        rules = dict(self.rules, selection={"mode": "score", "weight": 10})
+        self.assertEqual(self.change("edit", movie, rules=rules).status_code, 200)
         service = object.__new__(Subscribe)
         service.dbhelper = self.helper
         service.sites = service.indexer = Mock()
@@ -202,6 +222,7 @@ class FollowingTest(TestCase):
         with patch.object(service, "_Subscribe__get_media_info", return_value=film):
             service.subscribe_search_movie(rssid=1)
         filters = service.searcher.search_one_media.call_args.kwargs["filters"]
+        self.assertEqual(filters["selection"], rules["selection"])
         self.assertEqual(filters["site"], ["B"])
         self.assertTrue(re.search(filters["include"], "Example.HDR.+.WEB"))
         self.assertFalse(re.search(filters["include"], "Example.HDR10.WEB"))
@@ -222,5 +243,5 @@ class FollowingTest(TestCase):
             ensure_subscription_filter_schema(db)
         with sqlite3.connect(db) as conn:
             for table in ["RSS_MOVIES","RSS_TVS"]:
-                self.assertEqual(conn.execute(f"SELECT NAME,FILTER_INCLUDE FROM {table}").fetchone(),
-                                 ("preserved", None))
+                self.assertEqual(conn.execute(f"SELECT NAME,FILTER_INCLUDE,SELECTION FROM {table}").fetchone(),
+                                 ("preserved", None, None))

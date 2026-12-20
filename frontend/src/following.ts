@@ -1,8 +1,17 @@
 import type { Download, Film } from './api'
 import type { Holdings } from './filmDetail'
-import type { Resource } from './resourceScore'
+import type { Preferences, Resource } from './resourceScore'
 
-export type Rules = { quality: string; source: string[]; word: string; rss: string[]; search: string[] }
+export const strategies = { score: '评分优先', seeder: '做种优先', site: '站点优先' }
+export type Strategy = keyof typeof strategies
+export type SelectionOptions = { order: 'seeder' | 'site'; weight: Preferences['weight'] }
+export type Selection = { mode: 'score'; weight: Preferences['weight'] } | { mode: 'seeder' | 'site' }
+export function selection(mode: Strategy, options: SelectionOptions): Selection {
+  return mode === 'score' ? { mode, weight: options.weight } : { mode }
+}
+export type Rules = {
+  quality: string; source: string[]; word: string; rss: string[]; search: string[]; selection?: Selection
+}
 export type Work = Film & {
   type: 'TV' | 'MOV'
   season: number
@@ -48,7 +57,7 @@ export const code = (w: Work, n: number) => 'S' + pad(w.season) + 'E' + pad(n)
 export const key = (w: Work) => (w.tmdbid ? [w.type, w.tmdbid, w.season].join(':') : w.key)
 export const ruleLabel = (r?: Rules | null) =>
   r
-    ? [r.quality, ...r.source]
+    ? [r.quality, ...r.source, r.selection ? strategies[r.selection.mode] : '']
         .filter(Boolean)
         .map((k) => labels[k] || k)
         .join(' · ') || '不限'

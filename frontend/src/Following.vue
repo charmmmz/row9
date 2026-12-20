@@ -353,7 +353,7 @@ async function change(rules?: Rules) {
   try {
     await request('following/change', undefined, { operation, type: w.type, ...body, rules })
     await Promise.all(
-      ['following', 'films', 'film-subscriptions'].map((name) =>
+      ['following', 'films', 'film-subscriptions', 'subscriptions'].map((name) =>
         cache.invalidateQueries({ queryKey: [name] }),
       ),
     )

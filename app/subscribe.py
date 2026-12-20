@@ -14,6 +14,7 @@ from app.message import Message
 from app.searcher import Searcher
 from app.sites import Sites
 from app.indexer import Indexer
+from app.subscription_selection import stored_selection
 from app.subscription_filters import normalize_filter_values, subscription_revision
 from app.utils.types import MediaType, SearchType
 from web.backend.web_utils import WebUtils
@@ -80,7 +81,8 @@ class Subscribe:
                           total_ep=None,
                           current_ep=None,
                           state="D",
-                          rssid=None, filter_include=None, filter_exclude=None, wish_rule=None):
+                          rssid=None, filter_include=None, filter_exclude=None, wish_rule=None,
+                          selection=None):
         """
         添加电影、电视剧订阅
         :param mtype: 类型，电影、电视剧、动漫
@@ -115,6 +117,7 @@ class Subscribe:
             existing = lookup(rssid=rssid)
             if existing:
                 activity_owner = existing[0].ACTIVITY_OWNER or SHARED
+                selection = stored_selection(existing[0].SELECTION)
                 wish_rule = edited_rule(existing[0], filter_pix)
                 if wish_rule is not None:
                     over_edition = False
@@ -181,7 +184,7 @@ class Subscribe:
                 if rssid:
                     self.dbhelper.delete_rss_tv(rssid=rssid)
                 code = self.dbhelper.insert_rss_tv(media_info=media_info,
-                                                   activity_owner=activity_owner, wish_rule=wish_rule,
+                                                   activity_owner=activity_owner, wish_rule=wish_rule, selection=selection,
                                                    filter_include=filter_include, filter_exclude=filter_exclude,
                                                    total=total,
                                                    lack=lack,
@@ -207,7 +210,7 @@ class Subscribe:
                 if rssid:
                     self.dbhelper.delete_rss_movie(rssid=rssid)
                 code = self.dbhelper.insert_rss_movie(media_info=media_info,
-                                                      activity_owner=activity_owner, wish_rule=wish_rule,
+                                                      activity_owner=activity_owner, wish_rule=wish_rule, selection=selection,
                                                       filter_include=filter_include, filter_exclude=filter_exclude,
                                                       state=state,
                                                       rss_sites=rss_sites,
@@ -235,7 +238,7 @@ class Subscribe:
                 if rssid:
                     self.dbhelper.delete_rss_movie(rssid=rssid)
                 code = self.dbhelper.insert_rss_movie(media_info=media_info,
-                                                      activity_owner=activity_owner, wish_rule=wish_rule,
+                                                      activity_owner=activity_owner, wish_rule=wish_rule, selection=selection,
                                                       filter_include=filter_include, filter_exclude=filter_exclude,
                                                       state="R",
                                                       rss_sites=rss_sites,
@@ -254,7 +257,7 @@ class Subscribe:
                 if rssid:
                     self.dbhelper.delete_rss_tv(rssid=rssid)
                 code = self.dbhelper.insert_rss_tv(media_info=media_info,
-                                                   activity_owner=activity_owner, wish_rule=wish_rule,
+                                                   activity_owner=activity_owner, wish_rule=wish_rule, selection=selection,
                                                    filter_include=filter_include, filter_exclude=filter_exclude,
                                                    total=0,
                                                    lack=0,
@@ -384,6 +387,7 @@ class Subscribe:
             ret_dict[str(rss_movie.ID)] = {
                 **({"_owner": rss_movie.ACTIVITY_OWNER,
                     "_revision": subscription_revision(rss_movie),
+                    "selection": stored_selection(rss_movie.SELECTION),
                     "wish_rule": stored_rule(rss_movie.WISH_RULE)} if with_owner else {}),
                 "filter_include": rss_movie.FILTER_INCLUDE,
                 "filter_exclude": rss_movie.FILTER_EXCLUDE,
@@ -463,6 +467,7 @@ class Subscribe:
             ret_dict[str(rss_tv.ID)] = {
                 **({"_owner": rss_tv.ACTIVITY_OWNER,
                     "_revision": subscription_revision(rss_tv),
+                    "selection": stored_selection(rss_tv.SELECTION),
                     "wish_rule": stored_rule(rss_tv.WISH_RULE)} if with_owner else {}),
                 "filter_include": rss_tv.FILTER_INCLUDE,
                 "filter_exclude": rss_tv.FILTER_EXCLUDE,
@@ -724,6 +729,7 @@ class Subscribe:
                 "pix": rss_info.get('filter_pix') if rss_info.get("wish_rule") is None else None,
                 "wish_rule": rss_info.get("wish_rule"),
                 "wish_floor": floor,
+                "selection": rss_info.get("selection"),
                 "team": rss_info.get('filter_team'),
                 "include": re.escape(rss_info.get("filter_include") or ""),
                 "exclude": rss_info.get("filter_exclude") or "",
@@ -840,6 +846,7 @@ class Subscribe:
                 "pix": rss_info.get('filter_pix') if rss_info.get("wish_rule") is None else None,
                 "wish_rule": rss_info.get("wish_rule"),
                 "wish_floor": floor,
+                "selection": rss_info.get("selection"),
                 "team": rss_info.get('filter_team'),
                 "include": re.escape(rss_info.get("filter_include") or ""),
                 "exclude": rss_info.get("filter_exclude") or "",

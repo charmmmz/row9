@@ -208,7 +208,7 @@ export function useSubscriptionChange() {
       !window.confirm(
         sub
           ? '取消' + label + '的共享订阅？'
-          : '使用默认规则订阅' + label + '？订阅为全站共享，可能自动下载。',
+          : '订阅' + label + '？全站共享，可能自动下载。',
       )
     )
       return false

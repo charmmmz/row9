@@ -13,6 +13,39 @@ final class SubscriptionDraftTests: XCTestCase {
                       .init(number: 6, total: 0, owned: [])], movieOwned: owned, future: future)
     }
 
+    func testReleaseSelectionRequiresServerSupportAndPreservesExistingWeights() throws {
+        let old = SubscriptionDraft(settings(), isTV: false, season: 0)
+        XCTAssertNil(old.rules.payload["selection"])
+        let data = Data("""
+        {"options":{"quality":["4k"],"source":[],"audio":[],"rss":[],"search":[],
+                    "selection":{"order":"seeder","weight":5}},
+         "entries":[{"number":1,"id":9,"revision":"old","busy":false,"upgrade":false,"start":1,
+                     "rules":{"quality":"4k","source":[],"audio":[],"rss":[],"search":[],"team":"","word":""}},
+                    {"number":2,"id":10,"revision":"saved","busy":false,"upgrade":false,"start":1,
+                     "rules":{"quality":"4k","source":[],"audio":[],"rss":[],"search":[],"team":"","word":"",
+                              "selection":{"mode":"score","weight":15}}}],
+         "seasons":[{"number":1,"total":3},{"number":2,"total":3},{"number":3,"total":4}],"future":""}
+        """.utf8)
+        let settings = try JSONDecoder().decode(SubscriptionSettings.self, from: data)
+        let options = try XCTUnwrap(settings.options.selection)
+        let legacy = SubscriptionDraft(settings, isTV: true, season: 1)
+        XCTAssertNil(legacy.rules.payload["selection"])
+        let existing = SubscriptionDraft(settings, isTV: true, season: 2)
+        XCTAssertEqual(existing.rules.selection?.weight, 15)
+        var draft = SubscriptionDraft(settings, isTV: true, season: 3)
+        XCTAssertEqual(draft.rules.selection, options.choice(.score))
+        XCTAssertEqual(draft.rules.selection?.weight, 5)
+        for mode in SubscriptionSelection.Mode.allCases {
+            draft.rules.selection = options.choice(mode)
+            let body = try JSONSerialization.data(withJSONObject: draft.payload())
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let rules = try XCTUnwrap(object["rules"] as? [String: Any])
+            let choice = try XCTUnwrap(rules["selection"] as? [String: Any])
+            XCTAssertEqual(choice["mode"] as? String, mode.rawValue)
+            XCTAssertEqual(choice["weight"] as? Int, mode == .score ? 5 : nil)
+        }
+    }
+
     func testMovieUpgradeDefaultsAndManualOverride() throws {
         XCTAssertFalse(SubscriptionDraft(settings(), isTV: false, season: 1).movieUpgrade)
         XCTAssertFalse(SubscriptionDraft(settings(owned: false), isTV: false, season: 1).movieUpgrade)

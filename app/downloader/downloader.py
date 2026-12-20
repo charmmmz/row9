@@ -13,6 +13,7 @@ from app.media.meta import MetaInfo
 from app.mediaserver import MediaServer
 from app.message import Message
 from app.sites import Sites
+from app.subscription_selection import priority_number, score_release, valid_selection
 from app.subtitle import Subtitle
 from app.conf import SystemConfig
 from app.utils import Torrent, StringUtils, SystemUtils, ExceptionUtils, PathUtils
@@ -1008,28 +1009,21 @@ class Downloader:
         if not media_list:
             return []
 
-        # 排序函数，标题、站点、资源类型、做种数量
-        def get_sort_str(x):
-            season_len = str(len(x.get_season_list())).rjust(2, '0')
-            episode_len = str(len(x.get_episode_list())).rjust(4, '0')
-            # 排序：标题、资源类型、站点、做种、季集
-            if self._download_order == "seeder":
-                return "%s%s%s%s%s" % (str(x.title).ljust(100, ' '),
-                                       str(x.res_order).rjust(3, '0'),
-                                       str(x.seeders).rjust(10, '0'),
-                                       str(x.site_order).rjust(3, '0'),
-                                       "%s%s" % (season_len, episode_len))
-            else:
-                return "%s%s%s%s%s" % (str(x.title).ljust(100, ' '),
-                                       str(x.res_order).rjust(3, '0'),
-                                       str(x.site_order).rjust(3, '0'),
-                                       str(x.seeders).rjust(10, '0'),
-                                       "%s%s" % (season_len, episode_len))
+        def sort_key(item):
+            # Preserve wish targets, filter group priority and season coverage.
+            selection = getattr(item, "_subscription_selection", None)
+            if not valid_selection(selection):
+                selection = {"mode": "seeder" if self._download_order == "seeder" else "site"}
+            mode = selection["mode"]
+            score = score_release(item, selection["weight"]) if mode == "score" else 0
+            site = priority_number(item.site_order)
+            seeds = priority_number(item.seeders)
+            priority = (seeds, site) if mode in ("score", "seeder") else (site, seeds)
+            return (getattr(item, "_wish_rank", (0, 0)), str(item.title),
+                    priority_number(item.res_order), score, *priority,
+                    len(item.get_season_list()), len(item.get_episode_list()))
 
-        # 匹配的资源中排序分组选最好的一个下载
-        # 按站点顺序、资源匹配顺序、做种人数下载数逆序排序
-        media_list = sorted(media_list, key=lambda x: (getattr(x, "_wish_rank", (0, 0)), get_sort_str(x)),
-                            reverse=True)
+        media_list = sorted(media_list, key=sort_key, reverse=True)
         # 控重
         can_download_list_item = []
         can_download_list = []

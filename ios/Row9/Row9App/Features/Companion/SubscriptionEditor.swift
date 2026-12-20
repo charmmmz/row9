@@ -17,6 +17,9 @@ struct SubscriptionEditor: View {
     @State private var detent: PresentationDetent = .large
 
     private var height: CGFloat {
+        baseHeight + (draft?.settings.options.selection != nil && draft?.readOnly == false ? 76 : 0)
+    }
+    private var baseHeight: CGFloat {
         let edit: CGFloat = draft?.entry == nil ? 0 : 50
         if !film.isTV {
             let hasUpgrade = draft == nil || draft?.settings.movieOwned == true || draft?.entry?.upgrade == true
@@ -168,6 +171,26 @@ struct SubscriptionEditor: View {
     }
 }
 
+private struct SubscriptionPriority: View {
+    let options: SubscriptionSelection.Options
+    @Binding var selection: SubscriptionSelection?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("资源选择策略").font(.subheadline.weight(.semibold))
+            Picker("资源选择策略", selection: Binding(
+                get: { selection?.mode ?? options.order },
+                set: { selection = options.choice($0) }
+            )) {
+                ForEach(SubscriptionSelection.Mode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+        }.padding(.bottom, 16)
+    }
+}
+
 struct SubscriptionFields: View {
     @Binding var draft: SubscriptionDraft
     @Binding var more: Bool
@@ -191,6 +214,9 @@ struct SubscriptionFields: View {
                 }
             }
             .pickerStyle(.segmented).padding(.top, 9).padding(.bottom, 16)
+            if let options = options.selection {
+                SubscriptionPriority(options: options, selection: $draft.rules.selection)
+            }
             Divider()
             if !draft.isTV, draft.settings.movieOwned == true || draft.entry?.upgrade == true {
                 Toggle(isOn: $draft.movieUpgrade) {

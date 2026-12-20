@@ -34,6 +34,7 @@ final class SubscriptionRequest: Identifiable {
 struct SubscriptionSettings: Decodable {
     struct Options: Decodable {
         let quality, source, audio, rss, search: [String]
+        var selection: SubscriptionSelection.Options?
     }
     struct Season: Decodable {
         let number, total: Int
@@ -53,8 +54,35 @@ struct SubscriptionSettings: Decodable {
     let future: String
 }
 
+struct SubscriptionSelection: Decodable, Equatable {
+    enum Mode: String, Decodable, CaseIterable {
+        case score, seeder, site
+
+        var label: String {
+            switch self {
+            case .score: "评分优先"
+            case .seeder: "做种优先"
+            case .site: "站点优先"
+            }
+        }
+    }
+
+    struct Options: Decodable {
+        let order: Mode
+        let weight: Int
+
+        func choice(_ mode: Mode) -> SubscriptionSelection {
+            SubscriptionSelection(mode: mode, weight: mode == .score ? weight : nil)
+        }
+    }
+
+    let mode: Mode
+    let weight: Int?
+}
+
 struct SubscriptionConditions: Decodable, Equatable {
     var quality = ""
+    var selection: SubscriptionSelection?
     var source: [String] = []
     var audio: [String] = []
     var rss: [String] = []
@@ -63,9 +91,17 @@ struct SubscriptionConditions: Decodable, Equatable {
     var word = ""
 
     var payload: [String: any Sendable] {
-        ["quality": quality, "source": source, "audio": audio, "rss": rss, "search": search,
-         "team": team.trimmingCharacters(in: .whitespacesAndNewlines),
-         "word": word.trimmingCharacters(in: .whitespacesAndNewlines)]
+        var result: [String: any Sendable] = [
+            "quality": quality, "source": source, "audio": audio, "rss": rss, "search": search,
+            "team": team.trimmingCharacters(in: .whitespacesAndNewlines),
+            "word": word.trimmingCharacters(in: .whitespacesAndNewlines)
+        ]
+        if let selection {
+            var value: [String: any Sendable] = ["mode": selection.mode.rawValue]
+            value["weight"] = selection.weight
+            result["selection"] = value
+        }
+        return result
     }
 }
 
@@ -116,6 +152,7 @@ struct SubscriptionDraft {
         let current = adding ? nil : settings.entries.first { $0.number == (isTV ? season : 0) }
         entry = current
         rules = current?.rules ?? SubscriptionConditions()
+        if current == nil { rules.selection = settings.options.selection?.choice(.score) }
         movieUpgrade = current?.upgrade ?? (settings.movieOwned == true)
         future = !settings.future.isEmpty
         let subscribed = Set(settings.entries.map(\.number))

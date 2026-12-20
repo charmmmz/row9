@@ -835,7 +835,7 @@ class DbHelper:
                          desc=None,
                          note=None,
                          keyword=None,
-                         activity_owner=None, filter_include=None, filter_exclude=None, wish_rule=None):
+                         activity_owner=None, filter_include=None, filter_exclude=None, wish_rule=None, selection=None):
         """
         新增RSS电影
         """
@@ -864,6 +864,7 @@ class DbHelper:
             FILTER_RULE=filter_rule,
             FILTER_TEAM=filter_team,
             WISH_RULE=wish_rule,
+            SELECTION=json.dumps(selection) if selection else None,
             FILTER_INCLUDE=filter_include,
             FILTER_EXCLUDE=filter_exclude,
             SAVE_PATH=save_path,
@@ -1029,7 +1030,7 @@ class DbHelper:
                       desc=None,
                       note=None,
                       keyword=None,
-                      activity_owner=None, filter_include=None, filter_exclude=None, wish_rule=None):
+                      activity_owner=None, filter_include=None, filter_exclude=None, wish_rule=None, selection=None):
         """
         新增RSS电视剧
         """
@@ -1063,6 +1064,7 @@ class DbHelper:
             FILTER_RULE=filter_rule,
             FILTER_TEAM=filter_team,
             WISH_RULE=wish_rule,
+            SELECTION=json.dumps(selection) if selection else None,
             FILTER_INCLUDE=filter_include,
             FILTER_EXCLUDE=filter_exclude,
             SAVE_PATH=save_path,

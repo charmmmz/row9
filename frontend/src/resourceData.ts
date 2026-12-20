@@ -24,6 +24,13 @@ export function usePreferences(enabled = true) {
       await client.cancelQueries({ queryKey: key })
       const data = await request<Preferences>(key[0], undefined, change)
       client.setQueryData(key, data)
+      if (change.weight !== undefined) {
+        // The next subscription form should start with the new search weight.
+        for (const name of ['following-options', 'subscriptions']) {
+          client.removeQueries({ queryKey: [name], type: 'inactive' })
+          void client.invalidateQueries({ queryKey: [name], type: 'active' })
+        }
+      }
       return true
     } catch (e) {
       message.value = (e as Error).message
