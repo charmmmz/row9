@@ -90,7 +90,7 @@ onUnmounted(() => {
       :busy="busy" :saved="saved" @select="emit('select', $event)" @choose="choose" @save="emit('save')" />
     <div v-else-if="!spotlight" :class="{ 'film-cards': !list }">
       <FilmEntry v-for="(film, index) in lineup.visible" :key="film.key"
-        :film="film" :number="lineup.offset + index + 1" :active="index === lineup.index" featured ranked
+        :film="film" :number="lineup.offset + index + 1" :active="index === lineup.index" featured ranked continuous
         :cards="!list" :busy="busy" :saved="selectedSaved" @save="emit('save')"
         @click="choose(film)" />
     </div>

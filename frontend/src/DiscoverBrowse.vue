@@ -184,7 +184,7 @@ function remind(item: BrowseFilm) {
       "
       @retry="refetch()"
     />
-    <FilmCollection v-else :key="params" :items="data.items" :list="list" :offset="data.offset" :ranked="rank"
+    <FilmCollection v-else :key="params" :items="data.items" :list="list" :offset="data.offset" :ranked="rank" continuous
       :identify="item => item.event_id || item.key" :summary="summary"
       @select="emit('select', $event)" @details="emit('details', $event)">
       <template #actions="{ film: item }">

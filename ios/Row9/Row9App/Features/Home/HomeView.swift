@@ -790,7 +790,9 @@ private struct HomeFilmList: View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
                 LineupPreviewRow(item: .explore(item, source: ratingSource), number: index + 1,
-                                 active: expanded == item.exploreKey, api: api, baseURL: imageBaseURL,
+                                 active: expanded == item.exploreKey,
+                                 followsActive: index > 0 && expanded == items[index - 1].exploreKey,
+                                 api: api, baseURL: imageBaseURL,
                                  artwork: artwork, expand: { expanded = item.exploreKey },
                                  open: { onSelect(item) })
                     .accessibilityIdentifier("explore.row.\(index + 1)")

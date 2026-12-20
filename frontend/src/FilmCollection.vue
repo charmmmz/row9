@@ -5,6 +5,7 @@ import FilmEntry from './FilmEntry.vue'
 const props = defineProps<{
   items: T[]
   list: boolean
+  continuous?: boolean
   ranked?: boolean
   offset?: number
   identify?: (film: T) => string
@@ -25,7 +26,7 @@ function select(film: T) {
   <div class="film-collection" :class="{ 'film-cards': !list }">
     <FilmEntry v-for="(film, i) in items" :key="key(film)"
       :film="film" :number="i + 1 + (offset || 0)" :active="selected === key(film)"
-      :cards="!list" :summary="summary?.(film)" :ranked="ranked" @click="select(film)">
+      :cards="!list" :summary="summary?.(film)" :ranked="ranked" :continuous="continuous" @click="select(film)">
       <template v-if="$slots.actions" #actions><slot name="actions" :film="film" /></template>
     </FilmEntry>
   </div>

@@ -69,3 +69,13 @@ export function stillLayout(w: number, h: number, ratio: number, mode: StillMode
   const bottom = y + height < h - .5 ? Math.min(.12, 1 - b + .025) : 0
   return { width, height, x, y, left, right, top, bottom }
 }
+
+// Keep the gradient in row coordinates. The photo and its reflected edge
+// must move together when smart framing makes a group shot narrower.
+export function lineupLayout(w: number, h: number, ratio: number, region?: Region) {
+  const tight = !!region && region[0] < .12
+  const full = tight && region[2] - region[0] >= .98
+  const space = w * (w <= 560 ? (tight ? .49 : .53) : (tight ? .41 : .465))
+  const shot = stillLayout(space, h, ratio, 'lineup', region)
+  return { ...shot, x: w - space + shot.x, tight, full }
+}

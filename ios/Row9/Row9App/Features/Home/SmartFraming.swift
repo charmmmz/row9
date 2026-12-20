@@ -130,30 +130,37 @@ struct FramedStill: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let layout = StillLayout(size: size, ratio: ratio, mode: mode, region: region)
-            let box = layout.frame
-            let subject = image.resizable().frame(width: box.width, height: box.height)
-            ZStack(alignment: .topLeading) {
-                if box.minX > 0.5 || box.minY > 0.5 || box.maxX < size.width - 0.5
-                    || box.maxY < size.height - 0.5 || mode == .lineup {
-                    image.resizable().scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .clipped().scaleEffect(1.15).blur(radius: 14, opaque: true)
-                        .brightness(-0.12).opacity(mode == .lineup ? 0.48 : 1)
-                }
-                if mode == .portrait {
-                    subject.offset(x: box.minX, y: box.minY)
-                } else {
-                    subject
-                        .mask { seam(layout.fade.leading, layout.fade.trailing, horizontal: true) }
-                        .mask { seam(layout.fade.top, layout.fade.bottom, horizontal: false) }
-                        .offset(x: box.minX, y: box.minY)
-                }
+            if mode == .lineup {
+                LineupStill(image: image, shot: LineupLayout(size: size, ratio: ratio, region: region))
+            } else {
+                framed(size)
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .clipped()
         }
         .accessibilityHidden(true)
+    }
+
+    private func framed(_ size: CGSize) -> some View {
+        let layout = StillLayout(size: size, ratio: ratio, mode: mode, region: region)
+        let box = layout.frame
+        let subject = image.resizable().frame(width: box.width, height: box.height)
+        return ZStack(alignment: .topLeading) {
+            if box.minX > 0.5 || box.minY > 0.5 || box.maxX < size.width - 0.5 || box.maxY < size.height - 0.5 {
+                image.resizable().scaledToFill()
+                    .frame(width: size.width, height: size.height)
+                    .clipped().scaleEffect(1.15).blur(radius: 14, opaque: true)
+                    .brightness(-0.12)
+            }
+            if mode == .portrait {
+                subject.offset(x: box.minX, y: box.minY)
+            } else {
+                subject
+                    .mask { seam(layout.fade.leading, layout.fade.trailing, horizontal: true) }
+                    .mask { seam(layout.fade.top, layout.fade.bottom, horizontal: false) }
+                    .offset(x: box.minX, y: box.minY)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipped()
     }
 
     @ViewBuilder
@@ -164,6 +171,124 @@ struct FramedStill: View {
             LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: start),
                                    .init(color: .black, location: 1 - end), .init(color: .clear, location: 1)],
                            startPoint: horizontal ? .leading : .top, endPoint: horizontal ? .trailing : .bottom)
+        }
+    }
+}
+
+// Match lineupLayout in framing.ts. Only the sharp photo uses the reserved
+// column. Its reflection and the title fade are measured across the whole row.
+struct LineupLayout {
+    let size: CGSize
+    let frame: CGRect
+    let fade: EdgeInsets
+    let tight: Bool
+    let full: Bool
+
+    init(size: CGSize, ratio: CGFloat, region: CGRect?) {
+        self.size = size
+        tight = (region?.minX ?? 1) < 0.12
+        full = tight && (region?.width ?? 0) >= 0.98
+        let fraction: CGFloat = size.width <= 560 ? (tight ? 0.49 : 0.53) : (tight ? 0.41 : 0.465)
+        let space = CGSize(width: size.width * fraction, height: size.height)
+        let shot = StillLayout(size: space, ratio: ratio, mode: .lineup, region: region)
+        frame = shot.frame.offsetBy(dx: size.width - space.width, dy: 0)
+        fade = shot.fade
+    }
+
+    static func gradient(width: CGFloat) -> LinearGradient {
+        let stops: [(CGFloat, Double)] = width <= 470
+            ? [(0.28, 0), (0.38, 17), (0.46, 68), (0.55, 170), (0.65, 238), (0.72, 255)]
+            : [(0.20, 0), (0.26, 4), (0.32, 23), (0.38, 59), (0.44, 116),
+               (0.50, 172), (0.56, 217), (0.62, 245), (0.68, 255)]
+        return LinearGradient(stops: stops.map { .init(color: .black.opacity($1 / 255), location: $0) },
+                              startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+private struct LineupStill: View {
+    let image: Image
+    let shot: LineupLayout
+
+    var body: some View {
+        let tight = shot.tight
+        let full = shot.full
+        ZStack {
+            layer(stretch: tight ? 3.6 : 3.5, blur: full ? 0.06 : (tight ? 0.052 : 0.046),
+                  brightness: full ? 0.46 : (tight ? 0.67 : 0.78), fillHeight: true)
+            ZStack {
+                layer(stretch: tight ? 4 : 3, blur: tight ? 0.023 : 0.0165, brightness: tight ? 0.84 : 0.94)
+                    .mask {
+                        feather(tight ? [(-14, 0), (-7, 4), (4, 15)] : [(-26, 0), (-13, 9), (-3, 15)],
+                                tilt: tight ? 6 : 0)
+                    }
+                layer(stretch: tight ? 4 : 2, blur: tight ? 0.0077 : 0.0046)
+                    .mask {
+                        feather(tight ? [(-5.4, 0), (-2, 5), (2.7, 15)] : [(-11, 0), (-5.8, 8), (-1, 15)],
+                                tilt: tight ? 6 : 0)
+                    }
+                layer(stretch: 1.5)
+                    .mask {
+                        feather(tight ? [(-0.8, 0), (0, 2), (1.6, 11), (3.2, 15)]
+                                      : [(-2.7, 0), (-1.1, 3), (0, 9), (1.4, 14), (2.8, 15)],
+                                tilt: tight ? 2 : 0)
+                    }
+            }
+            .mask { verticalFade }
+            if full {
+                EllipticalGradient(colors: [Cinema.paper.opacity(0.62), .clear], endRadiusFraction: 0.435)
+                    .frame(width: shot.size.width * 0.32, height: shot.size.height * 1.5)
+                    .position(x: shot.frame.minX - shot.size.width * 0.07, y: shot.size.height * 0.96)
+            } else {
+                LinearGradient(stops: [.init(color: Cinema.paper.opacity(0.15), location: 0),
+                                       .init(color: .clear, location: 0.10), .init(color: .clear, location: 0.85),
+                                       .init(color: Cinema.paper.opacity(0.20), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .background(Cinema.paper)
+        .clipped()
+    }
+
+    // The canvas clips the stretched reflection to the row before blurring.
+    // Both halves sample the same decoded image and share one edge pixel.
+    private func layer(stretch: CGFloat, blur: CGFloat = 0, brightness: Double = 1, fillHeight: Bool = false) -> some View {
+        Canvas { context, size in
+            var box = shot.frame
+            guard box.width > 0, box.height > 0 else { return }
+            if fillHeight && box.height < size.height {
+                box.origin.y = 0
+                box.size.height = size.height
+            }
+            let photo = context.resolve(image)
+            var reflection = context
+            reflection.translateBy(x: box.minX + 0.5, y: box.minY)
+            reflection.scaleBy(x: -max(stretch, box.minX / box.width), y: 1)
+            reflection.draw(photo, in: CGRect(origin: .zero, size: box.size))
+            context.draw(photo, in: box)
+        }
+        .blur(radius: shot.size.width * blur)
+        .colorMultiply(Color(white: brightness))
+    }
+
+    // Stops are offsets from the photo edge in percent of the row, with
+    // alpha on the same 0...15 scale as the CSS shorthand colors.
+    private func feather(_ stops: [(CGFloat, Double)], tilt: CGFloat) -> LinearGradient {
+        let edge = shot.frame.minX / max(1, shot.size.width)
+        let dy = tan(tilt * .pi / 180) * shot.size.width / max(1, shot.size.height) / 2
+        return LinearGradient(stops: stops.map { .init(color: .black.opacity($1 / 15), location: edge + $0 / 100) },
+                              startPoint: UnitPoint(x: 0, y: 0.5 - dy), endPoint: UnitPoint(x: 1, y: 0.5 + dy))
+    }
+
+    @ViewBuilder private var verticalFade: some View {
+        if shot.fade.top > 0 || shot.fade.bottom > 0 {
+            let box = shot.frame
+            let height = max(1, shot.size.height)
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: shot.fade.top),
+                                   .init(color: .black, location: 1 - shot.fade.bottom), .init(color: .clear, location: 1)],
+                           startPoint: UnitPoint(x: 0.5, y: box.minY / height),
+                           endPoint: UnitPoint(x: 0.5, y: box.maxY / height))
+        } else {
+            Color.black
         }
     }
 }

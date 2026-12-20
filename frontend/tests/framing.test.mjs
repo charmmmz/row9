@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { detailFocus, readRegion, stillLayout } from '../src/framing.ts'
+import { detailFocus, lineupLayout, readRegion, stillLayout } from '../src/framing.ts'
 
 test('invalid optional crop metadata does not displace the original image', () => {
   for (const raw of ['', null, '{}', 'null', '[0,0,1]', '[0,1,0,0]', '[1,-1,2,0]', '["0",0,1,1]']) {
@@ -51,6 +51,27 @@ test('a single face can fill the ticket and a vertically separated group gets si
   assert.ok(single.y > crop([.5,.5,.7,.9]).y)
   const narrow = x => stillLayout(140,110,16/9,'cover',[x,.2,x+.2,.6])
   assert.ok(narrow(.05).x > narrow(.72).x)
+})
+
+test('the lineup gradient follows the actual photo edge and keeps groups inside the row', () => {
+  const scenes = [
+    [[.32692,.14517,.64692,.67956], false, false],
+    [[.02319,.05839,.97244,.95409], true, false],
+    [[0,0,1,.7292], true, true],
+    [undefined, false, false],
+  ]
+  for (const [bounds, tight, full] of scenes) {
+    const [l,t,r,b] = bounds ?? [.15,.06,.85,.92]
+    for (const [w,h] of [[320,94],[402,94],[402,186],[834,94],[960,194],[1472,228]]) {
+      const shot = lineupLayout(w, h, 16/9, bounds)
+      assert.deepEqual([shot.tight, shot.full], [tight, full])
+      assert.ok(Math.abs(shot.width / shot.height - 16/9) < .001)
+      assert.ok(shot.x + shot.width >= w - .001)
+      assert.ok(shot.x + l * shot.width >= w * .47 - .001 && shot.x + r * shot.width <= w + .001)
+      assert.ok(shot.y + t * shot.height >= -.001 && shot.y + b * shot.height <= h + .001)
+      if (shot.height < h - .5) assert.ok(shot.top || shot.bottom)
+    }
+  }
 })
 
 test('detail frames the full group between the title, corner controls and action bar', () => {

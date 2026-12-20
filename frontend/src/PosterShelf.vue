@@ -83,7 +83,7 @@ function focusPoster(index: number) {
         </template>
       </span>
     </div>
-    <FilmCollection v-if="list" v-model:selected="selected" :items="section.items" list
+    <FilmCollection v-if="list" v-model:selected="selected" :items="section.items" list continuous
       :summary="summary" @details="emit('details', $event)" />
     <div v-show="!list" ref="rail" class="rail" :class="{ resume: section.id === 'continue' }" @scroll.passive="updateEdges">
       <button

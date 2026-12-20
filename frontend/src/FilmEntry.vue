@@ -15,6 +15,7 @@ const props = defineProps<{
   cards?: boolean
   summary?: string
   featured?: boolean
+  continuous?: boolean
   saved?: boolean
   busy?: boolean
   ranked?: boolean
@@ -36,7 +37,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 </script>
 
 <template>
-  <div class="entry-wrap" :class="{ card: cards, featured, marked: !!$slots.marks }">
+  <div class="entry-wrap" :class="{ card: cards, featured, marked: !!$slots.marks, open: continuous && active && !cards }">
     <button v-if="cards" type="button" class="poster-card" :class="{ selected: active }"
       :aria-label="label" v-bind="$attrs">
       <span class="print">
@@ -51,8 +52,8 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
       <slot name="marks" />
     </button>
     <div v-else class="pick" :class="{ active, 'no-art': !still && !film.image }">
-      <span class="still" aria-hidden="true">
-        <FramedStill v-if="still && (active || featured)" :src="still" mode="lineup"
+      <span class="still" :class="{ continuous: continuous && still }" aria-hidden="true">
+        <FramedStill v-if="still && (active || featured)" :src="still" mode="lineup" :continuous="continuous"
           :priority="active ? 'high' : 'low'" @error="failed = $event" />
         <Poster v-else-if="(active || featured) && !still && film.image" class="fallback" :src="film.image" />
       </span>
@@ -204,6 +205,8 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 .runtime { width: 11% }
 .year { width: 48px; text-align: right }
 .pick.active { height: var(--expanded) }
+.open > :is(.pick, .entry-actions),
+.open + .entry-wrap > :is(.pick, .entry-actions) { border-top-color: transparent }
 .expanded .names { flex: none; width: 52%; gap: 4px }
 .expanded > svg { margin-left: auto; color: white; filter: drop-shadow(0 1px 2px #000a) }
 .pick.active .rank, .pick-trigger:hover ~ .compact strong { color: var(--signal) }
@@ -276,6 +279,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
   .names em { font-size: 14px }
   .year { width: auto }
   .expanded .names { width: calc(65cqw - 33px); gap: 3px }
+  .still.continuous ~ .expanded .names { max-width: calc(52cqw - 33px) }
   .still { width: 54%; mask-image: linear-gradient(90deg, transparent 4%, #0003 30%, black 59%) }
 }
 @container (max-width: 420px) {
@@ -295,6 +299,12 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
   .names small { font-size: 12px }
   .expanded .names { width: calc(70cqw - 33px) }
   .still { width: 54% }
+}
+.still.continuous { width: 100%; background: none; mask-image: none }
+.still.continuous::after { background: linear-gradient(90deg, transparent 89%, #0007) }
+.pick:not(.active) .still.continuous {
+  visibility: hidden;
+  transition: opacity var(--duration) ease-out, visibility 0s var(--duration);
 }
 .row9-reduce .pick { --duration: 0ms }
 @media (prefers-reduced-motion: reduce) {

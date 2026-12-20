@@ -96,6 +96,7 @@ struct CinemaLineup: View {
                     ForEach(Array(lineup.visible.enumerated()), id: \.element.key) { offset, item in
                         let selected = active.key == item.key
                         LineupPreviewRow(item: .library(item), number: offset + 1, active: selected,
+                                         followsActive: offset > 0 && lineup.visible[offset - 1].key == active.key,
                                          api: api, baseURL: baseURL, artwork: artwork,
                                          expand: { selection = item.key }, open: { show(item) })
                             .accessibilityLabel([String(offset + 1), item.headline, item.secondTitle,
@@ -187,6 +188,7 @@ struct LineupPreviewRow: View {
     let item: Item
     let number: Int
     let active: Bool
+    var followsActive = false
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
     let artwork: LineupArtwork
@@ -211,7 +213,8 @@ struct LineupPreviewRow: View {
             // Keep the inner layout at its final size. Only the outer clip changes height.
             GeometryReader { proxy in
                 let width = proxy.size.width
-                let artWidth = min(width * 0.63, expandedHeight * 3.9)
+                // The trailing inset, chevron and spacing already reserve 44 points.
+                let titleInset = max(0, width * 0.48 - 44)
                 HStack(spacing: 11) {
                     Text(String(format: "%02d", number)).font(.custom("Baskerville-Italic", fixedSize: 19))
                         .foregroundStyle(active ? Cinema.accent : Cinema.quiet).fixedSize().frame(minWidth: 23)
@@ -229,7 +232,7 @@ struct LineupPreviewRow: View {
                         .animation(layerFade(appearing: !active), value: active)
 
                         titles(expanded: true, wide: width >= 610)
-                            .padding(.trailing, typeSize.isAccessibilitySize ? 0 : max(0, artWidth * 0.6 - 42))
+                            .padding(.trailing, typeSize.isAccessibilitySize ? 0 : titleInset)
                             .opacity(active ? 1 : 0)
                             .accessibilityHidden(!active)
                             .animation(layerFade(appearing: active), value: active)
@@ -243,8 +246,8 @@ struct LineupPreviewRow: View {
                 }
                 .padding(.horizontal, 18)
                 .frame(width: width, height: expandedHeight)
-                .background(alignment: .trailing) {
-                    LineupBackdrop(scene: scene, active: active).frame(width: artWidth, height: expandedHeight)
+                .background {
+                    LineupBackdrop(scene: scene, active: active, width: width)
                 }
             }
             .frame(height: expandedHeight)
@@ -252,7 +255,9 @@ struct LineupPreviewRow: View {
             .frame(height: active ? expandedHeight : max(56, rowHeight))
             .clipped().contentShape(Rectangle())
             .overlay(alignment: .top) {
-                Rectangle().fill(Cinema.line).frame(height: 1 / scale).padding(.horizontal, 18)
+                if !active && !followsActive {
+                    Rectangle().fill(Cinema.line).frame(height: 1 / scale).padding(.horizontal, 18)
+                }
             }
         }
         .foregroundStyle(Cinema.quiet).buttonStyle(.plain)
@@ -347,33 +352,32 @@ struct LineupPreviewRow: View {
 private struct LineupBackdrop: View {
     let scene: StillImage?
     let active: Bool
+    let width: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var fade: Animation? { reduced ? nil : .easeOut(duration: lineupDuration) }
 
     var body: some View {
-        LinearGradient(colors: [Cinema.wash, Cinema.quiet], startPoint: .leading, endPoint: .trailing)
-            .overlay {
-                if let scene {
-                    FramedStill(scene, mode: .lineup).transition(.opacity)
-                }
+        ZStack {
+            if active {
+                LinearGradient(colors: [Cinema.wash, Cinema.quiet], startPoint: .leading, endPoint: .trailing)
+                    .overlay {
+                        if let scene {
+                            FramedStill(scene, mode: .lineup).transition(.opacity)
+                        }
+                    }
+                    .animation(fade, value: scene != nil)
+                    .overlay {
+                        LinearGradient(colors: [.clear, .black.opacity(0.45)],
+                                       startPoint: UnitPoint(x: 0.89, y: 0.5), endPoint: .trailing)
+                    }
+                    .mask { LineupLayout.gradient(width: width) }
+                    .opacity(typeSize.isAccessibilitySize ? 0.18 : 1)
+                    .transition(.opacity)
             }
-            .clipped()
-            .animation(fade, value: scene != nil)
-            .overlay {
-                LinearGradient(colors: [.clear, .black.opacity(0.45)],
-                               startPoint: UnitPoint(x: 0.8, y: 0.5), endPoint: .trailing)
-            }
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black.opacity(0.3), location: 0.29),
-                    .init(color: .black, location: 0.55)
-                ], startPoint: .leading, endPoint: .trailing)
-            }
-            .opacity(active ? (typeSize.isAccessibilitySize ? 0.18 : 1) : 0)
-            .animation(fade, value: active)
-            .accessibilityHidden(true)
+        }
+        .animation(fade, value: active)
+        .accessibilityHidden(true)
     }
 }
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { detailFocus, readRegion, stillLayout, type Region, type StillMode } from './framing'
+import LineupStill from './LineupStill.vue'
 
-const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low' }>()
+const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low'; continuous?: boolean }>()
 const emit = defineEmits<{ error: [url: string]; load: [] }>()
 const host = ref<HTMLElement>()
 const size = ref({ w: 0, h: 0 })
@@ -64,7 +65,8 @@ const composition = computed(() => {
 
 <template>
   <span ref="host" class="framed-still" :class="{ panorama: mode === 'lineup' }" aria-hidden="true">
-    <template v-if="scene && composition">
+    <LineupStill v-if="continuous && scene && size.w && size.h" :scene="scene" :size="size" />
+    <template v-else-if="scene && composition">
       <span v-if="mode !== 'portrait'" class="extension" :style="{ backgroundImage: composition.backgroundImage }"></span>
       <span class="subject" :style="composition"></span>
     </template>

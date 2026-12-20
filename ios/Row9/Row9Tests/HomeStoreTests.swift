@@ -82,6 +82,33 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertTrue(sparse.ticketFacts.isEmpty)
     }
 
+    func testLineupGradientFollowsTheFramedEdgeAcrossSizes() {
+        let scenes: [(String?, Bool, Bool)] = [
+            ("[0.32692,0.14517,0.64692,0.67956]", false, false),
+            ("[0.02319,0.05839,0.97244,0.95409]", true, false),
+            ("[0,0,1,0.7292]", true, true),
+            (nil, false, false)
+        ]
+        let sizes: [(CGFloat, CGFloat)] = [(320, 94), (402, 94), (402, 186), (834, 94), (960, 194), (1472, 228)]
+        for (header, tight, full) in scenes {
+            let region = StillResponse(Data(), header: header).region
+            let bounds = region ?? CGRect(x: 0.15, y: 0.06, width: 0.7, height: 0.86)
+            for (width, height) in sizes {
+                let layout = LineupLayout(size: CGSize(width: width, height: height), ratio: 16/9, region: region)
+                let frame = layout.frame
+                XCTAssertEqual(layout.tight, tight)
+                XCTAssertEqual(layout.full, full)
+                XCTAssertEqual(frame.width / frame.height, 16/9, accuracy: 0.001)
+                XCTAssertGreaterThanOrEqual(frame.maxX, width - 0.001)
+                XCTAssertGreaterThanOrEqual(frame.minX + bounds.minX * frame.width, width * 0.47 - 0.001)
+                XCTAssertLessThanOrEqual(frame.minX + bounds.maxX * frame.width, width + 0.001)
+                XCTAssertGreaterThanOrEqual(frame.minY + bounds.minY * frame.height, -0.001)
+                XCTAssertLessThanOrEqual(frame.minY + bounds.maxY * frame.height, height + 0.001)
+                if frame.height < height - 0.5 { XCTAssertGreaterThan(layout.fade.top + layout.fade.bottom, 0) }
+            }
+        }
+    }
+
     func testLineupPreviewStaysOnFirstFiveAndFullListUsesStableSelection() {
         let films = (1...10).map { makeForYouItem(id: String($0), title: "电影 \($0)") }
         let preview = LineupSelection(items: films, selection: films[3].key, full: false)

@@ -353,7 +353,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
               </span>
             </div>
             <FilmCollection v-if="resumeList" v-model:selected="resumeSelection" :items="row.items.slice(0, 3)"
-              list :summary="resumeSummary" @details="detailFor($event, row.id)" />
+              list continuous :summary="resumeSummary" @details="detailFor($event, row.id)" />
             <div v-else class="db-resume">
               <button v-for="f in row.items.slice(0, 3)" :key="f.key" type="button"
                 :aria-label="[title(f), remaining(f), '查看详情'].filter(Boolean).join('，')"
