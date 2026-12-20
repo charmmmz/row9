@@ -11,6 +11,7 @@ struct FilmOverview: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showFacts = false
     @State private var showCast = false
+    @State private var hasExpandedCast = false
     @State private var selectedPerson: FilmographySheet.Person?
 
     private var people: [FilmCatalog.Credit] {
@@ -90,7 +91,10 @@ struct FilmOverview: View {
                             label: showCast ? "收起" : "全部 \(cast.count) 人")
                     portraits(cast.prefix(4))
                     if cast.count > 4 {
-                        portraits(cast.dropFirst(4)).padding(.top, 15).cinemaReveal(showCast)
+                        // The disclosure keeps its content mounted for measurement, even when closed.
+                        portraits(cast.dropFirst(4), loadImages: showCast || hasExpandedCast)
+                            .padding(.top, 15).cinemaReveal(showCast)
+                            .onChange(of: showCast) { if showCast { hasExpandedCast = true } }
                     }
                 }
             }
@@ -133,7 +137,7 @@ struct FilmOverview: View {
         }.frame(minHeight: 44).padding(.bottom, 4)
     }
 
-    private func portraits(_ items: ArraySlice<FilmCatalog.Credit>) -> some View {
+    private func portraits(_ items: ArraySlice<FilmCatalog.Credit>, loadImages: Bool = true) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
                                  count: typeSize.isAccessibilitySize ? 2 : 4), spacing: 14) {
             ForEach(items, id: \.identity) { person in
@@ -141,21 +145,21 @@ struct FilmOverview: View {
                     Button {
                         selectedPerson = entry
                     } label: {
-                        portrait(person).frame(maxWidth: .infinity).contentShape(Rectangle())
+                        portrait(person, loadImages: loadImages).frame(maxWidth: .infinity).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("查看电影和剧集作品")
                     .accessibilityIdentifier("credit." + person.identity)
                 } else {
-                    portrait(person)
+                    portrait(person, loadImages: loadImages)
                 }
             }
         }
     }
 
-    private func portrait(_ person: FilmCatalog.Credit) -> some View {
+    private func portrait(_ person: FilmCatalog.Credit, loadImages: Bool) -> some View {
         VStack(spacing: 5) {
-            CreditPortrait(api: session.api, name: person.name, image: person.image, size: 58)
+            CreditPortrait(api: session.api, name: person.name, image: loadImages ? person.image : nil, size: 58)
             Text(person.name).font(.caption.weight(.medium)).lineLimit(2)
             Text(person.role == "creator" ? (film.isTV ? "主创" : "导演") : person.character ?? "主演")
                 .font(.caption2).foregroundStyle(Cinema.quiet).lineLimit(2)

@@ -7,6 +7,7 @@ import type { Catalog } from './filmDetail'
 import { personInitials, personLink, type Credit, type BrowseResult } from './discoverModel'
 import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
+import FramedStill from './FramedStill.vue'
 import { useFilmLayout } from './filmLayout'
 import Notice from './Notice.vue'
 import ResourceModal from './ResourceModal.vue'
@@ -94,8 +95,8 @@ function open(f: Film) {
         :aria-label="entry.credit ? '查看' + entry.name + '的作品' : undefined"
         @click="entry.credit && lookup(entry.credit)">
         <span aria-hidden="true" class="avatar">
-          <img v-if="entry.image && !failed.has(entry.image)" :key="entry.image" :src="entry.image" alt=""
-            loading="lazy" @error="failed.add(entry.image)" />
+          <FramedStill v-if="entry.image && !failed.has(entry.image)" :src="entry.image"
+            mode="portrait" @error="failed.add($event)" />
           <template v-else>{{ entry.initials }}</template>
         </span>
         <strong>{{ entry.name }}</strong>
@@ -108,7 +109,7 @@ function open(f: Film) {
       <a class="person-link" :href="personLink(person.id)" target="_blank" rel="noopener noreferrer"
          :aria-label="'在 TMDB 查看' + person.name + '（新标签页）'">
         <span aria-hidden="true" class="avatar">
-          <img v-if="portrait" :key="portrait" :src="portrait" alt="" @error="failed.add(portrait)" />
+          <FramedStill v-if="portrait" :src="portrait" mode="portrait" @error="failed.add($event)" />
           <template v-else>{{ personInitials(person.name) }}</template>
         </span>
         <span class="person-name">{{ person.name }}<small>TMDB <ArrowUpRight /></small></span>
@@ -170,6 +171,7 @@ function open(f: Film) {
   color: var(--ink);
 }
 .avatar {
+  position: relative;
   display: grid;
   place-items: center;
   width: clamp(52px, 10cqw, min(8dvh, 64px));
@@ -180,13 +182,6 @@ function open(f: Film) {
   background: var(--wash);
   color: var(--quiet);
   font: 600 20px var(--latin), var(--serif);
-}
-.avatar img {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  object-fit: cover;
-  object-position: center 26%;
 }
 .person-link {
   display: inline-flex;

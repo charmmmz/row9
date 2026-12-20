@@ -7,7 +7,7 @@ import socket
 import sqlite3
 import struct
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import closing
 from functools import lru_cache
 from io import BytesIO
@@ -52,6 +52,37 @@ def face_region(result):
                 max(b[2] for b in selected) + .05, max(b[3] for b in selected) + .08)
 
 
+def portrait_region(result):
+    """Return the final square crop, in normalized coordinates of the original portrait."""
+    w, h = result["imageWidth"], result["imageHeight"]
+    if not all(isfinite(v) and v > 0 for v in (w, h)):
+        return None
+    faces = result["facial-recognition"]
+    candidates = []
+    for (x, y, u, v), score in zip(faces["boxes"], faces["scores"], strict=True):
+        if not all(map(isfinite, (x, y, u, v, score))) or score < .6:
+            continue
+        x, y, u, v = max(0, x), max(0, y), min(w, u), min(h, v)
+        fw, fh = u - x, v - y
+        if fw < w * .10 or fh < h * .12:
+            continue
+        cx = (x + u) / 2
+        # Prefer a prominent central face to a bystander in the background.
+        weight = fw * fh * score * (1 - abs(cx / w - .5))
+        candidates.append((weight, cx, y, fw, fh))
+    if not candidates:
+        return None
+    _, cx, top, fw, fh = max(candidates)
+    # Leave room for hair and chin inside the circle. Limit magnification of small faces.
+    shortest = min(w, h)
+    side = min(shortest, max(shortest * .5, fw / .53, fh / .63))
+    left = min(w - side, max(0, cx - side / 2))
+    # Detection returns boxes only. Estimate the eye line without requesting face embeddings.
+    eye_y = top + .36 * fh
+    upper = min(h - side, max(0, eye_y - .42 * side))
+    return _box(left / w, upper / h, (left + side) / w, (upper + side) / h)
+
+
 def contrast_region(image):
     """Estimate visual mass from local contrast. Percentiles suppress isolated edges."""
     gray = image.convert("L").resize((48, 28))
@@ -87,7 +118,7 @@ def contrast_region(image):
     return _box(x, y, u, v)
 
 
-def detect(image, endpoint):
+def detect(image, endpoint, *, portrait=False):
     preview = BytesIO()
     image.save(preview, "JPEG", quality=88)
     entries = {"facial-recognition": {
@@ -99,11 +130,11 @@ def detect(image, endpoint):
         client.trust_env = False
         response = client.post(endpoint.rstrip("/") + "/predict",
                                files={"image": ("still.jpg", preview.getvalue(), "image/jpeg")},
-                               data={"entries": json.dumps(entries)}, timeout=(2, 12),
+                               data={"entries": json.dumps(entries)}, timeout=(2, 3 if portrait else 12),
                                allow_redirects=False)
         if response.status_code != 200:
             raise ValueError("ML unavailable")
-        return face_region(response.json())
+        return portrait_region(response.json()) if portrait else face_region(response.json())
 
 
 def semantic_region(image, path, has_faces):
@@ -139,14 +170,15 @@ def hybrid_region(base, subject, has_faces):
 
 
 class FrameCache:
-    def __init__(self, path, endpoint="", framing_socket=""):
+    def __init__(self, path, endpoint="", framing_socket="", *, portrait=False):
         self.path = Path(path)
         self.endpoint = endpoint
-        self.framing_socket = framing_socket
-        self._profile = "hybrid-v1" if framing_socket else _VERSION
+        self.portrait = portrait
+        self.framing_socket = "" if portrait else framing_socket
+        self._profile = "portrait-v1" if portrait else ("hybrid-v1" if framing_socket else _VERSION)
         self._lock = Lock()
-        self._pending = set()
-        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="still-focus")
+        self._pending = {}
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="portrait-focus" if portrait else "still-focus")
         self._retry_after = 0
         self._semantic_retry_after = 0
 
@@ -158,34 +190,42 @@ class FrameCache:
         return db
 
     def lookup(self, data):
-        if not data or len(data) > _MAX_IMAGE:
+        if not data or len(data) > _MAX_IMAGE or (self.portrait and not self.endpoint):
             return None
         digest = hashlib.sha256(data).hexdigest()
         key = f"{self._profile}:{bool(self.endpoint)}:{digest}"
         with self._lock:
-            if key in self._pending:
-                return None
-            with closing(self._open()) as db:
-                hit = db.execute("SELECT region FROM framing WHERE digest=? AND expires>?",
-                                 (key, time.time())).fetchone()
-            if hit:
-                return json.loads(hit[0])
-            if len(self._pending) < 12:
-                self._pending.add(key)
+            job = self._pending.get(key)
+            if job is None:
+                with closing(self._open()) as db:
+                    hit = db.execute("SELECT region FROM framing WHERE digest=? AND expires>?",
+                                     (key, time.time())).fetchone()
+                if hit:
+                    return json.loads(hit[0])
+                if len(self._pending) >= 12:
+                    return None
                 try:
-                    self._worker.submit(self._analyze, key, data)
+                    job = self._worker.submit(self._analyze, key, data)
                 except RuntimeError:
-                    self._pending.discard(key)
+                    return None
+                self._pending[key] = job
+        # A small budget for the avatar image alone lets warm detections apply on
+        # first paint. A cold model can finish in the background for the next view.
+        if self.portrait:
+            try:
+                return job.result(timeout=.22)
+            except FutureTimeout:
+                return None
         return None
 
     def _analyze(self, key, data):
         try:
             with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP", "AVIF")) as source:
-                if source.width <= source.height or source.width * source.height > 24_000_000:
+                if (not self.portrait and source.width <= source.height) or source.width * source.height > 24_000_000:
                     return
                 source.thumbnail((780, 780))
                 image = ImageOps.exif_transpose(source).convert("RGB")
-            if image.width <= image.height:
+            if not self.portrait and image.width <= image.height:
                 return
             faces = None
             now = int(time.time())
@@ -195,12 +235,12 @@ class FrameCache:
                     degraded = True
                 else:
                     try:
-                        faces = detect(image, self.endpoint)
+                        faces = detect(image, self.endpoint, portrait=self.portrait)
                     except (requests.RequestException, KeyError, ValueError, TypeError, ArithmeticError):
                         self._retry_after = time.monotonic() + 60
                         degraded = True
                         log.warning("Row 9: 人脸检测不可用，暂用本地取景")
-            region = faces or contrast_region(image)
+            region = faces if self.portrait else (faces or contrast_region(image))
             # A failed detector is different from a successful scan without faces.
             if self.framing_socket and not degraded:
                 if time.monotonic() < self._semantic_retry_after:
@@ -218,11 +258,12 @@ class FrameCache:
                 db.execute("DELETE FROM framing WHERE expires<=?", (now,))
                 db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
                            (key, json.dumps(region), now + ttl))
+            return region
         except Exception as error:
-            log.debug("Row 9: 跳过剧照取景 (%s)", type(error).__name__)
+            log.debug("Row 9: 跳过图片取景 (%s)", type(error).__name__)
         finally:
             with self._lock:
-                self._pending.discard(key)
+                self._pending.pop(key, None)
 
 
 @lru_cache(maxsize=1)
@@ -233,11 +274,18 @@ def frame_cache():
                       os.getenv("ROW9_FRAMING_SOCKET", "").strip())
 
 
-def attach_frame(response, data):
+@lru_cache(maxsize=1)
+def portrait_cache():
+    # Do not queue small headshots behind the slower semantic analysis of backdrops.
+    cache = frame_cache()
+    return FrameCache(cache.path, cache.endpoint, portrait=True)
+
+
+def attach_frame(response, data, *, portrait=False):
     """Return the original bytes even on a cold cache, storage failure or older ML service."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        region = frame_cache().lookup(data)
+        region = (portrait_cache() if portrait else frame_cache()).lookup(data)
         if region:
             response.headers["X-Row9-Frame"] = json.dumps(region, separators=(",", ":"))
             response.headers["Cache-Control"] = "private, max-age=300"

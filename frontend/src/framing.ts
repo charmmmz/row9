@@ -1,6 +1,6 @@
 // Normalized bounds include headroom. Keep the crop math aligned with StillLayout on iOS.
 export type Region = [number, number, number, number]
-export type StillMode = 'lineup' | 'ticket' | 'cover'
+export type StillMode = 'lineup' | 'ticket' | 'cover' | 'portrait'
 
 export function readRegion(value: string | null): Region | undefined {
   if (!value) return
@@ -20,6 +20,17 @@ function origin(space: number, size: number, start: number, end: number, aim: nu
 }
 
 export function stillLayout(w: number, h: number, ratio: number, mode: StillMode, region?: Region) {
+  if (mode === 'portrait') {
+    // Portrait metadata describes the crop itself, not a group to fit inside a backdrop.
+    const [l, t, r, b] = region ?? [0, 0, 0, 0]
+    const side = (r - l) * ratio
+    const crop = side >= .49 * Math.min(1, ratio) && Math.abs(side - (b - t)) < .01
+    const height = crop ? Math.max(h / (b - t), w / side) : Math.max(h, w / ratio)
+    const width = height * ratio
+    const x = crop ? Math.max(w - width, -l * width) : (w - width) / 2
+    const y = crop ? Math.max(h - height, -t * height) : (h - height) * .4
+    return { width, height, x, y, left: 0, right: 0, top: 0, bottom: 0 }
+  }
   const lineup = mode === 'lineup'
   const [l, t, r, b] = region ?? [.15, .06, .85, .92]
   const cover = Math.max(h, w / ratio)

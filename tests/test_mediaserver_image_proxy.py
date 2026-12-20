@@ -53,6 +53,31 @@ class MediaServerImageProxyTest(TestCase):
                 self.assertEqual(response.headers["X-Row9-Frame"], "[0.1,0,0.8,0.9]")
                 self.assertIn("private", response.headers["Cache-Control"])
 
+    def test_portrait_framing_requires_auth_and_uses_only_small_tmdb_photos(self):
+        public = "/tmdb/image?url=https://image.tmdb.org/t/p/original/person.jpg"
+        headers = {"Authorization": "mobile-api-key"}
+        with patch("web.main.Config", return_value=FakeConfig()), \
+                patch("web.security.Config", return_value=FakeConfig()), \
+                patch("web.main.tmdb_cache") as tmdb, \
+                patch("app.media.framing.portrait_cache") as portraits, \
+                patch("app.media.framing.frame_cache") as stills:
+            tmdb.return_value.image.return_value = ("image/jpeg", b"portrait")
+            portraits.return_value.lookup.return_value = [.1, .2, .9, .73237]
+            self.assertEqual(self.client.get(public + "&framing=portrait").get_json()["code"], 403)
+            invalid = public.replace("image.tmdb.org", "outside.invalid")
+            self.assertEqual(self.client.get(invalid + "&framing=portrait", headers=headers).status_code, 400)
+            tmdb.assert_not_called()
+            self.assertNotIn("X-Row9-Frame", self.client.get(public).headers)
+            tmdb.return_value.image.assert_called_once_with("https://image.tmdb.org/t/p/original/person.jpg")
+            portraits.assert_not_called()
+            response = self.client.get(public + "&framing=portrait", headers=headers)
+            tmdb.return_value.image.assert_called_with("https://image.tmdb.org/t/p/w185/person.jpg")
+            portraits.return_value.lookup.assert_called_once_with(b"portrait")
+            stills.assert_not_called()
+            self.assertEqual(response.data, b"portrait")
+            self.assertEqual(response.headers["X-Row9-Frame"], "[0.1,0.2,0.9,0.73237]")
+            self.assertIn("private", response.headers["Cache-Control"])
+
     def test_mobile_api_key_can_load_media_server_image(self):
         upstream = Mock(
             status_code=200,

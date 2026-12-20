@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from flask import Response
 
 from app.media.framing import (FrameCache, attach_frame, contrast_region, detect, face_region,
-                               hybrid_region, semantic_region)
+                               hybrid_region, portrait_region, semantic_region)
 
 
 def image_bytes(size=(160, 90), color="gray"):
@@ -40,6 +40,82 @@ class SmartFramingTest(TestCase):
         answer["facial-recognition"] = {"boxes": [[230, -140, 720, 410]], "scores": [.61]}
         self.assertEqual(face_region(answer), [.18, 0, .77, .9])
 
+    def test_portrait_prefers_one_face_and_leaves_chin_and_hair_in_the_circle(self):
+        result = {"imageWidth": 200, "imageHeight": 300, "facial-recognition": {
+            "boxes": [[58, 130, 142, 230], [0, 40, 47, 97], [4, 20, 190, 205]],
+            "scores": [.86, .99, .48]}}
+        l, t, r, b = portrait_region(result)
+        side = (b - t) * 300
+        self.assertAlmostEqual(side, (r - l) * 200, delta=.005)
+        self.assertAlmostEqual((l + r) / 2, .5)
+        self.assertAlmostEqual((130 + 36 - t * 300) / side, .42, places=4)
+        self.assertGreater(b * 300, 230)
+        self.assertLess(t * 300, 130)
+        result["facial-recognition"] = {"boxes": [[165, 260, 200, 300]], "scores": [.9]}
+        self.assertEqual(portrait_region(result), [.5, .66667, 1, 1])
+        result["facial-recognition"] = {"boxes": [[12, 40, 20, 51], [float('nan'), 0, 200, 200]],
+                                       "scores": [.95, .9]}
+        self.assertIsNone(portrait_region(result))
+
+    def portrait_cache(self, endpoint="http://ml:3003"):
+        cache = FrameCache(self.cache.path, endpoint, "/run/test.sock", portrait=True)
+        self.addCleanup(cache._worker.shutdown)
+        return cache
+
+    def test_portrait_uses_detection_only_and_reuses_the_crop_and_no_face_results(self):
+        data = image_bytes((185, 278))
+        other = image_bytes((185, 278), color="black")
+        cache = self.portrait_cache()
+        box = [.1, .2, .9, .73237]
+        with patch("app.media.framing.portrait_cache", return_value=cache), \
+                patch("app.media.framing.detect", side_effect=[box, None]) as ml, \
+                patch("app.media.framing.semantic_region") as focus, \
+                patch("app.media.framing.contrast_region") as contrast:
+            self.assertIsNone(self.portrait_cache(endpoint="").lookup(data))
+            self.assertIsNone(self.analyze(self.cache, data))
+            ml.assert_not_called()
+            response = attach_frame(Response(data), data, portrait=True)
+            self.assertEqual(response.data, data)
+            self.assertEqual(json.loads(response.headers["X-Row9-Frame"]), box)
+            self.assertTrue(ml.call_args.kwargs["portrait"])
+            self.assertEqual(self.portrait_cache().lookup(data), box)
+            for _ in range(2):
+                response = attach_frame(Response(other), other, portrait=True)
+                self.assertNotIn("X-Row9-Frame", response.headers)
+                self.assertEqual(response.data, other)
+            self.assertEqual(ml.call_count, 2)
+            focus.assert_not_called()
+            contrast.assert_not_called()
+
+    def test_slow_portrait_analysis_is_deduplicated_and_available_on_next_load(self):
+        data = image_bytes((185, 278))
+        cache = self.portrait_cache()
+        box = [.1, .2, .9, .73237]
+        release = threading.Event()
+
+        def cold(*args, **kwargs):
+            release.wait(3)
+            return box
+
+        with patch("app.media.framing.detect", side_effect=cold) as ml:
+            try:
+                self.assertIsNone(cache.lookup(data))
+                self.assertIsNone(cache.lookup(data))
+            finally:
+                release.set()
+            cache._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(cache.lookup(data), box)
+            ml.assert_called_once()
+
+    def test_portrait_outage_falls_back_and_retries_early(self):
+        cache = self.portrait_cache()
+        with patch("app.media.framing.detect", side_effect=ValueError) as ml:
+            for tone in ["black", "white"]:
+                self.assertIsNone(cache.lookup(image_bytes((185, 185), tone)))
+            ml.assert_called_once()
+            with closing(sqlite3.connect(cache.path)) as db:
+                self.assertLessEqual(db.execute("SELECT max(expires) FROM framing").fetchone()[0], time.time() + 300)
+
     def test_detection_only_sends_preview_without_credentials_or_redirects(self):
         with patch("app.media.framing.requests.Session") as session:
             client = session.return_value.__enter__.return_value
@@ -51,12 +127,19 @@ class SmartFramingTest(TestCase):
             args = client.post.call_args.kwargs
             self.assertFalse(args["allow_redirects"])
             self.assertEqual(set(json.loads(args["data"]["entries"])["facial-recognition"]), {"detection"})
+            result = {"imageWidth": 185, "imageHeight": 278,
+                      "facial-recognition": {"boxes": [[48, 130, 128, 228]], "scores": [.93]}}
+            client.post.return_value = Mock(status_code=200, json=lambda: result)
+            crop = detect(Image.new("RGB", (185, 278)), "http://ml:3003", portrait=True)
+            self.assertEqual(crop, portrait_region(result))
+            self.assertEqual(client.post.call_args.kwargs["data"], args["data"])
 
     def test_nonblocking_and_deduplicated_with_persistent_results(self):
         started, release = threading.Event(), threading.Event()
         box = [.25, .1, .7, .9]
 
-        def sample(*_):
+        def sample(*_, portrait):
+            self.assertFalse(portrait)
             started.set()
             release.wait(3)
             return box

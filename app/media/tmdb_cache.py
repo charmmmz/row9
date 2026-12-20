@@ -20,7 +20,7 @@ _IMAGE = re.compile(r"/t/p/(original|[wh][0-9]+(?:_[a-zA-Z0-9_]+)?)/([a-zA-Z0-9_
 _log = logging.getLogger(__name__)
 
 
-def image_url(url, *, preview=False):
+def image_url(url, *, preview=False, portrait=False):
     """Only public CDN paths. Keep original artwork and list renditions separate."""
     try:
         parts = urlsplit(url or "")
@@ -32,7 +32,9 @@ def image_url(url, *, preview=False):
     if not match:
         return None
     size, file = match.groups()
-    if preview and size in ("original", "w1280"):
+    if portrait:
+        size = "w185"
+    elif preview and size in ("original", "w1280"):
         size = "w780"
     return f"https://image.tmdb.org/t/p/{size}/{file}"
 

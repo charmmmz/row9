@@ -117,7 +117,7 @@ def douban_image():
 
 @App.route('/tmdb/image', methods=['GET'])
 def tmdb_image():
-    if request.args.get("framing") == "1":
+    if request.args.get("framing") in ("1", "portrait"):
         return _framed_tmdb()
     return _tmdb_image()
 
@@ -128,7 +128,8 @@ def _framed_tmdb():
 
 
 def _tmdb_image(framed=False):
-    target = image_url(request.args.get("url"), preview=request.args.get("size") == "w780")
+    portrait = framed and request.args.get("framing") == "portrait"
+    target = image_url(request.args.get("url"), preview=request.args.get("size") == "w780", portrait=portrait)
     if not target:
         return make_response("", 400)
     image = tmdb_cache().image(target)
@@ -138,7 +139,7 @@ def _tmdb_image(framed=False):
     response = make_response(data)
     response.headers["Content-Type"] = mime
     response.headers["Cache-Control"] = "public, max-age=86400"
-    return attach_frame(response, data) if framed else response
+    return attach_frame(response, data, portrait=portrait) if framed else response
 
 
 @App.route('/mediaserver/image', methods=['GET'])

@@ -1512,8 +1512,7 @@ struct HomeAuthenticatedRemoteImage: View {
     let api: any AuthenticatedImageAPI
     var fallbackPath: String? = nil
     var onPrimaryFailure: (() -> Void)? = nil
-    var imageAlignment: Alignment = .center
-    var framed = false
+    var framing: StillMode? = nil
 
     @State private var region: CGRect?
     @State private var image: UIImage?
@@ -1524,9 +1523,9 @@ struct HomeAuthenticatedRemoteImage: View {
         GeometryReader { proxy in
             Group {
                 if let image {
-                    if framed, image.size.width > image.size.height {
+                    if let framing, framing == .portrait || image.size.width > image.size.height {
                         FramedStill(image: Image(uiImage: image), ratio: image.size.width / image.size.height,
-                                    region: region, mode: .cover)
+                                    region: region, mode: framing)
                     } else {
                         Image(uiImage: image).resizable().scaledToFill()
                     }
@@ -1543,11 +1542,7 @@ struct HomeAuthenticatedRemoteImage: View {
                     .foregroundStyle(.white.opacity(0.54))
                 }
             }
-            .frame(
-                width: proxy.size.width,
-                height: proxy.size.height,
-                alignment: image == nil ? .center : imageAlignment
-            )
+            .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
         }
         .background(Color.black)
@@ -1556,6 +1551,7 @@ struct HomeAuthenticatedRemoteImage: View {
             image = nil
             didFail = false
             guard let resolvedURL else {
+                if framing == .portrait { onPrimaryFailure?() }
                 return
             }
             isLoading = true
@@ -1566,8 +1562,8 @@ struct HomeAuthenticatedRemoteImage: View {
             for url in [resolvedURL, fallback == resolvedURL ? nil : fallback].compactMap({ $0 }) {
                 if Task.isCancelled { return }
                 let response: StillResponse?
-                if framed && url == resolvedURL {
-                    response = try? await api.fetchFramedImage(from: url)
+                if let framing, url == resolvedURL {
+                    response = try? await api.fetchFramedImage(from: url, portrait: framing == .portrait)
                 } else {
                     response = try? await StillResponse(api.fetchAuthenticatedImage(from: url))
                 }

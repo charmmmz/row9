@@ -37,11 +37,11 @@ extension NastoolAPIClient: ForYouAPI {}
 
 protocol AuthenticatedImageAPI: Sendable {
     func fetchAuthenticatedImage(from url: URL) async throws -> Data
-    func fetchFramedImage(from url: URL) async throws -> StillResponse
+    func fetchFramedImage(from url: URL, portrait: Bool) async throws -> StillResponse
 }
 
 extension AuthenticatedImageAPI {
-    func fetchFramedImage(from url: URL) async throws -> StillResponse {
+    func fetchFramedImage(from url: URL, portrait: Bool) async throws -> StillResponse {
         StillResponse(try await fetchAuthenticatedImage(from: url))
     }
 }

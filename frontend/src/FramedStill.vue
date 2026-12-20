@@ -23,8 +23,10 @@ watch(() => props.src, async (src, _, cleanup) => {
   })
   if (!src) return
   try {
-    const framed = /^\/(tmdb|mediaserver)\/image\?/.test(src)
-    const response = await fetch(framed ? src + '&framing=1' : src, {
+    const portrait = props.mode === 'portrait'
+    const framed = portrait ? src.startsWith('/tmdb/image?') : /^\/(tmdb|mediaserver)\/image\?/.test(src)
+    const url = framed ? src + '&framing=' + (portrait ? 'portrait' : '1') : src
+    const response = await fetch(url, {
       signal: controller.signal, priority: props.priority, mode: 'same-origin',
     })
     if (!response.ok) throw new Error()
@@ -35,7 +37,7 @@ watch(() => props.src, async (src, _, cleanup) => {
     image.src = blob
     await image.decode()
     // A server may substitute the primary poster for a missing backdrop.
-    if (image.naturalWidth <= image.naturalHeight) throw new Error()
+    if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
     if (controller.signal.aborted) return
     scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
       bounds: readRegion(response.headers.get('X-Row9-Frame')) }
@@ -53,7 +55,7 @@ const composition = computed(() => {
     'linear-gradient(' + angle + 'deg, transparent, black ' + a * 100 + '%, black ' + (1 - b) * 100 + '%, transparent)'
   return {
     width: width + 'px', height: height + 'px', left: x + 'px', top: y + 'px',
-    maskImage: [fade(90, left, right), fade(180, top, bottom)].join(','),
+    maskImage: props.mode === 'portrait' ? undefined : [fade(90, left, right), fade(180, top, bottom)].join(','),
     backgroundImage: 'url("' + scene.value.url + '")',
   }
 })
@@ -62,7 +64,7 @@ const composition = computed(() => {
 <template>
   <span ref="host" class="framed-still" :class="{ panorama: mode === 'lineup' }" aria-hidden="true">
     <template v-if="scene && composition">
-      <span class="extension" :style="{ backgroundImage: composition.backgroundImage }"></span>
+      <span v-if="mode !== 'portrait'" class="extension" :style="{ backgroundImage: composition.backgroundImage }"></span>
       <span class="subject" :style="composition"></span>
     </template>
   </span>

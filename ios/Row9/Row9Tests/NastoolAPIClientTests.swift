@@ -1493,6 +1493,86 @@ final class NastoolAPIClientTests: XCTestCase {
         XCTAssertEqual(response.data.undoToken, "undo-1")
     }
 
+    @MainActor
+    func testCollapsedCreditsOnlyRequestTheFirstFourPortraits() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let people = (1...6).map { index in
+            ["id": String(index), "role": index == 1 ? "creator" : "actor", "name": "Person \(index)",
+             "image": "https://image.tmdb.org/t/p/w185/\(index).jpg"]
+        }
+        let catalog = try JSONDecoder().decode(FilmCatalog.self, from: JSONSerialization.data(withJSONObject: ["people": people]))
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data(#"{"key":"MOV:2","title":"Test","type":"MOV"}"#.utf8))
+        let loaded = (1...4).map { expectation(description: "Person \($0)") }
+        let pixels = try XCTUnwrap(UIImage(systemName: "person.fill")?.pngData())
+        MockURLProtocol.requestHandler = { @Sendable request in
+            let url = try XCTUnwrap(request.url)
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(url.path, "/tmdb/image")
+            XCTAssertTrue(query.contains(URLQueryItem(name: "framing", value: "portrait")))
+            let image = try XCTUnwrap(query.first { $0.name == "url" }?.value)
+            let index = try XCTUnwrap(people.prefix(4).firstIndex { $0["image"] == image })
+            loaded[index].fulfill()
+            return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                headerFields: ["Content-Type": "image/png"])), pixels)
+        }
+        let view = FilmOverview(session: CompanionSession(api: api), film: film, catalog: catalog,
+                                home: nil, detail: nil, additionalScores: [], onMovie: { _ in })
+        let controller = UIHostingController(rootView: view)
+        window.rootViewController = controller
+        window.isHidden = false
+        let result = await XCTWaiter.fulfillment(of: loaded, timeout: 4)
+        XCTAssertEqual(result, .completed)
+        for width: CGFloat in [320, 560] {
+            let size = controller.sizeThatFits(in: CGSize(width: width, height: 900))
+            XCTAssertGreaterThan(size.height, 100)
+            XCTAssertLessThanOrEqual(size.width, width + 1)
+        }
+    }
+
+    func testPortraitFramingOnlyOptsInAtTheAuthenticatedTMDBProxy() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let base = try XCTUnwrap(URL(string: "https://nas.example.com"))
+        let client = NastoolAPIClient(baseURL: base, session: URLSession(configuration: configuration), token: "test")
+        let url = try XCTUnwrap(HomeImageURLResolver.resolvedURL(
+            path: "https://image.tmdb.org/t/p/w185/avatar.jpg", baseURL: base))
+        MockURLProtocol.requestHandler = { request in
+            let target = try XCTUnwrap(request.url)
+            let items = try XCTUnwrap(URLComponents(url: target, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(target.path, "/tmdb/image")
+            XCTAssertEqual(items.filter { $0.name == "framing" }.map(\.value), ["portrait"])
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "test")
+            return (try XCTUnwrap(HTTPURLResponse(url: target, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "image/jpeg", "X-Row9-Frame": "[0.125,0.5,0.875,0.875]"
+            ])), Data([1, 2]))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+        let response = try await client.fetchFramedImage(from: url, portrait: true)
+        XCTAssertEqual(response.region, CGRect(x: 0.125, y: 0.5, width: 0.75, height: 0.375))
+        let other = try XCTUnwrap(URL(string: "https://other.example.com/tmdb/image?url=other"))
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url, other)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            return (try XCTUnwrap(HTTPURLResponse(url: other, statusCode: 200, httpVersion: nil,
+                                                 headerFields: ["Content-Type": "image/jpeg"])), Data([3]))
+        }
+        let fallback = try await client.fetchFramedImage(from: other, portrait: true)
+        XCTAssertNil(fallback.region)
+        XCTAssertEqual(fallback.data, Data([3]))
+    }
+
     func testFramedImageKeepsAuthAndReadsOnlyOptionalBounds() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]

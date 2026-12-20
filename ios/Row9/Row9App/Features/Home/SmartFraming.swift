@@ -28,7 +28,7 @@ final class StillImage: Sendable {
     }
 }
 
-enum StillMode { case lineup, ticket, cover }
+enum StillMode { case lineup, ticket, cover, portrait }
 
 // Same top-left normalized coordinates and crop constraints as frontend/src/framing.ts.
 struct StillLayout {
@@ -39,6 +39,19 @@ struct StillLayout {
         let w = size.width, h = size.height
         guard w > 0, h > 0, ratio > 0 else {
             frame = .zero
+            fade = EdgeInsets()
+            return
+        }
+        if mode == .portrait {
+            // The detector supplies a square crop in source pixels. Reject tiny or non-square crops.
+            let box = region ?? .zero
+            let side = box.width * ratio
+            let crop = side >= 0.49 * min(1, ratio) && abs(side - box.height) < 0.01
+            let height = crop ? max(h / box.height, w / side) : max(h, w / ratio)
+            let width = height * ratio
+            let x = crop ? max(w - width, -box.minX * width) : (w - width) / 2
+            let y = crop ? max(h - height, -box.minY * height) : (h - height) * 0.4
+            frame = CGRect(x: x, y: y, width: width, height: height)
             fade = EdgeInsets()
             return
         }
@@ -91,6 +104,7 @@ struct FramedStill: View {
             let size = proxy.size
             let layout = StillLayout(size: size, ratio: ratio, mode: mode, region: region)
             let box = layout.frame
+            let subject = image.resizable().frame(width: box.width, height: box.height)
             ZStack(alignment: .topLeading) {
                 if box.width < size.width - 0.5 || box.height < size.height - 0.5 || mode == .lineup {
                     image.resizable().scaledToFill()
@@ -98,11 +112,14 @@ struct FramedStill: View {
                         .clipped().scaleEffect(1.15).blur(radius: 14, opaque: true)
                         .brightness(-0.12).opacity(mode == .lineup ? 0.48 : 1)
                 }
-                image.resizable()
-                    .frame(width: box.width, height: box.height)
-                    .mask { seam(layout.fade.leading, layout.fade.trailing, horizontal: true) }
-                    .mask { seam(layout.fade.top, layout.fade.bottom, horizontal: false) }
-                    .offset(x: box.minX, y: box.minY)
+                if mode == .portrait {
+                    subject.offset(x: box.minX, y: box.minY)
+                } else {
+                    subject
+                        .mask { seam(layout.fade.leading, layout.fade.trailing, horizontal: true) }
+                        .mask { seam(layout.fade.top, layout.fade.bottom, horizontal: false) }
+                        .offset(x: box.minX, y: box.minY)
+                }
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()

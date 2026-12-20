@@ -5,6 +5,24 @@ import XCTest
 
 @MainActor
 final class HomeStoreTests: XCTestCase {
+    func testCreditsAndProfileFrameTheSameSquareAndHandleMissingBounds() {
+        let box = StillResponse(Data(), header: "[0.125,0.5,0.875,0.875]").region
+        for edge: CGFloat in [58, 80] {
+            let size = CGSize(width: edge, height: edge)
+            let crop = StillLayout(size: size, ratio: 0.5, mode: .portrait, region: box).frame
+            XCTAssertEqual(crop.width / crop.height, 0.5, accuracy: 0.0001)
+            XCTAssertEqual(crop.minX + crop.width * 0.125, 0, accuracy: 0.001)
+            XCTAssertEqual(crop.minY + crop.height * 0.5, 0, accuracy: 0.001)
+            XCTAssertEqual(crop.minY + crop.height * 0.875, edge, accuracy: 0.001)
+        }
+        let size = CGSize(width: 60, height: 60)
+        for header in ["", "[0,0,1,1]", "[0.3,0.2,0.4,0.25]"] {
+            let region = StillResponse(Data(), header: header).region
+            let frame = StillLayout(size: size, ratio: 0.5, mode: .portrait, region: region).frame
+            XCTAssertEqual(frame, CGRect(x: 0, y: -24, width: 60, height: 120))
+        }
+    }
+
     func testSmartFramingFitsGroupsAndRespondsToDifferentViewports() throws {
         let raw = StillResponse(Data(), header: "[0.12,0.05,0.73,0.83]")
         let box = try XCTUnwrap(raw.region)

@@ -427,7 +427,7 @@ final class LineupArtwork {
                 guard !Task.isCancelled else { return nil }
                 let response: StillResponse
                 do {
-                    if framed { response = try await api.fetchFramedImage(from: url) }
+                    if framed { response = try await api.fetchFramedImage(from: url, portrait: false) }
                     else { response = StillResponse(try await api.fetchAuthenticatedImage(from: url)) }
                 } catch { return nil }
                 guard !Task.isCancelled,

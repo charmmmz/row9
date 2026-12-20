@@ -12,7 +12,7 @@ struct CreditPortrait: View {
         Group {
             if let path = [image, fallback].compactMap({ $0?.filmText }).first(where: { !failed.contains($0) }) {
                 HomeAuthenticatedRemoteImage(path: path, baseURL: api.baseURL, api: api,
-                                             onPrimaryFailure: { failed.insert(path) }, imageAlignment: .top)
+                                             onPrimaryFailure: { failed.insert(path) }, framing: .portrait)
             } else {
                 let initials = name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)
                 Cinema.wash.overlay {

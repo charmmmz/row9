@@ -446,13 +446,13 @@ final class NastoolAPIClient: @unchecked Sendable {
         try await loadImage(url).data
     }
 
-    func fetchFramedImage(from url: URL) async throws -> StillResponse {
-        guard isSameOriginAsBaseURL(url), ["/tmdb/image", "/mediaserver/image"].contains(url.path),
+    func fetchFramedImage(from url: URL, portrait: Bool = false) async throws -> StillResponse {
+        guard isSameOriginAsBaseURL(url), url.path == "/tmdb/image" || (!portrait && url.path == "/mediaserver/image"),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return try await loadImage(url)
         }
         parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "framing" } + [
-            URLQueryItem(name: "framing", value: "1")
+            URLQueryItem(name: "framing", value: portrait ? "portrait" : "1")
         ]
         return try await loadImage(parts.url ?? url)
     }
