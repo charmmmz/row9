@@ -229,20 +229,27 @@ button, input { font: inherit; }
     transform-origin: left center;
 }
 
+/* Edge can preview saved credentials before the placeholder-based label updates. */
 .nastool-login-field:focus-within label,
-.nastool-login-field:has(input:not(:placeholder-shown)) label {
+.nastool-login-field:has(input:not(:placeholder-shown)) label,
+.nastool-login-field:has(input:is(:autofill, :-webkit-autofill)) label {
     transform: translateY(-0.78rem) scale(0.78);
 }
 
+.nastool-login-field:has(input:is(:autofill, :-webkit-autofill)) label {
+    transition: none;
+}
+
 .nastool-login-field input {
+    --input-scale: 1;
     flex: 1;
     min-width: 0;
-    height: 4.5rem;
+    height: calc(4.5rem / var(--input-scale));
     font: inherit;
     font-size: 1.0625rem;
     background: transparent;
     color: var(--ink);
-    padding: 1.18rem 0 0;
+    padding: calc(1.18rem / var(--input-scale)) 0 0;
     border: 0;
     outline: 0;
 }
@@ -252,6 +259,16 @@ button, input { font: inherit; }
     box-shadow: inset 0 0 0 4.5rem var(--panel);
     -webkit-text-fill-color: var(--ink);
     caret-color: var(--ink);
+}
+
+/* Match Chromium's preview font after the first click. Scale its small control
+   font to roughly 17px while keeping the input height and padding unchanged. */
+@supports (font: -webkit-small-control) and (zoom: 1.25) {
+    .nastool-login-field input:-webkit-autofill {
+        --input-scale: 1.25;
+        font: -webkit-small-control;
+        zoom: var(--input-scale);
+    }
 }
 
 .nastool-login-field:focus-within,
@@ -358,7 +375,7 @@ button, input { font: inherit; }
     .nastool-login-card { padding: 2rem 0 max(2rem, env(safe-area-inset-bottom)); }
     .nastool-login-card h1 { margin-bottom: 1rem; font-size: 1.875rem; }
     .nastool-login-field { min-height: 4.25rem; }
-    .nastool-login-field input { height: 4.125rem; }
+    .nastool-login-field input { height: calc(4.125rem / var(--input-scale)); }
     .nastool-login-remember { margin: 0.8rem 0 1.1rem; }
     .nastool-login-film-overview { max-height: 3.2em; font-size: 0.8125rem; }
     .show-wallpaper .nastool-login-film { bottom: 1.25rem; }
