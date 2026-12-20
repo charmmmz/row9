@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ref } from 'vue'
-import { backdrop, imageUrl, previewBackdrop, titleLogo, useLibraryBackdrop } from '../src/artwork.ts'
+import { backdrop, cachedLibraryBackdrop, imageUrl, previewBackdrop, titleLogo, useLibraryBackdrop } from '../src/artwork.ts'
 
 const item = { key: 'MOV:10', local: true, media_server: 'jellyfin', item_id: 'movie-1' }
 const server = '/mediaserver/image?item_id=movie-1&image_type=Backdrop'
@@ -30,6 +30,49 @@ test('library keeps the media server backdrop when metadata arrives or is alread
   assert.equal(art.value, server)
   assert.equal(useLibraryBackdrop({ ...item, media_server: 'emby', backdrop: tmdb }, catalog).art.value, server)
   assert.equal(backdrop({ ...item, backdrop: tmdb }), proxy, 'other views keep their explicit artwork')
+})
+
+test('a refresh can start with the verified backdrop but never a different copy or list preview', () => {
+  const tagged = server + '&tag=one'
+  assert.equal(cachedLibraryBackdrop(item, tagged), tagged)
+  assert.equal(cachedLibraryBackdrop({ ...item, backdrop: tagged }), tagged)
+  assert.equal(cachedLibraryBackdrop({ ...item, backdrop: tmdb }), '')
+  assert.equal(cachedLibraryBackdrop({ ...item, item_id: 'movie-2' }, tagged), '')
+  for (const other of [server, tagged.replace('Backdrop', 'Logo'), tagged.replace('Backdrop', 'Primary'),
+    tagged.replace('movie-1', ''), proxy, 'https://example.org' + tagged]) {
+    assert.equal(cachedLibraryBackdrop(item, other), '')
+  }
+})
+
+test('a cold visit waits for the library, a revisit keeps the visible revision and the next uses its replacement', () => {
+  const checking = ref(true)
+  const version = ref()
+  const visit = () => useLibraryBackdrop({ ...item, backdrop: tmdb }, ref(), version, checking)
+  const cold = visit()
+  assert.equal(cold.art.value, '')
+  version.value = server + '&tag=one'
+  checking.value = false
+  assert.equal(cold.art.value, version.value)
+  checking.value = true
+  const warm = visit()
+  assert.equal(warm.art.value, version.value)
+  version.value = server + '&tag=two'
+  checking.value = false
+  assert.equal(warm.art.value, server + '&tag=one')
+  assert.equal(visit().art.value, version.value)
+})
+
+test('a failed cached backdrop can recover from a new revision or fall back to the catalog', () => {
+  const checking = ref(true)
+  const version = ref(server + '&tag=old')
+  const { art, reject } = useLibraryBackdrop(item, ref({ backdrop: tmdb }), version, checking)
+  reject(art.value)
+  assert.equal(art.value, '')
+  version.value = server + '&tag=new'
+  checking.value = false
+  assert.equal(art.value, version.value)
+  reject(art.value)
+  assert.equal(art.value, proxy)
 })
 
 test('missing server art can fall back before or after the catalog response', () => {

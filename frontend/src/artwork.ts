@@ -34,6 +34,18 @@ export function previewBackdrop(item: Film) {
   return url.startsWith('/tmdb/image?') ? url + '&size=w780' : url
 }
 
+// While holdings refresh, only reuse a versioned backdrop for this copy.
+// The browser can reuse the image and its framing headers under the same URL.
+export function cachedLibraryBackdrop(item: Film, version?: string) {
+  const url = version || (item.media_server === 'jellyfin' && item.local && item.item_id && item.backdrop)
+  if (!url || !url.startsWith('/mediaserver/image?')) return ''
+  const params = new URLSearchParams(url.split('?')[1])
+  const id = params.get('item_id')
+  if (!id || (item.item_id && id !== item.item_id)) return ''
+  if (params.get('image_type') !== 'Backdrop' || !params.get('tag')) return ''
+  return url
+}
+
 // LibraryDetail is keyed by work. Keep the current image until it fails, even
 // when the catalog fills in a different URL or the holdings query refreshes.
 export function useLibraryBackdrop(item: Film, catalog: Ref<Film | undefined>,
@@ -42,7 +54,10 @@ export function useLibraryBackdrop(item: Film, catalog: Ref<Film | undefined>,
   const failed = ref(new Set<string>())
   const art = computed<string>((current) => {
     if (current && !failed.value.has(current)) return current
-    if (checking?.value && item.media_server === 'jellyfin' && !failed.value.size) return ''
+    if (checking?.value && item.media_server === 'jellyfin') {
+      const cached = cachedLibraryBackdrop(item, version?.value)
+      return failed.value.has(cached) ? '' : cached
+    }
     const candidates = [version?.value || primary, imageUrl(item.backdrop), imageUrl(catalog.value?.backdrop)]
     return candidates.find((url) => url && !failed.value.has(url)) || ''
   })

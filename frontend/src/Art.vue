@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import FramedStill from './FramedStill.vue'
 import { computed, ref } from 'vue'
-import { backdrop, type Film } from './api'
+import type { Film } from './api'
+import { backdrop, cachedLibraryBackdrop } from './artwork'
 import Poster from './Poster.vue'
 
 const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean; detail?: boolean }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
+// A refresh can finish before image.decode(). Only the opening revision skips the fade.
+const cached = props.detail ? cachedLibraryBackdrop(props.item, props.library?.backdrop) : ''
 // Keep the artwork the user opened, even when the catalog supplies a different backdrop.
 const source = computed<string>((previous) => {
-  if (previous && ready.value && !failed.value.has(previous)) return previous
-  if (props.checking && !previous) return ''
+  if (previous && (ready.value || props.checking) && !failed.value.has(previous)) return previous
+  if (props.checking) return failed.value.has(cached) ? '' : cached
   const jellyfin = props.item.media_server === 'jellyfin' && props.item.item_id
   const local = props.library?.backdrop || (jellyfin ? backdrop({ ...props.item, backdrop: undefined }) : '')
   const seed = backdrop(props.item)
@@ -29,7 +32,7 @@ function onError() {
     <FramedStill
       v-else-if="source"
       class="shot"
-      :class="{ ready }"
+      :class="{ ready, cached: source === cached }"
       :src="source"
       :mode="detail ? 'detail' : 'cover'"
       @load="ready = true"
@@ -56,6 +59,7 @@ function onError() {
 .shot.ready {
   opacity: 1;
 }
+.shot.cached { transition: none }
 .orbit-lines {
   position: absolute;
   left: -22%;

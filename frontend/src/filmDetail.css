@@ -118,9 +118,6 @@ dialog.drawer:has(.detail-wide) {
   gap: clamp(10px, 2.1cqw, 15px);
   text-shadow: 0 1px 5px #0009;
 }
-.fd-cover:not(:has(.scene .shot, .scene .print img)) .fd-title {
-  width: calc(100% - 2 * var(--gutter));
-}
 .fd-cover .print:has(.placeholder) { display: none }
 .fd-kicker, .fd-kicker span {
   display: flex;
