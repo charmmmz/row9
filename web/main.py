@@ -34,7 +34,7 @@ from config import Config
 from web.action import WebAction
 from web.apiv1 import apiv1_bp
 from web.backend import web_home
-from web.backend.clearlogo import prepare_logo, tmdb_logo
+from web.backend.clearlogo import library_host, library_logo, tmdb_logo
 from web.backend.WXBizMsgCrypt3 import WXBizMsgCrypt
 from web.backend.user import User
 from web.backend.wallpaper import get_login_wallpaper
@@ -186,13 +186,18 @@ def mediaserver_image():
     if server_type not in ("emby", "jellyfin"):
         return make_response("", 404)
     server_config = Config().get_config(server_type) or {}
-    host = str(server_config.get("host") or "").strip()
+    host = library_host(server_config.get("host"))
     api_key = str(server_config.get("api_key") or "").strip()
     if not host or not api_key:
         return make_response("", 404)
-    if not host.startswith(("http://", "https://")):
-        host = "http://" + host
-    host = host.rstrip("/") + "/"
+    if image_type == "Logo":
+        data = library_logo(server_type, host, api_key, item_id, request.args.get("tag"))
+        if not data:
+            return make_response("", 404 if data is None else 204)
+        response = make_response(data)
+        response.mimetype = "image/png"
+        response.headers["Cache-Control"] = "private, max-age=604800"
+        return response
     path = "emby/Items" if server_type == "emby" else "Items"
     target = "%s%s/%s/Images/%s" % (
         host,
@@ -204,8 +209,6 @@ def mediaserver_image():
         "maxWidth": 1600 if image_type == "Backdrop" else 780,
         "quality": 88
     }
-    if image_type == "Logo":
-        image_params["format"] = "Png"
     image_headers = None
     if server_type == "jellyfin":
         image_headers = Jellyfin.auth_headers(api_key)
@@ -217,15 +220,8 @@ def mediaserver_image():
     )
     if not res or res.status_code != 200 or not res.content:
         return make_response("", 404)
-    if image_type == "Logo":
-        data = prepare_logo(res.content)
-        if not data:
-            return make_response("", 204)
-        response = make_response(data)
-        response.mimetype = "image/png"
-    else:
-        response = make_response(res.content)
-        response.headers["Content-Type"] = res.headers.get("content-type") or "image/jpeg"
+    response = make_response(res.content)
+    response.headers["Content-Type"] = res.headers.get("content-type") or "image/jpeg"
     response.headers["Cache-Control"] = "private, max-age=604800"
     if image_type == "Backdrop" and request.args.get("framing") == "1":
         return attach_frame(response, res.content)

@@ -148,7 +148,8 @@ class MobileHomeFeedTest(TestCase):
         self.assertFalse(service_cls.call_args.kwargs["hydrate_external_ratings"])
         self.assertFalse(service_cls.call_args.kwargs["hydrate_tmdb_details"])
 
-    def test_trending_today_uses_movie_and_tv_day_endpoints(self):
+    @patch("web.action.warm_logos")
+    def test_trending_today_uses_movie_and_tv_day_endpoints(self, warm):
         fake_media = FakeMedia()
 
         with patch("web.action.Media", return_value=fake_media), \
@@ -166,6 +167,7 @@ class MobileHomeFeedTest(TestCase):
             ("movie", "day", 1),
             ("tv", "day", 1)
         ])
+        warm.assert_called_once_with(response["items"], library=True)
         self.assertEqual([item["type"] for item in response["items"]], ["MOV", "TV"])
         self.assertEqual(response["items"][0]["ratings"], [{
             "source": "tmdb",

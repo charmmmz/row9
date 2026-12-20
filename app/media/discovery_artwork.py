@@ -47,6 +47,7 @@ def warm_first_screen(items, *, trakt=False):
 def refresh_discovery_artwork():
     """Refresh daily/weekly charts plus recently used first pages in the configured language."""
     from app.media import Media
+    from web.backend.logo_warmup import warm_logos
     cache = tmdb_cache()
     recent = cache.recent()
     media = Media()
@@ -60,6 +61,13 @@ def refresh_discovery_artwork():
     for action, query in dict.fromkeys(feeds):
         try:
             result = media.trending.public_feed(action, query, refresh=True)
+            category = action.split("/")[2]
+            cards = []
+            for item in result["results"][:20]:
+                kind = {"movie": "MOV", "tv": "TV"}.get(item.get("media_type") or category)
+                if kind:
+                    cards.append({"type": kind, "tmdbid": item.get("id")})
+            warm_logos(cards, library=True)
             for item in result["results"][:6]:
                 if item.get("media_type") == "person":
                     continue

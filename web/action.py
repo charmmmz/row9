@@ -38,7 +38,8 @@ from app.media.library_recommendation import LibraryRecommendationService
 from app.media.for_you import ForYouService
 from app.viewing_profiles import ViewingProfiles
 from app.helper.progress_helper import search_progress_for
-from web.security import account_key, is_admin
+from web.backend.logo_warmup import warm_logos
+from web.security import account_key, is_admin, request_user
 from app import row9_discovery
 from app.media.recommendation import RecommendationService
 from app.media.tmdb_release_cache import TMDBReleaseDatesCache
@@ -117,6 +118,11 @@ def safe_current_username():
         return getattr(current_user, "username", "") or ""
     except Exception:
         return ""
+
+
+def _warm_discovery_logos(items):
+    user = request_user()
+    warm_logos(items, library=user is None or "我的媒体库" in (user.pris or "").split(","))
 
 
 class WebAction:
@@ -2583,7 +2589,7 @@ class WebAction:
     def get_recommend(self, data):
         if (data or {}).get("type") == "TRAKT" and has_request_context() and not is_admin():
             return {"code": 403, "msg": "仅管理员可访问个人 Trakt 推荐"}
-        return RecommendationService(
+        result = RecommendationService(
             search_provider=lambda keyword, source, page: [
                 media.to_dict() for media in WebUtils.search_media_infos(
                     keyword=keyword,
@@ -2593,6 +2599,12 @@ class WebAction:
             ],
             downloaded_provider=lambda page: self.get_downloaded({"page": page}).get("Items")
         ).get_recommend(data)
+        options = data or {}
+        if str(options.get("page") or 1) == "1" and (
+                options.get("type") in ("TRENDING", "TRAKT", "DISCOVER")
+                or options.get("subtype") in ("hm", "ht")):
+            _warm_discovery_logos((result.get("Items") or [])[:20])
+        return result
 
     @staticmethod
     def get_up_next(data):
@@ -2711,6 +2723,7 @@ class WebAction:
             log_step("library state", step_started_at, " items=%s" % len(items))
         if page == 1:
             warm_first_screen(items, trakt=group == "recommend")
+            _warm_discovery_logos(items[:20])
         default_rating_source = "trakt" if group == "recommend" else "tmdb"
         step_started_at = time.time()
         for res in items:
@@ -3742,10 +3755,14 @@ class WebAction:
         """
         data = data or {}
         viewer = ViewingProfiles().resolve(account_key())
-        return LibraryRecommendationService().get_featured_movie(
+        result = LibraryRecommendationService().get_featured_movie(
             user_id=viewer.media_user, scope=viewer.scope,
             offset=data.get("offset"), direction=data.get("direction", 1)
         )
+        if result.get("code") == 0 and result.get("data"):
+            item = result["data"]
+            _warm_discovery_logos([{**item, "item_id": item.get("id")}])
+        return result
 
     @staticmethod
     def get_for_you(data=None):
@@ -3756,6 +3773,9 @@ class WebAction:
             limit=data.get("limit"), library_home=data.get("library_home") is True
         )
         result.pop("scope", None)
+        if result.get("code") == 0:
+            for section in result.get("sections") or []:
+                _warm_discovery_logos((section.get("items") or [])[:10])
         return result
 
     @staticmethod

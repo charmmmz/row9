@@ -14,7 +14,7 @@ from app.utils.types import MediaType
 from app.library_specs import source_specs
 from app.stream_details import probe_fields, stream_fields, stream_key
 from app.version_specs import library_comparison
-from web.backend.clearlogo import tmdb_logo_path
+from web.backend.clearlogo import FILM_EXTRAS, tmdb_logo_path
 
 
 def _names(values, limit):
@@ -76,8 +76,7 @@ def catalog(kind, mid, *, portraits=False):
             "cast": _names(info.get("actors"), 5), "vote": (info.get("rating") or {}).get("value"),
         }
     media = Media()
-    info = media.get_tmdb_info(mtype=media_type, tmdbid=mid,
-                               append_to_response="credits,recommendations,alternative_titles,external_ids")
+    info = media.get_tmdb_info(mtype=media_type, tmdbid=mid, append_to_response=FILM_EXTRAS)
     if not info or str(info.get("id")) != mid:
         return None
     imdb_id = (info.get("external_ids") or {}).get("imdb_id") or info.get("imdb_id")

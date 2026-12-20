@@ -6,7 +6,13 @@ from io import BytesIO
 from PIL import Image
 
 from app.media import Media
+from app.media.logo_cache import logo_cache
 from app.media.tmdb_cache import tmdb_cache
+from app.mediaserver.client.jellyfin import Jellyfin
+from app.utils import RequestUtils
+
+
+FILM_EXTRAS = "credits,recommendations,alternative_titles,external_ids"
 
 
 def _language(value):
@@ -15,8 +21,7 @@ def _language(value):
 
 
 def tmdb_logo_path(kind, mid, original, locale):
-    # Fetch /images only if the client has no usable library logo. Include the
-    # server language in the URL so a language change cannot reuse the old art.
+    # Keep the client cache separate across changes of the server language.
     return f"/tmdb/logo?kind={kind}&id={mid}&original={_language(original)}&lang={_language(locale)}"
 
 
@@ -49,14 +54,19 @@ def prepare_logo(data):
         return None
 
 
-def tmdb_logo(kind, mid, original):
-    media = Media()
+def tmdb_logo(kind, mid, original, *, media=None):
+    media = media or Media()
     client = media.movie if kind == "MOV" else media.tv
     if not client:
         return None
     languages = list(dict.fromkeys(filter(None, (_language(original), _language(client.language), "en", "null"))))
+    key = ("tmdb", str(client.domain), kind, mid, client.language, _language(original))
+    return logo_cache().resolve(key, lambda: _download_tmdb(client, mid, languages))
+
+
+def _download_tmdb(client, mid, languages):
     images = client.images(mid, include_image_language=",".join(languages))
-    if not images or str(images.get("id")) != mid:
+    if not images or str(images.get("id")) != mid or not isinstance(images.get("logos"), list):
         return None
     # Preserve TMDB's ranking within each language. Bound the number of image
     # downloads even when a title has hundreds of localized alternatives.
@@ -68,8 +78,42 @@ def tmdb_logo(kind, mid, original):
         path = entry.get("file_path")
         if language in languages and isinstance(path, str) and re.fullmatch(r"/[a-zA-Z0-9_-]+\.(?:png|webp)", path):
             candidates.append((languages.index(language), path))
+    failed = False
     for _, path in sorted(candidates, key=lambda item: item[0])[:2]:
         image = tmdb_cache().image("https://image.tmdb.org/t/p/w500" + path)
-        if image and (logo := prepare_logo(image[1])):
+        if not image:
+            failed = True
+        elif logo := prepare_logo(image[1]):
             return logo
-    return None
+    return None if failed else b""
+
+
+def library_host(host):
+    host = str(host or "").strip()
+    if not host:
+        return ""
+    if not host.startswith(("http://", "https://")):
+        host = "http://" + host
+    return host.rstrip("/") + "/"
+
+
+def library_logo(server, host, api_key, item_id, tag):
+    """The same versioned image for background preparation and authorized library reads."""
+    def download():
+        params = {"format": "Png", "maxWidth": 780, "quality": 88}
+        headers = None
+        if server == "jellyfin":
+            headers = Jellyfin.auth_headers(api_key)
+            path = "Items"
+        else:
+            params["api_key"] = api_key
+            path = "emby/Items"
+        response = RequestUtils(timeout=10, headers=headers).get_res(
+            url=f"{host}{path}/{item_id}/Images/Logo", params=params)
+        if not response or response.status_code != 200 or not response.content:
+            return None
+        return prepare_logo(response.content) or b""
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", tag or ""):
+        return download()
+    return logo_cache().resolve((server, host, api_key, item_id, tag), download)

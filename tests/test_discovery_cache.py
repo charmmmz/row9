@@ -99,7 +99,8 @@ class PublicArtTest(TestCase):
         with self.assertRaises(TimeoutError):
             feed(Mock(side_effect=TimeoutError()))
 
-    def test_daily_refresh_updates_current_language_preserving_regions_and_excluding_page_two(self):
+    @patch("web.backend.logo_warmup.warm_logos")
+    def test_daily_refresh_updates_current_language_preserving_regions_and_excluding_page_two(self, warm):
         client = Trending(language="zh-CN")
         response = {"results": [{"id": 1, "backdrop_path": "/a.jpg", "poster_path": "/p.jpg"}]}
         regional = "sort_by=popularity.desc&watch_region=CN&with_watch_monetization_types=flatrate&page=1"
@@ -116,6 +117,9 @@ class PublicArtTest(TestCase):
             self.assertEqual(fetch.call_count, 5)
             fetch.reset_mock()
             refresh_discovery_artwork()
+            self.assertEqual(warm.call_args_list[0].args[0], [{"type": "MOV", "tmdbid": 1}])
+            self.assertEqual(warm.call_args_list[2].args[0], [{"type": "TV", "tmdbid": 1}])
+            self.assertEqual(warm.call_args_list[4].args[0], [])  # mixed feed requires an explicit media type
             self.assertEqual(fetch.call_count, 7)
             self.assertEqual({call.kwargs["language"] for call in fetch.call_args_list}, {"zh-CN"})
             self.assertTrue(all(not call.kwargs["call_cached"] for call in fetch.call_args_list))

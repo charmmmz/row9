@@ -1,11 +1,19 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from PIL import Image
+from cacheout import Cache
+from requests.exceptions import SSLError
 
 from app.media.tmdbv3api.as_obj import AsObj
+from app.media.logo_cache import LogoCache
 from tests import test_web_ui as webcase
+from web.action import WebAction
+from web.backend import logo_warmup
 from web.backend.clearlogo import prepare_logo
 
 
@@ -20,6 +28,12 @@ def artwork(size=(500, 140), color=(255, 125, 70, 255)):
 
 class ClearLogoTest(TestCase):
     def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = LogoCache(Path(folder.name) / "logos.sqlite3")
+        store = patch("web.backend.clearlogo.logo_cache", return_value=self.cache)
+        store.start()
+        self.addCleanup(store.stop)
         self.web = webcase.WebUiTest()
         self.web.setUp()
         self.addCleanup(self.web.doCleanups)
@@ -85,7 +99,7 @@ class ClearLogoTest(TestCase):
             media.return_value.movie.images.assert_not_called()
             cache.assert_not_called()
 
-    @patch("web.main.RequestUtils")
+    @patch("web.backend.clearlogo.RequestUtils")
     @patch("web.main.Config")
     def test_library_logo_requires_library_permission_and_does_not_use_framing(self, config, network):
         self.web.login()
@@ -106,4 +120,136 @@ class ClearLogoTest(TestCase):
             url="https://jf.example/Items/s1/Images/Logo",
             params={"format": "Png", "maxWidth": 780, "quality": 88})
         network.return_value.get_res.return_value.content = b"bad image"
-        self.assertEqual(self.get(url).status_code, 204)
+        self.assertEqual(self.get(url).data, response.data)
+        self.assertEqual(network.return_value.get_res.call_count, 1)
+        self.web.user.pris = "探索"
+        self.assertEqual(self.get(url).status_code, 403)
+        self.web.user.pris = "我的媒体库"
+        self.assertEqual(self.get(url.replace("tag=v1", "tag=v2")).status_code, 204)
+        self.assertEqual(network.return_value.get_res.call_count, 2)
+
+    def test_prepared_art_survives_restart_but_failures_and_expired_entries_retry(self):
+        now = 1000
+        cache = LogoCache(self.cache.path, clock=lambda: now)
+        load = Mock(side_effect=[None, b"", b"first", b"updated"])
+        self.assertIsNone(cache.resolve("key", load))
+        self.assertEqual(cache.resolve("key", load), b"")
+        self.assertEqual(cache.resolve("key", load), b"")
+        now += 3 * 3600
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            self.assertEqual(list(pool.map(lambda _: cache.resolve("key", load), range(12))), [b"first"] * 12)
+        cache = LogoCache(self.cache.path, clock=lambda: now)
+        self.assertEqual(cache.resolve("key", load), b"first")
+        now += 7 * 86400
+        self.assertEqual(cache.resolve("key", load), b"updated")
+        self.assertEqual(load.call_count, 4)
+
+    def test_storage_is_bounded_and_unavailable_storage_does_not_break_reads(self):
+        cache = LogoCache(self.cache.path, limit=5)
+        self.assertEqual(cache.resolve("one", lambda: b"abc"), b"abc")
+        self.assertEqual(cache.resolve("two", lambda: b"xyz"), b"xyz")
+        self.assertEqual(cache.resolve("one", lambda: b"new"), b"new")
+        blocked = LogoCache(self.cache.path / "unwritable")
+        self.assertEqual(blocked.resolve("one", lambda: b"abc"), b"abc")
+
+    @patch("web.backend.logo_warmup.Config")
+    @patch("web.backend.logo_warmup._workers")
+    def test_queue_is_bounded_deduplicated_and_strips_personal_fields(self, workers, config):
+        config.return_value.get_config.side_effect = {"app": {"rmt_tmdbkey": "configured"},
+                                                      "media": {"media_server": "jellyfin"}}.get
+        items = [{"item_id": "abc", "tmdbid": "42", "media_server": "jellyfin", "progress_percent": 70,
+                  "account": "private", "key": "local:abc"}, {"type": "TV", "tmdbid": 42},
+                 {"type": "person", "tmdbid": 13}, {"tmdbid": "DB:14"}, {"item_id": "../file"}]
+        with patch.object(logo_warmup, "_pending", set()), patch.object(logo_warmup, "_recent", Cache()):
+            logo_warmup.warm_logos(items, library=True)
+            logo_warmup.warm_logos(items, library=True)
+            workers.submit.assert_called_once()
+            self.assertEqual(workers.submit.call_args.args[1], [("MOV", "42", "abc"), ("TV", "42", "")])
+            logo_warmup.warm_logos(items, library=False)
+            self.assertEqual(workers.submit.call_args.args[1], [("MOV", "42", ""), ("TV", "42", "")])
+            self.assertFalse(workers.submit.call_args.args[2][-1])
+            for start in (100, 200, 300, 400):
+                logo_warmup.warm_logos([{"tmdbid": n} for n in range(start, start + 50)])
+            self.assertEqual(len(logo_warmup._pending), 96)
+            self.assertNotIn("private", str(workers.submit.call_args_list))
+
+    def test_discovery_and_mobile_only_schedule_returned_recommendations(self):
+        items = [{"item_id": "abc", "tmdbid": "42", "media_server": "jellyfin"}]
+        with patch("web.action.ViewingProfiles"), patch("web.action.ForYouService") as service, \
+                patch("web.action.warm_logos") as warm, patch("web.action.request_user", return_value=self.web.user):
+            service.return_value.get_page.return_value = {"code": 0, "sections": [{"items": items}]}
+            WebAction.get_for_you()
+            warm.assert_called_once_with(items, library=True)
+            self.web.user.pris = "探索"
+            WebAction.get_mobile_for_you()
+            warm.assert_called_with(items, library=False)
+        with patch("web.action.RecommendationService") as service, patch("web.action.warm_logos") as warm:
+            service.return_value.get_recommend.return_value = {"code": 0, "Items": items}
+            WebAction().get_recommend({"type": "TRENDING", "page": 1})
+            WebAction().get_recommend({"type": "TRENDING", "page": 2})
+            WebAction().get_recommend({"type": "SEARCH", "page": 1})
+            warm.assert_called_once_with(items, library=True)
+
+    @patch("web.backend.logo_warmup.MediaDb")
+    def test_public_charts_match_by_type_and_keep_explicit_library_copies(self, database):
+        database.return_value.search_candidates.return_value = [
+            Mock(ITEM_TYPE="Movie", TMDBID="42", ITEM_ID="first"),
+            Mock(ITEM_TYPE="Movie", TMDBID="42", ITEM_ID="other"),
+            Mock(ITEM_TYPE="Episode", TMDBID="42", ITEM_ID="episode"),
+            Mock(ITEM_TYPE="Series", TMDBID="42", ITEM_ID="series"),
+        ]
+        cards = [("MOV", "42", ""), ("TV", "42", ""), ("MOV", "42", "specific")]
+        matches = logo_warmup._library_copies(cards)
+        self.assertEqual([matches[c] for c in cards], ["first", "series", "specific"])
+        database.return_value.search_candidates.assert_called_once_with("Jellyfin", ["42"], [])
+
+    @patch("web.backend.clearlogo.tmdb_cache")
+    @patch("web.backend.clearlogo.Media")
+    @patch("web.backend.logo_warmup.RequestUtils")
+    @patch("web.backend.clearlogo.RequestUtils")
+    def test_first_http_read_reuses_matching_jellyfin_and_tmdb_fallback_without_network(
+            self, library, tags, media, cdn):
+        self.web.login()
+        settings = {"media": {"media_server": "jellyfin"},
+                    "jellyfin": {"host": "jf.example", "api_key": "not-a-real-secret"}}
+        tags.return_value.get_res.return_value.json.return_value = {"Items": [
+            {"Id": "a", "Type": "Movie", "ProviderIds": {"Tmdb": "42"}, "ImageTags": {"Logo": "v1"}},
+            {"Id": "b", "Type": "Series", "ProviderIds": {"Tmdb": "43"}, "ImageTags": {"Logo": "v2"}},
+            {"Id": "c", "Type": "Movie", "ProviderIds": {"Tmdb": "999"}, "ImageTags": {"Logo": "v3"}},
+            {"Id": "d", "Type": "BoxSet", "ProviderIds": {"Tmdb": "45"}},
+        ]}
+        tags.return_value.get_res.return_value.status_code = 200
+        library.return_value.get_res.side_effect = [Mock(status_code=200, content=artwork()),
+                                                   Mock(status_code=200, content=artwork(color=(0, 0, 0, 255)))]
+        source = media.return_value.tv
+        source.language = "zh-CN"
+        source.details.return_value = AsObj(id=43, original_language="ja")
+        source.images.return_value = AsObj(id=43, logos=[{"iso_639_1": "ja", "file_path": "/Title.png"}])
+        cdn.return_value.image.return_value = ("image/png", artwork((400, 140)))
+        cards = [("MOV", "42", "a"), ("TV", "43", "b"), ("MOV", "44", "c"), ("MOV", "45", "d")]
+        with patch.object(logo_warmup, "_recent", Cache()), patch.object(logo_warmup, "Config") as config, \
+                patch.object(logo_warmup, "Media", media), patch("web.main.Config", config):
+            config.return_value.get_config.side_effect = settings.get
+            logo_warmup._warm(cards, ("zh-CN", "", True))
+            self.assertEqual(tags.return_value.get_res.call_args.kwargs["params"]["Ids"], "a,b,c,d")
+            media.return_value.movie.details.assert_not_called()
+            source.details.assert_called_once_with("43", logo_warmup.FILM_EXTRAS)
+            self.assertEqual(self.get("/mediaserver/image?item_id=a&image_type=Logo&tag=v1").data,
+                             prepare_logo(artwork()))
+            self.assertEqual(self.get("/mediaserver/image?item_id=b&image_type=Logo&tag=v2").status_code, 204)
+            path = "/tmdb/logo?kind=TV&id=43&original=ja&lang=zh"
+            self.assertEqual(self.get(path).data, prepare_logo(artwork((400, 140))))
+            self.assertEqual(library.return_value.get_res.call_count, 2)
+            source.images.assert_called_once_with("43", include_image_language="ja,zh,en,null")
+            cdn.return_value.image.assert_called_once()
+            source.language = "en-US"
+            self.assertEqual(self.get(path).status_code, 200)
+            self.assertEqual(source.images.call_count, 2)
+            self.assertNotIn(b"not-a-real-secret", self.cache.path.read_bytes())
+
+    def test_transient_failure_retries_once_after_the_rest_of_the_list(self):
+        cards = [("MOV", "42", ""), ("TV", "43", ""), ("MOV", "44", "")]
+        with patch.object(logo_warmup, "_recent", Cache()), patch.object(logo_warmup, "Media"), \
+                patch.object(logo_warmup, "_warm_online", side_effect=[SSLError(), True, False, True, False]) as work:
+            logo_warmup._warm(cards, ("en-US", "", False))
+        self.assertEqual([call.args[1] for call in work.call_args_list], cards + [cards[0], cards[2]])
