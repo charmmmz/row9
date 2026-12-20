@@ -3,6 +3,7 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from app.media.framing import CachedFrame
 from web.main import App
 
 
@@ -40,7 +41,7 @@ class MediaServerImageProxyTest(TestCase):
             network.return_value.get_res.return_value = Mock(
                 status_code=200, content=b"still", headers={"content-type": "image/jpeg"})
             tmdb.return_value.image.return_value = ("image/jpeg", b"still")
-            cache.return_value.lookup.return_value = [0.1, 0, 0.8, 0.9]
+            cache.return_value.lookup.return_value = CachedFrame([0.1, 0, 0.8, 0.9], [0.2, 0.1, 0.7, 0.5])
             for url in (params + "Backdrop&framing=1", public + "&framing=1"):
                 self.assertEqual(self.client.get(url).get_json()["code"], 403)
             for url in (params + "Primary&framing=1", params + "Backdrop", public):
@@ -51,6 +52,7 @@ class MediaServerImageProxyTest(TestCase):
                 response = self.client.get(url, headers=headers)
                 self.assertEqual(response.data, b"still")
                 self.assertEqual(response.headers["X-Row9-Frame"], "[0.1,0,0.8,0.9]")
+                self.assertEqual(response.headers["X-Row9-Faces"], "[0.2,0.1,0.7,0.5]")
                 self.assertIn("private", response.headers["Cache-Control"])
 
     def test_portrait_framing_requires_auth_and_uses_only_small_tmdb_photos(self):
@@ -76,6 +78,7 @@ class MediaServerImageProxyTest(TestCase):
             stills.assert_not_called()
             self.assertEqual(response.data, b"portrait")
             self.assertEqual(response.headers["X-Row9-Frame"], "[0.1,0.2,0.9,0.73237]")
+            self.assertNotIn("X-Row9-Faces", response.headers)
             self.assertIn("private", response.headers["Cache-Control"])
 
     def test_mobile_api_key_can_load_media_server_image(self):

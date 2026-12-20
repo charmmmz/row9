@@ -7,6 +7,7 @@ import type { FilmSubscription, Specs } from './filmStatus'
 import type { Caption } from './subtitles'
 import type { Credit } from './discoverModel'
 import { filmPresentation, libraryCatalog, type LibraryMetadata } from './libraryMetadata'
+import { useTitleLogo, type LogoSources } from './titleLogo'
 
 // The search list and the phone sheet can be mounted at the same time.
 const filmFeed: InjectionKey<{ feed: ReturnType<typeof useDownloadFeed>; viewers: Ref<number> }> =
@@ -91,6 +92,8 @@ export type Version = Specs & {
   lossless_surround?: boolean
   source?: string
   file_key?: string
+  item_id?: string
+  chinese?: boolean | null
   file: string
   folder: string
   range: string
@@ -161,10 +164,12 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
   })
   const metadata = computed(() => canLoad ? library.data.value?.metadata : undefined)
   // The logo belongs to the series, not the season being refreshed.
-  const logos = computed<{ local?: string; online?: string }>((previous) => {
-    if (canLoad && library.isPending.value) return previous ?? {}
-    return { local: metadata.value?.logo, online: info.data.value?.logo }
+  const logoKey = JSON.stringify([session.scope, kind, id || seed.key, seed.item_id, canLoad])
+  const logos = computed<LogoSources>((previous) => {
+    if (canLoad && library.isPending.value) return previous ?? { pending: true }
+    return { local: metadata.value?.logo, online: info.data.value?.logo, pending: valid && info.isPending.value }
   })
+  const logo = useTitleLogo(logoKey, () => logos.value)
   const catalog = computed(() => libraryCatalog(seed, info.data.value, metadata.value))
   const film = computed<Film>(() => {
     const stock = library.data.value
@@ -192,7 +197,7 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
     film,
     catalog,
     metadata,
-    logos,
+    logo,
     info,
     library,
     subs,

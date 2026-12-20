@@ -4,8 +4,16 @@ import { readFileSync } from 'node:fs'
 import { formatStyle, losslessAspect, trackStyle } from '../src/formatMetrics.ts'
 import {
   badges, guideMarks, formats, formatGroups, groupAudio, audioMark, emptyFilters, pick, subset, order, seasonList,
-  listFormats, searchFormats, activityFormats, editionFormats, releaseFormats, videoFields, audioFields,
+  listFormats, searchFormats, activityFormats, editionFormats, editionIndex, releaseFormats, videoFields, audioFields,
 } from '../src/library.ts'
+
+test('header playback and file inspection resolve the same edition after a refresh', () => {
+  const versions = [{ file_key: 'a' }, { file_key: 'b' }]
+  assert.equal(editionIndex(versions, { fileKey: 'b', index: 0 }), 1)
+  assert.equal(editionIndex(versions, { fileKey: 'missing', index: 1 }), 0)
+  assert.equal(editionIndex(versions, { index: 1 }), 1)
+  assert.equal(editionIndex(versions, { index: 2 }), 0)
+})
 
 const movie = {
   type: 'MOV',

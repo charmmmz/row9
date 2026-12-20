@@ -1415,6 +1415,7 @@ struct HomeRemoteImage: View {
 struct MediaServerBrandLabel: View {
     let mediaServer: String?
     var title: String? = nil
+    var iconSize: CGFloat = 17
 
     private var brand: (name: String, logo: String)? {
         switch mediaServer {
@@ -1433,7 +1434,7 @@ struct MediaServerBrandLabel: View {
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 17, height: 17)
+                    .frame(width: iconSize, height: iconSize)
             } else {
                 Image(systemName: "play.tv")
             }
@@ -1507,7 +1508,7 @@ struct HomeAuthenticatedRemoteImage: View {
                     continue
                 }
                 guard !Task.isCancelled else { return }
-                region = response.region
+                region = framing == .detail ? response.detailFocus : response.region
                 image = loaded
                 return
             }

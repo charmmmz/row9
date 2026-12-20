@@ -801,7 +801,8 @@ final class NastoolAPIClient: @unchecked Sendable {
         guard !data.isEmpty else {
             throw NastoolAPIError.invalidResponse
         }
-        return StillResponse(data, header: httpResponse.value(forHTTPHeaderField: "X-Row9-Frame"))
+        return StillResponse(data, header: httpResponse.value(forHTTPHeaderField: "X-Row9-Frame"),
+                             facesHeader: httpResponse.value(forHTTPHeaderField: "X-Row9-Faces"))
     }
 
     private func isSameOriginAsBaseURL(_ url: URL) -> Bool {

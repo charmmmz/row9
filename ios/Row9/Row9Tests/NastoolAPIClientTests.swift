@@ -326,6 +326,50 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testTitleLogoCacheWarmsAfterTimeoutAndIsolatesCopiesAndSessions() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let url = try XCTUnwrap(URL(string: "https://media.example/mediaserver/image?item_id=a&image_type=Logo&tag=v1"))
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let cache = CompanionSession(api: api).filmLogos
+        let pixels = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 20)).pngData { ctx in
+            ctx.fill(CGRect(x: 0, y: 0, width: 48, height: 20))
+        }
+        let requested = expectation(description: "Single authorized image request")
+        requested.assertForOverFulfill = true
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url, url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            requested.fulfill()
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                        headerFields: ["Content-Type": "image/png"]))
+            return (response, pixels)
+        }
+        var first = FilmLogoChoice(key: "a", cached: nil)
+        first.finish(nil, now: first.deadline)
+        async let pending = cache.load(url, for: "a", using: api)
+        let another = await cache.load(url, for: "a", using: api)
+        let image = await pending
+        first.finish(image)
+        XCTAssertTrue(first.ready && first.image == nil)
+        XCTAssertNotNil(another)
+        XCTAssertTrue(cache.cached("a") === another)
+        XCTAssertNil(cache.cached("b"))
+        XCTAssertNil(cache.cached("a", url: url.appending(queryItems: [.init(name: "rev", value: "2")])))
+        XCTAssertNil(CompanionSession(api: api).filmLogos.cached("a"))
+        cache.forget("a")
+        XCTAssertNil(cache.cached("a"))
+        let result = await XCTWaiter.fulfillment(of: [requested], timeout: 2)
+        XCTAssertEqual(result, .completed)
+    }
+
+    @MainActor
     func testJellyfinFilmUsesItsOwnCopyAndVersionedArtwork() async throws {
         try await checkLibraryArtwork(kind: "MOV", failLogo: false)
     }
@@ -1858,13 +1902,15 @@ final class NastoolAPIClientTests: XCTestCase {
             XCTAssertEqual(request.url?.query, "item_id=m&image_type=Backdrop&framing=1")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "test")
             return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
-                "Content-Type": "image/jpeg", "X-Row9-Frame": "[0.25,0.125,0.75,0.5]"
+                "Content-Type": "image/jpeg", "X-Row9-Frame": "[0.25,0.125,0.75,0.5]",
+                "X-Row9-Faces": "[0.375,0.25,0.625,0.5]"
             ])), Data([1, 2]))
         }
         defer { MockURLProtocol.requestHandler = nil }
         let still = try await client.fetchFramedImage(from: url)
         XCTAssertEqual(still.data, Data([1, 2]))
         XCTAssertEqual(still.region, CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.375))
+        XCTAssertEqual(still.detailFocus, CGRect(x: 0.375, y: 0.25, width: 0.25, height: 0.25))
     }
 
     func testFetchAuthenticatedImageUsesGetAndTokenForSameOrigin() async throws {

@@ -1,6 +1,6 @@
 // Normalized bounds include headroom. Keep the crop math aligned with StillLayout on iOS.
 export type Region = [number, number, number, number]
-export type StillMode = 'lineup' | 'ticket' | 'cover' | 'portrait'
+export type StillMode = 'lineup' | 'ticket' | 'cover' | 'detail' | 'portrait'
 
 export function readRegion(value: string | null): Region | undefined {
   if (!value) return
@@ -11,12 +11,26 @@ export function readRegion(value: string | null): Region | undefined {
   } catch { /* Older proxies may strip or rewrite the optional header. */ }
 }
 
-function origin(space: number, size: number, start: number, end: number, aim: number) {
-  // Intersect positions that cover the viewport with those that preserve the entire subject.
-  if (size <= space) return Math.min(space - size, Math.max(0, space * aim - size * (start + end) / 2))
-  const low = Math.max(space - size, -start * size)
-  const high = Math.min(0, space - end * size)
-  return Math.max(low, Math.min(high, space * aim - size * (start + end) / 2))
+// An actual group, including its headroom, must fit. Contrast and semantic
+// regions can cover nearly the whole landscape. Use their upper center as a
+// focus instead of reducing the entire backdrop to a thumbnail.
+export function detailFocus(scene?: Region, faces?: Region): Region {
+  if (faces) return faces
+  if (!scene) return [.37, .23, .63, .63]
+  const [l, t, r, b] = scene
+  const dx = Math.max(0, r - l - .28)
+  const dy = Math.max(0, b - t - .44)
+  const center = (l + r) / 2
+  return [l + dx * (1 - center), t + dy / 4, r - dx * center, b - dy * .75]
+}
+
+function origin(space: number, size: number, start: number, end: number, aim: number,
+  safeStart = 0, safeEnd = space) {
+  // Use the nearest full-bleed position, then shift onto the blurred extension
+  // only when keeping the entire group clear of the title requires it.
+  const ideal = space * aim - size * (start + end) / 2
+  const covered = Math.max(Math.min(0, space - size), Math.min(Math.max(0, space - size), ideal))
+  return Math.max(safeStart - start * size, Math.min(safeEnd - end * size, covered))
 }
 
 export function stillLayout(w: number, h: number, ratio: number, mode: StillMode, region?: Region) {
@@ -32,13 +46,21 @@ export function stillLayout(w: number, h: number, ratio: number, mode: StillMode
     return { width, height, x, y, left: 0, right: 0, top: 0, bottom: 0 }
   }
   const lineup = mode === 'lineup'
-  const [l, t, r, b] = region ?? [.15, .06, .85, .92]
+  const detail = mode === 'detail'
+  const [l, t, r, b] = region ?? (detail ? detailFocus() : [.15, .06, .85, .92])
   const cover = Math.max(h, w / ratio)
+  // Match the reserved title column and bottom action strip in filmDetail.css.
+  const start = detail ? Math.min(w * .55, 328) + Math.min(8, w * .025) : 0
+  const end = detail ? w * .97 : w
+  const safeBottom = detail ? Math.max(h * .5, h - 96) : h
+  const safeTop = detail ? Math.min(52, h * .18) : 0
   // Keep a sharp foreground over a soft extension when the subject cannot fit a full bleed crop.
-  const height = Math.min(cover, h / (b - t), w / (ratio * (r - l)), lineup ? h * 3 / ratio : Infinity)
+  const height = Math.min(detail ? cover * 1.22 : cover, (safeBottom - safeTop) / (b - t),
+    (end - start) / (ratio * (r - l)), lineup ? h * 3 / ratio : Infinity)
   const width = height * ratio
-  const x = lineup && width <= w ? w - width : origin(w, width, l, r, lineup ? .68 : .5)
-  const y = origin(h, height, t, b, mode === 'cover' ? .38 : .5)
+  const x = lineup && width <= w ? w - width
+    : origin(w, width, l, r, detail ? .69 : lineup ? .68 : .5, start, end)
+  const y = origin(h, height, t, b, detail || mode === 'cover' ? .38 : .5, safeTop, safeBottom)
   const fade = lineup ? Math.max(.07, Math.min(.36, l + x / width, l + .04)) : 0
   // Feather just the exposed seams without covering the subject.
   const left = fade || (x > .5 ? Math.min(.16, l + .025) : 0)

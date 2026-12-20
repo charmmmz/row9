@@ -5,7 +5,7 @@ import ProviderMark from './ProviderMark.vue'
 import FilmActions from './FilmActions.vue'
 import FilmRatings from './FilmRatings.vue'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, type Edition } from './library'
+import { editionFormats, editionIndex, type Edition } from './library'
 import { useQuery } from '@tanstack/vue-query'
 import { detailScores, type Score } from './providerMarks'
 import { computed, ref, watch } from 'vue'
@@ -32,7 +32,7 @@ import {
 } from '@lucide/vue'
 import {
   allowed,
-  facts,
+  filmRuntime,
   playLink,
   request,
   serverName,
@@ -86,7 +86,7 @@ const tag = props.seed.episode?.match(/^S(\d{1,3})(?:\s*E(\d{1,4}))?$/i)
 const season = ref(seasonNumber(tag?.[1] || props.seed.season) || 1)
 const selected = ref(Number(tag?.[2]) || 0)
 const onlyMissing = ref(false)
-const { key, id, numeric, valid, film, info, catalog, metadata, logos, library, subs, canLoad, canFollow, subscriptions, currentSub } =
+const { key, id, numeric, valid, film, info, catalog, metadata, logo, library, subs, canLoad, canFollow, subscriptions, currentSub } =
   useFilmDetail(props.seed, season)
 const { error: metadataError, isFetching: reading } = info
 const { data: stock, error: libraryError, isFetching: syncing } = library
@@ -152,15 +152,21 @@ const manage = ref(false)
 watch([film,season,selected],([item,s,e])=>{
   emit('target',tv?{...item,season:s,episode:e?'S'+s+'E'+e:undefined}:item)
 },{immediate:true})
-const canPlay = computed(() => playLink(film.value))
+const genres = computed(() => film.value.genres?.filter(Boolean).slice(0, 2).join(' / '))
+const runtime = computed(() => filmRuntime(film.value.runtime_minutes))
+const currentEdition = computed(() => {
+  const versions = stock.value?.versions
+  if (!tv && versions?.length) return versions[editionIndex(versions, selectedFile.value)]
+})
+const canPlay = computed(() => {
+  if (!canReadFiles) return ''
+  const url = currentEdition.value?.url
+  return playLink(url ? { ...film.value, media_server_url: url } : film.value)
+})
 const server = computed(() => serverName(film.value))
-const version = computed(
-  () =>
-    stock.value?.versions[0]?.resolution ||
-    ('resolution' in props.seed ? String(props.seed.resolution || '') : ''),
-)
+const version = computed(() => currentEdition.value ? currentEdition.value.resolution : props.seed.resolution)
 watch(
-  version,
+  () => stock.value?.versions[0]?.resolution || props.seed.resolution,
   (v) => {
     if (v) emit('resolution', v)
   },
@@ -340,18 +346,24 @@ function finishSwipe(e: TouchEvent) {
       @touchend.passive="finishSwipe"
       @touchcancel.passive="touch = undefined"
     >
-      <Art :item="seed" :library="metadata" :fallback="info.data.value"
-        :checking="syncing && (seed.media_server === 'jellyfin' || !!metadata)" />
-      <div class="fd-title">
-        <FilmHeading :film="film" :logos="logos" />
-        <div class="fd-metadata">
-          <span>{{ tv ? '剧集' : '电影' }}</span><span v-for="fact in facts(film)" :key="fact">{{
-            fact
-          }}</span>
+      <div class="fd-cover">
+        <Art detail :item="seed" :library="metadata" :fallback="info.data.value"
+          :checking="syncing && (seed.media_server === 'jellyfin' || !!metadata)" />
+        <div class="fd-title">
+          <div class="fd-kicker">
+            <strong>{{ tv ? '剧集' : '电影' }}</strong>
+            <span v-if="film.year">{{ film.year }}</span>
+          </div>
+          <FilmHeading :film="film" :logo="logo" />
+          <div class="fd-metadata">
+            <em v-if="genres" :title="genres">{{ genres }}</em>
+            <span v-if="runtime">{{ runtime }}</span>
+          </div>
         </div>
         <div class="fd-actions">
-          <button v-if="primary === 'missing'" class="fd-pill focused" @click="missing">
-            <ListFilter />{{ showingGaps ? '全部 ' + numbers.length + ' 集' : '缺 ' + gaps.length + ' 集' }}
+          <button v-if="primary === 'missing'" class="fd-pill focused"
+            :aria-label="showingGaps ? '全部 ' + numbers.length + ' 集' : '缺 ' + gaps.length + ' 集'" @click="missing">
+            <ListFilter /><span>{{ showingGaps ? '全部 ' + numbers.length + ' 集' : '缺 ' + gaps.length + ' 集' }}</span>
           </button>
           <button v-else-if="primary === 'files'" class="fd-pill focused" @click="open(onFiles ? '概览' : '版本与文件')">
             <template v-if="onFiles"><ArrowLeft />回到概览</template>
@@ -364,24 +376,12 @@ function finishSwipe(e: TouchEvent) {
             :aria-label="onTasks ? '回到概览' : '查看下载进度'"
             @click="open(onTasks ? '概览' : '任务记录')"
           >
-            <DownloadRing :task="active" />{{
+            <DownloadRing :task="active" /><span>{{
               [active.target, active.noprogress ? '' : Math.round(active.progress || 0) + '%']
                 .filter(Boolean)
                 .join(' · ') || '查看任务'
-            }}
+            }}</span>
           </button>
-          <a
-            v-if="canPlay"
-            :href="canPlay"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="fd-pill"
-            :class="{ focused: primary === 'play' }"
-            :title="'在 ' + server + ' 中打开'"
-            :aria-label="'在 ' + server + ' 中打开'"
-            ><ProviderMark v-if="film.media_server === 'jellyfin' || film.media_server === 'emby'" :name="server" />
-            <Play v-else />{{ tv ? server : version || server }}</a
-          >
           <FilmActions
             :season="tv ? season : undefined"
             :number="tv ? selected : undefined"
@@ -393,7 +393,14 @@ function finishSwipe(e: TouchEvent) {
             :busy="busy"
             @find="find()"
             @subscribe="follow"
-          />
+          >
+            <a v-if="canPlay" class="fd-play" :href="canPlay" target="_blank" rel="noopener noreferrer"
+              :title="'在 ' + server + ' 中打开'" :aria-label="'在 ' + server + ' 中打开'">
+              <ProviderMark v-if="film.media_server === 'jellyfin' || film.media_server === 'emby'" :name="server" />
+              <Play v-else aria-hidden="true" />
+              {{ server }}
+            </a>
+          </FilmActions>
         </div>
       </div>
       <section v-if="split && ratings.length" class="fd-ratings">

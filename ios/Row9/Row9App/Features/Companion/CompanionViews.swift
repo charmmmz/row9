@@ -155,42 +155,6 @@ struct StageMark: View {
 enum FilmActionMetrics {
     static let height: CGFloat = 36
     static let target: CGFloat = 46
-    static let spacing: CGFloat = 16
-}
-
-struct FilmActionBar<Controls: View>: View {
-    @ViewBuilder let controls: Controls
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: FilmActionMetrics.spacing) { controls }
-            VStack(alignment: .leading, spacing: 4) { controls }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .buttonStyle(.plain)
-    }
-}
-
-struct FilmActionLabel: View {
-    let title: String
-    let systemImage: String
-    var search = false
-    var selected = false
-    @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 14
-    @ScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 17
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: systemImage).font(.system(size: iconSize)).accessibilityHidden(true)
-            Text(title).font(.system(size: fontSize, weight: .medium))
-        }
-        .foregroundStyle(search || selected ? Cinema.ink : Cinema.quiet)
-        .padding(.horizontal, search ? 15 : 0)
-        .frame(minHeight: FilmActionMetrics.height)
-        .background(search ? Cinema.wash : Color.clear, in: Capsule())
-        .frame(minWidth: 44, minHeight: FilmActionMetrics.target)
-        .contentShape(Rectangle())
-    }
 }
 
 private extension EnvironmentValues {
@@ -353,8 +317,10 @@ struct DetailCard<Cover: View, Content: View>: View {
                         Button(action: close) {
                             Image(systemName: backTitle == nil ? "xmark" : "chevron.left")
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                                .frame(width: 36, height: 36).background(.black.opacity(0.44), in: Circle())
-                                .frame(width: 46, height: 46).contentShape(Rectangle())
+                                .frame(width: FilmActionMetrics.height, height: FilmActionMetrics.height)
+                                .background(.black.opacity(0.44), in: Circle())
+                                .frame(width: FilmActionMetrics.target, height: FilmActionMetrics.target)
+                                .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel(backTitle.map { "返回" + $0 } ?? "关闭").padding(9)
                     }
                 }
@@ -362,6 +328,144 @@ struct DetailCard<Cover: View, Content: View>: View {
         }
         .frame(width: columnWidth)
         .background(Cinema.paper).foregroundStyle(Cinema.ink)
+    }
+}
+
+/// The title, metadata and playback controls share fixed space with StillLayout.detail.
+/// Keep the poster and text fallback independent of the async artwork's dimensions.
+struct FilmDetailCover: View {
+    let api: NastoolAPIClient
+    let image: String?
+    let backdrop: String?
+    let title: String
+    let kind: String
+    let year: String?
+    let genres: String
+    let runtime: String?
+    var titleLogo: UIImage?
+    var waitingForLogo = false
+    var fallbackPoster: String?
+    var onBackdropFailure: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var textHeight: CGFloat = 156
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let inset = FilmBanner.inset
+            let edge = backdrop == nil && image == nil ? size.width - inset : StillLayout.detailTitleEdge(size.width)
+            let column = max(0, edge - inset)
+            let height = max(0, size.height - StillLayout.detailBarHeight)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: size.width > 500 ? 14 : 10) {
+                    HStack(spacing: 11) {
+                        Text(kind).font(.footnote.bold()).tracking(1.6).foregroundStyle(Cinema.accent)
+                        if let year {
+                            Rectangle().fill(Cinema.accent).frame(width: 26, height: 1)
+                            Text(year).font(.custom("Baskerville", size: 18, relativeTo: .subheadline)).tracking(1)
+                        }
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .accessibilityElement(children: .combine)
+                    Group {
+                        if let titleLogo {
+                            Image(uiImage: titleLogo).resizable().scaledToFit().transition(.opacity)
+                        } else {
+                            Text(title).font(Cinema.heading(size.width > 500 ? 38 : 31))
+                                .lineLimit(3).minimumScaleFactor(0.6)
+                                .opacity(waitingForLogo ? 0 : 1)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(title))
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(width: column, height: min(height * 0.4, textHeight * 0.5), alignment: .leading)
+                    byline
+                }
+                .frame(width: column, alignment: .leading)
+                .shadow(color: .black.opacity(0.5), radius: 4)
+                Spacer(minLength: 0)
+                if backdrop == nil, let image {
+                    HomeAuthenticatedRemoteImage(path: image, baseURL: api.baseURL, api: api, fallbackPath: fallbackPoster)
+                        .frame(width: 82, height: 123).clipShape(RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, inset)
+            .padding(.top, 30)
+            .frame(width: size.width, height: height, alignment: .leading)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+        }
+        .frame(idealHeight: typeSize.isAccessibilitySize ? textHeight + 128 : 310)
+        .background {
+            HomeAuthenticatedRemoteImage(
+                path: backdrop ?? image, baseURL: api.baseURL, api: api,
+                fallbackPath: backdrop == nil ? fallbackPoster : image,
+                onPrimaryFailure: backdrop == nil ? nil : onBackdropFailure,
+                framing: backdrop == nil ? nil : .detail
+            )
+            .blur(radius: backdrop == nil ? 18 : 0)
+            .overlay {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.79), location: 0),
+                    .init(color: .black.opacity(0.58), location: 0.25),
+                    .init(color: .clear, location: 0.64)
+                ], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.3),
+                    .init(color: .black.opacity(0.18), location: 0.52),
+                    .init(color: .black.opacity(0.88), location: 0.8),
+                    .init(color: .black.opacity(0.97), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+            .accessibilityHidden(true)
+        }
+        .background(.black).clipped()
+    }
+
+    private var byline: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 13) {
+                genre
+                if !genres.isEmpty, runtime != nil {
+                    Rectangle().fill(.white.opacity(0.4)).frame(width: 1, height: 14)
+                }
+                duration
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 4) {
+                genre
+                duration
+            }
+        }
+        .minimumScaleFactor(0.8)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var genre: some View {
+        if !genres.isEmpty {
+            Text(genres).font(.custom("Baskerville-Italic", size: 19, relativeTo: .body)).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder private var duration: some View {
+        if let runtime {
+            Text(runtime).font(.footnote).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
+        }
+    }
+}
+
+struct FilmServerLink: View {
+    let url: URL
+    let server: String?
+
+    var body: some View {
+        let key = server?.lowercased()
+        let name = ["jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"][key ?? ""] ?? "媒体服务器"
+        Link(destination: url) {
+            FilmControlLabel(title: name, symbol: "play.tv", mediaServer: key)
+        }
+        .accessibilityLabel("在 \(name) 中打开")
     }
 }
 
@@ -378,7 +482,6 @@ struct FilmBanner: View {
     var showsDetailLink = false
     var onBackdropFailure: (() -> Void)? = nil
     var fallbackPoster: String? = nil
-    var titleLogo: UIImage? = nil
 
     @ViewBuilder private var byline: some View {
         if let kind {
@@ -401,20 +504,6 @@ struct FilmBanner: View {
                         .accessibilityAddTraits(.isHeader)
                     if showsDetailLink {
                         Image(systemName: "arrow.up.right").font(.headline.bold()).accessibilityHidden(true)
-                    }
-                }
-                // Keep the same text measurement when the artwork arrives. The
-                // overlay can grow upward without moving the byline or actions.
-                .opacity(titleLogo == nil ? 1 : 0)
-                .accessibilityHidden(titleLogo != nil)
-                .frame(maxWidth: titleLogo == nil ? nil : .infinity, alignment: .leading)
-                .overlay(alignment: .bottomLeading) {
-                    if let titleLogo {
-                        Image(uiImage: titleLogo).resizable().scaledToFit()
-                            .frame(maxWidth: 244, alignment: .leading)
-                            .frame(height: 72, alignment: .bottomLeading)
-                            .accessibilityLabel(Text(title))
-                            .accessibilityAddTraits(.isHeader)
                     }
                 }
                 if let formats, !formats.isEmpty {

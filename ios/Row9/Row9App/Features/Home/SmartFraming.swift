@@ -3,16 +3,32 @@ import SwiftUI
 struct StillResponse: Sendable {
     let data: Data
     let region: CGRect?
+    let faces: CGRect?
 
-    init(_ data: Data, header: String? = nil) {
+    init(_ data: Data, header: String? = nil, facesHeader: String? = nil) {
         self.data = data
+        region = Self.bounds(header)
+        faces = Self.bounds(facesHeader)
+    }
+
+    private static func bounds(_ header: String?) -> CGRect? {
         if let header, let values = try? JSONDecoder().decode([CGFloat].self, from: Data(header.utf8)),
            values.count == 4, values.allSatisfy({ (0...1).contains($0) }),
            values[0] < values[2], values[1] < values[3] {
-            region = CGRect(x: values[0], y: values[1], width: values[2] - values[0], height: values[3] - values[1])
-        } else {
-            region = nil
+            return CGRect(x: values[0], y: values[1], width: values[2] - values[0], height: values[3] - values[1])
         }
+        return nil
+    }
+
+    // Keep every detected head. A broad semantic or contrast box instead
+    // guides the focal point so the still remains large enough to read.
+    var detailFocus: CGRect? {
+        if let faces { return faces }
+        guard let region else { return nil }
+        let dx = max(0, region.width - 0.28)
+        let dy = max(0, region.height - 0.44)
+        return CGRect(x: region.minX + dx * (1 - region.midX), y: region.minY + dy / 4,
+                      width: region.width - dx, height: region.height - dy)
     }
 }
 
@@ -28,12 +44,16 @@ final class StillImage: Sendable {
     }
 }
 
-enum StillMode { case lineup, ticket, cover, portrait }
+enum StillMode { case lineup, ticket, cover, detail, portrait }
 
 // Same top-left normalized coordinates and crop constraints as frontend/src/framing.ts.
 struct StillLayout {
     let frame: CGRect
     let fade: EdgeInsets
+
+    // Reserve the same column for text and artwork so a late logo never moves the shot.
+    static func detailTitleEdge(_ width: CGFloat) -> CGFloat { min(width * 0.55, 328) }
+    static let detailBarHeight: CGFloat = 96
 
     init(size: CGSize, ratio: CGFloat, mode: StillMode, region: CGRect?) {
         let w = size.width, h = size.height
@@ -56,20 +76,28 @@ struct StillLayout {
             return
         }
         let lineup = mode == .lineup
-        let box = region ?? CGRect(x: 0.15, y: 0.06, width: 0.7, height: 0.86)
+        let detail = mode == .detail
+        let box = region ?? (detail
+            ? CGRect(x: 0.37, y: 0.23, width: 0.26, height: 0.4)
+            : CGRect(x: 0.15, y: 0.06, width: 0.7, height: 0.86))
         let cover = max(h, w / ratio)
-        let height = min(cover, h / box.height, w / (ratio * box.width), lineup ? h * 3 / ratio : .infinity)
+        let start = detail ? Self.detailTitleEdge(w) + min(8, w * 0.025) : 0
+        let end = detail ? w * 0.97 : w
+        let top = detail ? min(52, h * 0.18) : 0
+        let bottom = detail ? max(h * 0.5, h - Self.detailBarHeight) : h
+        let height = min(detail ? cover * 1.22 : cover, (bottom - top) / box.height,
+                         (end - start) / (ratio * box.width), lineup ? h * 3 / ratio : .infinity)
         let width = height * ratio
 
-        func origin(_ space: CGFloat, _ length: CGFloat, _ start: CGFloat, _ end: CGFloat, _ aim: CGFloat) -> CGFloat {
+        func origin(_ space: CGFloat, _ length: CGFloat, _ start: CGFloat, _ end: CGFloat,
+                    _ aim: CGFloat, _ safeStart: CGFloat, _ safeEnd: CGFloat) -> CGFloat {
             let ideal = space * aim - length * (start + end) / 2
-            if length <= space { return min(space - length, max(0, ideal)) }
-            let low = max(space - length, -start * length)
-            let high = min(0, space - end * length)
-            return max(low, min(high, ideal))
+            let covered = max(min(0, space - length), min(max(0, space - length), ideal))
+            return max(safeStart - start * length, min(safeEnd - end * length, covered))
         }
-        let x = lineup && width <= w ? w - width : origin(w, width, box.minX, box.maxX, lineup ? 0.68 : 0.5)
-        let y = origin(h, height, box.minY, box.maxY, mode == .cover ? 0.38 : 0.5)
+        let x = lineup && width <= w ? w - width
+            : origin(w, width, box.minX, box.maxX, detail ? 0.69 : lineup ? 0.68 : 0.5, start, end)
+        let y = origin(h, height, box.minY, box.maxY, detail || mode == .cover ? 0.38 : 0.5, top, bottom)
         let left = lineup ? max(0.07, min(0.36, box.minX + x / width, box.minX + 0.04))
                           : (x > 0.5 ? min(0.16, box.minX + 0.025) : 0)
         fade = EdgeInsets(top: y > 0.5 ? min(0.12, box.minY + 0.025) : 0,
@@ -106,7 +134,8 @@ struct FramedStill: View {
             let box = layout.frame
             let subject = image.resizable().frame(width: box.width, height: box.height)
             ZStack(alignment: .topLeading) {
-                if box.width < size.width - 0.5 || box.height < size.height - 0.5 || mode == .lineup {
+                if box.minX > 0.5 || box.minY > 0.5 || box.maxX < size.width - 0.5
+                    || box.maxY < size.height - 0.5 || mode == .lineup {
                     image.resizable().scaledToFill()
                         .frame(width: size.width, height: size.height)
                         .clipped().scaleEffect(1.15).blur(radius: 14, opaque: true)

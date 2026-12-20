@@ -81,22 +81,21 @@ struct HomeDetailActions: View {
 
     var body: some View {
         let hasSubscription = subscribed || film.rssID != nil
-        FilmActionBar {
+        HStack(spacing: 4) {
             Button {
                 Task { await search(film) }
             } label: {
-                FilmActionLabel(
+                FilmControlLabel(
                     title: HomeDetailSearchActionPresentation.title(for: searchState),
-                    systemImage: HomeDetailSearchActionPresentation.systemImageName(for: searchState),
-                    search: true)
+                    symbol: HomeDetailSearchActionPresentation.systemImageName(for: searchState))
             }
             .disabled(HomeDetailSearchActionPresentation.isDisabled(state: searchState))
             .accessibilityIdentifier("detail.search")
             Button {
                 Task { await subscribe(film) }
             } label: {
-                FilmActionLabel(title: subscribing ? "订阅中…" : hasSubscription ? "已订阅" : "订阅",
-                                systemImage: hasSubscription ? "bell.fill" : "bell", selected: hasSubscription)
+                FilmControlLabel(title: subscribing ? "订阅中…" : hasSubscription ? "已订阅" : "订阅",
+                                 symbol: hasSubscription ? "bell.fill" : "bell", selected: hasSubscription)
             }
             .disabled(subscribing || hasSubscription)
             .accessibilityIdentifier("detail.subscribe")

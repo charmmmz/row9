@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { readRegion, stillLayout, type Region, type StillMode } from './framing'
+import { detailFocus, readRegion, stillLayout, type Region, type StillMode } from './framing'
 
 const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low' }>()
 const emit = defineEmits<{ error: [url: string]; load: [] }>()
@@ -39,8 +39,9 @@ watch(() => props.src, async (src, _, cleanup) => {
     // A server may substitute the primary poster for a missing backdrop.
     if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
     if (controller.signal.aborted) return
+    const bounds = readRegion(response.headers.get('X-Row9-Frame'))
     scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
-      bounds: readRegion(response.headers.get('X-Row9-Frame')) }
+      bounds: props.mode === 'detail' ? detailFocus(bounds, readRegion(response.headers.get('X-Row9-Faces'))) : bounds }
     emit('load')
   } catch {
     if (!controller.signal.aborted) emit('error', src)

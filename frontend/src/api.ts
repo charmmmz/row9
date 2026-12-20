@@ -119,15 +119,13 @@ export function subtitle(item: Film) {
   const original = item.original_title || item.title
   return original !== title(item) ? original : ''
 }
+export function filmRuntime(minutes?: number) {
+  if (!minutes || minutes < 0) return ''
+  if (minutes < 60) return minutes + ' 分钟'
+  return Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + (minutes % 60) + ' 分' : '')
+}
 export function facts(item: Film) {
-  const minutes = item.runtime_minutes || 0
-  const length =
-    minutes >= 60
-      ? Math.floor(minutes / 60) + ' 小时' + (minutes % 60 ? ' ' + (minutes % 60) + ' 分' : '')
-      : minutes
-        ? minutes + ' 分钟'
-        : ''
-  return [item.year, length, item.genres?.slice(0, 2).join(' / ')].filter(Boolean)
+  return [item.year, filmRuntime(item.runtime_minutes), item.genres?.slice(0, 2).join(' / ')].filter(Boolean)
 }
 export const progress = (value?: number) => Math.round(Math.min(100, Math.max(0, Number(value) || 0)))
 export function badge(item: Film) {

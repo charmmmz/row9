@@ -58,7 +58,7 @@ const tv = props.item.type === 'TV'
 const target = props.start || pick(props.item, props.filters)
 const season = ref(props.part?.season || target?.season || 1),
   episode = ref(props.part?.episode || target?.episode || 0)
-const { film, library, info, logos, currentSub, canFollow, subs } = useFilmDetail(props.item, season)
+const { film, library, info, logo, currentSub, canFollow, subs } = useFilmDetail(props.item, season)
 const stock = library.data
 const catalog = info.data
 const seasons = computed(() =>
@@ -211,7 +211,7 @@ watch(
       <button class="lib-title" aria-label="影片详情" @click="showOverview">
         <span v-if="showPoster" class="lib-mini"><Poster :src="film.image" :fallback="catalog?.image" /></span>
         <span class="lib-heading">
-          <FilmHeading compact :film="film" :logos="logos" />
+          <FilmHeading compact :film="film" :logo="logo" />
           <small>{{ meta.join(' · ') }}</small>
         </span>
       </button>

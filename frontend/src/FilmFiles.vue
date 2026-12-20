@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats } from './library'
+import { editionFormats, editionIndex } from './library'
 import { computed } from 'vue'
 import { ChevronDown, Search } from '@lucide/vue'
 import { serverName, type Download, type Film } from './api'
@@ -25,11 +25,7 @@ const versions = computed(() =>
   tv.value ? props.stock?.episodes[props.episode] || [] : props.stock?.versions || [],
 )
 const selection = defineModel<Film['initialVersion']>('selection')
-const index = computed(() => {
-  const { fileKey, index = 0 } = selection.value ?? {}
-  if (fileKey) return Math.max(0, versions.value.findIndex(v => v.file_key === fileKey))
-  return versions.value[index] ? index : 0
-})
+const index = computed(() => editionIndex(versions.value, selection.value))
 const current = computed(() => versions.value[index.value])
 const formats = computed(() => versions.value.length === 1 && current.value ? editionFormats(current.value) : undefined)
 function chooseVersion(i: number) {

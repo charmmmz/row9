@@ -14,6 +14,7 @@ from io import BytesIO
 from math import isfinite
 from pathlib import Path
 from threading import Lock
+from typing import NamedTuple
 
 import requests
 from PIL import Image, ImageOps
@@ -169,6 +170,12 @@ def hybrid_region(base, subject, has_faces):
     return _box(*result)
 
 
+class CachedFrame(NamedTuple):
+    region: list[float] | None
+    faces: list[float] | None = None
+    faces_pending: bool = False
+
+
 class FrameCache:
     def __init__(self, path, endpoint="", framing_socket="", *, portrait=False):
         self.path = Path(path)
@@ -189,7 +196,7 @@ class FrameCache:
         db.execute("CREATE INDEX IF NOT EXISTS framing_expiry ON framing(expires)")
         return db
 
-    def lookup(self, data):
+    def lookup(self, data, *, with_faces=False):
         if not data or len(data) > _MAX_IMAGE or (self.portrait and not self.endpoint):
             return None
         digest = hashlib.sha256(data).hexdigest()
@@ -198,17 +205,27 @@ class FrameCache:
             job = self._pending.get(key)
             if job is None:
                 with closing(self._open()) as db:
-                    hit = db.execute("SELECT region FROM framing WHERE digest=? AND expires>?",
+                    hit = db.execute("SELECT region, expires FROM framing WHERE digest=? AND expires>?",
                                      (key, time.time())).fetchone()
-                if hit:
-                    return json.loads(hit[0])
-                if len(self._pending) >= 12:
+                    if hit:
+                        region = json.loads(hit[0])
+                        if not with_faces or self.portrait:
+                            return region
+                        if not self.endpoint:
+                            return CachedFrame(region)
+                        # Serve the old scene immediately. Only its missing face
+                        # detection needs backfilling, never the semantic model.
+                        face_key = "faces:" + key
+                        group = db.execute("SELECT region FROM framing WHERE digest=? AND expires=?",
+                                           (face_key, hit[1])).fetchone()
+                        if group:
+                            return CachedFrame(region, json.loads(group[0]))
+                        if time.monotonic() >= self._retry_after:
+                            self._schedule(face_key, data, faces_until=hit[1])
+                        return CachedFrame(region, faces_pending=True)
+                job = self._schedule(key, data)
+                if job is None:
                     return None
-                try:
-                    job = self._worker.submit(self._analyze, key, data)
-                except RuntimeError:
-                    return None
-                self._pending[key] = job
         # A small budget for the avatar image alone lets warm detections apply on
         # first paint. A cold model can finish in the background for the next view.
         if self.portrait:
@@ -218,7 +235,18 @@ class FrameCache:
                 return None
         return None
 
-    def _analyze(self, key, data):
+    def _schedule(self, key, data, *, faces_until=None):
+        # Caller holds _lock. Backfills share the bounded queue with new work.
+        if key in self._pending or len(self._pending) >= 12:
+            return None
+        try:
+            job = self._worker.submit(self._analyze, key, data, faces_until)
+        except RuntimeError:
+            return None
+        self._pending[key] = job
+        return job
+
+    def _analyze(self, key, data, faces_until=None):
         try:
             with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP", "AVIF")) as source:
                 if (not self.portrait and source.width <= source.height) or source.width * source.height > 24_000_000:
@@ -240,6 +268,12 @@ class FrameCache:
                         self._retry_after = time.monotonic() + 60
                         degraded = True
                         log.warning("Row 9: 人脸检测不可用，暂用本地取景")
+            if faces_until is not None:
+                if not degraded and faces_until > now:
+                    with closing(self._open()) as db, db:
+                        db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
+                                   (key, json.dumps(faces), faces_until))
+                return
             region = faces if self.portrait else (faces or contrast_region(image))
             # A failed detector is different from a successful scan without faces.
             if self.framing_socket and not degraded:
@@ -258,6 +292,10 @@ class FrameCache:
                 db.execute("DELETE FROM framing WHERE expires<=?", (now,))
                 db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
                            (key, json.dumps(region), now + ttl))
+                # Store negative results too, so they don't trigger a backfill.
+                if self.endpoint and not self.portrait:
+                    db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
+                               ("faces:" + key, json.dumps(faces), now + ttl))
             return region
         except Exception as error:
             log.debug("Row 9: 跳过图片取景 (%s)", type(error).__name__)
@@ -285,10 +323,17 @@ def attach_frame(response, data, *, portrait=False):
     """Return the original bytes even on a cold cache, storage failure or older ML service."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        region = (portrait_cache() if portrait else frame_cache()).lookup(data)
-        if region:
-            response.headers["X-Row9-Frame"] = json.dumps(region, separators=(",", ":"))
-            response.headers["Cache-Control"] = "private, max-age=300"
+        if portrait:
+            frame = CachedFrame(portrait_cache().lookup(data))
+        else:
+            frame = frame_cache().lookup(data, with_faces=True)
+        if frame and frame.region:
+            response.headers["X-Row9-Frame"] = json.dumps(frame.region, separators=(",", ":"))
+            if frame.faces:
+                response.headers["X-Row9-Faces"] = json.dumps(frame.faces, separators=(",", ":"))
+            # A client reopening the detail should pick up a completed backfill immediately.
+            if not frame.faces_pending:
+                response.headers["Cache-Control"] = "private, max-age=300"
     except Exception as error:
         log.debug("Row 9: 无法读取取景缓存 (%s)", type(error).__name__)
     return response

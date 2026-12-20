@@ -40,6 +40,13 @@ export type Choice = Specs & { season: number; episode: number; count: number }
 export type ShelfItem = Film & { type: 'MOV' | 'TV'; seasons: Record<string, number>; choices: Choice[] }
 export type Shelf = { items: ShelfItem[]; server: string; needsIndex: boolean }
 export type Edition = Version & Specs & { languages?: string[] }
+
+export function editionIndex(versions: Version[], selection?: Film['initialVersion']) {
+  const { fileKey, index = 0 } = selection ?? {}
+  if (fileKey) return Math.max(0, versions.findIndex(v => v.file_key === fileKey))
+  return versions[index] ? index : 0
+}
+
 export type Filters = { resolution: string; effect: string; copies: boolean; lossless: boolean; subtitles: string }
 export const emptyFilters = (): Filters => ({ resolution: '', effect: '', copies: false, lossless: false, subtitles: '' })
 export const types = { all: '全部', MOV: '电影', TV: '剧集' }

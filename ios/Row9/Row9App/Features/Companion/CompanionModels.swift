@@ -543,6 +543,7 @@ struct CompanionReply: Decodable {
 final class CompanionSession {
     let api: NastoolAPIClient
     let watchLater: WatchLaterStore
+    let filmLogos = FilmLogoCache()
     private(set) var canWatchLater = false
     let favorites = FilmFavorites()
     private(set) var supportsFavorites = false

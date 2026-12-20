@@ -4,15 +4,27 @@ struct FilmControlLabel: View {
     let title: String
     let symbol: String
     var selected = false
+    var mediaServer: String?
     @ScaledMetric(relativeTo: .subheadline) private var icon: CGFloat = 21
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 7) {
-            Image(systemName: symbol).font(.system(size: icon)).frame(height: icon + 3).accessibilityHidden(true)
+            Group {
+                if let mediaServer {
+                    MediaServerBrandLabel(mediaServer: mediaServer, iconSize: icon).labelStyle(.iconOnly)
+                } else {
+                    Image(systemName: symbol)
+                }
+            }
+            .font(.system(size: icon)).frame(height: icon + 3).accessibilityHidden(true)
             Text(title).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
         }
         .foregroundStyle(selected ? Cinema.accent : Cinema.ink)
-        .frame(maxWidth: .infinity, minHeight: 64)
+        .environment(\.colorScheme, typeSize.isAccessibilitySize ? scheme : .dark)
+        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 64)
         .contentShape(Rectangle())
     }
 }
@@ -23,6 +35,7 @@ struct WatchLaterButton: View {
     let season: Int
     @Binding var notice: WatchNotice?
     var onTicket = false
+    var inProgress = false
     @State private var showing = false
     @State private var pick: WatchRequest?
     @Environment(\.scenePhase) private var phase
@@ -47,8 +60,8 @@ struct WatchLaterButton: View {
                     .foregroundStyle(Cinema.paper)
                     .background(selected ? Cinema.accent : Cinema.ink, in: Capsule())
             } else {
-                FilmControlLabel(title: selected ? "已加入" : "待播",
-                                 symbol: selected ? "checkmark.circle.fill" : "text.badge.plus",
+                FilmControlLabel(title: selected ? "已加入" : inProgress ? "续播中" : "待播",
+                                 symbol: selected ? "checkmark.circle.fill" : inProgress ? "play.circle" : "text.badge.plus",
                                  selected: selected)
             }
         }

@@ -5,6 +5,29 @@ import Testing
 @testable import Row9
 
 struct CompanionTests {
+    @Test @MainActor func titleArtworkMakesOnlyOneDecisionPerOpening() {
+        let start = ContinuousClock.now
+        let image = UIImage()
+        var quick = FilmLogoChoice(key: "movie", cached: nil, now: start)
+        #expect(!quick.ready)
+        quick.finish(image, now: start + .milliseconds(799))
+        quick.finish(nil, now: start + .milliseconds(800))
+        #expect(quick.ready && quick.image === image)
+
+        var late = FilmLogoChoice(key: "movie", cached: nil, now: start)
+        late.finish(image, now: start + .milliseconds(800))
+        #expect(late.ready && late.image == nil)
+        var missing = FilmLogoChoice(key: "movie", cached: nil, now: start)
+        missing.finish(nil, now: start)
+        missing.finish(image, now: start + .milliseconds(20))
+        #expect(missing.ready && missing.image == nil)
+
+        var cached = FilmLogoChoice(key: "movie", cached: image, now: start)
+        #expect(cached.ready && cached.image === image)
+        cached.finish(UIImage(), now: start + .milliseconds(100))
+        #expect(cached.image === image)
+    }
+
     @Test func titleLogosPreferTheSelectedCopyAndRecoverFromMissingArt() throws {
         let base = try #require(URL(string: "https://example.invalid"))
         let decoder = JSONDecoder()
@@ -251,8 +274,9 @@ struct CompanionTests {
             context.fill(CGRect(x: 0, y: 20, width: 400, height: 80))
         }
         func measure(image: String?, backdrop: String?, sidebar: Bool, titleLogo: UIImage? = nil) -> CGSize {
-            let banner = FilmBanner(api: api, image: image, backdrop: backdrop, original: nil,
-                                    title: "Arrival", subtitle: "2016 · 116 分钟", kind: "电影", titleLogo: titleLogo)
+            let banner = FilmDetailCover(api: api, image: image, backdrop: backdrop,
+                                         title: "Arrival", kind: "电影", year: "2016",
+                                         genres: "Drama / Science Fiction", runtime: "1 小时 56 分", titleLogo: titleLogo)
             let card = DetailCard(cover: banner, columnWidth: sidebar ? width : nil) { EmptyView() }
             return UIHostingController(rootView: card).sizeThatFits(in: CGSize(width: width, height: 900))
         }
@@ -265,6 +289,45 @@ struct CompanionTests {
             #expect(measure(image: "/poster", backdrop: "/scene", sidebar: sidebar) == empty)
             #expect(measure(image: "/poster", backdrop: "/scene", sidebar: sidebar, titleLogo: logo) == empty)
             #expect(measure(image: "/poster", backdrop: nil, sidebar: sidebar, titleLogo: logo) == empty)
+        }
+    }
+
+    @Test(arguments: [
+        "[0.02,0.17,0.22,0.6]", "[0.77,0.03,0.99,0.48]", "[0.31,0.1,0.72,0.94]",
+        "[0.04,0.05,0.95,0.76]", "[0,0,1,1]"
+    ], [CGSize(width: 320, height: 310), CGSize(width: 393, height: 310),
+        CGSize(width: 440, height: 390), CGSize(width: 660, height: 327)])
+    func magazineKeepsSubjectsClearOfTitleAndControls(header: String, size: CGSize) throws {
+        let region = try #require(StillResponse(Data(), header: header).region)
+        for ratio: CGFloat in [1.35, 16/9, 2.4] {
+            let frame = StillLayout(size: size, ratio: ratio, mode: .detail, region: region).frame
+            #expect(abs(frame.width / frame.height - ratio) < 0.001)
+            #expect(frame.minX + region.minX * frame.width >= min(size.width * 0.55, 328) + 7.99)
+            #expect(frame.maxX - (1 - region.maxX) * frame.width <= size.width * 0.97 + 0.001)
+            #expect(frame.minY + region.minY * frame.height >= 51.99)
+            #expect(frame.minY + region.maxY * frame.height <= size.height - 96 + 0.001)
+        }
+    }
+
+    @Test func magazineHasStableDefaultWithoutServerCoordinates() {
+        let size = CGSize(width: 660, height: 327)
+        let frame = StillLayout(size: size, ratio: 16/9, mode: .detail, region: nil).frame
+        #expect(frame.minX + frame.width * 0.37 > 328)
+        #expect(frame.minY + frame.height * 0.63 <= 231.001)
+    }
+
+    @Test func magazineKeepsBroadStillsLargeAndPreservesExplicitGroups() {
+        let raw = "[0.12239,0.19503,0.78275,0.94156]"
+        let group = StillResponse(Data(), header: raw, facesHeader: "[0.11,0.12,0.89,0.75]")
+        #expect(group.detailFocus == group.faces)
+        let still = StillResponse(Data(), header: raw, facesHeader: "[0,1,1,0]")
+        #expect(still.region == group.region)
+        #expect(still.faces == nil)
+        for size in [CGSize(width: 320, height: 310), CGSize(width: 393, height: 310), CGSize(width: 660, height: 327)] {
+            let frame = StillLayout(size: size, ratio: 16/9, mode: .detail, region: still.detailFocus).frame
+            #expect(frame.height > size.height * 0.8)
+            #expect(frame.minX + frame.width * 0.395 > StillLayout.detailTitleEdge(size.width))
+            #expect(frame.minX + frame.width * 0.61 < size.width)
         }
     }
 

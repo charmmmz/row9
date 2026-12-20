@@ -21,6 +21,7 @@ defineEmits<{ find: []; subscribe: [] }>()
 
 <template>
   <div class="film-actions" role="group" aria-label="影片操作">
+    <slot />
     <button
       v-if="canSearch"
       type="button"
@@ -74,10 +75,10 @@ defineEmits<{ find: []; subscribe: [] }>()
   flex-wrap: wrap;
   gap: 0 5px;
 }
-.film-actions:not(:has(> button)) {
+.film-actions:not(:has(> button, > a)) {
   display: none;
 }
-.film-actions > button {
+.film-actions > :is(button, a) {
   position: relative;
   display: inline-flex;
   flex: 1 1 0;
@@ -105,7 +106,7 @@ defineEmits<{ find: []; subscribe: [] }>()
   left: -3px;
   top: 27%;
 }
-.film-actions > button svg.lucide {
+.film-actions > :is(button, a) svg.lucide {
   width: 23px;
   height: 23px;
   stroke-width: 1.65;
@@ -126,7 +127,7 @@ defineEmits<{ find: []; subscribe: [] }>()
   color: var(--action-ink);
 }
 @media (hover: hover) {
-  .film-actions > button:not(:disabled):hover {
+  .film-actions > :is(button, a):not(:disabled):hover {
     background: var(--action-tint);
   }
 }

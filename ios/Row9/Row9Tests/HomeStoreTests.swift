@@ -198,6 +198,7 @@ final class HomeStoreTests: XCTestCase {
                               title: "Jurassic Park", displayTitle: "侏罗纪公园", backdropPath: "/scene",
                               mediaServer: "jellyfin", mediaServerURL: link, progressPercent: 32)
         let card = item.resumeDetailItem
+        XCTAssertTrue(card.merged(with: HomeMediaDetail(tmdbID: "329")).inProgress)
         XCTAssertEqual(card.title, "侏罗纪公园")
         XCTAssertEqual(card.backdropPath, "/scene")
         let film = CompanionFilm(home: card.merged(with: HomeMediaDetail(tmdbID: "329")))
@@ -210,6 +211,7 @@ final class HomeStoreTests: XCTestCase {
         let item = ForYouItem(key: "local:5", local: true, itemID: "5", tmdbID: "", title: "本地影片",
                               mediaServer: "jellyfin", mediaServerURL: URL(string: "https://media.example.com/play/5"))
         let card = item.resumeDetailItem
+        XCTAssertFalse(card.inProgress)
         XCTAssertEqual(card.id, "local:5")
         let film = CompanionFilm(home: card)
         XCTAssertNil(film.catalogID)

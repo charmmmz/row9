@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 from flask import Response
 
-from app.media.framing import (FrameCache, attach_frame, contrast_region, detect, face_region,
+from app.media.framing import (CachedFrame, FrameCache, attach_frame, contrast_region, detect, face_region,
                                hybrid_region, portrait_region, semantic_region)
 
 
@@ -218,16 +218,46 @@ class SmartFramingTest(TestCase):
     def test_hybrid_uses_independent_cache_and_no_face_blend(self):
         hybrid = self.hybrid_cache()
         data = image_bytes()
-        with patch("app.media.framing.detect", return_value=None), \
+        with patch("app.media.framing.detect", return_value=None) as detect_faces, \
                 patch("app.media.framing.semantic_region", return_value=(.2, .1, .8, .9)) as focus:
             self.assertEqual(self.analyze(self.cache, data), [0, 0, 1, 1])
             focus.assert_not_called()
             expected = [.15, .075, .85, .925]
             self.assertEqual(self.analyze(hybrid, data), expected)
             self.assertEqual(self.hybrid_cache().lookup(data), expected)
+            self.assertEqual(hybrid.lookup(data, with_faces=True), CachedFrame(expected))
+            hybrid._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(detect_faces.call_count, 2)
             self.assertEqual(self.cache.lookup(data), [0, 0, 1, 1])
             focus.assert_called_once()
             self.assertIs(focus.call_args.args[-1], False)
+
+    def test_detail_reuses_group_before_semantic_expansion_and_accepts_older_cache(self):
+        data = image_bytes()
+        faces = [.30, .25, .70, .75]
+        hybrid = self.hybrid_cache()
+        with patch("app.media.framing.detect", return_value=faces) as detect_faces, \
+                patch("app.media.framing.semantic_region", return_value=[0, 0, 1, 1]) as focus, \
+                patch("app.media.framing.frame_cache", return_value=hybrid):
+            scene = self.analyze(hybrid, data)
+            self.assertNotEqual(scene, faces)
+            ready = attach_frame(Response(data), data)
+            self.assertEqual(json.loads(ready.headers["X-Row9-Frame"]), scene)
+            self.assertEqual(json.loads(ready.headers["X-Row9-Faces"]), faces)
+            detect_faces.assert_called_once()
+            with closing(sqlite3.connect(hybrid.path)) as db, db:
+                db.execute("DELETE FROM framing WHERE digest LIKE 'faces:%'")
+            old = attach_frame(Response(data), data)
+            self.assertEqual(json.loads(old.headers["X-Row9-Frame"]), scene)
+            self.assertNotIn("X-Row9-Faces", old.headers)
+            self.assertTrue(old.cache_control.no_store)
+            hybrid._worker.submit(lambda: None).result(timeout=3)
+            updated = attach_frame(Response(data), data)
+            self.assertEqual(json.loads(updated.headers["X-Row9-Faces"]), faces)
+            self.assertEqual(updated.cache_control.max_age, 300)
+            self.assertEqual(hybrid.lookup(data, with_faces=True), CachedFrame(scene, faces))
+            self.assertEqual(detect_faces.call_count, 2)
+            focus.assert_called_once()
 
     def test_worker_outage_keeps_face_guard_and_retries(self):
         hybrid = self.hybrid_cache()
@@ -245,6 +275,32 @@ class SmartFramingTest(TestCase):
             hybrid._semantic_retry_after = 0
             self.assertEqual(self.analyze(hybrid, data), [.3, .1, .75, .6])
             self.assertIs(focus.call_args.args[-1], True)
+
+    def test_old_scene_is_available_during_one_backfill_and_after_a_detector_failure(self):
+        hybrid = self.hybrid_cache()
+        data = image_bytes()
+        with patch("app.media.framing.detect", return_value=None), \
+                patch("app.media.framing.semantic_region", return_value=(.2, .2, .8, .8)):
+            scene = self.analyze(hybrid, data)
+        with closing(sqlite3.connect(hybrid.path)) as db, db:
+            db.execute("DELETE FROM framing WHERE digest LIKE 'faces:%'")
+        release = threading.Event()
+
+        def unavailable(*args, **kwargs):
+            release.wait(3)
+            raise TimeoutError()
+
+        with patch("app.media.framing.detect", side_effect=unavailable) as detect_faces, \
+                patch("app.media.framing.semantic_region") as focus:
+            try:
+                for _ in range(3):
+                    self.assertEqual(hybrid.lookup(data, with_faces=True), CachedFrame(scene, faces_pending=True))
+            finally:
+                release.set()
+            hybrid._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(hybrid.lookup(data, with_faces=True), CachedFrame(scene, faces_pending=True))
+            detect_faces.assert_called_once()
+            focus.assert_not_called()
 
     def test_failed_detector_does_not_count_as_no_faces(self):
         with patch("app.media.framing.detect", side_effect=ValueError), \

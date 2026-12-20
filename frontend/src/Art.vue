@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { backdrop, type Film } from './api'
 import Poster from './Poster.vue'
 
-const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean }>()
+const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean; detail?: boolean }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
 // Keep the artwork the user opened, even when the catalog supplies a different backdrop.
@@ -31,7 +31,7 @@ function onError() {
       class="shot"
       :class="{ ready }"
       :src="source"
-      mode="cover"
+      :mode="detail ? 'detail' : 'cover'"
       @load="ready = true"
       @error="onError"
     />

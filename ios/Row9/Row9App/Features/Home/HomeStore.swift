@@ -77,6 +77,7 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
     var libraryItemID: String? = nil
     var libraryServer: String? = nil
     var libraryURL: URL? = nil
+    var inProgress = false
 
     var id: String {
         if tmdbID.isEmpty, let libraryItemID { return "local:" + libraryItemID }
@@ -96,7 +97,7 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
             ratings: detail.ratings.isEmpty ? ratings : detail.ratings,
             isFavorite: detail.isFavorite ?? isFavorite,
             rssID: detail.rssID ?? rssID, libraryItemID: libraryItemID, libraryServer: libraryServer,
-            libraryURL: libraryURL
+            libraryURL: libraryURL, inProgress: inProgress
         )
     }
 }
@@ -170,7 +171,8 @@ extension ForYouItem {
             voteText: rating?.displayText.nilIfEmpty,
             ratings: rating.map { [$0] } ?? [],
             isFavorite: local,
-            rssID: nil, libraryItemID: local ? itemID.nilIfEmpty : nil, libraryServer: local ? mediaServer : nil
+            rssID: nil, libraryItemID: local ? itemID.nilIfEmpty : nil, libraryServer: local ? mediaServer : nil,
+            inProgress: local && (progressPercent > 0 || playbackPositionTicks > 0)
         )
     }
 }
