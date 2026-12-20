@@ -43,7 +43,7 @@ def available():
         return False
 
 
-def _identity(video, subtitle):
+def pair_key(video, subtitle):
     if (not video.is_absolute() or video.parent != subtitle.parent
             or video.suffix.lower() not in VIDEO_EXTENSIONS
             or subtitle.suffix.lower() not in (".srt", ".ass", ".ssa")
@@ -62,7 +62,7 @@ class _Job:
     server: str
 
     def check(self):
-        if _identity(self.video, self.subtitle) != self.key:
+        if pair_key(self.video, self.subtitle) != self.key:
             raise SubtitleError("视频或字幕已变化")
         # A longer video name may now own this sidecar (Movie vs Movie.4K).
         for sibling in self.video.parent.iterdir():
@@ -183,10 +183,11 @@ def _history(key, record=None):
             result, stamp = record
             db.execute("CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, result TEXT, stamp TEXT)")
             db.execute("INSERT OR REPLACE INTO history VALUES (?, ?, ?)", (key, json.dumps(result), stamp))
-            db.execute("DELETE FROM history WHERE rowid <= (SELECT MAX(rowid) FROM history) - 8192")
+            db.execute("DELETE FROM history WHERE rowid <= (SELECT MAX(rowid) FROM history) - 100000")
 
 
 _lock = threading.Lock()
+_idle = threading.Condition(_lock)
 _pending = deque()
 _active = {}
 _recent = OrderedDict()
@@ -210,33 +211,63 @@ def _lookup(key, video):
 
 
 def status(video: Path, subtitle: Path) -> dict | None:
-    key = _identity(video, subtitle)
+    key = pair_key(video, subtitle)
     with _lock:
         return _lookup(key, video)
 
 
-def submit(video: Path, subtitle: Path, *, item_id: str, server: str) -> dict:
+def _job(video, subtitle, item_id, server):
     if server not in ("Jellyfin", "Emby") or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
         raise SubtitleError("无法定位媒体服务器条目")
-    key = _identity(video, subtitle)
+    return _Job(video, subtitle, pair_key(video, subtitle), item_id, server)
+
+
+def _enqueue(job):
+    if len(_active) >= _MAX_JOBS:
+        return {"state": "failed"}
+    _pending.append(job)
+    _active[job.key] = "queued"
+    if len(_active) == 1:
+        try:
+            threading.Thread(target=_work, name="subtitle-sync", daemon=True).start()
+        except RuntimeError:
+            del _active[job.key]
+            _pending.pop()
+            return {"state": "failed"}
+    return {"state": "queued"}
+
+
+def submit(video: Path, subtitle: Path, *, item_id: str, server: str) -> dict:
+    job = _job(video, subtitle, item_id, server)
     if not available():
         return {"state": "failed"}
     with _lock:
-        previous = _lookup(key, video)
+        previous = _lookup(job.key, video)
         if previous and previous["state"] not in ("failed", "review"):
             return previous
-        if len(_active) >= _MAX_JOBS:
-            return {"state": "failed"}
-        _pending.append(_Job(video, subtitle, key, item_id, server))
-        _active[key] = "queued"
-        if len(_active) == 1:
-            try:
-                threading.Thread(target=_work, name="subtitle-sync", daemon=True).start()
-            except RuntimeError:
-                del _active[key]
-                _pending.pop()
-                return {"state": "failed"}
-        return {"state": "queued"}
+        return _enqueue(job)
+
+
+def run_background(video, subtitle, *, item_id, server, expected, stopped):
+    """Feed one verified pair at a time, leaving the queue free for interactive work."""
+    job = _job(video, subtitle, item_id, server)
+    if job.key != expected:
+        return "skipped"
+    if not available():
+        return "failed"
+    with _idle:
+        while _active and not stopped.is_set():
+            _idle.wait(timeout=1)
+        if stopped.is_set():
+            return "skipped"
+        previous = _lookup(job.key, video)
+        if previous and previous["state"] != "failed":
+            return "skipped"
+        if _enqueue(job)["state"] == "failed":
+            return "failed"
+        _idle.wait_for(lambda: job.key not in _active)
+        result = _lookup(job.key, video)
+        return result["state"] if result else "failed"
 
 
 def _work():
@@ -266,5 +297,6 @@ def _work():
             if len(_recent) > 128:
                 _recent.popitem(last=False)
             del _active[job.key]
+            _idle.notify_all()
             if not _pending:
                 return

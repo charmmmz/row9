@@ -62,7 +62,7 @@ export const groups = [
       setting('directorysync', '目录同步', '目录监控和整理方式', system),
       setting('customwords', '自定义识别词', '替换、排除和测试识别', system),
       setting('mediaserver', '媒体服务器', 'Jellyfin、Emby 与 Plex'),
-      setting('subtitle', '字幕设置', 'Assrt 和其他字幕服务', system),
+      setting('subtitle', '字幕设置', '入库自动校准、批量校准和字幕服务', system),
       setting('tmdbcache', 'TMDB 缓存', '查询和清理缓存', '媒体整理'),
     ],
   },

@@ -3,6 +3,23 @@ import XCTest
 
 @MainActor
 final class SettingsStoreTests: XCTestCase {
+    func testSubtitleTimingRequiresCapabilityAndCountsTerminalResults() throws {
+        let decoder = JSONDecoder()
+        XCTAssertFalse(try decoder.decode(MobileSettings.self, from: Data("{}".utf8)).canManageSubtitleTiming)
+        XCTAssertTrue(try decoder.decode(MobileSettings.self, from: Data(#"{"can_manage_subtitle_timing":true}"#.utf8)).canManageSubtitleTiming)
+        let result = try decoder.decode(SubtitleAutomationStatus.self, from: Data("""
+        {"available":true,"enabled":false,"pending":1,
+         "batch":{"state":"stopping","scope":"episodes","scanned":12,"total":12,
+         "candidates":10,"aligned":2,"synced":1,"skipped":2,"review":1,"failed":1,"unavailable":3}}
+        """.utf8))
+        let batch = try XCTUnwrap(result.batch)
+        XCTAssertTrue(batch.active)
+        XCTAssertEqual(batch.completed, 7)
+        XCTAssertEqual(batch.scope.startRequest["scope"] as? String, "episodes")
+        XCTAssertEqual(batch.scope.startRequest["confirmed"] as? Bool, true)
+        XCTAssertFalse(result.enabled)
+    }
+
     func testWishPreferencesAreAdminOnlyAndKeepIndependentRules() throws {
         let decoder = JSONDecoder()
         XCTAssertFalse(try decoder.decode(MobileSettings.self, from: Data("{}".utf8)).canManageDouban)

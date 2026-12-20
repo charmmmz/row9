@@ -477,6 +477,11 @@ struct SettingsView: View {
                 }
             }
         case .downloads:
+            if settings.canManageSubtitleTiming, let api = sessionStore.apiClient {
+                DetailSection("中文字幕校准") {
+                    SubtitleAutomation(api: api).id(sessionStore.credentials?.serverURL)
+                }
+            }
             DetailSection("默认下载设置") {
                 VStack(spacing: 0) {
                     if settings.downloadSettings.isEmpty { Text("暂无下载设置。").foregroundStyle(Cinema.quiet) }

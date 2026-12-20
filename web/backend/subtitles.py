@@ -219,4 +219,7 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
     saved = {"file": name, "replaced": replace}
     if data.get("sync"):
         saved["sync"] = timing.enqueue(backend, video, video.with_name(name), item_id, row.SERVER)
+    elif selected.get("can_sync"):
+        from app.subtitle_automation import declined
+        declined(video, video.with_name(name))
     return saved

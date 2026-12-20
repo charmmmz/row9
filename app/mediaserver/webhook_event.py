@@ -2,6 +2,7 @@ import threading
 import time
 
 import log
+from app import subtitle_automation
 from app.message import Message
 from app.mediaserver import MediaServer
 from app.media import Media
@@ -105,6 +106,8 @@ class WebhookEvent:
         event = event_info.get("event")
         if event in ("ItemAdded", "ItemDeleted"):
             self.__schedule_library_sync(MediaServerType.JELLYFIN, event)
+            if event == "ItemAdded" and message.get("ItemType") in (None, "Movie", "Episode"):
+                subtitle_automation.added("jellyfin", message.get("ItemId"))
         elif event in ("PlaybackStart", "PlaybackStop"):
             self.send_webhook_message(event_info, 'jellyfin')
 
@@ -115,6 +118,9 @@ class WebhookEvent:
         event = message.get("Event")
         if event in ["library.new", "library.deleted"]:
             self.__schedule_library_sync(MediaServerType.EMBY, event)
+            item = message.get("Item")
+            if event == "library.new" and isinstance(item, dict) and item.get("Type") in ("Movie", "Episode"):
+                subtitle_automation.added("emby", item.get("Id"))
             return
         event_info = self.__parse_emby_msg(message)
         if event_info.get("event") == "system.webhooktest":

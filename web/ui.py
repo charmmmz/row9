@@ -876,6 +876,33 @@ def film_subscription():
     return {"added": True}, 201
 
 
+@ui.route("/api/web/library/subtitle-automation", methods=["GET", "POST"])
+@access(LIBRARY, mobile="library/subtitle-automation", mobile_methods=("GET", "POST"))
+def library_subtitle_automation():
+    from app import subtitle_automation
+
+    if not is_admin() or DOWNLOAD not in permissions(request_user()):
+        return {"msg": "仅有片库和下载权限的管理员可管理字幕校准"}, 403
+    try:
+        if request.method == "POST":
+            data = request.json
+            if set(data) == {"enabled"} and type(data["enabled"]) is bool:
+                subtitle_automation.set_enabled(data["enabled"])
+            elif (set(data) == {"action", "scope", "confirmed"} and data["action"] == "start"
+                  and data["confirmed"] is True and data["scope"] in ("all", "movies", "episodes")):
+                subtitle_automation.start(data["scope"])
+            elif data == {"action": "stop"}:
+                subtitle_automation.stop()
+            else:
+                return {"msg": "请确认校准范围和操作"}, 400
+        return subtitle_automation.status()
+    except SubtitleError as error:
+        return {"msg": str(error)}, error.status
+    except Exception as error:
+        log.warn(f"【字幕校准】任务状态不可用：{type(error).__name__}")
+        return {"msg": "未能确认校准状态，请刷新后再试"}, 503
+
+
 @ui.post("/api/web/library/subtitles/<operation>")
 @access(LIBRARY, mobile="library/subtitles/<operation>", mobile_methods=("POST",))
 def library_subtitles(operation):

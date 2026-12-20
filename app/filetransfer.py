@@ -18,12 +18,21 @@ from app.media.meta import MetaInfo
 from app.mediaserver import MediaServer
 from app.message import Message
 from app.subtitle import Subtitle
+from app import subtitle_automation
 from app.utils import EpisodeFormat, PathUtils, StringUtils, SystemUtils, ExceptionUtils
 from app.utils.types import MediaType, SyncType, RmtMode
 from config import RMT_SUBEXT, RMT_MEDIAEXT, RMT_FAVTYPE, RMT_MIN_FILESIZE, DEFAULT_MOVIE_FORMAT, \
     DEFAULT_TV_FORMAT, Config
 
 lock = Lock()
+
+
+def _subtitles_after_import(items, outputs):
+    try:
+        Subtitle().download_subtitle(items)
+    finally:
+        # Also check sidecars that arrived with the video, even without a provider.
+        subtitle_automation.transferred(outputs)
 
 
 class MoviePreviewError(ValueError):
@@ -569,11 +578,15 @@ class FileTransfer:
             if managed_path(in_path):
                 return True, "由下载任务单独处理"
         outputs, duplicates = [], []
+        subtitles_started = False
         duplicate_movie = None
         identified = None
 
         def __finish_transfer(status, message):
             from app.activity_monitor import transferred
+            if outputs and not subtitles_started:
+                # A later file may have failed after earlier files were already committed.
+                subtitle_automation.transferred(outputs)
             if in_path:
                 transferred(in_path, outputs, duplicates, not status or failed_count > len(duplicates),
                             directory_movie=duplicate_movie, identified=identified, digest=torrent_hash)
@@ -1005,7 +1018,8 @@ class FileTransfer:
             self.mediaserver.refresh_library_by_items(refresh_library_items)
         # 启新进程下载字幕
         if download_subtitle_items:
-            self.threadhelper.start_thread(Subtitle().download_subtitle, (download_subtitle_items,))
+            self.threadhelper.start_thread(_subtitles_after_import, (download_subtitle_items, tuple(outputs)))
+            subtitles_started = True
         # 总结
         log.info("【Rmt】%s 处理完成，总数：%s，失败：%s" % (in_path, total_count, failed_count))
         if alert_count > 0:

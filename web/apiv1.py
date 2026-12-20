@@ -1476,6 +1476,8 @@ class MobileSettings(ClientResource):
         response = WebAction().api_action(cmd='get_mobile_settings')
         if response.get("success") and is_admin() and account_key():
             response["data"]["can_manage_douban"] = True
+            if {"我的媒体库", "下载管理"}.issubset(set((request_user().pris or "").split(","))):
+                response["data"]["can_manage_subtitle_timing"] = True
         device_id = request.form.get("device_id", "").strip()
         username = _mobile_username()
         if device_id and username and response.get("success"):

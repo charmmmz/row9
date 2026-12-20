@@ -13,6 +13,7 @@ import SettingsStudio from './SettingsStudio.vue'
 import DoubanWish from './DoubanWish.vue'
 import Operations from './Operations.vue'
 import SearchSettings from './SearchSettings.vue'
+import SubtitleAutomation from './SubtitleAutomation.vue'
 import ServerAccess from './ServerAccess.vue'
 import './management.css'
 
@@ -170,7 +171,12 @@ const matching = computed(() =>
           ><ChevronRight
         /></RouterLink>
       </div>
-      <ManagementSettings v-else :key="item.id" :setting="item" />
+      <template v-else>
+        <SubtitleAutomation
+          v-if="item.id === 'subtitle' && session.admin && allowed('我的媒体库') && allowed('下载管理')"
+        />
+        <ManagementSettings :key="item.id" :setting="item" />
+      </template>
     </template>
     <template v-else>
       <span class="mg-meta"><Shield />{{ session.admin ? '管理员 · 共享配置' : '按账号权限显示' }}</span>
