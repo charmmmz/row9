@@ -24,7 +24,10 @@ export function libraryCatalog(seed: Film, online?: Catalog, local?: LibraryMeta
     people.push(...(entries?.length ? entries.map(p => person(p, remote)) : remote.filter(p => p.role === role)))
   }
   // The server omits blank fields. Retain online-only seasons, recommendations and ratings.
-  return { ...seed, ...online, ...local, people }
+  const catalog = { ...seed, ...online, ...local, people }
+  // The library shelf stores counts by season, not the detail page's list of seasons.
+  if (!Array.isArray(catalog.seasons)) delete catalog.seasons
+  return catalog
 }
 
 export function filmPresentation(seed: Film, online?: Catalog, local?: LibraryMetadata): Film {

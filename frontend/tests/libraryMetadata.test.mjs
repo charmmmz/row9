@@ -36,6 +36,15 @@ test('discovery, library and activity present the same copy and fill gaps withou
   }
 })
 
+test('opening library files before online details arrive does not treat shelf counts as a season list', () => {
+  const seed = { type: 'TV', seasons: { 2: 4 } }
+  assert.equal(libraryCatalog(seed, undefined, local).seasons, undefined)
+  assert.equal(libraryCatalog({ type: 'MOV', seasons: {} }, online, local).seasons, undefined)
+  const seasons = [{ number: 2, total: 6 }]
+  assert.deepEqual(libraryCatalog(seed, { ...online, seasons }, local).seasons, seasons)
+  assert.deepEqual(seed.seasons, { 2: 4 })
+})
+
 test('local cast preserves order, names and roles without losing confirmed TMDB links or related films', () => {
   const result = libraryCatalog({}, online, local)
   assert.deepEqual(result.directors, ['Jane'])
