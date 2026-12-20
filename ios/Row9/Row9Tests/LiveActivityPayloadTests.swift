@@ -121,7 +121,7 @@ final class LiveActivityPayloadTests: XCTestCase {
         )
     }
 
-    func testDownloadContentStateKeepsPosterPayloadBounded() throws {
+    func testLegacyContentStateKeepsPosterPayloadBounded() throws {
         let state = DownloadActivityAttributes.ContentState(
             title: "The Bank Job (2008)",
             speedText: "↓0B/s ↑0B/s 100天",
@@ -129,7 +129,7 @@ final class LiveActivityPayloadTests: XCTestCase {
             progress: 50,
             mediaInfoText: "2008 · 1080p · BDRip · X265 10bit",
             posterURLString: "https://image.example/poster.jpg",
-            posterImageData: Data(repeating: 0xab, count: LiveActivityPosterImageProcessor.maxInlineByteCount)
+            posterImageData: Data(repeating: 0xab, count: 2_400)
         )
 
         let encoded = try JSONEncoder().encode(state)
@@ -257,12 +257,12 @@ final class LiveActivityPayloadTests: XCTestCase {
         let originalData = try XCTUnwrap(originalImage.pngData())
 
         let thumbnailData = try XCTUnwrap(
-            LiveActivityPosterImageProcessor.thumbnailJPEGData(from: originalData)
+            LiveActivityPosterImageProcessor.fallbackJPEGData(from: originalData)
         )
         let thumbnailImage = try XCTUnwrap(UIImage(data: thumbnailData))
 
-        XCTAssertLessThanOrEqual(max(thumbnailImage.size.width, thumbnailImage.size.height), 156)
-        XCTAssertLessThanOrEqual(thumbnailData.count, LiveActivityPosterImageProcessor.maxInlineByteCount)
+        XCTAssertLessThanOrEqual(max(thumbnailImage.size.width, thumbnailImage.size.height), 216)
+        XCTAssertLessThanOrEqual(thumbnailData.count, LiveActivityPosterImageProcessor.maxAttributeFallbackByteCount)
         XCTAssertLessThan(thumbnailData.count, originalData.count)
     }
 
@@ -283,10 +283,10 @@ final class LiveActivityPayloadTests: XCTestCase {
         let originalData = try XCTUnwrap(originalImage.pngData())
 
         let thumbnailData = try XCTUnwrap(
-            LiveActivityPosterImageProcessor.thumbnailJPEGData(from: originalData)
+            LiveActivityPosterImageProcessor.fallbackJPEGData(from: originalData)
         )
 
-        XCTAssertLessThanOrEqual(thumbnailData.count, LiveActivityPosterImageProcessor.maxInlineByteCount)
+        XCTAssertLessThanOrEqual(thumbnailData.count, LiveActivityPosterImageProcessor.maxAttributeFallbackByteCount)
         XCTAssertNotNil(UIImage(data: thumbnailData))
     }
 }

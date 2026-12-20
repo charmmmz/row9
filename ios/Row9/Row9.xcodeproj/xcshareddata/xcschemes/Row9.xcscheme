@@ -29,6 +29,34 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "7E080BC2455112BC9811CA32"
+               BuildableName = "Row9Notification.appex"
+               BlueprintName = "Row9Notification"
+               ReferencedContainer = "container:Row9.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "29B11DC66676BFDE9DD917FC"
+               BuildableName = "Row9NotificationService.appex"
+               BlueprintName = "Row9NotificationService"
+               ReferencedContainer = "container:Row9.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "2DFB3813978C42A5C524FA69"
                BuildableName = "Row9Widgets.appex"
                BlueprintName = "Row9Widgets"

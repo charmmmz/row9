@@ -243,56 +243,56 @@ struct CompanionTests {
         #expect(row.listFormats?.text == "")
     }
 
-    @Test func posterPairsResolutionWithOneEffectAndKeepsAudioSeparate() {
+    @MainActor
+    @Test(arguments: [320, 390, 420] as [CGFloat])
+    func detailCoverKeepsItsSizeAcrossArtworkChanges(width: CGFloat) throws {
+        let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://example.invalid")))
+        let logo = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 120)).image { context in
+            context.fill(CGRect(x: 0, y: 20, width: 400, height: 80))
+        }
+        func measure(image: String?, backdrop: String?, sidebar: Bool, titleLogo: UIImage? = nil) -> CGSize {
+            let banner = FilmBanner(api: api, image: image, backdrop: backdrop, original: nil,
+                                    title: "Arrival", subtitle: "2016 · 116 分钟", kind: "电影", titleLogo: titleLogo)
+            let card = DetailCard(cover: banner, columnWidth: sidebar ? width : nil) { EmptyView() }
+            return UIHostingController(rootView: card).sizeThatFits(in: CGSize(width: width, height: 900))
+        }
+
+        for sidebar in [false, true] {
+            let empty = measure(image: nil, backdrop: nil, sidebar: sidebar)
+            #expect(empty.width == width)
+            #expect(empty.height >= 220)
+            #expect(measure(image: "/poster", backdrop: nil, sidebar: sidebar) == empty)
+            #expect(measure(image: "/poster", backdrop: "/scene", sidebar: sidebar) == empty)
+            #expect(measure(image: "/poster", backdrop: "/scene", sidebar: sidebar, titleLogo: logo) == empty)
+            #expect(measure(image: "/poster", backdrop: nil, sidebar: sidebar, titleLogo: logo) == empty)
+        }
+    }
+
+    @Test func listKeepsDynamicRangeAndIMAXAlongsideTheAudioTrack() {
         let dolby = FilmFormats(resolution: "2160p", effect: "vision", enhanced: true, sound: "atmos", carrier: "thd")
-        #expect(dolby.resolution == .logo(.uhd))
-        #expect(dolby.posterEffect == .vision)
-        #expect(dolby.audio == .thdatmos)
+        #expect(dolby.marks == [.uhd, .vision, .imax, .thdatmos])
         let imax = FilmFormats(resolution: "1080p", effect: "sdr", enhanced: true, sound: "dtsx", carrier: "ma")
         #expect(imax.resolutionMark == .fhd)
-        #expect(imax.posterEffect == .imax)
-        #expect(imax.audio == .dtsx)
-        let plain = FilmFormats(resolution: "4K", effect: "sdr", enhanced: false, sound: nil, carrier: nil)
-        #expect(plain.resolution == .logo(.uhd))
-        #expect(plain.posterEffect == nil)
-        #expect(plain.audio == nil)
+        #expect(imax.range == .text("SDR"))
+        #expect(imax.marks == [.imax, .dtsx])
+        let picture = FilmFormats(resolution: "4K", effect: "sdr", enhanced: false, sound: nil, carrier: nil)
+        #expect(picture.hasPicture && !picture.hasSound)
         let sound = FilmFormats(resolution: nil, effect: nil, enhanced: false, sound: "ddp", carrier: nil)
-        #expect(sound.resolution == nil && sound.posterEffect == nil)
-        #expect(sound.audio == .ddp)
+        #expect(!sound.hasPicture && sound.audio == .ddp)
     }
 
-    @Test func narrowPosterOnlyShrinksTheRowThatNeedsIt() throws {
-        let metrics = try #require(FilmMarkMetrics.shared)
-        for (source, mark) in [("1080p", FilmFormat.fhd), ("720p", .hd), ("480p", .sd), ("576p", .sd)] {
-            let formats = FilmFormats(resolution: source, effect: "vision", enhanced: false, sound: "atmos", carrier: "ddp")
-            let layout = FilmPosterLayout(width: 118, formats: formats, metrics: metrics)
-            let resolution = try #require(metrics.formats[mark.rawValue])
-            let vision = try #require(metrics.formats["vision"])
-            let available = 118 - 2 * layout.inset - layout.spacing
-            #expect(formats.resolutionMark == mark)
-            #expect(layout.pictureScale == min(11.5, available / (resolution.width + vision.width)))
-            if mark != .fhd { #expect(layout.pictureScale == 11.5) }
-            #expect(layout.audioScale < layout.pictureScale)
-        }
-    }
-
-    @Test(arguments: [118, 137, 160, 170, 200, 270])
-    func posterMarksFitInsideCover(width: CGFloat) throws {
-        let metrics = try #require(FilmMarkMetrics.shared)
-        let uhd = try #require(metrics.formats["uhd"])
-        let vision = try #require(metrics.formats["vision"])
-        for carrier in ["ddp", "thd", "ma"] {
-            let formats = FilmFormats(resolution: "4K", effect: "vision", enhanced: false,
-                                      sound: carrier == "ma" ? "dtsx" : "atmos", carrier: carrier)
-            let audio = try #require(formats.audio)
-            let frame = try #require(metrics.formats[audio.rawValue])
-            let layout = FilmPosterLayout(width: width, formats: formats, metrics: metrics)
-            let available = width - 2 * layout.inset
-            let videoWidth = (uhd.width + vision.width) * layout.pictureScale + layout.spacing
-            #expect(layout.pictureScale > 0 && layout.audioScale > 0)
-            #expect(videoWidth <= available + 0.001)
-            #expect(frame.width * layout.audioScale <= available + 0.001)
-        }
+    @MainActor
+    @Test(arguments: ["ddp", "thd", "ma"])
+    func listWrapsSoundBelowPictureWhenSpaceIsLimited(carrier: String) {
+        let formats = FilmFormats(resolution: "4K", effect: "vision", enhanced: false,
+                                  sound: carrier == "ma" ? "dtsx" : "atmos", carrier: carrier)
+        let host = UIHostingController(rootView: FilmListFormats(formats: formats).dynamicTypeSize(.large))
+        let wide = host.sizeThatFits(in: CGSize(width: 600, height: 200))
+        // DTS:X is shorter than the Atmos marks. Cross each row's actual wrap threshold.
+        let available = wide.width - 8
+        let narrow = host.sizeThatFits(in: CGSize(width: available, height: 200))
+        #expect(narrow.width <= available)
+        #expect(narrow.height > wide.height)
     }
 
     @Test func oldShelfUsesOneAudioLabelAndKeepsPlainResolution() throws {
@@ -321,18 +321,18 @@ struct CompanionTests {
         (#""default_audio":"英语 · Dolby Digital · 5.1""#, .dd),
         (#""sound":"dd","carrier":"dd","default_audio":"英语 · 评论音轨 · Dolby Digital""#, nil),
     ] as [(String, FilmFormat?)])
-    func posterAndVersionUseOneMainTrack(_ fields: String, expected: FilmFormat?) throws {
+    func listAndVersionUseOneMainTrack(_ fields: String, expected: FilmFormat?) throws {
         let data = Data("""
             {"key":"MOV:213","title":"North by Northwest","type":"MOV","local":true,
              "resolution":"4K","effect":"hdr",\(fields)}
             """.utf8)
         let film = try JSONDecoder().decode(CompanionFilm.self, from: data)
         let version = try JSONDecoder().decode(FilmHoldings.Version.self, from: data)
-        let poster = try #require(film.listFormats)
-        #expect(poster.resolutionMark == .uhd)
-        #expect(poster.posterEffect == .hdr)
-        #expect(poster.audio == expected)
-        #expect(poster == version.formats(forList: true))
+        let row = try #require(film.listFormats)
+        #expect(row.resolutionMark == .uhd)
+        #expect(row.range == .logo(.hdr))
+        #expect(row.audio == expected)
+        #expect(row == version.formats(forList: true))
     }
 
     @Test func episodeBadgesIdentifyTheMatchedFile() throws {

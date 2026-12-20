@@ -6,6 +6,7 @@ options:
   createIntermediateGroups: true
 fileGroups:
   - Row9.entitlements
+  - Row9Widgets.entitlements
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -26,15 +27,22 @@ targets:
     dependencies:
       - target: Row9Widgets
         embed: true
+      - target: Row9Notification
+        embed: true
+      - target: Row9NotificationService
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.charm.row9
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Row9.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ROW9_APP"
     info:
       path: Row9App/Info.plist
       properties:
         CFBundleDisplayName: Row 9
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [row9]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
@@ -63,9 +71,15 @@ targets:
     sources:
       - path: Row9Widgets
       - path: Row9Shared
+      - path: Row9App/Cinema.swift
+      - path: Row9App/Assets.xcassets
+      - path: ../../frontend/src/assets/formats/format-metrics.json
+        createIntermediateGroups: false
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.charm.row9.widgets
+        CODE_SIGN_ENTITLEMENTS: Row9Widgets.entitlements
     info:
       path: Row9Widgets/Info.plist
       properties:
@@ -76,6 +90,57 @@ targets:
           NSAllowsLocalNetworking: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  Row9Notification:
+    type: app-extension
+    platform: iOS
+    dependencies:
+      - sdk: UserNotifications.framework
+      - sdk: UserNotificationsUI.framework
+    sources:
+      - path: Row9Notification
+      - path: Row9Shared/Notice.swift
+      - path: Row9Shared/Presentation
+      - path: Row9App/Cinema.swift
+      - path: Row9App/Assets.xcassets
+      - path: ../../frontend/src/assets/formats/format-metrics.json
+        createIntermediateGroups: false
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.charm.row9.notification
+        # The extension context is loaded at runtime, even if the only Swift reference is a protocol.
+        OTHER_LDFLAGS: "$(inherited) -Wl,-needed_framework,UserNotificationsUI"
+    info:
+      path: Row9Notification/Info.plist
+      properties:
+        CFBundleDisplayName: Row 9
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.content-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationViewController
+          NSExtensionAttributes:
+            UNNotificationExtensionCategory: [ROW9_TASK, ROW9_WATCH, ROW9_REVIEW]
+            UNNotificationExtensionInitialContentSizeRatio: 0.385
+            UNNotificationExtensionDefaultContentHidden: true
+  Row9NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Row9NotificationService
+      - path: Row9Shared/Notice.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.charm.row9.notification-service
+    info:
+      path: Row9NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Row 9
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
   Row9Tests:
     type: bundle.unit-test
     platform: iOS
@@ -102,6 +167,8 @@ schemes:
       targets:
         Row9: all
         Row9Widgets: all
+        Row9Notification: all
+        Row9NotificationService: all
     test:
       gatherCoverageData: true
       targets:

@@ -116,89 +116,14 @@ final class ScaffoldTests: XCTestCase {
         XCTAssertEqual(ats["NSAllowsLocalNetworking"] as? Bool, true)
     }
 
-    func testDownloadLiveActivityUsesCompactNASAlignedLockScreenLayout() throws {
+    func testLiveActivityUsesTicketAndSystemIslandPresentations() throws {
         let source = try widgetSource("Row9Widgets.swift")
-        let view = try XCTUnwrap(source.slice(from: "private struct DownloadLiveActivityView", to: "private struct DownloadPosterBackdrop"))
-
-        XCTAssertTrue(source.contains("enum LiveActivityLayout"))
-        XCTAssertTrue(source.contains("static let lockScreenPosterSize = CGSize(width: 36, height: 52)"))
-        XCTAssertTrue(source.contains("static let lockScreenHorizontalPadding: CGFloat = 14"))
-        XCTAssertTrue(source.contains("static let lockScreenVerticalPadding: CGFloat = 8"))
-        XCTAssertTrue(source.contains("static let lockScreenContentSpacing: CGFloat = 4"))
-        XCTAssertTrue(view.contains("state.displayMediaInfoText"))
-        XCTAssertTrue(view.contains("Text(state.displayTitle)"))
-        XCTAssertTrue(view.contains("DownloadProgressBar(progress: state.progress)"))
-        XCTAssertFalse(view.contains("Text(state.title)"))
-        XCTAssertFalse(view.contains("Text(\"\\(Int(state.progress.rounded()))%\")"))
-        XCTAssertTrue(view.contains(".background {"))
-        XCTAssertFalse(view.contains("ZStack {"))
-        XCTAssertTrue(view.contains(".font(.subheadline.weight(.semibold))"))
-        XCTAssertFalse(view.contains("width: 44"))
-        XCTAssertFalse(view.contains("height: 66"))
-    }
-
-    func testLockScreenLiveActivityBlendsPercentageIntoProgressBar() throws {
-        let source = try widgetSource("Row9Widgets.swift")
-        let progressBar = try XCTUnwrap(source.slice(from: "private struct DownloadProgressBar", to: "private struct DownloadPosterBackdrop"))
-
-        XCTAssertTrue(progressBar.contains("Text(\"\\(Int(clampedProgress.rounded()))%\")"))
-        XCTAssertTrue(progressBar.contains(".monospacedDigit()"))
-        XCTAssertTrue(progressBar.contains(".foregroundStyle(.white.opacity(0.58))"))
-        XCTAssertTrue(progressBar.contains(".frame(height: 12)"))
-    }
-
-    func testExpandedDynamicIslandKeepsDownloadTitleOutOfLeadingPosterRegion() throws {
-        let source = try widgetSource("Row9Widgets.swift")
-        let island = try XCTUnwrap(source.slice(from: "DynamicIsland {", to: "} compactLeading:"))
-        let leadingRegion = try XCTUnwrap(island.slice(from: "DynamicIslandExpandedRegion(.leading)", to: "DynamicIslandExpandedRegion(.center)"))
-        let centerRegion = try XCTUnwrap(source.slice(from: "DynamicIslandExpandedRegion(.center)", to: "} compactLeading:"))
-
-        XCTAssertTrue(leadingRegion.contains("DownloadPosterThumbnail"))
-        XCTAssertFalse(leadingRegion.contains("Text(context.state.displayTitle)"))
-        XCTAssertFalse(leadingRegion.contains("context.state.displayMediaInfoText"))
-        XCTAssertFalse(leadingRegion.contains("context.state.displayTransferStatusText"))
-        XCTAssertTrue(centerRegion.contains("Text(context.state.displayTitle)"))
-        XCTAssertTrue(centerRegion.contains(".lineLimit(1)"))
-        XCTAssertTrue(centerRegion.contains(".truncationMode(.tail)"))
-        XCTAssertTrue(centerRegion.contains(".layoutPriority(1)"))
-        XCTAssertTrue(centerRegion.contains(".minimumScaleFactor(0.86)"))
-        XCTAssertFalse(island.contains("DynamicIslandExpandedRegion(.trailing)"))
-    }
-
-    func testDownloadLiveActivitySurfacesUseSharedTransferStatusText() throws {
-        let source = try widgetSource("Row9Widgets.swift")
-        let centerRegion = try XCTUnwrap(source.slice(from: "DynamicIslandExpandedRegion(.center)", to: "} compactLeading:"))
-        let lockScreenView = try XCTUnwrap(source.slice(from: "private struct DownloadLiveActivityView", to: "private struct DownloadPosterBackdrop"))
-
-        XCTAssertTrue(centerRegion.contains("context.state.displayTransferStatusText"))
-        XCTAssertTrue(lockScreenView.contains("state.displayTransferStatusText"))
-        XCTAssertFalse(lockScreenView.contains("state.speedText.isEmpty ? state.state : state.speedText"))
-    }
-
-    func testExpandedDynamicIslandUsesIndependentPosterColumnAndCompactTextColumn() throws {
-        let source = try widgetSource("Row9Widgets.swift")
-        let centerRegion = try XCTUnwrap(source.slice(from: "DynamicIslandExpandedRegion(.center)", to: "} compactLeading:"))
-
-        XCTAssertTrue(source.contains("static let dynamicIslandExpandedPosterSize = CGSize(width: 52, height: 72)"))
-        XCTAssertTrue(centerRegion.contains("VStack(alignment: .leading, spacing: 4)"))
-        XCTAssertTrue(centerRegion.contains("context.state.displayMediaInfoText"))
-        XCTAssertTrue(centerRegion.contains("HStack(spacing: 8)"))
-        XCTAssertTrue(centerRegion.contains("ProgressView(value: context.state.progress, total: 100)"))
-        XCTAssertTrue(centerRegion.contains("Text(context.state.displayTransferStatusText)"))
-        XCTAssertTrue(centerRegion.contains(".font(.caption2.monospacedDigit())"))
-        XCTAssertFalse(source.contains("DynamicIslandExpandedRegion(.bottom)"))
-        XCTAssertFalse(source.contains("DynamicIslandExpandedRegion(.trailing)"))
-    }
-
-    func testDownloadLiveActivityUsesDurablePosterSourceAcrossNASRefreshes() throws {
-        let source = try widgetSource("Row9Widgets.swift")
-        let view = try XCTUnwrap(source.slice(from: "private struct DownloadLiveActivityView", to: "private struct DownloadPosterBackdrop"))
-        let contextExtension = try XCTUnwrap(source.slice(from: "private extension ActivityViewContext", to: "@main"))
-
-        XCTAssertTrue(view.contains("attributes.posterFallbackImageData"))
-        XCTAssertFalse(view.contains("state.posterImageData ?? attributes.posterFallbackImageData"))
-        XCTAssertTrue(contextExtension.contains("attributes.posterFallbackImageData"))
-        XCTAssertFalse(contextExtension.contains("state.posterImageData ?? attributes.posterFallbackImageData"))
+        XCTAssertTrue(source.contains("TransferTicket(display: context.ticket)"))
+        XCTAssertTrue(source.contains("ExpandedTicket(display: context.ticket"))
+        XCTAssertTrue(source.contains("CompactProgress(display: context.ticket)"))
+        XCTAssertTrue(source.contains("MiniProgress(display: context.ticket)"))
+        XCTAssertTrue(source.contains("widgetURL(context.destination)"))
+        XCTAssertFalse(source.contains("AsyncImage("))
     }
 
     func testTrackLiveActivityStartsWithNASShapedContentState() throws {
@@ -206,7 +131,7 @@ final class ScaffoldTests: XCTestCase {
         let startOrUpdate = try XCTUnwrap(source.slice(from: "func startOrUpdate", to: "private func existingActivity"))
 
         XCTAssertTrue(startOrUpdate.contains("posterImageData: nil"))
-        XCTAssertFalse(startOrUpdate.contains("posterImageData: posterImages.contentStateData"))
+        XCTAssertTrue(startOrUpdate.contains("posterFallbackImageData: fallbackData"))
     }
 
     func testSearchRowsShowDownloadedCornerBadge() throws {

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import OSLog
 
 private let mobileDownloadDebugLogger = Logger(
@@ -11,6 +12,13 @@ enum SessionRenewalError: Error { case revoked }
 final class NastoolAPIClient: @unchecked Sendable {
     typealias TokenProvider = @MainActor @Sendable (_ rejected: String?) async throws -> String
     let baseURL: URL
+    private let accountName: String?
+
+    func notificationScope(deviceID: String) -> String? {
+        guard let accountName else { return nil }
+        let value = [baseURL.absoluteString, accountName, deviceID].joined(separator: "\n")
+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
 
     private let session: URLSession
     private let token: String?
@@ -21,6 +29,7 @@ final class NastoolAPIClient: @unchecked Sendable {
 
     init(
         baseURL: URL,
+        accountName: String? = nil,
         session: URLSession = .shared,
         token: String? = nil,
         fallbackToken: String? = nil,
@@ -29,6 +38,7 @@ final class NastoolAPIClient: @unchecked Sendable {
         onSessionExpired: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.baseURL = baseURL
+        self.accountName = accountName
         self.session = session
         self.token = token
         self.fallbackToken = fallbackToken
@@ -147,6 +157,7 @@ final class NastoolAPIClient: @unchecked Sendable {
                 || path.hasPrefix("/api/v1/mobile/home/featured")
                 || path.hasPrefix("/api/v1/mobile/playback/")
                 || path.hasPrefix("/api/v1/mobile/device/") || path == "/api/v1/mobile/settings"
+                || path.hasPrefix("/api/v1/mobile/live-activity/")
                 || path.hasPrefix("/api/v1/search/")
                 || path == "/api/v1/subscribe/movie/date" || path == "/api/v1/subscribe/tv/date"
                 || path == "/api/v1/download/search" || path == "/api/v1/mobile/viewing"
@@ -591,6 +602,7 @@ final class NastoolAPIClient: @unchecked Sendable {
             fields: [
                 "device_id": deviceID,
                 "device_token": deviceToken,
+                "scope": notificationScope(deviceID: deviceID),
                 "bundle_id": bundleID,
                 "environment": environment,
                 "app_version": appVersion
@@ -601,6 +613,7 @@ final class NastoolAPIClient: @unchecked Sendable {
     func registerLiveActivity(
         deviceID: String,
         downloadID: String,
+        taskID: Int? = nil,
         activityID: String,
         pushToken: String,
         environment: String,
@@ -614,6 +627,7 @@ final class NastoolAPIClient: @unchecked Sendable {
             fields: [
                 "device_id": deviceID,
                 "download_id": downloadID,
+                "task_id": taskID.map(String.init),
                 "activity_id": activityID,
                 "push_token": pushToken,
                 "environment": environment,

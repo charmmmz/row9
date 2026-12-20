@@ -16,6 +16,7 @@ protocol MobilePushAPI: Sendable {
     func registerLiveActivity(
         deviceID: String,
         downloadID: String,
+        taskID: Int?,
         activityID: String,
         pushToken: String,
         environment: String,
@@ -107,8 +108,41 @@ final class MobilePushRegistrar {
     }
 }
 
-final class MobilePushAppDelegate: NSObject, UIApplicationDelegate {
+final class MobilePushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor var apiProvider: () -> MobilePushAPI? = { nil }
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([
+            Self.category("ROW9_WATCH", title: "加入待播", symbol: "plus", action: "ADD_LATER"),
+            Self.category("ROW9_TASK", title: "查看任务", symbol: "arrow.right"),
+            Self.category("ROW9_REVIEW", title: "查看待处理", symbol: "arrow.right")
+        ])
+        return true
+    }
+
+    private static func category(_ id: String, title: String, symbol: String, action: String = "OPEN_TASK")
+        -> UNNotificationCategory {
+        let button = UNNotificationAction(identifier: action, title: title,
+                                          options: [.foreground, .authenticationRequired],
+                                          icon: .init(systemImageName: symbol))
+        return UNNotificationCategory(identifier: id, actions: [button], intentIdentifiers: [], options: [])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
+        let content = response.notification.request.content
+        let notice = ActivityNotice.parse(content.userInfo)
+        let add = response.actionIdentifier == "ADD_LATER" && content.categoryIdentifier == "ROW9_WATCH"
+        let legacy = content.userInfo["target"] as? String
+        if let notice {
+            await NoticeRouter.shared.open(notice, add: add)
+        } else if legacy == "downloads" || legacy == "activity" {
+            await NoticeRouter.shared.openInbox()
+        }
+    }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor [weak self] in

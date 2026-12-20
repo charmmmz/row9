@@ -25,7 +25,7 @@ final class MobilePushTests: XCTestCase {
             progress: 12
         )
 
-        let result = await controller.registerForTest(task: task, activityID: "activity", pushToken: Data([0x01]))
+        let result = await controller.register(task: task, activityID: "activity", pushToken: Data([0x01]))
 
         XCTAssertEqual(api.liveActivityRegistrations, [
             MobilePushAPISpy.LiveActivityRegistration(
@@ -53,7 +53,7 @@ final class MobilePushTests: XCTestCase {
         )
         let task = DownloadTask(id: "hash", title: "Movie", progress: 12)
 
-        let result = await controller.registerForTest(task: task, activityID: "activity", pushToken: Data([0x01]))
+        let result = await controller.register(task: task, activityID: "activity", pushToken: Data([0x01]))
 
         XCTAssertEqual(result, .registrationFailed("The operation couldn’t be completed. (NSURLErrorDomain error -1011.)"))
     }
@@ -122,6 +122,7 @@ private final class MobilePushAPISpy: MobilePushAPI, @unchecked Sendable {
     func registerLiveActivity(
         deviceID: String,
         downloadID: String,
+        taskID: Int?,
         activityID: String,
         pushToken: String,
         environment: String,

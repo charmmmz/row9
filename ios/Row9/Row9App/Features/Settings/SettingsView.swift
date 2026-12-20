@@ -507,7 +507,7 @@ struct SettingsView: View {
                         }
                         if store.showPushOptions {
                             VStack(alignment: .leading, spacing: 0) {
-                                pushToggle("下载完成", .completionNotifications, push.completionNotificationsEnabled, store)
+                                pushToggle("可观看与任务提醒", .completionNotifications, push.completionNotificationsEnabled, store)
                                 pushToggle("实时活动", .liveActivityUpdates, push.liveActivityUpdatesEnabled, store)
                                 Text("这两类通知的设置会同步到所有设备。")
                                     .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 10)

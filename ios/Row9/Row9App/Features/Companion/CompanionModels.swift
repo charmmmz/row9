@@ -15,10 +15,6 @@ private struct FilmString: Decodable {
     }
 }
 
-extension String {
-    var filmText: String? { isEmpty ? nil : self }
-}
-
 func filmLine(_ fields: String?...) -> String {
     fields.compactMap { $0?.filmText }.joined(separator: " · ")
 }

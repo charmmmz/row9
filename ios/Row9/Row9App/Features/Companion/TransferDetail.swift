@@ -133,11 +133,11 @@ struct TransferDetail: View {
             }
         }
         .background(Cinema.paper).foregroundStyle(Cinema.ink)
-        .task(id: job?.trackingID) {
+        .task(id: job?.id) {
             guard let task = job else { return }
             let controller = LiveActivityController(mobilePushAPI: session.api)
             live = controller
-            tracking = controller.isTracking(taskID: task.trackingID)
+            tracking = controller.isTracking(task)
         }
         .task(id: job?.info?.activity) {
             if record?.id != job?.info?.activity { record = nil }
@@ -152,7 +152,7 @@ struct TransferDetail: View {
                 guard let job else { return }
                 Task {
                     if await queue.perform(job, session: session, ticket: receipt) {
-                        if tracking { await live?.end(taskID: job.trackingID) }
+                        if tracking { await live?.end(job) }
                         close()
                     }
                 }
@@ -286,16 +286,17 @@ struct TransferDetail: View {
         trackingBusy = true
         notice = nil
         defer { trackingBusy = false }
-        if tracking { await live.end(taskID: job.trackingID) }
+        if tracking { await live.end(job) }
         else {
-            switch await live.startOrUpdate(task: job.liveTask, imageBaseURL: session.api.baseURL) {
+            switch await live.startOrUpdate(task: job.liveTask, imageBaseURL: session.api.baseURL,
+                                            ticket: job.ticket(api: session.api, readOnly: queue.readOnly)) {
             case .activitiesDisabled: notice = "请先在系统设置里允许 Row 9 使用实时活动。"
             case .startFailed: notice = "未能启动实时活动，请稍后重试。"
             case .registrationFailed, .localOnly, .registrationUnavailable: notice = "已在本机启动，服务器暂时无法推送进度。"
             default: break
             }
         }
-        tracking = live.isTracking(taskID: job.trackingID)
+        tracking = live.isTracking(job)
     }
 
     @ViewBuilder private func facts(_ job: QueueTransfer) -> some View {

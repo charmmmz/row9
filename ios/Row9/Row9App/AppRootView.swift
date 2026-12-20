@@ -77,6 +77,7 @@ private struct CinemaWorkspace: View {
     @State private var recommendations: ForYouStore
     @State private var inbox: ReviewInbox
     @State private var companion: CompanionSession
+    @State private var notification: NoticeRoute?
     @Environment(\.scenePhase) private var scenePhase
 
     init(api: NastoolAPIClient, username: String) {
@@ -91,6 +92,19 @@ private struct CinemaWorkspace: View {
             .environment(companion)
             .focusedSceneValue(\.workspaceTab, $selected)
             .background(Cinema.paper.ignoresSafeArea())
+            .onOpenURL { NoticeRouter.shared.openLive($0) }
+            .onChange(of: NoticeRouter.shared.pending, initial: true) { _, route in
+                guard let route else { return }
+                settings = false
+                selected = .downloads
+                notification = route.inboxOnly ? nil : route
+                NoticeRouter.shared.pending = nil
+            }
+            .sheet(item: $notification) { route in
+                NoticeDestination(route: route, session: companion)
+                    .presentationDragIndicator(.visible)
+                    .presentationBackground(Cinema.paper)
+            }
             .sheet(isPresented: $settings) {
                 SettingsView()
                     .environment(companion)

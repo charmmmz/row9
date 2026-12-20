@@ -109,6 +109,7 @@ final class SessionStore {
         }
         return NastoolAPIClient(
             baseURL: credentials.serverURL,
+            accountName: credentials.username,
             session: session,
             token: authorization.primary,
             fallbackToken: authorization.fallback,

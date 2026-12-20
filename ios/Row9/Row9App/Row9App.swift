@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct Row9App: App {
-    @State private var sessionStore = SessionStoreFactory.make()
+    @State private var sessionStore = SessionStoreFactory.current
     @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor(MobilePushAppDelegate.self) private var appDelegate
 
@@ -16,7 +16,9 @@ struct Row9App: App {
                     // prevent Keychain access. Retry when the device becomes active.
                     if phase == .active { try? sessionStore.restore() }
                 }
-                .task(id: sessionStore.isAuthenticated) { await configurePushRegistration() }
+                .task(id: sessionStore.isAuthenticated ? sessionStore.workspaceID : nil) {
+                    await configurePushRegistration()
+                }
         }
         .commands { WorkspaceCommands() }
     }

@@ -1,6 +1,7 @@
 import Foundation
 
 enum SessionStoreFactory {
+    @MainActor static let current = make()
     @MainActor
     static func make() -> SessionStore {
         if ProcessInfo.processInfo.environment["ROW9_UI_TESTING"] == "1" {

@@ -17,75 +17,26 @@ extension DownloadActivityAttributes.ContentState {
 }
 
 enum LiveActivityPosterImageProcessor {
-    static let maxInlineByteCount = 2_400
     static let maxAttributeFallbackByteCount = 2_500
 
-    static func thumbnailJPEGData(
-        from data: Data,
-        maxPixelSize: CGFloat = 156,
-        compressionQuality: CGFloat = 0.68,
-        maxByteCount: Int = maxInlineByteCount
-    ) -> Data? {
-        guard let image = UIImage(data: data) else {
-            return nil
-        }
-        let maxDimension = max(image.size.width, image.size.height)
-        guard maxDimension > 0 else {
-            return nil
-        }
+    static func fallbackJPEGData(from data: Data, maxBytes: Int = maxAttributeFallbackByteCount) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let dimension = max(image.size.width, image.size.height)
+        guard dimension > 0 else { return nil }
 
-        let pixelSizes = candidatePixelSizes(from: maxPixelSize)
-        let qualities = candidateQualities(from: compressionQuality)
-        var smallestData: Data?
-
-        for pixelSize in pixelSizes {
-            let thumbnail = resizedImage(image, maxPixelSize: pixelSize, sourceMaxDimension: maxDimension)
+        // Prefer the largest image that fits the live activity's attribute budget.
+        let sizes: [CGFloat] = [216, 192, 168, 156, 140, 128, 112, 96, 84, 72, 64, 56, 48, 40]
+        let qualities: [CGFloat] = [0.64, 0.58, 0.50, 0.44, 0.38, 0.32]
+        for size in sizes {
+            let thumbnail = resizedImage(image, maxPixelSize: size, sourceMaxDimension: dimension)
             for quality in qualities {
-                guard let data = thumbnail.jpegData(compressionQuality: quality) else {
-                    continue
-                }
-                if data.count <= maxByteCount {
+                if let data = thumbnail.jpegData(compressionQuality: quality),
+                   data.count <= maxBytes {
                     return data
                 }
-                if smallestData == nil || data.count < smallestData!.count {
-                    smallestData = data
-                }
             }
-        }
-
-        if let smallestData, smallestData.count <= maxByteCount {
-            return smallestData
         }
         return nil
-    }
-
-    static func fallbackJPEGData(from data: Data) -> Data? {
-        thumbnailJPEGData(
-            from: data,
-            maxPixelSize: 216,
-            compressionQuality: 0.64,
-            maxByteCount: maxAttributeFallbackByteCount
-        )
-    }
-
-    private static func candidatePixelSizes(from maxPixelSize: CGFloat) -> [CGFloat] {
-        [maxPixelSize, 192, 168, 156, 140, 128, 112, 96, 84, 72, 64]
-            .map { min($0, maxPixelSize) }
-            .reduce(into: [CGFloat]()) { result, value in
-                if !result.contains(value) {
-                    result.append(value)
-                }
-            }
-    }
-
-    private static func candidateQualities(from compressionQuality: CGFloat) -> [CGFloat] {
-        [compressionQuality, 0.58, 0.50, 0.44, 0.38, 0.32]
-            .map { min($0, compressionQuality) }
-            .reduce(into: [CGFloat]()) { result, value in
-                if !result.contains(value) {
-                    result.append(value)
-                }
-            }
     }
 
     private static func resizedImage(
@@ -105,11 +56,6 @@ enum LiveActivityPosterImageProcessor {
     }
 }
 
-struct LiveActivityPosterImages {
-    let contentStateData: Data?
-    let attributeFallbackData: Data?
-}
-
 enum LiveActivityPosterAttributeRefreshPolicy {
     static func shouldRecreateActivity(
         existingPosterURL: URL?,
@@ -125,9 +71,9 @@ enum LiveActivityPosterAttributeRefreshPolicy {
 }
 
 enum LiveActivityPosterImageLoader {
-    static func posterImages(from url: URL?) async -> LiveActivityPosterImages {
+    static func load(from url: URL?) async -> (key: UUID?, fallback: Data?)? {
         guard let url else {
-            return LiveActivityPosterImages(contentStateData: nil, attributeFallbackData: nil)
+            return nil
         }
         var request = URLRequest(url: url)
         request.cachePolicy = .returnCacheDataElseLoad
@@ -136,19 +82,14 @@ enum LiveActivityPosterImageLoader {
             let (data, response) = try await URLSession.shared.data(for: request)
             if let httpResponse = response as? HTTPURLResponse,
                !(200..<300).contains(httpResponse.statusCode) {
-                return LiveActivityPosterImages(contentStateData: nil, attributeFallbackData: nil)
+                return nil
             }
-            return LiveActivityPosterImages(
-                contentStateData: LiveActivityPosterImageProcessor.thumbnailJPEGData(from: data),
-                attributeFallbackData: LiveActivityPosterImageProcessor.fallbackJPEGData(from: data)
-            )
+            guard data.count <= 10_000_000 else { return nil }
+            let key = TicketArtwork.write(data)
+            return (key, LiveActivityPosterImageProcessor.fallbackJPEGData(from: data, maxBytes: 1_300))
         } catch {
-            return LiveActivityPosterImages(contentStateData: nil, attributeFallbackData: nil)
+            return nil
         }
-    }
-
-    static func thumbnailData(from url: URL?) async -> Data? {
-        await posterImages(from: url).contentStateData
     }
 }
 
@@ -198,7 +139,6 @@ enum LiveActivityTrackingResult: Equatable {
 
 @MainActor
 final class LiveActivityController {
-    private var activitiesByDownloadID: [String: Activity<DownloadActivityAttributes>] = [:]
     private let mobilePushAPI: MobilePushAPI?
     private let deviceIDProvider: () -> String
     private let environmentProvider: () -> String
@@ -213,50 +153,61 @@ final class LiveActivityController {
         self.environmentProvider = environmentProvider
     }
 
-    func startOrUpdate(task: DownloadTask, imageBaseURL: URL? = nil) async -> LiveActivityTrackingResult {
+    func startOrUpdate(task: DownloadTask, imageBaseURL: URL? = nil, ticket: DownloadTicket? = nil) async -> LiveActivityTrackingResult {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
             return .activitiesDisabled
         }
 
+        let ticket = ticket ?? (mobilePushAPI as? NastoolAPIClient).map {
+            QueueTransfer(legacy: task).ticket(api: $0, readOnly: true)
+        }
         let posterURL = HomeImageURLResolver.resolvedURL(path: task.imagePath, baseURL: imageBaseURL)
-        let posterImages = await LiveActivityPosterImageLoader.posterImages(from: posterURL)
+        let artwork = await LiveActivityPosterImageLoader.load(from: posterURL)
+        let fallbackData = artwork?.fallback
+        let publicPoster = posterURL.flatMap { url -> URL? in
+            guard url.host == "image.tmdb.org", url.query == nil, url.user == nil else { return nil }
+            return url
+        }
         let content = ActivityContent(
             state: DownloadActivityAttributes.ContentState(
                 task: task,
-                posterURL: posterURL,
+                posterURL: publicPoster,
                 posterImageData: nil
             ),
             staleDate: Calendar.current.date(byAdding: .minute, value: 10, to: .now)
         )
 
-        if let activity = existingActivity(for: task.id) {
-            if LiveActivityPosterAttributeRefreshPolicy.shouldRecreateActivity(
+        if let activity = existingActivity(for: task.id, client: ticket?.client, identity: ticket?.identity) {
+            let recoveredImage = artwork?.key != nil && TicketArtwork.image(activity.attributes.posterKey) == nil
+            if recoveredImage || activity.attributes.ticket != ticket || LiveActivityPosterAttributeRefreshPolicy.shouldRecreateActivity(
                 existingPosterURL: activity.attributes.posterURL,
                 existingFallbackData: activity.attributes.posterFallbackImageData,
-                requestedPosterURL: posterURL,
-                requestedFallbackData: posterImages.attributeFallbackData
+                requestedPosterURL: publicPoster,
+                requestedFallbackData: activity.attributes.posterKey == nil ? fallbackData : nil
             ) {
-                await activity.end(nil, dismissalPolicy: .immediate)
-                activitiesByDownloadID[task.id] = nil
+                await end(activity)
             } else {
                 await activity.update(content)
-                activitiesByDownloadID[task.id] = activity
                 return .updated
             }
         }
 
+        var attributes = DownloadActivityAttributes(
+            downloadID: task.id, posterURLString: publicPoster?.absoluteString,
+            posterFallbackImageData: fallbackData, posterKey: artwork?.key, ticket: ticket)
+        // Reserve space for a later, richer NAS update. Artwork in the shared cache is independent of APNs.
+        let encoder = JSONEncoder()
+        if (try? encoder.encode(attributes).count).map({ $0 > 2600 }) != false {
+            attributes = DownloadActivityAttributes(downloadID: task.id, posterURLString: publicPoster?.absoluteString,
+                                                    posterKey: artwork?.key, ticket: ticket)
+        }
         do {
             let remoteUpdatesAvailable = await remoteLiveActivityUpdatesAvailable()
             let activity = try Activity.request(
-                attributes: DownloadActivityAttributes(
-                    downloadID: task.id,
-                    posterURLString: posterURL?.absoluteString,
-                    posterFallbackImageData: posterImages.attributeFallbackData
-                ),
+                attributes: attributes,
                 content: content,
                 pushType: remoteUpdatesAvailable ? .token : nil
             )
-            activitiesByDownloadID[task.id] = activity
             guard remoteUpdatesAvailable else {
                 return .localOnly
             }
@@ -267,19 +218,14 @@ final class LiveActivityController {
             guard let pushToken = activity.pushToken else {
                 return .waitingForPushToken
             }
-            return await register(task: task, activityID: activity.id, pushToken: pushToken)
+            return await register(task: task, activityID: activity.id, pushToken: pushToken, taskID: activity.attributes.ticket?.taskID)
         } catch {
             do {
-                let activity = try Activity.request(
-                    attributes: DownloadActivityAttributes(
-                        downloadID: task.id,
-                        posterURLString: posterURL?.absoluteString,
-                        posterFallbackImageData: posterImages.attributeFallbackData
-                    ),
+                _ = try Activity.request(
+                    attributes: attributes,
                     content: content,
                     pushType: nil
                 )
-                activitiesByDownloadID[task.id] = activity
                 return .localOnly
             } catch {
                 return .startFailed(error.localizedDescription)
@@ -297,48 +243,44 @@ final class LiveActivityController {
         return settings.showsPushOptions && settings.liveActivityUpdatesEnabled
     }
 
-    private func existingActivity(for downloadID: String) -> Activity<DownloadActivityAttributes>? {
-        guard let activity = Activity<DownloadActivityAttributes>.activities.first(where: {
-            $0.attributes.downloadID == downloadID
-        }) else {
-            activitiesByDownloadID[downloadID] = nil
-            return nil
+    private func existingActivity(for downloadID: String, client: String?, identity: String?) -> Activity<DownloadActivityAttributes>? {
+        let scope = (mobilePushAPI as? NastoolAPIClient)?.notificationScope(deviceID: deviceIDProvider())
+        return Activity<DownloadActivityAttributes>.activities.first {
+            guard $0.attributes.downloadID == downloadID else { return false }
+            guard let ticket = $0.attributes.ticket else { return scope == nil && client == nil }
+            return ticket.matches(scope: scope, client: client, identity: identity)
         }
-        activitiesByDownloadID[downloadID] = activity
-        return activity
     }
 
-    func isTracking(taskID: String) -> Bool {
-        existingActivity(for: taskID) != nil
+    func isTracking(_ job: QueueTransfer) -> Bool {
+        existingActivity(for: job.trackingID, client: job.info?.client, identity: job.info?.identity) != nil
     }
 
-    func end(taskID: String) async {
-        guard let activity = existingActivity(for: taskID) else {
-            return
+    func end(_ job: QueueTransfer) async {
+        if let activity = existingActivity(for: job.trackingID, client: job.info?.client, identity: job.info?.identity) {
+            await end(activity)
         }
-        activitiesByDownloadID[taskID] = nil
+    }
+
+    private func end(_ activity: Activity<DownloadActivityAttributes>) async {
         await activity.end(nil, dismissalPolicy: .immediate)
         if let api = mobilePushAPI as? NastoolAPIClient {
             _ = try? await api.endLiveActivity(deviceID: deviceIDProvider(), activityID: activity.id, reason: "user")
         }
     }
 
-    func registerForTest(task: DownloadTask, activityID: String, pushToken: Data) async -> LiveActivityTrackingResult {
-        await register(task: task, activityID: activityID, pushToken: pushToken)
-    }
-
     private func observePushTokens(for activity: Activity<DownloadActivityAttributes>, task: DownloadTask) {
         guard mobilePushAPI != nil else {
             return
         }
-        Task { [weak self] in
+        Task {
             for await pushToken in activity.pushTokenUpdates {
-                _ = await self?.register(task: task, activityID: activity.id, pushToken: pushToken)
+                _ = await self.register(task: task, activityID: activity.id, pushToken: pushToken, taskID: activity.attributes.ticket?.taskID)
             }
         }
     }
 
-    private func register(task: DownloadTask, activityID: String, pushToken: Data) async -> LiveActivityTrackingResult {
+    func register(task: DownloadTask, activityID: String, pushToken: Data, taskID: Int? = nil) async -> LiveActivityTrackingResult {
         guard let mobilePushAPI else {
             return .registrationUnavailable
         }
@@ -346,6 +288,7 @@ final class LiveActivityController {
             let response = try await mobilePushAPI.registerLiveActivity(
                 deviceID: deviceIDProvider(),
                 downloadID: task.id,
+                taskID: taskID,
                 activityID: activityID,
                 pushToken: MobilePushRegistrar.hexString(from: pushToken),
                 environment: environmentProvider(),
@@ -361,6 +304,35 @@ final class LiveActivityController {
             return .registrationFailed("Server rejected the activity token.")
         } catch {
             return .registrationFailed(error.localizedDescription)
+        }
+    }
+}
+
+extension LiveActivityController {
+    /// A LiveActivityIntent executes in the app process. Keep credentials there and
+    /// resolve the immutable queue fingerprint again before sending a command.
+    static func control(activityID: String, resume: Bool) async throws {
+        let store = SessionStoreFactory.current
+        try store.restore()
+        let inactive = NastoolAPIError.serverMessage("任务或账号已变化，请在 Row 9 中查看下载。")
+        guard let activity = Activity<DownloadActivityAttributes>.activities.first(where: { $0.id == activityID }),
+              let ticket = activity.attributes.ticket, ticket.canControl, let identity = ticket.identity, let client = ticket.client,
+              let api = store.apiClient, let scope = ticket.scope,
+              scope == api.notificationScope(deviceID: MobilePushRegistrar.stableDeviceID()) else { throw inactive }
+        let workspace = store.workspaceID
+        let session = CompanionSession(api: api)
+        await session.connect()
+        guard session.activityTools, session.can("下载管理"), workspace == store.workspaceID else { throw inactive }
+        let queue = ActivityQueue()
+        await queue.refresh(session)
+        if queue.client != client { await queue.selectClient(client, session: session) }
+        guard workspace == store.workspaceID, queue.client == client, !queue.readOnly,
+              let job = queue.entries.first(where: { $0.id == identity && $0.trackingID == activity.attributes.downloadID }),
+              job.action == (resume ? "resume" : "pause"),
+              await queue.perform(job, session: session), workspace == store.workspaceID else { throw inactive }
+        if let updated = queue.entries.first(where: { $0.id == identity }) {
+            let content = DownloadActivityAttributes.ContentState(task: updated.liveTask)
+            await activity.update(ActivityContent(state: content, staleDate: .now.addingTimeInterval(600)))
         }
     }
 }

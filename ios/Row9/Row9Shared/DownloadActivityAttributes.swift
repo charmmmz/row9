@@ -96,15 +96,21 @@ struct DownloadActivityAttributes: ActivityAttributes {
     let downloadID: String
     let posterURLString: String?
     let posterFallbackImageData: Data?
+    let posterKey: UUID?
+    let ticket: DownloadTicket?
 
     init(
         downloadID: String,
         posterURLString: String? = nil,
-        posterFallbackImageData: Data? = nil
+        posterFallbackImageData: Data? = nil,
+        posterKey: UUID? = nil,
+        ticket: DownloadTicket? = nil
     ) {
         self.downloadID = downloadID
         self.posterURLString = posterURLString
         self.posterFallbackImageData = posterFallbackImageData
+        self.posterKey = posterKey
+        self.ticket = ticket
     }
 
     var posterURL: URL? {

@@ -208,10 +208,25 @@ struct QueueTransfer: Decodable, Identifiable {
     var liveTask: DownloadTask {
         guard let info else { return task }
         let safeTitle = task.title?.filmText.map { filmLine($0, info.episode) }
+        let specs = info.specs?.basis == "release" ? info.specs : nil
         return DownloadTask(id: trackingID, name: task.name, title: safeTitle, speedText: summary,
                             state: task.state, progress: progress ?? 0, imagePath: task.imagePath,
                             tmdbID: task.tmdbID, mediaType: task.mediaType, year: task.year,
-                            resolutionText: info.resolution)
+                            resolutionText: specs?.res?.filmText ?? info.resolution ?? task.resolutionText,
+                            effectText: specs?.hdr?.filmText ?? task.effectText,
+                            audioCodec: specs?.audio?.filmText ?? task.audioCodec)
+    }
+
+    @MainActor func ticket(api: NastoolAPIClient, readOnly: Bool) -> DownloadTicket {
+        let snapshot = liveTask
+        let controllable = !readOnly && manageable && ["pause", "resume"].contains(action ?? "")
+        return DownloadTicket(
+            taskID: info?.activity, scope: api.notificationScope(deviceID: MobilePushRegistrar.stableDeviceID()),
+            identity: info?.identity, client: info?.client,
+            title: String((task.title?.filmText ?? "").prefix(90)),
+            subtitle: info?.episode?.filmText ?? task.year ?? "", resolution: snapshot.resolutionText,
+            range: snapshot.effectText, audio: snapshot.audioCodec?.contains("/") == true ? nil : snapshot.audioCodec,
+            readOnly: !controllable)
     }
 }
 
