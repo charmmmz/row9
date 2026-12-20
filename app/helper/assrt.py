@@ -169,8 +169,12 @@ class Assrt:
     def __search_queries(item, *, merge=False):
         item = item or {}
         queries = []
-        file_path = item.get("file") if item else None
-        if file_path:
+        files = [item.get("file")]
+        if merge and item.get("file"):
+            files.insert(0, item.get("original_file"))
+        for file_path in files:
+            if not file_path:
+                continue
             filename = os.path.basename(str(file_path).replace("\\", "/"))
             filename_ext = os.path.splitext(filename)[-1].lower()
             if filename_ext in RMT_MEDIAEXT:

@@ -37,6 +37,7 @@ export type Candidate = {
   rate: string
   match: boolean
   hash_match?: boolean
+  filename_match?: boolean
   video_rate?: string
   rate_mismatch?: boolean
 }
@@ -48,11 +49,16 @@ export function providerName(source = 'assrt') {
 export function matchLabel(row: Candidate) {
   if (row.rate_mismatch) return '帧率不同'
   if (row.hash_match) return '文件哈希匹配'
+  if (row.filename_match) return '文件名匹配'
   return row.match ? '片源规格相符' : '待核对'
 }
 
 export function matched(row: Candidate) {
-  return !row.rate_mismatch && (row.hash_match || row.match)
+  return !row.rate_mismatch && (row.hash_match || row.filename_match || row.match)
+}
+
+export function candidateSources(sources: string[], rows: Candidate[]) {
+  return [...new Set([...sources, ...rows.map((row) => row.source || 'assrt')])]
 }
 
 export type Output = {

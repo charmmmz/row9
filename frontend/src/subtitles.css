@@ -240,6 +240,7 @@
 }
 .cc-filters {
   gap: 10px;
+  flex-wrap: wrap;
   padding: 10px 0 15px;
 }
 .cc-filters small {
@@ -264,6 +265,7 @@
   margin-bottom: 9px;
 }
 .cc-panel .cc-candidate {
+  text-align: left;
   min-height: 86px;
   padding: 13px 0;
   gap: 12px;
@@ -401,6 +403,17 @@
   }
   .cc-filters {
     gap: 8px;
+  }
+  .cc-panel .cc-multi-source {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .cc-panel .cc-multi-source select {
+    width: 100%;
+    max-width: none;
+  }
+  .cc-multi-source small {
+    grid-area: 1 / 2;
   }
   .cc-panel select,
   .cc-panel .lib-icon,

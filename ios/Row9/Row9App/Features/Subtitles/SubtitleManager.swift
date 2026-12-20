@@ -205,6 +205,13 @@ private struct SubtitleResults: View {
     var body: some View {
         if !store.results.isEmpty {
             Section {
+                if store.sources.count > 1 {
+                    Picker("搜索来源", selection: $store.sourceFilter) {
+                        Text("全部来源").tag("")
+                        ForEach(store.sources, id: \.self) { Text(SubtitleCandidate.providerName($0)).tag($0) }
+                    }
+                    .accessibilityIdentifier("subtitles.source")
+                }
                 Picker("语言", selection: $store.language) {
                     ForEach(SubtitleLanguage.allCases, id: \.self) { Text($0.label) }
                 }
@@ -229,10 +236,7 @@ private struct SubtitleResults: View {
                     Button("重新搜索") { Task { await store.search() } }
                 } else {
                     Text("没有符合条件的字幕").foregroundStyle(Cinema.quiet)
-                    Button("清空筛选") {
-                        store.language = .all
-                        store.format = ""
-                    }
+                    Button("清空筛选") { store.resetFilters() }
                 }
             }
             if !store.searchWarnings.isEmpty, store.candidate == nil {

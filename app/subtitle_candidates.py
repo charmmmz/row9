@@ -14,7 +14,7 @@ from app.media import Media
 from app.subtitle import subtitle_language_tag
 from app.subtitle_files import SubtitleError, digest
 from app.utils.types import MediaType
-from config import Config, RMT_SUBEXT
+from config import Config, RMT_MEDIAEXT, RMT_SUBEXT
 
 MAX_BYTES = 8 * 1024 * 1024
 _EPISODE = re.compile(r"(?i)(?:s(\d{1,3})[ ._-]*e|(?<!\d)(\d{1,3})x)(\d{1,4})(?!\d)")
@@ -65,18 +65,27 @@ def _quality(text):
     return match[1].lower().replace("4k", "2160p") if match else ""
 
 
-def describe(candidate, video):
+def _release_key(name):
+    path = PurePosixPath(name)
+    stem = path.stem if path.suffix.lower() in RMT_SUBEXT + RMT_MEDIAEXT else path.name
+    return re.sub(r"[.\s_-]+", " ", stem.casefold()).strip()
+
+
+def describe(candidate, video, original=None):
     release = _label(candidate.get("video_name")) or _label(candidate.get("name"))
     source, quality = _release(release), _quality(release)
     rate = re.search(r"(?i)(?<!\d)(\d{2}(?:\.\d+)?)\s*fps", release)
     fmt = _label(candidate.get("format")).upper()
+    # Compare against one release. Do not mix specs from two different filenames.
+    reference = original if original and _release(original) and _quality(original) else video
     # Never infer sync or a frame rate from resolution alone.
     return {
         "name": release or "未标注发布名", "language": _label(candidate.get("language")) or "语言未知",
         "format": "SRT" if fmt in ("SUBRIP", "SUBRIP(SRT)") else fmt or "格式未知",
         "release": " ".join(filter(None, (quality, source))),
         "rate": rate[1] + " fps" if rate else "",
-        "match": bool(source and source == _release(video) and quality and quality == _quality(video)),
+        "match": bool(source and source == _release(reference) and quality and quality == _quality(reference)),
+        "filename_match": bool(original and release and _release_key(release) == _release_key(original)),
     }
 
 
@@ -120,7 +129,7 @@ def _rank(row):
         script = 1
     else:
         script = 2 if "中文" in language else 3
-    return (not label["hash_match"], not label["match"], script,
+    return (not label["hash_match"], not label.get("filename_match"), not label["match"], script,
             label["rate_mismatch"], not (label["rate"] and label["video_rate"]))
 
 
@@ -142,6 +151,7 @@ def search_sources(providers, item):
                 rate = _fps(label["rate"].removesuffix(" fps"))
                 mismatch = bool(video_rate and rate and abs(video_rate - rate) > 0.005)
                 merged.append((sid, {"hash_match": False, **label, "source": provider.source,
+                                     "filename_match": bool(label.get("filename_match") and not mismatch),
                                      "match": label["match"] and not mismatch,
                                      "video_rate": f"{video_rate:g} fps" if video_rate else "",
                                      "rate_mismatch": mismatch}))
@@ -216,7 +226,7 @@ class CandidateSource:
             sid = str(candidate.get("id") or "")
             if not sid.isdigit():
                 continue
-            label = describe(candidate, item["file"])
+            label = describe(candidate, item["file"], item.get("original_file"))
             code = item.get("episode_code")
             if code:
                 files = candidate.get("files") or []
@@ -228,6 +238,7 @@ class CandidateSource:
                     continue
                 if pack:
                     label["match"] = False
+                    label["filename_match"] = False
             result.append((sid, label))
         return result
 
@@ -304,7 +315,8 @@ class OpenSubtitleSource:
                     or not _episode_matches(name, item.get("episode_code"))):
                 continue
             language, tag = self._language(name)
-            label = describe({"name": name, "format": ext[1:], "language": language}, item["file"])
+            label = describe({"name": name, "format": ext[1:], "language": language},
+                             item["file"], item.get("original_file"))
             rate = _fps(row.get("FrameRate"))
             if rate:
                 label["rate"] = f"{rate:g} fps"

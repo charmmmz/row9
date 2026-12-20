@@ -82,11 +82,8 @@ final class SubtitleListing: Decodable, Identifiable, Sendable {
     let sources: [String]?
 
     var searchNote: String {
-        let active = sources ?? ["assrt"]
-        return [
-            active.contains("assrt") ? "按文件名、原名和译名向 Assrt 搜索，附带年份或季集信息。" : nil,
-            active.contains("opensubtitles") ? "通过 Jellyfin 向 OpenSubtitles 搜索中文字幕。" : nil
-        ].compactMap { $0 }.joined()
+        let active = (sources ?? ["assrt"]).map(SubtitleCandidate.providerName)
+        return active.isEmpty ? "" : "可用来源 · " + active.joined(separator: "、")
     }
 
     func waitingForIndex(_ filename: String) -> Bool {
@@ -148,13 +145,22 @@ struct SubtitleCandidate: Decodable, Identifiable {
     let candidate, name, language, format, release, rate: String
     let match: Bool
     let source, video_rate: String?
-    let hash_match, rate_mismatch: Bool?
+    let hash_match, filename_match, rate_mismatch: Bool?
     var id: String { candidate }
-    var provider: String { source == "opensubtitles" ? "OpenSubtitles" : "Assrt" }
-    var matched: Bool { rate_mismatch != true && (hash_match == true || match) }
+    static func providerName(_ source: String) -> String {
+        switch source {
+        case "assrt": "Assrt"
+        case "opensubtitles": "OpenSubtitles"
+        default: source
+        }
+    }
+    var sourceID: String { source ?? "assrt" }
+    var provider: String { Self.providerName(sourceID) }
+    var matched: Bool { rate_mismatch != true && (hash_match == true || filename_match == true || match) }
     var matchLabel: String {
         if rate_mismatch == true { return "帧率不同" }
         if hash_match == true { return "文件哈希匹配" }
+        if filename_match == true { return "文件名匹配" }
         return match ? "片源规格相符" : "待核对"
     }
     var rateWarning: String? {
@@ -207,6 +213,7 @@ final class SubtitleStore {
     private(set) var saveIssue: String?
     private(set) var listing: SubtitleListing?
     private(set) var results: [SubtitleCandidate] = []
+    private(set) var sources: [String] = []
     private(set) var searchWarnings: [String] = []
     private(set) var candidate: SubtitleCandidate?
     private(set) var options: [SubtitleOption] = []
@@ -214,6 +221,7 @@ final class SubtitleStore {
     private(set) var choice = Choice.copy
     private var duplicate = SubtitlePreferences.Duplicate.copy
     var language = SubtitleLanguage.all
+    var sourceFilter = ""
     var format = ""
     var autoSync = true
 
@@ -231,7 +239,16 @@ final class SubtitleStore {
     }
 
     var visibleResults: [SubtitleCandidate] {
-        results.filter { language.matches($0.language) && (format.isEmpty || format == $0.format) }
+        results.filter {
+            (sourceFilter.isEmpty || $0.sourceID == sourceFilter) &&
+            language.matches($0.language) && (format.isEmpty || format == $0.format)
+        }
+    }
+
+    func resetFilters() {
+        sourceFilter = ""
+        language = .all
+        format = ""
     }
 
     var formats: [String] { Set(results.map(\.format)).sorted() }
@@ -292,6 +309,7 @@ final class SubtitleStore {
         struct Response: Decodable {
             let results: [SubtitleCandidate]
             let warnings: [String]?
+            let sources: [String]?
         }
         let first = page == .library
         page = .results
@@ -307,9 +325,14 @@ final class SubtitleStore {
             let response: Response = try await request("search")
             let defaults = await preferences
             guard !Task.isCancelled, canSearch else { return }
-            if first { language = defaults?.language ?? .all }
+            if first {
+                resetFilters()
+                language = defaults?.language ?? .all
+            }
             duplicate = defaults?.duplicate ?? .copy
             results = response.results
+            sources = Set((response.sources ?? listing?.sources ?? []) + results.map(\.sourceID)).sorted()
+            if !sources.contains(sourceFilter) { sourceFilter = "" }
             searchWarnings = response.warnings ?? []
             if !formats.contains(format) { format = "" }
         } catch {
@@ -362,7 +385,7 @@ final class SubtitleStore {
         if page == .review { page = .results }
         else {
             results = []
-            format = ""
+            resetFilters()
             page = .library
         }
     }
@@ -391,7 +414,7 @@ final class SubtitleStore {
         self.selected = nil
         options = []
         results = []
-        format = ""
+        resetFilters()
         page = .library
         busy = nil
         await refresh()

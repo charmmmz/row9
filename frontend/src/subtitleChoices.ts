@@ -1,4 +1,4 @@
-import type { Output } from './subtitles'
+import type { Candidate, Output } from './subtitles'
 
 export const languages = { all: '全部语言', 'zh-CN': '简体中文', 'zh-TW': '繁体中文', en: '英语' }
 export const duplicates = { copy: '另存一份', skip: '跳过', ask: '每次询问' }
@@ -13,6 +13,16 @@ export function languageMatches(name: string, value: string) {
   if (value === 'zh-TW') return /繁|zh[-_](tw|hk|hant)|\b(cht|hant|traditional)\b|langcht/i.test(name)
   if (value === 'en') return /英|\b(eng|en|english)\b|langeng/i.test(name)
   return value === name
+}
+
+export function filterCandidates(rows: Candidate[], source: string, language: string, format: string) {
+  return rows.filter((row) =>
+    (!source || (row.source || 'assrt') === source) &&
+    (!format || row.format === format) &&
+    (language.startsWith('exact:')
+      ? row.language === language.slice(6)
+      : languageMatches(row.language, language)),
+  )
 }
 
 export function initialChoice(

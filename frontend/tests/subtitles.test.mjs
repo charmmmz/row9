@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions, matchLabel, matched, providerName } from '../src/subtitles.ts'
-import { languageMatches } from '../src/subtitleChoices.ts'
+import { candidateSources, canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions, matchLabel, matched, providerName } from '../src/subtitles.ts'
+import { filterCandidates, languageMatches } from '../src/subtitleChoices.ts'
+
+test('provider filter intersects script and format without changing server order or tickets', () => {
+  const rows = [
+    { source: 'opensubtitles', language: '简体中文', format: 'SRT', candidate: 'first' },
+    { source: 'assrt', language: '繁体中文', format: 'SRT', candidate: 'second' },
+    { language: '简英双语', format: 'ASS', candidate: 'legacy' },
+  ]
+  assert.deepEqual(candidateSources(['assrt'], rows), ['assrt', 'opensubtitles'])
+  assert.deepEqual(candidateSources(['assrt', 'opensubtitles'], []), ['assrt', 'opensubtitles'])
+  assert.deepEqual(filterCandidates(rows, 'assrt', 'zh-CN', 'ASS'), [rows[2]])
+  assert.deepEqual(filterCandidates(rows, 'opensubtitles', 'zh-TW', ''), [])
+  assert.deepEqual(filterCandidates(rows, '', 'exact:繁体中文', 'SRT'), [rows[1]])
+  assert.deepEqual(filterCandidates(rows, '', 'all', ''), rows)
+  assert.equal(matchLabel({ filename_match: true }), '文件名匹配')
+  assert.equal(matchLabel({ filename_match: true, hash_match: true }), '文件哈希匹配')
+  assert.equal(matched({ filename_match: true, rate_mismatch: true }), false)
+})
 
 test('subtitle results distinguish releases, hash matches, script and frame rate', () => {
   assert.equal(providerName(), 'Assrt')

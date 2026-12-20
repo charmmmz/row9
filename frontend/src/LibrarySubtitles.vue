@@ -27,7 +27,7 @@ import { useSubtitlePreferences } from './useSubtitlePreferences'
 import {
   defaults,
   initialChoice,
-  languageMatches,
+  filterCandidates,
   languages,
   mayWrite,
   type SaveChoice,
@@ -35,6 +35,7 @@ import {
 import type { ShelfItem, Edition } from './library'
 import type { Holdings } from './filmDetail'
 import {
+  candidateSources,
   canSync,
   filterTracks,
   language,
@@ -96,22 +97,19 @@ watch(screen, async () => {
 
 const candidates = ref<Candidate[]>([])
 const sources = ref<string[]>(['assrt'])
+const sourceFilter = ref('')
+const sourceChoices = computed(() => candidateSources(sources.value, candidates.value))
 const searchWarnings = ref<string[]>([])
 const candidate = ref<Candidate>()
 const lang = ref('all')
 const format = ref('')
 function resetFilters() {
-  lang.value='all'
-  format.value=''
+  sourceFilter.value = ''
+  lang.value = 'all'
+  format.value = ''
 }
 const results = computed(() =>
-  candidates.value.filter(
-    (c) =>
-      (lang.value.startsWith('exact:')
-        ? c.language === lang.value.slice(6)
-        : languageMatches(c.language, lang.value)) &&
-      (!format.value || c.format === format.value),
-  ),
+  filterCandidates(candidates.value, sourceFilter.value, lang.value, format.value),
 )
 const options = ref<Output[]>([])
 const slot = ref(0)
@@ -257,16 +255,21 @@ async function search() {
   const first = screen.value !== 'search'
   screen.value = 'search'
   if (first) {
-    format.value = ''
+    resetFilters()
     lang.value = preferences.value?.language || defaults.language
     candidates.value = []
   }
   duplicate.value = preferences.value?.duplicate || defaults.duplicate
   searchWarnings.value = []
-  const data = await action<{ results: Candidate[]; warnings?: string[]; sources?: string[] }>('search')
+  const data = await action<{
+    results: Candidate[]
+    warnings?: string[]
+    sources?: string[]
+  }>('search')
   if (data) {
     candidates.value = data.results
     sources.value = data.sources ?? sources.value
+    if (!sourceChoices.value.includes(sourceFilter.value)) sourceFilter.value = ''
     searchWarnings.value = data.warnings ?? []
     if (!data.results.some((row) => row.format === format.value)) format.value = ''
     if (lang.value.startsWith('exact:') && !data.results.some((row) => row.language === lang.value.slice(6))) {
@@ -332,7 +335,7 @@ load()
       >
         <Search />搜索字幕
       </button>
-      <em v-if="screen === 'search'">{{ sources.map(providerName).join(' · ') }}</em>
+      <em v-if="screen === 'search' && sourceChoices.length === 1">{{ providerName(sourceChoices[0]) }}</em>
     </header>
     <div v-if="notice" class="cc-toast lib-flex" role="status">
       <CircleCheck /><span>{{ notice }}</span
@@ -413,10 +416,7 @@ load()
           <ChevronRight />
         </button>
       </div>
-      <p v-if="!reason" class="lib-hint">
-        <template v-if="sources.includes('assrt')">按文件名、原名和译名向 Assrt 搜索，附带年份或季集信息。</template>
-        <template v-if="sources.includes('opensubtitles')">通过 Jellyfin 向 OpenSubtitles 搜索中文字幕。</template>
-      </p>
+      <p v-if="!reason && sources.length" class="lib-hint">可用来源 · {{ sources.map(providerName).join('、') }}</p>
     </template>
     <template v-else-if="screen === 'detail' && selected">
       <dl class="cc-lines">
@@ -470,7 +470,11 @@ load()
         {{ searchWarnings.join('。') }}
         <button @click="search"><RefreshCw />重新搜索</button>
       </p>
-      <div class="cc-filters lib-flex">
+      <div class="cc-filters lib-flex" :class="{ 'cc-multi-source': sourceChoices.length > 1 }">
+        <select v-if="sourceChoices.length > 1" v-model="sourceFilter" aria-label="搜索来源">
+          <option value="">全部来源</option>
+          <option v-for="source in sourceChoices" :key="source" :value="source">{{ providerName(source) }}</option>
+        </select>
         <select v-model="lang" aria-label="字幕语言">
           <option v-for="(label, value) of languages" :key="value" :value="value">{{ label }}</option>
           <option

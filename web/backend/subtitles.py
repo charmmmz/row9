@@ -12,6 +12,7 @@ from app.library_subtitle import LibrarySubtitleService
 from app.mediaserver import MediaServer
 from app.subtitle_candidates import CandidateSource, OpenSubtitleSource, search_sources
 from app.subtitle_files import SubtitleError, digest, fingerprint, local_video, output_plan, publish
+from app.subtitle_origin import original_filename
 from web.backend import subtitle_timing as timing
 from web.backend.film_detail import _episode_items, _local_path, subtitle_track, version_sources
 
@@ -177,10 +178,11 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
     code = f"S{data['season']:02}E{data['episode']:02}" if data["kind"] == "TV" else ""
     if operation == "search":
         results = []
+        original = original_filename(video, data["kind"], getattr(row, "TMDBID", None))
         video_stream = next((s for s in streams or [] if s.get("Type") == "Video" and not s.get("IsImage")), {})
         rows, warnings = search_sources(providers, {
             "name": row.TITLE, "title": row.ORGIN_TITLE, "tmdbid": getattr(row, "TMDBID", None),
-            "year": None if code else row.YEAR, "file": video.name, "episode_code": code,
+            "year": None if code else row.YEAR, "file": video.name, "original_file": original, "episode_code": code,
             "video_rate": video_stream.get("AverageFrameRate") or video_stream.get("RealFrameRate"),
         })
         for sid, summary in rows:

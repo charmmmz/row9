@@ -81,6 +81,15 @@ private final class SubtitleProtocol: URLProtocol {
             return (409, #"{"msg":"请刷新字幕列表"}"#)
         case "search":
             if host == "noresults.invalid" { return (200, #"{"results":[]}"#) }
+            if host == "sources.invalid" {
+                return (200, """
+                {"sources":["assrt","opensubtitles"],"results":[
+                 {"candidate":"one","name":"Film.S02E03","language":"简体中文","format":"SRT","release":"2160p",
+                  "source":"opensubtitles","filename_match":true,"match":false,"rate":""},
+                 {"candidate":"two","name":"Film","language":"繁体中文","format":"ASS","release":"",
+                  "source":"assrt","match":false,"rate":""}]}
+                """)
+            }
             if host == "multiple.invalid" {
                 return (200, """
                 {"results":[
@@ -180,6 +189,31 @@ struct SubtitleTests {
             let unknown: FilmHoldings.Version = try decode(#"{"file_key":"\#(versionKey)"}"#)
             #expect(SubtitleTarget(film: film, file: unknown, season: 1, episode: nil) == nil)
         }
+    }
+
+    @Test func providerFilterCombinesWithLanguageAndFormatAndSurvivesPreview() async throws {
+        let store = try await manager("sources")
+        await store.refresh()
+        await store.search()
+        #expect(store.sources == ["assrt", "opensubtitles"])
+        store.resetFilters()
+        store.sourceFilter = "opensubtitles"
+        store.format = "ASS"
+        #expect(store.visibleResults.isEmpty)
+        store.format = "SRT"
+        store.language = .simplified
+        let item = try #require(store.visibleResults.first)
+        #expect(item.matchLabel == "文件名匹配" && item.matched && item.provider == "OpenSubtitles")
+        await store.preview(item)
+        #expect(store.page == .review)
+        store.back()
+        #expect(store.sourceFilter == "opensubtitles")
+        await store.search()
+        #expect(store.visibleResults.map(\.id) == ["one"])
+        store.resetFilters()
+        #expect(store.visibleResults.map(\.id) == ["one", "two"])
+        let legacy: SubtitleCandidate = try decode(#"{"candidate":"old","name":"Film","language":"中文","format":"SRT","release":"","match":false,"rate":""}"#)
+        #expect(legacy.sourceID == "assrt" && !legacy.matched)
     }
 
     @Test func subtitleSourcesAndFrameRatesKeepUnknownScriptDistinct() async throws {

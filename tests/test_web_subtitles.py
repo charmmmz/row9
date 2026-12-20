@@ -241,6 +241,25 @@ class WebSubtitles(TestCase):
         client.read_remote_subtitle.return_value = self.content
         return row
 
+    def test_original_release_is_server_resolved_only_for_search_and_bound_to_selected_copy(self):
+        original = "Demo.2024.2160p.UHD.BluRay-GROUP.mkv"
+        history = self.mock("web.backend.subtitles.original_filename")
+        history.side_effect = lambda file, *_: original if file == self.video else None
+        self.call("list")
+        self.call("search", 400, original_file="../other.mkv")
+        history.assert_not_called()
+        result = self.call("search")
+        self.assertNotIn("original_file", result)
+        self.assertNotIn(original, str(result))
+        self.assertEqual(self.search.call_args.args[0]["original_file"], original)
+        self.assertEqual(self.search.call_args.args[0]["file"], self.video.name)
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        self.user.mobile_session_id = "phone-session"
+        self.native("search", key=self.b["file_key"])
+        self.assertIsNone(self.search.call_args.args[0]["original_file"])
+        self.assertEqual(self.search.call_args.args[0]["file"], self.other.name)
+
     def test_manual_search_loads_translations_only_for_a_known_library_id(self):
         media = self.mock("app.subtitle_candidates.Media").return_value
         media.get_tmdb_info.return_value = {
