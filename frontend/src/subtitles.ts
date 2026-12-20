@@ -20,16 +20,41 @@ export type Track = {
   sync_ticket?: string
   synced_copy?: boolean
 }
-export type SubtitleListing = { known: boolean; tracks: Track[]; reason: string; chinese?: boolean | null }
+export type SubtitleListing = {
+  known: boolean
+  tracks: Track[]
+  reason: string
+  chinese?: boolean | null
+  sources?: string[]
+}
 export type Candidate = {
   candidate: string
+  source?: string
   language: string
   format: string
   name: string
   release: string
   rate: string
   match: boolean
+  hash_match?: boolean
+  video_rate?: string
+  rate_mismatch?: boolean
 }
+
+export function providerName(source = 'assrt') {
+  return source === 'opensubtitles' ? 'OpenSubtitles' : source === 'assrt' ? 'Assrt' : source
+}
+
+export function matchLabel(row: Candidate) {
+  if (row.rate_mismatch) return '帧率不同'
+  if (row.hash_match) return '文件哈希匹配'
+  return row.match ? '片源规格相符' : '待核对'
+}
+
+export function matched(row: Candidate) {
+  return !row.rate_mismatch && (row.hash_match || row.match)
+}
+
 export type Output = {
   file: string
   copy: string

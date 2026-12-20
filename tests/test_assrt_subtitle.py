@@ -5,7 +5,7 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import patch
 
-from app.helper.assrt import Assrt
+from app.helper.assrt import Assrt, AssrtError
 from app.subtitle import Subtitle
 from app.utils import commons
 from app.utils.types import MediaType
@@ -67,6 +67,68 @@ class FakeAssrt:
 
 
 class AssrtClientTest(TestCase):
+    def test_manual_search_merges_three_queries_before_detail_and_never_drops_late_hits(self):
+        original = "Harry Potter and the Philosopher's Stone"
+        file = original + " (2001) - 2160p BluRay"
+        item = {"file": "/movies/" + file + ".mkv", "year": 2001, "title": original,
+                "name": original, "aliases": [original, "哈利·波特与魔法石"]}
+        requests, details = [], []
+
+        def respond(url, params):
+            if url.endswith("/detail"):
+                details.append(str(params["id"]))
+                rows = [{"filename": "title.srt", "url": "https://file0.assrt.net/title.srt", "subtype": 5}]
+            else:
+                q = params["q"]
+                requests.append((q, params.get("is_file")))
+                if q == file:
+                    rows = [{"id": i, "sub_name": original + " 2001"} for i in range(1, 6)]
+                elif q == original + " 2001":
+                    rows = [{"fileid": "2", "sub_name": original}, {"id": 6, "sub_name": original}]
+                else:
+                    rows = [{"id": 7, "sub_name": "哈利·波特1：魔法石国配特效字幕", "lang": {"desc": "简 繁"}},
+                            {"id": 8, "sub_name": "哈利·波特与魔法石2025年"},
+                            {"id": 9, "sub_name": "哈利波特与密室 2002"},
+                            {"id": 10, "sub_name": "哈利·波特2：魔法石 2001"}]
+            return FakeResponse(payload={"status": 0, "sub": {"subs": rows}})
+
+        request = FakeRequest([])
+        request.get_res = respond
+        rows = Assrt("token", request=request, strict=True).search_candidates(item, downloadable_only=True)
+        self.assertCountEqual(requests, [(file, 1), (original + " 2001", None), ("哈利波特与魔法石 2001", None)])
+        self.assertCountEqual(details, list("1234567"))
+        self.assertEqual([r["id"] for r in rows], [7, 1, 2, 3, 4, 5, 6])
+        self.assertEqual({r["format"] for r in rows}, {"srt"})
+
+    def test_partial_failure_preserves_file_results_but_all_failures_surface(self):
+        api = Assrt("token", strict=True)
+        item = {"file": "Example.mkv", "title": "Example", "aliases": ["示例"], "year": 2001}
+
+        def query(q, is_file, item):
+            if not is_file:
+                raise AssrtError()
+            return [{"id": 1}, {"id": 2}]
+
+        def detail(sid):
+            if sid == 2:
+                raise AssrtError()
+            return [{"filename": "Example.srt", "url": "https://file0.assrt.net/1"}]
+
+        with patch.object(api, "_Assrt__search_one", side_effect=query), \
+                patch.object(api, "get_subtitle_detail", side_effect=detail):
+            rows = api.search_candidates(item, downloadable_only=True)
+            self.assertEqual([r["id"] for r in rows], [1])
+            self.assertTrue(api.partial)
+            with self.assertRaises(AssrtError):
+                api.search_subtitles({**item, "file": ""}, merge=True)
+
+    def test_episode_queries_and_title_only_fallback(self):
+        request = FakeRequest([FakeResponse(payload={"status": 0}) for _ in range(4)])
+        item = {"title": "Example", "name": "示例剧", "episode_code": "S02E01"}
+        self.assertEqual(Assrt("token", request=request).search_subtitles(item, merge=True), [])
+        self.assertCountEqual([x["params"]["q"] for x in request.gets],
+                              ["Example S02E01", "示例剧 S02E01", "Example", "示例剧"])
+
     def test_search_uses_file_basename_with_file_matching(self):
         request = FakeRequest([
             FakeResponse(payload={

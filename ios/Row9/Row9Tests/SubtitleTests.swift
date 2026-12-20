@@ -81,6 +81,16 @@ private final class SubtitleProtocol: URLProtocol {
             return (409, #"{"msg":"请刷新字幕列表"}"#)
         case "search":
             if host == "noresults.invalid" { return (200, #"{"results":[]}"#) }
+            if host == "multiple.invalid" {
+                return (200, """
+                {"results":[
+                 {"candidate":"one","name":"Film.Chs","language":"简体中文","format":"SRT","release":"2160p",
+                  "source":"opensubtitles","hash_match":true,"match":false,"rate":"23.976 fps"},
+                 {"candidate":"two","name":"Film","language":"中文","format":"SRT","release":"2160p",
+                  "source":"opensubtitles","match":false,"rate_mismatch":true,"rate":"24 fps","video_rate":"23.976 fps"}
+                ],"warnings":["Assrt 搜索失败"]}
+                """)
+            }
             return (200, """
             {"results":[
              {"candidate":"one","name":"Title.S02E03","language":"简英双语","format":"ASS","release":"2160p","rate":"","match":true},
@@ -170,6 +180,24 @@ struct SubtitleTests {
             let unknown: FilmHoldings.Version = try decode(#"{"file_key":"\#(versionKey)"}"#)
             #expect(SubtitleTarget(film: film, file: unknown, season: 1, episode: nil) == nil)
         }
+    }
+
+    @Test func subtitleSourcesAndFrameRatesKeepUnknownScriptDistinct() async throws {
+        let legacy: SubtitleListing = try decode(#"{"tracks":[],"known":true,"reason":""}"#)
+        let plugin: SubtitleListing = try decode(#"{"tracks":[],"known":true,"reason":"","sources":["opensubtitles"]}"#)
+        #expect(legacy.searchNote.contains("Assrt") && !legacy.searchNote.contains("OpenSubtitles"))
+        #expect(plugin.searchNote.contains("OpenSubtitles") && !plugin.searchNote.contains("Assrt"))
+        let store = try await manager("multiple")
+        await store.refresh()
+        await store.search()
+        #expect(store.searchWarnings == ["Assrt 搜索失败"])
+        store.language = .simplified
+        #expect(store.visibleResults.count == 1)
+        let exact = try #require(store.visibleResults.first)
+        #expect(exact.matched && exact.matchLabel == "文件哈希匹配" && exact.provider == "OpenSubtitles")
+        let drift = try #require(store.results.last)
+        #expect(!drift.matched && drift.matchLabel == "帧率不同")
+        #expect(drift.rateWarning?.contains("23.976 fps") == true)
     }
 
     @Test func syncIsBoundToTheSelectedExternalTrackAndDoesNotRequireAssrt() async throws {

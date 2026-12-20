@@ -38,6 +38,9 @@ import {
   canSync,
   filterTracks,
   language,
+  matched,
+  matchLabel,
+  providerName,
   syncing,
   syncLabel,
   trackNote,
@@ -92,6 +95,8 @@ watch(screen, async () => {
 })
 
 const candidates = ref<Candidate[]>([])
+const sources = ref<string[]>(['assrt'])
+const searchWarnings = ref<string[]>([])
 const candidate = ref<Candidate>()
 const lang = ref('all')
 const format = ref('')
@@ -114,7 +119,9 @@ function candidateSummary(row: Candidate) {
   const code = target.episode
     ? 'S' + String(target.season).padStart(2, '0') + 'E' + String(target.episode).padStart(2, '0')
     : ''
-  return row.release ? [code, row.release, row.rate || '帧率未知'].filter(Boolean).join(' · ') : row.name
+  return [providerName(row.source), code, row.release || row.name, row.rate || (row.release && '帧率未知')]
+    .filter(Boolean)
+    .join(' · ')
 }
 const plan = computed(() => options.value[slot.value])
 const choice = ref<SaveChoice>('copy')
@@ -181,6 +188,7 @@ function applyListing(listing: SubtitleListing, keepPage: boolean) {
   tracks.value = listing.tracks
   known.value = listing.known
   reason.value = listing.reason
+  sources.value = listing.sources ?? ['assrt']
   page.value = keepPage ? Math.min(page.value, pages.value) : 1
   if (screen.value === 'detail' && selected.value?.external) {
     selected.value = listing.tracks.find((t) => t.external && t.file === selected.value?.file)
@@ -246,13 +254,25 @@ async function syncTrack() {
 }
 async function search() {
   notice.value = ''
+  const first = screen.value !== 'search'
   screen.value = 'search'
-  format.value = ''
-  lang.value = preferences.value?.language || defaults.language
+  if (first) {
+    format.value = ''
+    lang.value = preferences.value?.language || defaults.language
+    candidates.value = []
+  }
   duplicate.value = preferences.value?.duplicate || defaults.duplicate
-  candidates.value = []
-  const data = await action<{ results: Candidate[] }>('search')
-  if (data) candidates.value = data.results
+  searchWarnings.value = []
+  const data = await action<{ results: Candidate[]; warnings?: string[]; sources?: string[] }>('search')
+  if (data) {
+    candidates.value = data.results
+    sources.value = data.sources ?? sources.value
+    searchWarnings.value = data.warnings ?? []
+    if (!data.results.some((row) => row.format === format.value)) format.value = ''
+    if (lang.value.startsWith('exact:') && !data.results.some((row) => row.language === lang.value.slice(6))) {
+      lang.value = 'all'
+    }
+  }
 }
 async function review(row: Candidate) {
   candidate.value = row
@@ -312,7 +332,7 @@ load()
       >
         <Search />搜索字幕
       </button>
-      <em v-if="screen === 'search'">Assrt</em>
+      <em v-if="screen === 'search'">{{ sources.map(providerName).join(' · ') }}</em>
     </header>
     <div v-if="notice" class="cc-toast lib-flex" role="status">
       <CircleCheck /><span>{{ notice }}</span
@@ -324,9 +344,9 @@ load()
       <button v-if="screen === 'search'" @click="search"><RefreshCw />重新搜索</button>
     </p>
     <LoadingStatus
-      v-if="pending && pending !== 'save' && pending !== 'sync' && !(pending === 'list' && ready)"
+      v-if="pending && pending !== 'save' && pending !== 'sync' && !(pending === 'list' && ready) && !(pending === 'search' && candidates.length)"
       class="cc-busy"
-      :label="pending === 'search' ? '正在搜索 Assrt' : pending === 'preview' ? '正在核对字幕文件' : '正在读取字幕'"
+      :label="pending === 'search' ? '正在搜索字幕' : pending === 'preview' ? '正在核对字幕文件' : '正在读取字幕'"
     />
     <template v-else-if="screen === 'list' && ready">
       <SubtitlePreferences :video="version.file" />
@@ -393,6 +413,10 @@ load()
           <ChevronRight />
         </button>
       </div>
+      <p v-if="!reason" class="lib-hint">
+        <template v-if="sources.includes('assrt')">按文件名、原名和译名向 Assrt 搜索，附带年份或季集信息。</template>
+        <template v-if="sources.includes('opensubtitles')">通过 Jellyfin 向 OpenSubtitles 搜索中文字幕。</template>
+      </p>
     </template>
     <template v-else-if="screen === 'detail' && selected">
       <dl class="cc-lines">
@@ -442,6 +466,10 @@ load()
       </div>
     </template>
     <template v-else-if="screen === 'search'">
+      <p v-if="searchWarnings.length && !error" class="lib-hint cc-warn" role="status">
+        {{ searchWarnings.join('。') }}
+        <button @click="search"><RefreshCw />重新搜索</button>
+      </p>
       <div class="cc-filters lib-flex">
         <select v-model="lang" aria-label="字幕语言">
           <option v-for="(label, value) of languages" :key="value" :value="value">{{ label }}</option>
@@ -459,34 +487,24 @@ load()
           <option value="">全部格式</option>
           <option v-for="name of new Set(candidates.map((c) => c.format))" :key="name">{{ name }}</option>
         </select>
-        <small>{{ results.length }} 条</small>
+        <small>{{ results.length }}<template v-if="results.length !== candidates.length"> / {{ candidates.length }}</template> 条</small>
       </div>
-      <button v-for="row of results" :key="row.candidate" class="cc-row cc-candidate" @click="review(row)">
+      <LoadingStatus v-if="pending === 'search'" class="cc-busy" label="正在搜索字幕" />
+      <button v-for="row of results" :key="row.candidate" class="cc-row cc-candidate" :disabled="!!pending" @click="review(row)">
         <span class="cc-name">
           <span class="lib-flex"
             ><strong>{{ row.language }} · {{ row.format }}</strong
-            ><span :class="row.match ? 'cc-match' : 'cc-type'"
-              ><Check v-if="row.match" /><CircleHelp v-else />{{ row.match ? '片源相符' : '待核对' }}</span
+            ><span :class="matched(row) ? 'cc-match' : 'cc-type'"
+              ><Check v-if="matched(row)" /><CircleHelp v-else />{{ matchLabel(row) }}</span
             ></span
           >
           <small>{{ candidateSummary(row) }}</small>
-          <small
-            v-if="
-              row.release &&
-              results.some(
-                (other) =>
-                  other !== row &&
-                  other.language === row.language &&
-                  other.format === row.format &&
-                  other.release === row.release,
-              )
-            "
-            >{{ row.name }}</small
+          <small v-if="row.release">{{ row.name }}</small
           > </span
         ><span class="cc-get"><ArrowDownToLine /></span>
       </button>
-      <p v-if="!results.length && !error" class="cc-empty">
-        {{ candidates.length ? '没有符合条件的字幕' : 'Assrt 没有找到可用字幕' }}
+      <p v-if="!results.length && !error && !pending" class="cc-empty">
+        {{ candidates.length ? '没有符合条件的字幕' : '没有找到可用字幕' }}
         <button
           v-if="candidates.length"
           @click="resetFilters"
@@ -495,7 +513,7 @@ load()
         </button>
         <button v-else @click="search"><RefreshCw />重新搜索</button>
       </p>
-      <p v-if="results.length" class="lib-hint">按发布名核对片源，时间轴可能有偏差。</p>
+      <p v-if="results.length" class="lib-hint">片源规格根据发布名判断，时间轴可能有偏差。</p>
     </template>
     <template v-else-if="screen === 'review' && plan && candidate">
       <dl class="cc-lines">
@@ -506,7 +524,8 @@ load()
         <div>
           <dt>字幕</dt>
           <dd>
-            {{ candidate.language }} · {{ candidate.format }}<small>Assrt · {{ candidate.name }}</small>
+            {{ [candidate.language, candidate.format, candidate.rate].filter(Boolean).join(' · ') }}
+            <small>{{ providerName(candidate.source) }} · {{ candidate.name }}</small>
           </dd>
         </div>
         <div>
@@ -522,7 +541,11 @@ load()
           <dd>{{ plan.copy }}<small>与视频保存在同一目录</small></dd>
         </div>
       </dl>
-      <p v-if="!candidate.match" class="cc-warn lib-flex"><CircleHelp />请核对字幕和视频的版本。</p>
+      <p v-if="candidate.rate_mismatch" class="cc-warn lib-flex">
+        <CircleHelp />视频 {{ candidate.video_rate }}，字幕 {{ candidate.rate }}，播放时可能逐渐不同步。
+      </p>
+      <p v-else-if="!matched(candidate)" class="cc-warn lib-flex"><CircleHelp />请核对字幕和视频的版本。</p>
+      <p v-else class="lib-hint">{{ matchLabel(candidate) }}</p>
       <template v-if="plan.replace">
         <p class="cc-warn lib-flex"><Files />已有同名外挂字幕</p>
         <div class="lib-versions" role="group" aria-label="处理同名文件">

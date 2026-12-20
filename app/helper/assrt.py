@@ -1,6 +1,7 @@
 import os
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import unquote, urlparse
 
 from app.utils import RequestUtils
@@ -20,53 +21,85 @@ class Assrt:
         self._base_url = (base_url or self._default_base_url).rstrip("/")
         self._request = request
         self._strict = strict
+        self.partial = False
 
     def is_configured(self):
         return bool(self._token)
 
-    def search_subtitles(self, item):
+    def __search_one(self, query, is_file, item):
+        params = {"token": self._token, "q": query, "cnt": self._search_count, "pos": 0}
+        if is_file:
+            params.update(is_file=1, no_muxer=1)
+        payload = self.__get_json("/v1/sub/search", params=params)
+        if payload is None:
+            return None
+        rows = self.__normalize_search_results((payload.get("sub") or {}).get("subs") or [])
+        return [row for row in rows if self.__is_relevant_subtitle(row, item)]
+
+    def __batch(self, function, values):
+        """Keep successful lookups in input order, even if a sibling request fails."""
+        if not values:
+            return []
+        results = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(function, value) for value in values]
+            for future in futures:
+                try:
+                    results.append(future.result())
+                except AssrtError:
+                    self.partial = True
+        if not results:
+            raise AssrtError()
+        return results
+
+    def search_subtitles(self, item, *, merge=False):
         if not self.is_configured():
             return []
-        for query, is_file in self.__search_queries(item):
+        queries = self.__search_queries(item, merge=merge)
+        if merge:
+            self.partial = False
+            unique = {}
+
+            def collect(pairs):
+                for batch in self.__batch(lambda pair: self.__search_one(*pair, item), pairs):
+                    for row in (batch or [])[:self._search_count]:
+                        key = str(row.get("id") or "")
+                        if key.isdigit():
+                            unique.setdefault(key, row)
+
+            collect(queries)
+            if not unique and (item.get("year") or item.get("episode_code")):
+                # Retain the title-only fallback for releases without a year and season packs.
+                bare = {**item, "file": None, "year": None, "episode_code": None}
+                collect(self.__search_queries(bare, merge=True))
+            return sorted(unique.values(), key=self.__subtitle_rank)
+        # Automatic downloads retain their original first-hit behaviour.
+        for query, is_file in queries:
             if not query or len(query) < 3:
                 continue
-            params = {
-                "token": self._token,
-                "q": query,
-                "cnt": self._search_count,
-                "pos": 0
-            }
-            if is_file:
-                params.update({
-                    "is_file": 1,
-                    "no_muxer": 1
-                })
-            payload = self.__get_json("/v1/sub/search", params=params)
-            if payload is None:
+            subtitles = self.__search_one(query, is_file, item)
+            if subtitles is None:
                 return []
-            subtitles = self.__normalize_search_results((payload.get("sub") or {}).get("subs") or [])
-            subtitles = [
-                subtitle for subtitle in subtitles
-                if self.__is_relevant_subtitle(subtitle, item)
-            ]
             if subtitles:
                 return subtitles
         return []
 
     def search_candidates(self, item, *, downloadable_only=False):
-        subtitles = self.search_subtitles(item)
-        candidates = []
-        for subtitle in subtitles[:self._search_count]:
+        subtitles = self.search_subtitles(item, merge=downloadable_only)
+
+        def enrich(subtitle):
             subtitle_id = subtitle.get("id")
             if not subtitle_id:
-                continue
+                return None
             details = self.get_subtitle_detail(subtitle_id)
             if downloadable_only and not self.__downloads(details):
-                continue
+                return None
             # A selected episode can occur after the first eight filenames in a season pack.
             limit = 512 if item.get("episode_code") else 8
-            candidates.append(self.__candidate_from_subtitle(subtitle, details[0] if details else None, limit))
-        return candidates
+            return self.__candidate_from_subtitle(subtitle, details[0] if details else None, limit)
+
+        rows = self.__batch(enrich, subtitles) if downloadable_only else map(enrich, subtitles[:self._search_count])
+        return [row for row in rows if row]
 
     def get_subtitle_detail(self, subtitle_id):
         if not self.is_configured() or not subtitle_id:
@@ -130,10 +163,10 @@ class Assrt:
     def __request(self):
         if self._request:
             return self._request
-        return RequestUtils(proxies=Config().get_proxies())
+        return RequestUtils(proxies=Config().get_proxies(), timeout=5 if self._strict else None)
 
     @staticmethod
-    def __search_queries(item):
+    def __search_queries(item, *, merge=False):
         item = item or {}
         queries = []
         file_path = item.get("file") if item else None
@@ -147,14 +180,21 @@ class Assrt:
         name = item.get("name") or ""
         title = item.get("title") or ""
         year = (item or {}).get("year") or ""
-        if item.get("episode_code"):
-            queries.extend((f"{t} {item['episode_code']}", False) for t in (name, title) if t)
-        for title_item in [name, title]:
-            if not title_item:
-                continue
-            if year:
-                queries.append(("%s %s" % (title_item, year), False))
-            queries.append((title_item, False))
+        if merge:
+            suffix = item.get("episode_code") or year
+            for value in (title, *item.get("aliases", ()), name):
+                value = Assrt.__join_han(str(value or "").strip())
+                if value:
+                    queries.append((f"{value} {suffix}".strip(), False))
+        else:
+            if item.get("episode_code"):
+                queries.extend((f"{t} {item['episode_code']}", False) for t in (name, title) if t)
+            for title_item in [name, title]:
+                if not title_item:
+                    continue
+                if year:
+                    queries.append(("%s %s" % (title_item, year), False))
+                queries.append((title_item, False))
         deduped = []
         seen = set()
         for query, is_file in queries:
@@ -211,7 +251,7 @@ class Assrt:
         candidate_years = {
             int(year)
             for text in matched_texts
-            for year in re.findall(r"\b(?:19|20)\d{2}\b", text)
+            for year in re.findall(r"(?<![a-z0-9])(?:19|20)\d{2}(?![a-z0-9])", text)
         }
         return not candidate_years or any(abs(year - target_year) <= 1 for year in candidate_years)
 
@@ -220,7 +260,7 @@ class Assrt:
         item = item or {}
         year = cls.__year_value(item.get("year"))
         titles = []
-        for value in [item.get("name"), item.get("title")]:
+        for value in [item.get("name"), item.get("title"), *item.get("aliases", ())]:
             title = cls.__normalize_match_text(value)
             if year:
                 title = re.sub(r"\b%s\b" % year, " ", title)
@@ -230,8 +270,12 @@ class Assrt:
         return titles
 
     @staticmethod
+    def __join_han(value):
+        return re.sub(r"(?<=[\u3400-\u9fff])[\s·•・]+(?=[\u3400-\u9fff])", "", value)
+
+    @staticmethod
     def __normalize_match_text(value):
-        value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+        value = Assrt.__join_han(unicodedata.normalize("NFKC", str(value or "")).casefold())
         return " ".join(re.sub(r"[^\w]+", " ", value, flags=re.UNICODE).split())
 
     @staticmethod
@@ -243,7 +287,12 @@ class Assrt:
         if len(title_tokens) == 1:
             token = title_tokens[0]
             if re.search(r"[\u3400-\u9fff]", token):
-                return token in identity
+                if token in identity:
+                    return True
+                # A first instalment may be filed as “系列名1：副标题” instead of
+                # “系列名与副标题”. Require both names and never ignore a sequel number.
+                pair = re.fullmatch(r"([\u3400-\u9fff]{2,})[与和]([\u3400-\u9fff]{2,})", token)
+                return bool(pair and re.search(fr"{pair[1]} ?(?:0?1|第一部) {pair[2]}", identity))
             return token in identity_tokens
         if " %s " % title in " %s " % identity:
             return True
@@ -274,6 +323,9 @@ class Assrt:
         combined.update(detail)
         subtitle_id = subtitle.get("id") or subtitle.get("fileid") or detail.get("id")
         filename = combined.get("filename") or combined.get("sub_name") or ""
+        subtype = str(combined.get("subtype") or "").strip()
+        if not subtype or subtype.isdigit():
+            subtype = os.path.splitext(filename)[-1].lstrip(".")
         files = []
         for file_item in combined.get("filelist") or []:
             if not isinstance(file_item, dict):
@@ -291,7 +343,7 @@ class Assrt:
             "native_name": combined.get("native_name") or "",
             "video_name": combined.get("videoname") or combined.get("m_videoname") or "",
             "language": cls.__language_text(combined),
-            "format": combined.get("subtype") or os.path.splitext(filename)[-1].lstrip("."),
+            "format": subtype,
             "upload_time": combined.get("upload_time") or "",
             "download_count": combined.get("down_count") or combined.get("download_count") or 0,
             "view_count": combined.get("view_count") or 0,

@@ -1,4 +1,5 @@
 import re
+import time
 import requests
 from pathlib import PurePath
 from urllib.parse import quote, urlencode
@@ -27,6 +28,7 @@ class Jellyfin(_IMediaClient):
         self.init_config()
 
     def init_config(self):
+        self._subtitle_plugin = None
         if self._client_config:
             self._host = self._client_config.get('host')
             if self._host:
@@ -50,6 +52,53 @@ class Jellyfin(_IMediaClient):
 
     def _request(self):
         return RequestUtils(headers=self.auth_headers(self._apikey))
+
+    def has_open_subtitles(self):
+        """Only check installed plugins, never search on listing or sync polling."""
+        if not self._host or not self._apikey:
+            return False
+        if self._subtitle_plugin and self._subtitle_plugin[0] > time.monotonic():
+            return self._subtitle_plugin[1]
+        try:
+            response = requests.get(self._host + "Plugins", headers=self.auth_headers(self._apikey),
+                                    timeout=(2, 3), allow_redirects=False)
+            if response.status_code != 200:
+                return False
+            enabled = any(p.get("Status") == "Active" and p.get("Name") in ("Open Subtitles", "OpenSubtitles")
+                          for p in response.json() if isinstance(p, dict))
+        except (requests.RequestException, ValueError, TypeError):
+            return False
+        self._subtitle_plugin = (time.monotonic() + 120, enabled)
+        return enabled
+
+    def search_chinese_subtitles(self, item_id):
+        if not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+            raise ValueError("无效的字幕搜索条目")
+        response = requests.get(self._host + f"Items/{item_id}/RemoteSearch/Subtitles/zho",
+                                params={"isPerfectMatch": "false"}, headers=self.auth_headers(self._apikey),
+                                timeout=(3, 12), allow_redirects=False)
+        if response.status_code != 200:
+            raise RuntimeError("Jellyfin 字幕搜索失败")
+        rows = response.json()
+        if not isinstance(rows, list):
+            raise ValueError("Jellyfin 字幕列表无效")
+        return rows
+
+    def read_remote_subtitle(self, subtitle_id, limit):
+        # Read the stream only. The item download endpoint would write a sidecar itself.
+        if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,255}", subtitle_id):
+            raise ValueError("无效的字幕标识")
+        with requests.get(self._host + "Providers/Subtitles/Subtitles/" + subtitle_id,
+                          headers=self.auth_headers(self._apikey), stream=True,
+                          timeout=(3, 12), allow_redirects=False) as response:
+            if response.status_code != 200:
+                raise RuntimeError("Jellyfin 字幕下载失败")
+            data = bytearray()
+            for block in response.iter_content(65536):
+                data.extend(block)
+                if len(data) > limit:
+                    raise ValueError("字幕文件过大")
+            return bytes(data)
 
     def _favorite_request(self, method, user_id, path, **params):
         # Favorites are private. Never fall back to the server's administrator.

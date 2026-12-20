@@ -79,6 +79,15 @@ final class SubtitleListing: Decodable, Identifiable, Sendable {
     let chinese: Bool?
     let tracks: [Entry]
     let reason: String
+    let sources: [String]?
+
+    var searchNote: String {
+        let active = sources ?? ["assrt"]
+        return [
+            active.contains("assrt") ? "按文件名、原名和译名向 Assrt 搜索，附带年份或季集信息。" : nil,
+            active.contains("opensubtitles") ? "通过 Jellyfin 向 OpenSubtitles 搜索中文字幕。" : nil
+        ].compactMap { $0 }.joined()
+    }
 
     func waitingForIndex(_ filename: String) -> Bool {
         tracks.contains { $0.track.external && $0.track.file == filename && $0.track.indexed == false }
@@ -138,7 +147,20 @@ enum SubtitleLanguage: String, CaseIterable, Decodable {
 struct SubtitleCandidate: Decodable, Identifiable {
     let candidate, name, language, format, release, rate: String
     let match: Bool
+    let source, video_rate: String?
+    let hash_match, rate_mismatch: Bool?
     var id: String { candidate }
+    var provider: String { source == "opensubtitles" ? "OpenSubtitles" : "Assrt" }
+    var matched: Bool { rate_mismatch != true && (hash_match == true || match) }
+    var matchLabel: String {
+        if rate_mismatch == true { return "帧率不同" }
+        if hash_match == true { return "文件哈希匹配" }
+        return match ? "片源规格相符" : "待核对"
+    }
+    var rateWarning: String? {
+        guard rate_mismatch == true, let video_rate, !rate.isEmpty else { return nil }
+        return "视频 \(video_rate)，字幕 \(rate)，播放时可能逐渐不同步。"
+    }
 }
 
 struct SubtitleOption: Decodable, Identifiable {
@@ -185,6 +207,7 @@ final class SubtitleStore {
     private(set) var saveIssue: String?
     private(set) var listing: SubtitleListing?
     private(set) var results: [SubtitleCandidate] = []
+    private(set) var searchWarnings: [String] = []
     private(set) var candidate: SubtitleCandidate?
     private(set) var options: [SubtitleOption] = []
     private(set) var selected: SubtitleOption?
@@ -266,10 +289,14 @@ final class SubtitleStore {
 
     func search() async {
         guard canSearch, busy == nil, page != .review else { return }
-        struct Response: Decodable { let results: [SubtitleCandidate] }
+        struct Response: Decodable {
+            let results: [SubtitleCandidate]
+            let warnings: [String]?
+        }
         let first = page == .library
         page = .results
         busy = .search
+        searchWarnings = []
         error = nil
         candidate = nil
         saved = nil
@@ -283,6 +310,7 @@ final class SubtitleStore {
             if first { language = defaults?.language ?? .all }
             duplicate = defaults?.duplicate ?? .copy
             results = response.results
+            searchWarnings = response.warnings ?? []
             if !formats.contains(format) { format = "" }
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }

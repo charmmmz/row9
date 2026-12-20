@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app.helper.assrt import Assrt, AssrtError
+from app.mediaserver.client.jellyfin import Jellyfin
 from app.subtitle_candidates import _fetch, _episode_matches
 from app.subtitle_files import SubtitleError, local_video
 from web.backend.film_detail import _versions
@@ -230,6 +231,111 @@ class WebSubtitles(TestCase):
         backend.status.return_value = None
         backend.submit.return_value = {"state": "queued"}
         return backend
+
+    def plugin(self, **values):
+        client = self.media.server
+        client.has_open_subtitles.return_value = True
+        row = {"Id": "provider_srt-zho-42", "ProviderName": "Open Subtitles", "Name": "Demo.2024.2160p.Remux.Chs",
+               "Format": "srt", "ThreeLetterISOLanguageName": "zho", "IsHashMatch": True, **values}
+        client.search_chinese_subtitles.return_value = [row]
+        client.read_remote_subtitle.return_value = self.content
+        return row
+
+    def test_manual_search_loads_translations_only_for_a_known_library_id(self):
+        media = self.mock("app.subtitle_candidates.Media").return_value
+        media.get_tmdb_info.return_value = {
+            "original_title": "Demo",
+            "translations": {"translations": [
+                {"iso_639_1": "zh", "iso_3166_1": "TW", "data": {"title": "範例"}},
+                {"iso_639_1": "zh", "iso_3166_1": "CN", "data": {"title": "示例"}},
+            ]},
+        }
+        self.call("search")
+        media.get_tmdb_info.assert_not_called()
+        self.row.TMDBID = "12"
+        self.call("list")
+        media.get_tmdb_info.assert_not_called()
+        self.call("search")
+        self.assertIn("示例", self.search.call_args.args[0]["aliases"])
+        media.get_tmdb_info.side_effect = RuntimeError()
+        self.assertTrue(self.call("search")["results"])
+        self.assertEqual(self.search.call_args.args[0]["aliases"], [])
+
+    def test_open_subtitles_source_is_bound_to_preview_and_only_reads_on_save(self):
+        engine = self.timing_engine()
+        self.info["Path"] = str(self.video)
+        row = self.plugin(FrameRate=23.976)
+        client = self.media.server
+        client.search_chinese_subtitles.return_value += [
+            row, dict(row, ProviderName="Other", Id="unknown"), dict(row, Id="../path"),
+            dict(row, Id="wrong", ThreeLetterISOLanguageName="eng"), dict(row, Id="zip", Format="zip"),
+        ]
+        self.assertEqual(self.call("list")["sources"], ["assrt", "opensubtitles"])
+        client.search_chinese_subtitles.assert_not_called()
+        rows = self.call("search")["results"]
+        self.assertEqual([r["source"] for r in rows], ["opensubtitles", "assrt"])
+        self.assertTrue(rows[0]["hash_match"])
+        self.assertEqual(rows[0]["rate"], "23.976 fps")
+        self.call("preview", 400, candidate=rows[0]["candidate"], source="assrt")
+        self.call("preview", 409, candidate=rows[0]["candidate"], key=self.b["file_key"])
+        plan = self.call("preview", candidate=rows[0]["candidate"])["options"][0]
+        self.assertTrue(plan["can_sync"])
+        self.assertTrue(plan["copy"].endswith(".zh-CN.opensubtitles.srt"))
+        client.read_remote_subtitle.assert_not_called()
+        client.has_open_subtitles.return_value = False
+        self.save(plan, 409)
+        client.read_remote_subtitle.assert_not_called()
+        client.has_open_subtitles.return_value = True
+        saved = self.save(plan, sync=True)
+        destination = self.root / saved["file"]
+        self.assertEqual(destination.read_bytes(), self.content)
+        self.assertFalse(self.old.exists())
+        client.read_remote_subtitle.assert_called_once()
+        self.downloads.assert_not_called()
+        engine.submit.assert_called_once_with(self.video, destination, item_id="item", server="Jellyfin")
+        self.assertEqual(self.call("list")["tracks"][0]["source"], "opensubtitles")
+        self.save(plan, 409)
+
+    def test_alternate_version_never_claims_primary_hash_or_unspecified_script(self):
+        self.settings["server"] = None
+        self.info["Path"] = str(self.other)
+        self.streams.append({"Type": "Video", "AverageFrameRate": 23.976025})
+        self.plugin(Name="Demo.2024.2160p.Remux", FrameRate=24)
+        self.assertEqual(self.call("list")["sources"], ["opensubtitles"])
+        row = self.call("search")["results"][0]
+        self.assertEqual(row["language"], "中文")
+        self.assertTrue(row["rate_mismatch"])
+        self.assertEqual(row["video_rate"], "23.976 fps")
+        self.assertFalse(row["hash_match"] or row["match"])
+        self.search.assert_not_called()
+        plan = self.call("preview", candidate=row["candidate"])["options"][0]
+        self.assertTrue(plan["copy"].endswith(".zho.opensubtitles.srt"))
+        self.media.server.read_remote_subtitle.return_value = b"<html>error</html>"
+        self.save(plan, 422)
+        self.media.server.read_remote_subtitle.side_effect = RuntimeError()
+        self.save(plan, 502)
+        self.assertFalse((self.root / plan["copy"]).exists())
+
+    def test_partial_outage_and_episode_scope(self):
+        self.target.update(kind="TV", season=2, episode=3)
+        self.info.update(Id="episode-3", ParentIndexNumber=2, IndexNumber=3)
+        self.target["key"] = next(_versions(self.info, "", "", False))["file_key"]
+        self.media.server.film_episodes.return_value = {"Items": [self.info]}
+        row = self.plugin(Name="Demo.S02E03.Cht")
+        client = self.media.server
+        client.search_chinese_subtitles.return_value.append(dict(row, Id="other", Name="Demo.S02E04"))
+        self.search.side_effect = AssrtError()
+        result = self.call("search")
+        self.assertIn("Assrt", result["warnings"][0])
+        client.search_chinese_subtitles.assert_called_once_with("episode-3")
+        self.assertEqual([r["language"] for r in result["results"]], ["繁体中文"])
+        client.search_chinese_subtitles.side_effect = RuntimeError()
+        self.call("search", 503)
+        self.search.side_effect = None
+        self.search.return_value = [dict(id=4, name="Demo.S02E03")]
+        result = self.call("search")
+        self.assertIn("OpenSubtitles", result["warnings"][0])
+        self.assertEqual([r["source"] for r in result["results"]], ["assrt"])
 
     def test_sync_only_after_confirmed_download_uses_actual_copy_name(self):
         engine = self.timing_engine()
@@ -533,6 +639,55 @@ class WebSubtitles(TestCase):
         self.assertTrue(_episode_matches("09.chs.srt", "S01E09", "Show.S01"))
         self.assertFalse(_episode_matches("08.chs.srt", "S01E09", "Show.S01E09"))
         self.assertTrue(_episode_matches("Show_S01_E09.chs.srt", "S01E09"))
+
+
+class JellyfinSubtitleTest(TestCase):
+    def setUp(self):
+        with patch.object(Jellyfin, "get_admin_user", return_value="admin"):
+            self.client = Jellyfin({"host": "https://media.invalid/base/", "api_key": "test-key"})
+
+    @patch("app.mediaserver.client.jellyfin.requests.get")
+    def test_plugin_discovery_is_cached_and_search_never_writes(self, get):
+        response = get.return_value
+        response.status_code = 200
+        response.json.return_value = [{"Name": "Open Subtitles", "Status": "Active"}]
+        self.assertTrue(self.client.has_open_subtitles())
+        self.assertTrue(self.client.has_open_subtitles())
+        self.assertEqual(get.call_count, 1)
+        response.json.return_value = []
+        self.assertEqual(self.client.search_chinese_subtitles("episode-3"), [])
+        self.assertEqual(get.call_args.args[0], "https://media.invalid/base/Items/episode-3/RemoteSearch/Subtitles/zho")
+        self.assertNotIn("test-key", get.call_args.args[0])
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.assertIn("Authorization", get.call_args.kwargs["headers"])
+        response.status_code = 503
+        with self.assertRaises(RuntimeError):
+            self.client.search_chinese_subtitles("episode-3")
+
+    @patch("app.mediaserver.client.jellyfin.requests.get")
+    def test_inactive_plugin_and_invalid_ids_are_not_requested(self, get):
+        get.return_value.status_code = 200
+        get.return_value.json.return_value = [{"Name": "Open Subtitles", "Status": "Disabled"}]
+        self.assertFalse(self.client.has_open_subtitles())
+        get.reset_mock()
+        for value in ("../foo", "foo?url=bad", "http://example.com", ""):
+            with self.assertRaises(ValueError):
+                self.client.read_remote_subtitle(value, 8)
+        get.assert_not_called()
+
+    @patch("app.mediaserver.client.jellyfin.requests.get")
+    def test_only_reads_stream_from_jellyfin_with_size_limit_and_no_redirect(self, get):
+        response = get.return_value.__enter__.return_value
+        response.status_code = 200
+        response.iter_content.return_value = [b"test", b"data"]
+        self.assertEqual(self.client.read_remote_subtitle("p_srt-zho-42", 8), b"testdata")
+        self.assertEqual(get.call_args.args[0], "https://media.invalid/base/Providers/Subtitles/Subtitles/p_srt-zho-42")
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        with self.assertRaises(ValueError):
+            self.client.read_remote_subtitle("p_srt-zho-42", 7)
+        response.status_code = 302
+        with self.assertRaises(RuntimeError):
+            self.client.read_remote_subtitle("p_srt-zho-42", 8)
 
 
 class AssrtEpisodeTest(TestCase):

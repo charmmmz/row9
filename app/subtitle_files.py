@@ -58,9 +58,11 @@ def fingerprint(file):
     return digest((str(file), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
 
-def output_plan(video, tag, extension):
+def output_plan(video, tag, extension, source="assrt"):
     """The suggested names and conflict identity are both part of the confirmation."""
-    stem = video.stem + tag + ".assrt"
+    if source not in ("assrt", "opensubtitles"):
+        raise SubtitleError("字幕来源不可用，请重新搜索")
+    stem = video.stem + tag + "." + source
     base = video.with_name(stem + extension)
     old = fingerprint(base) if os.path.lexists(base) else None
     copy = base
@@ -77,10 +79,10 @@ def output_plan(video, tag, extension):
 _write_lock = threading.Lock()
 
 
-def publish(video, expected, tag, extension, plan, replace, content):
+def publish(video, expected, tag, extension, plan, replace, content, source="assrt"):
     """Keep partial downloads invisible. Never truncate the original, including hard links."""
     with _write_lock:
-        if (fingerprint(video) != expected or output_plan(video, tag, extension) != plan
+        if (fingerprint(video) != expected or output_plan(video, tag, extension, source) != plan
                 or (replace and not plan["replace"])):
             raise SubtitleError("视频或同名字幕已变更，请重新确认")
         name = plan["replace" if replace else "copy"]

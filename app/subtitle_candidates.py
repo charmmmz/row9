@@ -1,16 +1,19 @@
-"""Manual Assrt selection. A provider package can contain several languages or episodes."""
+"""Manual subtitle selection for a single verified library file."""
 
 import io
 import re
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from app.helper.assrt import Assrt
+from app.helper.assrt import Assrt, AssrtError
+from app.media import Media
 from app.subtitle import subtitle_language_tag
 from app.subtitle_files import SubtitleError, digest
+from app.utils.types import MediaType
 from config import Config, RMT_SUBEXT
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -66,14 +69,85 @@ def describe(candidate, video):
     release = _label(candidate.get("video_name")) or _label(candidate.get("name"))
     source, quality = _release(release), _quality(release)
     rate = re.search(r"(?i)(?<!\d)(\d{2}(?:\.\d+)?)\s*fps", release)
+    fmt = _label(candidate.get("format")).upper()
     # Never infer sync or a frame rate from resolution alone.
     return {
         "name": release or "未标注发布名", "language": _label(candidate.get("language")) or "语言未知",
-        "format": _label(candidate.get("format")).upper() or "格式未知",
+        "format": "SRT" if fmt in ("SUBRIP", "SUBRIP(SRT)") else fmt or "格式未知",
         "release": " ".join(filter(None, (quality, source))),
         "rate": rate[1] + " fps" if rate else "",
         "match": bool(source and source == _release(video) and quality and quality == _quality(video)),
     }
+
+
+def _aliases(item):
+    """Supplement the library's two names without changing its metadata locale."""
+    mid = str(item.get("tmdbid") or "")
+    if not re.fullmatch(r"[1-9]\d{0,15}", mid):
+        return []
+    series = bool(item.get("episode_code"))
+    field = "name" if series else "title"
+    try:
+        info = Media().get_tmdb_info(MediaType.TV if series else MediaType.MOVIE, int(mid),
+                                     append_to_response="translations", chinese=False) or {}
+        names = {}
+        for row in (info.get("translations") or {}).get("translations") or []:
+            value = (row.get("data") or {}).get(field)
+            if value:
+                names[(row.get("iso_639_1"), row.get("iso_3166_1"))] = value
+        titles = [info.get("original_" + field), names.get(("en", "US")) or names.get(("en", "GB")),
+                  names.get(("zh", "CN")) or names.get(("zh", "TW")) or names.get(("zh", "HK"))]
+        return [title for title in titles if isinstance(title, str) and title.strip()]
+    except (requests.RequestException, RuntimeError, ValueError, TypeError, AttributeError):
+        # TMDB may be offline or unconfigured. The local identities still work.
+        return []
+
+
+def _fps(value):
+    try:
+        rate = float(value)
+        return round(rate, 3) if 0 < rate < 1000 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _rank(row):
+    label = row[1]
+    language = label["language"]
+    if re.search(r"简|簡|chs|zh-cn", language, re.I):
+        script = 0
+    elif re.search(r"繁|cht|zh-tw", language, re.I):
+        script = 1
+    else:
+        script = 2 if "中文" in language else 3
+    return (not label["hash_match"], not label["match"], script,
+            label["rate_mismatch"], not (label["rate"] and label["video_rate"]))
+
+
+def search_sources(providers, item):
+    """One failed source must not discard candidates from another."""
+    merged, warnings = [], []
+    video_rate = _fps(item.get("video_rate"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [(provider, pool.submit(provider.search, item)) for provider in providers.values()]
+        for provider, job in jobs:
+            try:
+                rows = job.result()
+            except (AssrtError, requests.RequestException, RuntimeError, ValueError):
+                warnings.append(f"{provider.name} 搜索失败，请检查连接、账号或请求额度")
+                continue
+            if provider.partial:
+                warnings.append(f"{provider.name} 部分请求失败，结果可能不完整")
+            for sid, label in rows:
+                rate = _fps(label["rate"].removesuffix(" fps"))
+                mismatch = bool(video_rate and rate and abs(video_rate - rate) > 0.005)
+                merged.append((sid, {"hash_match": False, **label, "source": provider.source,
+                                     "match": label["match"] and not mismatch,
+                                     "video_rate": f"{video_rate:g} fps" if video_rate else "",
+                                     "rate_mismatch": mismatch}))
+    if warnings and not merged:
+        raise SubtitleError("。".join(warnings), 503)
+    return sorted(merged, key=_rank), warnings
 
 
 def _fetch(url, base_url):
@@ -124,6 +198,9 @@ def _check_content(data, ext):
 
 
 class CandidateSource:
+    source = "assrt"
+    name = "Assrt"
+
     def __init__(self):
         settings = Config().get_config("subtitle") or {}
         cfg = settings.get("assrt") or {}
@@ -132,7 +209,8 @@ class CandidateSource:
         self.enabled = settings.get("server") == "assrt" and self.api.is_configured()
 
     def search(self, item):
-        rows = self.api.search_candidates(item, downloadable_only=True)
+        rows = self.api.search_candidates({**item, "aliases": _aliases(item)}, downloadable_only=True)
+        self.partial = self.api.partial
         result = []
         for candidate in rows:
             sid = str(candidate.get("id") or "")
@@ -151,7 +229,7 @@ class CandidateSource:
                 if pack:
                     label["match"] = False
             result.append((sid, label))
-        return sorted(result, key=lambda r: not r[1]["match"])
+        return result
 
     def options(self, sid, episode, release, chosen=None):
         """Only read an archive in memory. Never unpack provider paths into a directory."""
@@ -190,3 +268,63 @@ class CandidateSource:
                         content = _fetch(download["url"], self.base_url)
                     yield _check_content(content, ext)
                     return
+
+
+class OpenSubtitleSource:
+    """Chinese subtitles from the configured Jellyfin Open Subtitles plugin."""
+    source = "opensubtitles"
+    name = "OpenSubtitles"
+    partial = False
+
+    def __init__(self, server, item_id, primary):
+        self.server = server
+        self.item_id = item_id
+        self.primary = primary
+
+    @staticmethod
+    def _language(name):
+        if re.search(r"简|簡|(?<![a-z])(?:chs|zh[._-](?:cn|hans)|hans|simplified)(?![a-z])", name, re.I):
+            return "简体中文", ".zh-CN"
+        if re.search(r"繁|(?<![a-z])(?:cht|zh[._-](?:tw|hk|hant)|hant|traditional)(?![a-z])", name, re.I):
+            return "繁体中文", ".zh-TW"
+        return "中文", ".zho"
+
+    def search(self, item):
+        rows = self.server.search_chinese_subtitles(self.item_id)
+        unique = {}
+        for row in rows:
+            if not isinstance(row, dict) or row.get("ProviderName") not in ("Open Subtitles", "OpenSubtitles"):
+                continue
+            sid = str(row.get("Id") or "")
+            ext = "." + str(row.get("Format") or "").lower().lstrip(".")
+            name = _label(row.get("Name"))
+            if (not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,255}", sid)
+                    or ext not in RMT_SUBEXT or not name
+                    or row.get("ThreeLetterISOLanguageName") not in ("zho", "chi", "zh")
+                    or not _episode_matches(name, item.get("episode_code"))):
+                continue
+            language, tag = self._language(name)
+            label = describe({"name": name, "format": ext[1:], "language": language}, item["file"])
+            rate = _fps(row.get("FrameRate"))
+            if rate:
+                label["rate"] = f"{rate:g} fps"
+            # Jellyfin's item hash only applies to the main file of a multi-version item.
+            label["hash_match"] = self.primary and row.get("IsHashMatch") is True
+            unique.setdefault(sid, ({"id": sid, "ext": ext, "tag": tag}, label))
+        return list(unique.values())
+
+    def options(self, sid, episode, release, chosen=None):
+        if not _episode_matches(release, episode):
+            return
+        ext = sid["ext"]
+        key = digest((sid["id"], ext, sid["tag"]))
+        if chosen is None:
+            # Do not spend a download credit to preview the suggested filename.
+            filename = release if release.lower().endswith(ext) else release + ext
+            yield key, filename, sid["tag"], ext
+        elif chosen == key:
+            try:
+                content = self.server.read_remote_subtitle(sid["id"], MAX_BYTES)
+            except (requests.RequestException, ValueError, RuntimeError):
+                raise SubtitleError("OpenSubtitles 下载失败，请检查账号、额度或重新搜索", 502) from None
+            yield _check_content(content, ext)

@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions } from '../src/subtitles.ts'
+import { canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions, matchLabel, matched, providerName } from '../src/subtitles.ts'
+import { languageMatches } from '../src/subtitleChoices.ts'
+
+test('subtitle results distinguish releases, hash matches, script and frame rate', () => {
+  assert.equal(providerName(), 'Assrt')
+  assert.equal(providerName('opensubtitles'), 'OpenSubtitles')
+  assert.equal(matchLabel({ match: true }), '片源规格相符')
+  assert.equal(matchLabel({ hash_match: true }), '文件哈希匹配')
+  assert.equal(matched({ hash_match: true }), true)
+  const drift = { match: true, rate_mismatch: true }
+  assert.equal(matched(drift), false)
+  assert.equal(matchLabel(drift), '帧率不同')
+  assert.equal(languageMatches('英 简 繁 双语', 'zh-CN'), true)
+  assert.equal(languageMatches('中文', 'zh-CN'), false)
+  assert.equal(languageMatches('中文', 'all'), true)
+})
 
 const base = { file: '', language: 'eng', label: 'English', format: 'PGS', external: false }
 const cn = {

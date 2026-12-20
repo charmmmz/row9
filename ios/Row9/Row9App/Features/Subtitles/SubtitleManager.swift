@@ -110,8 +110,8 @@ struct SubtitleManager: View {
                 .disabled(store.busy != nil)
             }
         } footer: {
-            if store.canSearch {
-                Text("搜索时，服务器会向 Assrt 提交视频文件名或片名、年份和季集信息。")
+            if store.canSearch, let listing = store.listing {
+                Text(listing.searchNote)
             }
         }
         .listRowBackground(Cinema.surface)
@@ -219,13 +219,13 @@ private struct SubtitleResults: View {
         let results = store.visibleResults
         Section {
             if store.busy == .search {
-                CinemaLoading("正在搜索 Assrt")
+                CinemaLoading("正在搜索字幕")
             } else if let error = store.error, store.candidate == nil {
                 Text(error).foregroundStyle(Cinema.accent)
                 Button("重新搜索") { Task { await store.search() } }
             } else if results.isEmpty {
                 if store.results.isEmpty {
-                    Text("Assrt 没有找到可用字幕").foregroundStyle(Cinema.quiet)
+                    Text("没有找到可用字幕").foregroundStyle(Cinema.quiet)
                     Button("重新搜索") { Task { await store.search() } }
                 } else {
                     Text("没有符合条件的字幕").foregroundStyle(Cinema.quiet)
@@ -235,6 +235,10 @@ private struct SubtitleResults: View {
                     }
                 }
             }
+            if !store.searchWarnings.isEmpty, store.candidate == nil {
+                Text(store.searchWarnings.joined(separator: "。")).font(.subheadline).foregroundStyle(Cinema.accent)
+                Button("重新搜索") { Task { await store.search() } }
+            }
             ForEach(results) { result in
                 let current = result.id == store.candidate?.id
                 Button {
@@ -242,9 +246,9 @@ private struct SubtitleResults: View {
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(filmLine(result.language, result.format)).font(.headline)
-                            Text(filmLine(result.match ? "片源相符" : "待核对", result.release, result.rate))
-                                .font(.subheadline).foregroundStyle(result.match ? Cinema.accent : Cinema.quiet)
+                            Text(filmLine(result.language, result.format, result.provider)).font(.headline)
+                            Text(filmLine(result.matchLabel, result.release, result.rate))
+                                .font(.subheadline).foregroundStyle(result.matched ? Cinema.accent : Cinema.quiet)
                             Text(result.name).font(.footnote).foregroundStyle(Cinema.quiet)
                         }
                         Spacer(minLength: 0)
@@ -264,9 +268,11 @@ private struct SubtitleResults: View {
                 }
             }
         } header: {
-            Text("Assrt")
+            if !store.results.isEmpty {
+                Text(results.count == store.results.count ? "\(results.count) 条" : "显示 \(results.count) 条，共 \(store.results.count) 条")
+            }
         } footer: {
-            if !results.isEmpty { Text("片源根据发布名判断，字幕时间轴可能有偏差。") }
+            if !results.isEmpty { Text("片源规格根据发布名判断，时间轴可能有偏差。") }
         }
         .listRowBackground(Cinema.surface)
         .disabled(store.busy != nil)
@@ -279,12 +285,16 @@ private struct SubtitleReview: View {
 
     var body: some View {
         if let candidate = store.candidate {
-            Section("Assrt 发布信息") {
+            Section("\(candidate.provider) 发布信息") {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(filmLine(candidate.language, candidate.format, candidate.rate)).font(.subheadline.weight(.semibold))
                     Text(candidate.name).font(.footnote).foregroundStyle(Cinema.quiet)
-                    if !candidate.match {
+                    if let warning = candidate.rateWarning {
+                        Text(warning).font(.footnote).foregroundStyle(Cinema.accent)
+                    } else if !candidate.matched {
                         Text("片源未能匹配，请核对字幕和视频的版本。").font(.footnote).foregroundStyle(Cinema.accent)
+                    } else {
+                        Text(candidate.matchLabel).font(.footnote).foregroundStyle(Cinema.quiet)
                     }
                 }.padding(.vertical, 4)
             }.listRowBackground(Cinema.surface)

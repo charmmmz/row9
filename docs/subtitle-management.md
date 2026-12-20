@@ -1,6 +1,6 @@
 # 字幕管理与下载
 
-iPhone 和 iPad 从影片详情的「版本与文件」进入。服务端与 Web 共用[字幕处理逻辑](../web/backend/subtitles.py)，负责核对视频、查询 Assrt、检查压缩包和写入文件。客户端只选择文件，不接收供应商凭据，也不指定服务器路径。
+iPhone 和 iPad 从影片详情的「版本与文件」进入。服务端与 Web 共用[字幕处理逻辑](../web/backend/subtitles.py)，负责核对视频、查询 Assrt 和 Jellyfin 的 Open Subtitles 插件、检查压缩包和写入文件。客户端只选择文件，不接收供应商凭据，也不指定服务器路径。
 
 [SubtitleStore](../ios/Row9/Row9App/Features/Subtitles/SubtitleStore.swift) 管理目标文件、筛选、候选、确认和保存状态。[SubtitleManager](../ios/Row9/Row9App/Features/Subtitles/SubtitleManager.swift) 负责 iPhone 和 iPad 的界面。后续 tvOS 可复用前者，单独实现遥控器焦点与返回操作。
 
@@ -28,16 +28,23 @@ iPhone 和 iPad 从影片详情的「版本与文件」进入。服务端与 Web
 
 ## 操作顺序
 
-四步均通过 `POST library/subtitles/{操作}` 发送 JSON。只在用户主动搜索后访问 Assrt。使用 `GET library/subtitle-preferences` 读取当前账号的语言与同名处理偏好。
+四步均通过 `POST library/subtitles/{操作}` 发送 JSON。只在用户主动搜索后向字幕源发起查询。使用 `GET library/subtitle-preferences` 读取当前账号的语言与同名处理偏好。
 
 | 操作 | 附加字段 | 界面行为 |
 | --- | --- | --- |
-| `list` | 无 | 返回合并后的 `tracks` 和中文字幕状态 `chinese`。若 `known` 为假，空列表表示未能核实。若 `reason` 非空，显示原因并关闭搜索。 |
-| `search` | 无 | 展示 `results` 并按语言、格式筛选。片源匹配只表示发布名中的规格相符。 |
+| `list` | 无 | 返回合并后的 `tracks`、中文字幕状态 `chinese` 和可用字幕源 `sources`。若 `known` 为假，空列表表示未能核实。若 `reason` 非空，显示原因并关闭搜索。 |
+| `search` | 无 | 展示已排序的 `results` 并按语言、格式筛选。若有部分来源失败，显示 `warnings` 并保留其他结果。 |
 | `preview` | 所选结果的 `candidate` | 查看 `options` 中适用的字幕文件和预定保存名。这一步不写入视频目录。 |
 | `save` | 所选选项的 `ticket`、`mode`、`confirmed` | 另存用 `copy` 和 `false`。仅在 `can_replace` 为真且用户再次确认同一文件后，使用 `replace` 和 `true`。跳过时不发送请求。 |
 
 搜索和另存需要「我的媒体库」和「下载管理」，替换还需要「媒体整理」。候选和保存凭证各自有效 5 分钟，绑定登录会话及视频文件。若已过期或文件变化，重新查找并核对。保存后重新读取列表，只更新目标文件。遇到超时先核对列表，不自动重试写入。
+
+### 搜索与匹配
+
+- Assrt 按文件名、原名、英文片名、中文译名和馆藏名查询，重复片名只查一次。电影附年份，剧集附季集号。缺少 TMDB ID 或无法取得译名时仍使用本地信息。不同查询命中同一字幕 ID 只取一次详情，跳过没有可用文件的候选。
+- Jellyfin 以电影或单集的 ID 搜索中文，Row 9 只接收 OpenSubtitles 的 SRT、ASS 和 SSA。确认保存时读取字幕流并检查内容，再写入所选版本旁的 `.opensubtitles` 外挂。未标明简繁时保存为 `.zho.opensubtitles` 加格式后缀。
+- `source` 为 `assrt` 或 `opensubtitles`，旧服务端省略时按 Assrt 展示。每个来源按自身 ID 去重，同发布名的不同字幕可能有不同帧率或翻译。排序优先考虑 `hash_match`，再看发布名中的分辨率和片源规格、语言和帧率。仅在所选文件对应 Jellyfin 主版本时采用其哈希匹配结果。
+- `match` 表示发布名规格相符且没有已知的帧率冲突。若 `rate_mismatch` 为真，确认时显示视频的 `video_rate` 和字幕的 `rate`。匹配提示不代表时间轴已经校准。
 
 外挂轨道的 `indexed: false` 表示已在磁盘发现文件，媒体服务器还没有返回对应轨道。App 显示「已保存，等待媒体库更新」。等媒体服务器更新后点「刷新字幕列表」，同一文件只显示一次。这个操作只核对所选文件，不触发全库扫描。旧版接口可能省略 `indexed` 和 `chinese`，客户端沿用原有列表和保存提示。
 
@@ -60,7 +67,3 @@ iPhone 和 iPad 从影片详情的「版本与文件」进入。服务端与 Web
 | `sync` | 同一组版本、季集字段加 `ticket`，值取自所选轨道的 `sync_ticket`。不接受客户端提交的路径、偏移量或输出文件名。需要「我的媒体库」和「下载管理」，已有外挂不依赖 Assrt。 |
 
 服务端通过 `app.subtitle_sync` 的 `available()` 判断引擎是否就绪。`submit(video, subtitle, *, item_id, server)` 提交两份文件的本地 Path、电影或具体单集的媒体服务器 ID 和服务器类型。`status(video, subtitle)` 查询这一对文件，无任务时返回 `None`。引擎负责按文件去重、校准前再次核对、另存和单条刷新。缺少引擎时继续提供普通字幕管理。
-
-两种调用的结果共用 `state`。可选的 `offset_ms` 是施加给字幕的毫秒数，正数表示延后，负数表示提前。`confidence` 范围为 0 到 1。`output` 只展示文件名。状态包括排队 `queued`、校准中 `running`、已匹配 `aligned`、生成校时版 `synced`、需人工核对 `review` 和失败 `failed`。校准状态与媒体服务器是否已收录外挂分别显示。
-
-配置方法见[手动下载字幕](configuration.md#手动下载字幕)。

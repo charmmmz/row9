@@ -10,7 +10,7 @@ from app.db.media_db import MediaDb
 from app.library_specs import chinese_subtitles
 from app.library_subtitle import LibrarySubtitleService
 from app.mediaserver import MediaServer
-from app.subtitle_candidates import CandidateSource
+from app.subtitle_candidates import CandidateSource, OpenSubtitleSource, search_sources
 from app.subtitle_files import SubtitleError, digest, fingerprint, local_video, output_plan, publish
 from web.backend import subtitle_timing as timing
 from web.backend.film_detail import _episode_items, _local_path, subtitle_track, version_sources
@@ -56,8 +56,21 @@ def _resolve(data, types, *, exact_item):
             for key, _, streams, remote in version_sources(info, row.PATH if kind == "MOV" else None):
                 if key == data["key"]:
                     item_id = str(info.get("Id") or (row.ITEM_ID if kind == "MOV" else ""))
-                    return row, streams, remote, item_id
+                    path = _local_path(info.get("Path"))
+                    primary = remote == path if path else len(info.get("MediaSources") or []) <= 1
+                    return row, streams, remote, item_id, primary
     raise SubtitleError("版本或分集已变化，请刷新片库")
+
+
+def _providers(server, item_id, primary):
+    assrt = CandidateSource()
+    providers = {assrt.source: assrt} if assrt.enabled else {}
+    if server == "Jellyfin" and re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+        client = MediaServer().server
+        if client and client.has_open_subtitles() is True:
+            plugin = OpenSubtitleSource(client, item_id, primary)
+            providers[plugin.source] = plugin
+    return providers
 
 
 def _sidecars(video):
@@ -125,7 +138,7 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             raise SubtitleError("请明确确认是否替换同名外挂字幕", 400)
         if data["mode"] == "replace" and not organize:
             raise SubtitleError("替换外挂字幕需要媒体整理权限", 403)
-    row, streams, remote, item_id = _resolve(data, types, exact_item=exact_item)
+    row, streams, remote, item_id, primary = _resolve(data, types, exact_item=exact_item)
     video = local_video(remote, data["kind"])
     backend = None
     needs_timing = operation in ("list", "sync", "preview") or data.get("sync")
@@ -133,6 +146,7 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
         backend = timing.engine()
     identity = fingerprint(video) if video else None
     scope = digest((row.SERVER, row.ITEM_ID, identity, sorted((k, data[k]) for k in _TARGET)))
+    providers = _providers(row.SERVER, item_id, primary) if video and download and operation != "sync" else {}
     if operation in ("list", "sync"):
         token = _open(signer, data["ticket"], scope, "sync") if operation == "sync" else None
         disk = _sidecars(video)
@@ -153,26 +167,36 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             reason = "当前账号只能查看字幕"
         elif not video:
             reason = "无法定位唯一的视频文件，请核对媒体库目录映射"
-        elif not CandidateSource().enabled:
-            reason = "请在字幕设置中启用并配置 Assrt"
-        return {**listing, "reason": reason}
-    provider = CandidateSource()
-    if not video or not provider.enabled:
+        elif not providers:
+            reason = "请在字幕设置中配置 Assrt"
+            if row.SERVER == "Jellyfin":
+                reason += "，或在 Jellyfin 启用 Open Subtitles 插件"
+        return {**listing, "reason": reason, "sources": list(providers)}
+    if not video or not providers:
         raise SubtitleError("视频文件或字幕服务不可用，请重新核对")
     code = f"S{data['season']:02}E{data['episode']:02}" if data["kind"] == "TV" else ""
     if operation == "search":
         results = []
-        for sid, summary in provider.search({"name": row.TITLE, "title": row.ORGIN_TITLE,
-                                             "year": None if code else row.YEAR, "file": video.name,
-                                             "episode_code": code}):
-            token = signer.dumps({"scope": scope, "action": "preview", "sid": sid, "name": summary["name"]})
+        video_stream = next((s for s in streams or [] if s.get("Type") == "Video" and not s.get("IsImage")), {})
+        rows, warnings = search_sources(providers, {
+            "name": row.TITLE, "title": row.ORGIN_TITLE, "tmdbid": getattr(row, "TMDBID", None),
+            "year": None if code else row.YEAR, "file": video.name, "episode_code": code,
+            "video_rate": video_stream.get("AverageFrameRate") or video_stream.get("RealFrameRate"),
+        })
+        for sid, summary in rows:
+            token = signer.dumps({"scope": scope, "action": "preview", "source": summary["source"],
+                                  "sid": sid, "name": summary["name"]})
             results.append({**summary, "candidate": token})
-        return {"results": results}
+        return {"results": results, "warnings": warnings, "sources": list(providers)}
+    selected = _open(signer, data["candidate" if operation == "preview" else "ticket"], scope, operation)
+    source = selected.get("source", "assrt")
+    provider = providers.get(source)
+    if not provider:
+        raise SubtitleError("该字幕来源已停用，请重新搜索")
     if operation == "preview":
-        selected = _open(signer, data["candidate"], scope, "preview")
         options = []
         for key, name, tag, ext in provider.options(selected["sid"], code, selected["name"]):
-            plan = output_plan(video, tag, ext)
+            plan = output_plan(video, tag, ext, source)
             sync = {"can_sync": True} if backend and timing.supported(tag.lstrip("."), ext) else {}
             ticket = signer.dumps({**selected, "action": "save", "key": key, "tag": tag, "ext": ext,
                                    "plan": plan, **sync})
@@ -182,17 +206,16 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             raise SubtitleError("没有适用于此版本或分集的字幕文件，请换一个候选", 422)
         return {"options": options}
 
-    selected = _open(signer, data["ticket"], scope, "save")
     if data.get("sync") and not selected.get("can_sync"):
         raise SubtitleError("此字幕不支持自动校准，请重新确认", 400)
     plan = selected["plan"]
     replace = data["mode"] == "replace"
-    if (replace and not plan["replace"]) or output_plan(video, selected["tag"], selected["ext"]) != plan:
+    if (replace and not plan["replace"]) or output_plan(video, selected["tag"], selected["ext"], source) != plan:
         raise SubtitleError("同名文件已变更，请重新确认")
     content = next(provider.options(selected["sid"], code, selected["name"], selected["key"]), None)
     if not content:
         raise SubtitleError("字幕候选已更新，请重新搜索")
-    name = publish(video, identity, selected["tag"], selected["ext"], plan, replace, content)
+    name = publish(video, identity, selected["tag"], selected["ext"], plan, replace, content, source)
     saved = {"file": name, "replaced": replace}
     if data.get("sync"):
         saved["sync"] = timing.enqueue(backend, video, video.with_name(name), item_id, row.SERVER)

@@ -63,6 +63,9 @@
 .cc-heading em {
   color: var(--quiet);
   font: italic 18px var(--latin);
+  max-width: 45%;
+  text-align: right;
+  text-wrap: balance;
 }
 .cc-heading .lib-icon {
   margin-left: -8px;
@@ -274,6 +277,7 @@
   display: block;
   margin: 5px 0 0;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 .cc-get {
   display: grid;
@@ -382,6 +386,9 @@
   }
   .cc-heading {
     gap: 6px;
+  }
+  .cc-heading em {
+    font-size: 15px;
   }
   .cc-tabs {
     gap: 16px;
