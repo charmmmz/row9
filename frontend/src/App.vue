@@ -62,7 +62,7 @@ function network() {
 function expire() {
   if (expired.value) return
   try {
-    const path = location.hash.slice(1)
+    const path = route.fullPath
     sessionStorage.setItem('row9:return', JSON.stringify({ scope: session.scope, path }))
   } catch {}
   expired.value = true
@@ -79,6 +79,7 @@ const selected = ref<Film>()
 const origin = ref('')
 const context = ref<Film>()
 const active = computed(() => route.path)
+const inActivity = computed(() => ['/activity', '/activity/issues', '/downloads'].includes(active.value))
 const discovering = computed(() => active.value === '/discover' && allowed('探索'))
 const observer = new ResizeObserver(positionPill)
 function positionPill() {
@@ -211,7 +212,7 @@ onUnmounted(() => {
     <LockKeyhole aria-hidden="true"/>
     <h1>登录已过期</h1>
     <p>用同一账号重新登录，可返回刚才的页面。</p>
-    <a class="primary" href="/">重新登录</a>
+    <a class="primary" href="/login">重新登录</a>
   </section>
   <template v-else>
     <header class="mast">
@@ -230,7 +231,10 @@ onUnmounted(() => {
             >
               <Search />
             </button>
-            <RouterLink :to="page.path">
+            <RouterLink
+              :to="page.path"
+              :aria-current="page.path === active || (page.path === '/activity' && inActivity) ? 'page' : undefined"
+            >
               <component :is="page.icon" />{{ page.name }}
               <sup
                 v-if="page.path === '/activity' && activity?.unread"
@@ -245,7 +249,7 @@ onUnmounted(() => {
           <span id="library-tools"></span>
           <DownloadFloat v-if="allowed('下载管理')" />
           <DiscoverMenu v-if="discovering" @draw="openTonight" @open="queueOpen = false" />
-          <RouterLink v-else class="small" to="/profile" aria-label="设置" title="设置">
+          <RouterLink v-else class="small" to="/settings" aria-label="设置" title="设置">
             <SlidersHorizontal />
           </RouterLink>
         </div>
@@ -265,7 +269,7 @@ onUnmounted(() => {
       <section class="r9-state" v-if="broken">
         <h1>页面暂时无法显示</h1>
         <button class="primary" @click="reloadPage">重新载入</button>
-        <a href="/ui/" class="link">返回首页</a>
+        <a href="/" class="link">返回首页</a>
       </section>
       <RouterView v-else v-slot="{ Component }">
         <Transition name="page" mode="out-in">
@@ -308,7 +312,7 @@ onUnmounted(() => {
             ? '季集'
             : route.path === '/library'
               ? '版本与文件'
-              : route.path === '/activity' && !selected.originTaskId
+              : inActivity && !selected.originTaskId
                 ? '任务记录'
                 : '概览'
         "

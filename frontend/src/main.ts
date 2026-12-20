@@ -1,53 +1,58 @@
 import { createApp } from 'vue'
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
 import { VueQueryPlugin } from '@tanstack/vue-query'
 import App from './App.vue'
-import { destinations, filmSearch, pages, resourceHistory, recentKey, recentPages } from './pages'
+import { destinations, filmSearch, homeKey, pages, resourceHistory, recentKey, recentPages } from './pages'
 import { allowed, session } from './api'
 import './style.css'
 import './workspace.css'
 
+const activity = pages.find(page => page.path === '/activity')
+const activityRoutes = activity
+  ? [
+      { path: '/activity/issues', component: activity.component },
+      ...(allowed('下载管理') ? [{ path: '/downloads', component: activity.component }] : []),
+    ]
+  : []
+
+// A direct link always wins. Only the same account may resume an expired session.
 try {
   const back = sessionStorage.getItem('row9:return')
   sessionStorage.removeItem('row9:return')
-  if (back && !location.hash) {
+  if (back && location.pathname === '/' && !location.search) {
     const { path, scope } = JSON.parse(back)
     const page = typeof path === 'string' ? path.split('?')[0] : ''
     if (
       scope === session.scope &&
-      typeof path === 'string' &&
-      (destinations.some((p) => p.path === page) ||
+      ([...destinations, ...activityRoutes].some(p => p.path === page) ||
         (resourceHistory.visible && /^\/resources\/[A-Za-z0-9_-]+$/.test(page)))
     )
-      history.replaceState(null, '', location.pathname + '#' + path)
+      history.replaceState(null, '', path)
   }
 } catch {}
-// Explicit hashes (including bookmarked pages) and account-checked session returns win.
-const home = destinations.find((page) => page.path === '/' + session.home)
+const home = destinations.find((page) => homeKey(page.path) === session.home)
 const router = createRouter({
-  history: createWebHashHistory(),
+  history: createWebHistory(),
   routes: [
     ...destinations.map(({ path, component }) => ({ path, component })),
     ...(resourceHistory.visible
       ? [{ path: '/resources/:id([A-Za-z0-9_-]+)', component: () => import('./ResourceList.vue') }]
       : []),
-    { path: '/release', redirect: '/profile' },
+    ...activityRoutes,
     { path: '/', redirect: home?.path || pages[0].path },
     { path: '/:pathMatch(.*)*', component: () => import('./Unavailable.vue') },
   ],
   scrollBehavior: (to, from, saved) =>
     saved ||
-    (from.path === to.path && to.path === '/activity' && to.query.tools === '1' && from.query.tools === '1'
+    (from.path === to.path && to.path === '/downloads'
       ? false
       : to.path === filmSearch.path && from.path === to.path && from.query.q === to.query.q
         ? false
         : { top: 0 }),
 })
 
-// Older bookmarks and accounts with only file permissions enter through the activity tools.
 router.beforeEach((to) => {
-  if (to.path !== '/activity' || to.query.tools !== '1' || !allowed('媒体整理')) return
-  if (to.query.view === 'transfer' || !allowed('下载管理'))
+  if (to.path === '/downloads' && !allowed('下载管理') && allowed('媒体整理'))
     return { path: '/files', query: { tab: 'history', from: 'activity' } }
 })
 

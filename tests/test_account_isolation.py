@@ -420,9 +420,10 @@ class AccountIsolation(TestCase):
         self.assertEqual(rows["No.Metadata"]["tmdbid"], "")
         self.assertEqual(rows["No.Metadata"]["spec_title"], "No.Metadata")
         self.assertEqual(self.anonymous.get("/api/web/searches/" + key).json["items"], [])
-        link = self.viewer.get("/search?search_id=" + key + "&pick=" + str(rows[name]["id"]))
-        self.assertEqual(link.status_code, 302)
-        self.assertEqual(link.location, f"/ui/#/resources/{key}?view=download&pick={rows[name]['id']}")
+        with patch("web.ui.ui_assets", return_value={"file": "main.js", "css": ["main.css"]}):
+            link = self.viewer.get(f"/resources/{key}?view=download&pick={rows[name]['id']}")
+        self.assertEqual(link.status_code, 200)
+        self.assertIn("data-session", link.text)
         self.assertNotIn("<group>", link.text)
 
     @patch("web.action.ThreadHelper")
@@ -439,7 +440,7 @@ class AccountIsolation(TestCase):
 
     def test_assign_permissions_conflict_old_setting_and_server_rotation(self):
         self.assertFalse(self.admin.get("/api/web/viewing").json["bound"])
-        self.assertEqual(self.admin.get("/users").location, "/ui/#/manage?item=users")
+        self.assertEqual(self.admin.get("/users").status_code, 404)
         self.assertIn("Alice", self.admin.get("/api/web/manage/users").text)
         self.assertEqual(self.viewer.get("/api/web/manage/users").status_code, 403)
         data = dict(server=self.profiles.server, account=self.a.account_key, media_user="a")
@@ -527,7 +528,7 @@ class AccountIsolation(TestCase):
         previous = client.get("/api/web/account-version").json
         self.classic(client, "logout")
         self.assertEqual(client.get("/api/web/viewing").status_code, 401)
-        login = client.post("/", data={"username": "viewer", "password": "demo", "next": "ui/"})
+        login = client.post("/login", data={"username": "viewer", "password": "demo", "next": "/library"})
         self.assertEqual(login.status_code, 302)
         self.assertNotEqual(previous, client.get("/api/web/account-version").json)
         self.assertEqual(self.post(client, "viewing", enabled=False).status_code, 403)
@@ -591,7 +592,8 @@ class AccountIsolation(TestCase):
         self.server.add_to_continue_watching.return_value = {"code": 0}
         for client in (self.viewer, self.anonymous):
             for path in ("users", "mediaserver", "basic", "trakt"):
-                self.assertEqual(client.get("/" + path).status_code, 403)
+                self.assertEqual(client.get("/" + path).status_code, 404)
+                self.assertEqual(client.get("/api/web/manage/" + path).status_code, 403)
             for cmd in ("logging", "get_library_playhistory", "user_manager", "get_mediaserver_users",
                         "get_users", "update_config"):
                 self.assertEqual(self.classic(client, cmd)["code"], 403)

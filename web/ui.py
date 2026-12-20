@@ -9,7 +9,7 @@ from copy import deepcopy
 from functools import wraps
 from pathlib import Path
 
-from flask import Blueprint, current_app, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, current_app, g, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, logout_user
 from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy.orm import Session
@@ -114,9 +114,12 @@ def unavailable(message, status, detail=""):
     return render_template("ui.html", bootstrap={}, error=message, detail=detail), status
 
 
-@ui.get("/ui/")
-@login_required
-def index():
+def index(resource_id=None):
+    if resource_id is not None and not web_home.RESOURCE_ID.fullmatch(resource_id):
+        abort(404)
+    if not current_user.is_authenticated:
+        target = web_home.login_target(request.full_path)
+        return redirect(url_for("login") if target == "/" else url_for("login", next=target))
     allowed = permissions(current_user)
     if not allowed & UI_ENTRY_PERMISSIONS:
         return unavailable("当前账号没有可访问的页面，请联系管理员分配权限。", 403)
@@ -140,6 +143,11 @@ def index():
             "source": source,
         },
     )
+
+
+for page_path in web_home.PAGES:
+    ui.add_url_rule(page_path, view_func=index, methods=["GET"])
+ui.add_url_rule("/resources/<resource_id>", view_func=index, methods=["GET"])
 
 
 def access(*required, mobile=None, mobile_methods=("GET",), binary=False):
@@ -1207,20 +1215,24 @@ def review_activity(operation):
         return {"msg": "暂时无法核对文件，请稍后重试"}, 503
 
 
-@ui.get("/api/web/unknown")
+@ui.get("/api/web/activity/unmatched")
 @access(ORGANIZE, mobile="activity/unmatched")
+def activity_unmatched():
+    # Linked files already have a scoped task, possibly on another page or account.
+    if not is_admin():
+        return {"items": []}
+    rows = WebAction().get_unknown_list()["items"]
+    if rows:
+        with Session(ActivityLog().engine) as db:
+            linked = {json.loads(media).get("_unknown") for (media,) in db.query(Task.media).filter(
+                Task.state.in_(("identify", "conflict", "copying")))}
+        rows = [row for row in rows if row["id"] not in linked]
+    return {"items": rows}
+
+
+@ui.get("/api/web/unknown")
+@access(ORGANIZE)
 def unknown():
-    if request.endpoint == "ui.companion_unknown":
-        # Linked files already have a scoped task, possibly on another page or account.
-        if not is_admin():
-            return {"items": []}
-        rows = WebAction().get_unknown_list()["items"]
-        if rows:
-            with Session(ActivityLog().engine) as db:
-                linked = {json.loads(media).get("_unknown") for (media,) in db.query(Task.media).filter(
-                    Task.state.in_(("identify", "conflict", "copying")))}
-            rows = [row for row in rows if row["id"] not in linked]
-        return {"items": rows}
     return result(WebAction().get_unknown_list(), "items")
 
 

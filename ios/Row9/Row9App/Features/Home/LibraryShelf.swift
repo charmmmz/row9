@@ -31,11 +31,9 @@ struct LibraryShelf: View {
                     }
                 }
                 .padding(13).background(Cinema.wash, in: RoundedRectangle(cornerRadius: 12))
-                if let location = URL(string: "ui/#/library", relativeTo: api.baseURL.appendingPathComponent("")) {
-                    Link(destination: location) {
-                        Label("在网页版浏览完整片库", systemImage: "arrow.up.right")
-                            .font(.subheadline)
-                    }
+                Link(destination: api.baseURL.appendingPathComponent("library")) {
+                    Label("在网页版浏览完整片库", systemImage: "arrow.up.right")
+                        .font(.subheadline)
                 }
                 if list.isEmpty {
                     if store.isLoading {

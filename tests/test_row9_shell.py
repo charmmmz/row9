@@ -17,7 +17,7 @@ class Row9ShellTest(TestCase):
     def setUp(self):
         app = Flask(__name__, template_folder=str(TEMPLATES), static_folder=str(STATIC))
         app.secret_key = "test"
-        context = app.test_request_context("/ui/")
+        context = app.test_request_context("/")
         context.push()
         self.addCleanup(context.pop)
         session["_ui_csrf"] = "csrf-test"
@@ -39,10 +39,9 @@ class Row9ShellTest(TestCase):
     def test_blocked_entry_does_not_need_javascript_or_expose_the_bootstrap(self):
         html = render_template("ui.html", error="暂时无法访问 <test>", bootstrap={"scope": "private-scope"})
         self.assertIn("暂时无法访问 &lt;test&gt;", html)
-        self.assertIn('href="/ui/"', html)
+        self.assertIn('href="/"', html)
         self.assertIn('<form action="/logout" method="post">', html)
         self.assertIn('type="hidden" name="csrf" value="csrf-test"', html)
-        self.assertNotIn('href="/"', html)
         self.assertNotIn("private-scope", html)
         self.assertNotIn("<script", html)
         self.assertNotIn("/static/ui/", html)
@@ -53,7 +52,7 @@ class Row9ShellTest(TestCase):
             with self.subTest(status=status):
                 html = render_template(f"{status}.html", error="private failure details")
                 self.assertIn(f"<title>{status} · Row 9</title>", html)
-                self.assertIn('href="/ui/"', html)
+                self.assertIn('href="/"', html)
                 self.assertNotIn("private failure details", html)
                 self.assertNotIn("<script", html)
                 self.assertNotIn("/logout", html)
@@ -64,7 +63,7 @@ class Row9ShellTest(TestCase):
             html = render_template(name, bootstrap={}, error="不可用")
             self.assertIn('href="/static/site.webmanifest"', html)
             for url in re.findall(r'\b(?:src|href)="([^"]+)"', html):
-                if url == "/ui/":
+                if url == "/":
                     continue
                 self.assertTrue(url.startswith("/static/"), url)
                 file = STATIC / url.removeprefix("/static/")

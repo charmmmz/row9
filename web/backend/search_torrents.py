@@ -514,7 +514,7 @@ def __search_media(in_from, media_info, user_id, user_name=None):
             Message().send_channel_msg(channel=in_from,
                                        title="%s 共搜索到%s个资源，点击选择下载" % (media_info.title, search_count),
                                        image=media_info.get_message_image(),
-                                       url="search",
+                                       url="/resources",
                                        user_id=user_id)
             return
         else:

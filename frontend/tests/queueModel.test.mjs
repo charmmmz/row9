@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { matchesQueueJob, selectedRow, revealRow, ratePaths, queueProgress, sortJobs, scheduleActions } from '../src/queueModel.ts'
+import { extraQueueIssues, matchesQueueJob, selectedRow, revealRow, ratePaths, queueProgress, sortJobs, scheduleActions } from '../src/queueModel.ts'
+
+test('pending downloads match the mobile transfer list and exclude issues already in the inbox', () => {
+  const error = { id: 'a', identity: 'first', state: 'Error', complete: false }
+  const other = { id: 'b', state: 'Error', activity: 11, issue: false }
+  assert.deepEqual(extraQueueIssues([
+    error, { ...error }, other, { ...other },
+    { ...error, identity: 'second', issue: true, activity: 12 },
+    { ...error, identity: 'seeding', complete: true },
+    { ...error, identity: 'paused', state: 'Stoped' },
+  ]), [error, other])
+})
 
 test('scheduling requires a live, manageable task and explicit support from the downloader', () => {
   const job = { identity: 'one', state: 'Queued', controls: ['start-now', 'priority-up', 'remove'] }

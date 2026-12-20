@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Lock
 from urllib import parse
 
-from flask import (Flask, request, json, render_template, make_response, session,
+from flask import (Flask, request, json, render_template, make_response, redirect, session,
                    send_from_directory, send_file)
 from flask_compress import Compress
 from flask_login import LoginManager, login_user, login_required, current_user
@@ -33,7 +33,7 @@ from app.utils.types import MediaType, OsType, SearchType
 from config import Config
 from web.action import WebAction
 from web.apiv1 import apiv1_bp
-from web.backend import bookmarks
+from web.backend import web_home
 from web.backend.WXBizMsgCrypt3 import WXBizMsgCrypt
 from web.backend.user import User
 from web.backend.wallpaper import get_login_wallpaper
@@ -79,7 +79,6 @@ def session_or_api_login_required(func):
 # API注册
 App.register_blueprint(apiv1_bp, url_prefix="/api/v1")
 App.register_blueprint(ui)
-bookmarks.register(App)
 register_mobile_websocket(App)
 
 
@@ -240,7 +239,7 @@ def action_login_check(func):
 
 
 # 主页面
-@App.route('/', methods=['GET', 'POST'])
+@App.route('/login', methods=['GET', 'POST'])
 def login():
     def redirect_to_login(errmsg=''):
         """
@@ -253,12 +252,12 @@ def login():
 
     # 登录认证
     if request.method == 'GET':
-        GoPage = bookmarks.login_target(request.args)
+        GoPage = web_home.login_target(request.args.get("next", ""))
         if current_user.is_authenticated:
-            return bookmarks.after_login(GoPage)
+            return redirect(GoPage)
         return redirect_to_login()
 
-    GoPage = request.form.get("next", "")
+    GoPage = web_home.login_target(request.form.get("next", ""))
     username = request.form.get('username')
     password = request.form.get('password')
     if not username:
@@ -270,7 +269,7 @@ def login():
     login_user(user_info)
     session["account_key"] = user_info.account_key
     session.permanent = bool(request.form.get('remember'))
-    return bookmarks.after_login(GoPage)
+    return redirect(GoPage)
 
 
 # 事件响应

@@ -39,7 +39,7 @@
     <h1>{{ error }}</h1>
     {% if detail %}<p>{{ detail }}</p>{% endif %}
     <div class="actions">
-      <a href="/ui/">刷新页面</a>
+      <a href="/">刷新页面</a>
       <form action="/logout" method="post">
         <input type="hidden" name="csrf" value="{{ session.get('_ui_csrf', '') }}">
         <button type="submit">退出并切换账号</button>

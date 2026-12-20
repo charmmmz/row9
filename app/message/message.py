@@ -121,8 +121,8 @@ class Message(object):
         log.info(f"【Message】发送消息 {cname}：title={title}, text={text}")
         if self._domain:
             if url:
-                if not url.startswith("http"):
-                    url = "%s?next=%s" % (self._domain, url)
+                if not url.startswith(("https://", "http://")):
+                    url = self._domain.rstrip("/") + "/" + url.lstrip("/")
             else:
                 url = self._domain
         else:
@@ -242,7 +242,7 @@ class Message(object):
                     title=msg_title,
                     text=msg_text,
                     image=can_item.get_message_image(),
-                    url='downloading'
+                    url='/downloads'
                 )
 
     def send_transfer_movie_message(self, in_from: Enum, media_info, exist_filenum, category_flag):
@@ -277,7 +277,7 @@ class Message(object):
                     title=msg_title,
                     text=msg_str,
                     image=media_info.get_message_image(),
-                    url='history'
+                    url='/files?tab=history'
                 )
 
     def send_transfer_tv_message(self, message_medias: dict, in_from: Enum):
@@ -309,7 +309,7 @@ class Message(object):
                         title=msg_title,
                         text=msg_str,
                         image=item_info.get_message_image(),
-                        url='history')
+                        url='/files?tab=history')
 
     def send_download_fail_message(self, item, error_msg):
         """
@@ -353,7 +353,7 @@ class Message(object):
                     title=msg_title,
                     text=msg_str,
                     image=media_info.get_message_image(),
-                    url='movie_rss' if media_info.type == MediaType.MOVIE else 'tv_rss'
+                    url='/subscriptions'
                 )
 
     def send_rss_finished_message(self, media_info):
@@ -380,7 +380,7 @@ class Message(object):
                     title=msg_title,
                     text=msg_str,
                     image=media_info.get_message_image(),
-                    url='downloaded'
+                    url='/downloads?view=history&history=submitted'
                 )
 
     def send_site_signin_message(self, msgs: list):
@@ -438,7 +438,7 @@ class Message(object):
                     client=client,
                     title=title,
                     text=text,
-                    url="unidentification"
+                    url="/activity/issues"
                 )
 
     def send_brushtask_remove_message(self, title, text):
@@ -456,7 +456,7 @@ class Message(object):
                     client=client,
                     title=title,
                     text=text,
-                    url="brushtask"
+                    url="/manage?item=brushtask"
                 )
 
     def send_brushtask_added_message(self, title, text):
@@ -474,7 +474,7 @@ class Message(object):
                     client=client,
                     title=title,
                     text=text,
-                    url="brushtask"
+                    url="/manage?item=brushtask"
                 )
 
     def send_mediaserver_message(self, title, text, image):

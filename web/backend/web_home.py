@@ -1,5 +1,8 @@
 """User-scoped launch preferences. Never treat a user-supplied path as a redirect."""
 
+import re
+from urllib.parse import parse_qsl, urlencode
+
 from flask import request
 from flask_login import current_user
 from sqlalchemy.exc import OperationalError
@@ -19,6 +22,33 @@ DESTINATIONS = {
     "profile": set(),
     "default": set(),
 }
+
+
+# Only the browser's page paths may serve the shell or receive a login redirect.
+PAGES = (
+    "/", "/discover", "/following", "/library", "/activity", "/activity/issues",
+    "/downloads", "/search", "/resources", "/settings", "/manage", "/operations",
+    "/files", "/subscriptions", "/upgrade",
+)
+RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+# Carry navigation state, never credentials or operation tickets, through the login form.
+PAGE_PARAMS = frozenset((
+    "added", "calendar", "checked", "client", "customize", "days", "detail", "edit", "editor",
+    "episode", "film", "filter", "focus", "from", "group", "history", "id", "ids", "issues",
+    "item", "key", "kind", "list", "origin", "page", "pick", "q", "region", "review", "revision",
+    "revisions", "season", "section", "source", "status", "subtitles", "tab", "task", "via",
+    "view", "weekday", "wish",
+))
+
+
+def login_target(raw):
+    path, _, query = raw.partition("?")
+    if path not in PAGES and not (
+        path.startswith("/resources/") and RESOURCE_ID.fullmatch(path.removeprefix("/resources/"))
+    ):
+        return "/"
+    params = urlencode([(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k in PAGE_PARAMS])
+    return path + ("?" + params if params else "")
 
 
 def valid_home(name, rights):

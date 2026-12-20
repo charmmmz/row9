@@ -4,12 +4,6 @@
   const password = document.getElementById("login-password");
   const reveal = document.getElementById("login-reveal");
 
-  // A bookmarked Vue hash is never sent to Flask. Carry it over the form POST
-  // without placing it in the request body, logs, or the account's saved home.
-  if (password.form.elements.namedItem("next").value === "ui/" && /^#\/[a-z]/.test(location.hash)) {
-    password.form.action = "/" + location.hash;
-  }
-
   function showPassword(visible) {
     password.type = visible ? "text" : "password";
     reveal.setAttribute("aria-pressed", String(visible));

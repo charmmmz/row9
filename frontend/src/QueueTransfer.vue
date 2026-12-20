@@ -92,7 +92,7 @@ const files = useQuery({
       下载器断线，显示上次记录<button class="link" @click="refresh">重试</button>
     </div>
     <div v-else-if="job.failure" class="dq-unavailable" role="alert">{{ job.failure }}</div>
-    <RouterLink v-if="job.issue" :to="{ path: '/activity', query: { tab: 'issues', task: job.activity } }" class="dq-line dq-call">
+    <RouterLink v-if="job.issue" :to="{ path: '/activity/issues', query: { task: job.activity } }" class="dq-line dq-call">
       {{ job.stage && status[job.stage]?.[0] }} <span>去处理 <ChevronRight /></span>
     </RouterLink>
 

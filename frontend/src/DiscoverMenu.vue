@@ -62,7 +62,7 @@ watch(open, (show, _, cleanup) => {
         <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
           <Heart />我的收藏
         </RouterLink>
-        <RouterLink to="/profile"><SlidersHorizontal />设置</RouterLink>
+        <RouterLink to="/settings"><SlidersHorizontal />设置</RouterLink>
       </div>
     </div>
   </div>

@@ -10,7 +10,7 @@ import { useRoute } from 'vue-router'
 import FileActions from './FileActions.vue'
 import UnknownFiles from './UnknownFiles.vue'
 import RecentTransfers from './RecentTransfers.vue'
-import {reviewQuery} from './reviewSelection'
+import { reviewEpisode, reviewQuery } from './reviewSelection'
 type Entry = { name: string; key: string; kind: 'disc' | 'video' | 'folder'; size: number }
 type Root = { id: string; name: string; free: number }
 type Listing = {
@@ -213,7 +213,12 @@ watch(
       plan.value = submitted.value = undefined
       enter(record.folder, record.source)
       reviews.value=record.reviews||{}
-      kind.value = record.movie ? 'MOV' : 'TV'
+      const episode = from === 'unknown' && reviewEpisode(record.chosen)
+      kind.value = record.movie && !episode ? 'MOV' : 'TV'
+      if (episode) {
+        season.value = episode.season
+        offset.value = episode.episode
+      }
       chosen.value = record.chosen
     } catch (e) {
       if (route.fullPath === path) locateError.value = (e as Error).message
@@ -226,7 +231,7 @@ watch(
 </script>
 <template>
   <section class="r9-main fm" ref="panel">
-    <RouterLink v-if="route.query.from === 'downloads' && allowed('下载管理')" class="link" to="/activity?tools=1&view=queue">
+    <RouterLink v-if="route.query.from === 'downloads' && allowed('下载管理')" class="link" to="/downloads">
       <ChevronLeft />返回下载管理
     </RouterLink>
     <RouterLink v-else-if="route.query.from === 'activity'" class="link" to="/activity">
@@ -240,10 +245,10 @@ watch(
       <RouterLink
         v-if="route.query.from === 'task'"
         class="link"
-        :to="{ path: '/activity', query: { ...reviewQuery(route.query),task: route.query.ids, tab: 'issues' } }"
+        :to="{ path:'/activity/issues',query:{...reviewQuery(route.query),task: route.query.ids} }"
         >返回原任务<ArrowRight
       /></RouterLink>
-      <RouterLink v-else class="link" :to="{path:'/activity',query:{...reviewQuery(route.query),tab:'issues'}}">{{route.query.issues?'返回待处理':'待处理'}}<ArrowRight /></RouterLink>
+      <RouterLink v-else class="link" :to="{path:'/activity/issues',query:reviewQuery(route.query)}">{{route.query.issues || route.query.via === 'issues' ? '返回待处理' : '待处理'}}<ArrowRight /></RouterLink>
     </div>
     <div v-if="session.admin && !plan && !submitted" class="fm-tabs r9-section-tabs" role="group" aria-label="文件与整理">
       <button

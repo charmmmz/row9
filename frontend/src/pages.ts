@@ -73,7 +73,7 @@ export const filmSearch = {
 export const canManage =
   session.admin || ['站点管理', '系统设置', '服务', '下载管理', '媒体整理'].some(allowed)
 export const additional: Page[] = [
-  { path: '/profile', name: '设置', icon: User, visible: true, component: () => import('./Profile.vue') },
+  { path: '/settings', name: '设置', icon: User, visible: true, component: () => import('./Profile.vue') },
   {
     path: '/manage',
     name: '管理与设置',
@@ -115,6 +115,10 @@ export const destinations = [
   ...pages,
   ...[filmSearch, resourceHistory, ...additional].filter((p) => p.visible && !pages.includes(p)),
 ]
+// Saved home keys are account preferences, independent of browser URLs.
+export function homeKey(path: string) {
+  return path === '/settings' ? 'profile' : path.slice(1)
+}
 export const recentKey = 'row9:recent:' + session.scope
 export function recentPages() {
   try {
@@ -130,8 +134,8 @@ export function recentPages() {
 export const shortcuts = [
   ['探索', '榜单推荐', '/discover?tab=ranking'],
   ['订阅管理', '订阅日历', '/following?calendar=1'],
-  ['下载管理', '正在下载', '/activity?tools=1'],
-  ['媒体整理', '手动识别', '/activity?tab=issues'],
+  ['下载管理', '正在下载', '/downloads'],
+  ['媒体整理', '手动识别', '/activity/issues'],
   ['媒体整理', '整理历史', '/files?tab=history'],
   ['媒体整理', '文件管理', '/files'],
   ['站点管理', '站点维护', '/manage?item=site'],

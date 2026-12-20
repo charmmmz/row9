@@ -41,13 +41,13 @@ class WebUiTest(TestCase):
         return self.client.post("/api/web/" + path, json=body, headers={"X-UI-CSRF": csrf})
 
     def test_login_routes_to_full_page_instead_of_classic_fragment(self):
-        response = self.client.get("/ui/")
+        response = self.client.get("/library")
         self.assertEqual(response.status_code, 302)
-        self.assertIn("next=%2Fui%2F", response.location)
+        self.assertEqual(response.location, "/login?next=%2Flibrary")
         self.assertEqual(self.client.get("/api/web/discover").status_code, 401)
         with patch.object(self.user, "verify_password", return_value=True):
-            response = self.client.post("/", data={"username": "viewer", "password": "test", "next": "ui/"})
-        self.assertEqual(response.location, "/ui/")
+            response = self.client.post("/login", data={"username": "viewer", "password": "test", "next": "/library"})
+        self.assertEqual(response.location, "/library")
         with (patch("web.ui.ui_assets", return_value={"file": "main.js", "css": ["main.css"]}),
               patch("web.ui.ViewingProfiles.revision", return_value="test-version")):
             response = self.client.get(response.location)
@@ -66,11 +66,11 @@ class WebUiTest(TestCase):
             patch("web.ui.ui_assets", return_value={"file": "main.js", "css": ["main.css"]}),
             patch("web.ui.ViewingProfiles.revision", return_value="same-account"),
         ):
-            login = self.client.post("/", data={"username": "viewer", "password": "test",
-                                                "remember": "on", "next": "ui/"})
+            login = self.client.post("/login", data={"username": "viewer", "password": "test",
+                                                "remember": "on", "next": "/library"})
             self.assertIn("Expires=", login.headers["Set-Cookie"])
             for _ in range(2):
-                page = self.client.get("/ui/")
+                page = self.client.get("/library")
                 self.assertEqual(page.status_code, 200)
                 self.assertIn("Expires=", page.headers["Set-Cookie"])
             for url in ("/api/web/account-version", "/static/js/account-session.js"):
@@ -98,9 +98,9 @@ class WebUiTest(TestCase):
             )
             (root / "ui.js").touch()
             self.assertFalse(ui_assets())
-            response = self.client.get("/ui/")
+            response = self.client.get("/library")
             self.assertEqual(response.status_code, 503)
-            self.assertIn('href="/ui/"', response.text)
+            self.assertIn('href="/"', response.text)
             self.assertIn("npm run build", response.text)
             self.assertNotIn("/static/ui/", response.text)
             (root / "ui.css").touch()
@@ -120,32 +120,32 @@ class WebUiTest(TestCase):
             path.write_text(json.dumps(manifest))
             for file in ("ui.js", "ui.css", "page.js"):
                 (root / file).touch()
-            self.assertEqual(self.client.get("/ui/").status_code, 503)
+            self.assertEqual(self.client.get("/library").status_code, 503)
             manifest["page.vue"] = {"file": "page.js", "css": ["page.css"], "assets": ["logo.svg"]}
             path.write_text(json.dumps(manifest))
             (root / "logo.svg").touch()
-            response = self.client.get("/ui/")
+            response = self.client.get("/library")
             self.assertEqual(response.status_code, 503)
-            self.assertIn('href="/ui/"', response.text)
+            self.assertIn('href="/"', response.text)
             self.assertIn("npm run build", response.text)
             self.assertNotIn("/static/ui/", response.text)
             (root / "page.css").touch()
-            response = self.client.get("/ui/")
+            response = self.client.get("/library")
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("page.css", response.text)
             (root / "logo.svg").unlink()
-            self.assertEqual(self.client.get("/ui/").status_code, 503)
+            self.assertEqual(self.client.get("/library").status_code, 503)
 
     def test_combined_navigation_does_not_expand_permissions(self):
         self.login()
         self.user.pris = "站点管理"
         with (patch("web.ui.ui_assets", return_value={"file":"entry.js","css":["entry.css"]}),
               patch("web.ui.ViewingProfiles.revision",return_value="site-only")):
-            self.assertEqual(self.client.get("/ui/").status_code, 200)
+            self.assertEqual(self.client.get("/library").status_code, 200)
         for path in ("downloads/manager", "activity", "library", "discover", "history", "searches"):
             self.assertEqual(self.client.get("/api/web/" + path).status_code, 403)
         self.user.pris = ""
-        self.assertEqual(self.client.get("/ui/").status_code, 403)
+        self.assertEqual(self.client.get("/library").status_code, 403)
         self.user.pris = "订阅管理"
         for name in [
             "discover",
@@ -224,7 +224,7 @@ class WebUiTest(TestCase):
         self.assertNotIn("identity", response.json)
         handoff = "/unidentification?focus=7&preview=" + response.json["ticket"]
         result = self.client.get(handoff)
-        self.assertEqual(result.location, "/ui/#/activity?tab=issues")
+        self.assertEqual(result.status_code, 404)
         self.assertNotIn(response.json["ticket"], result.text)
         reader.assert_called_once()
         plan["conflict"] = "/movies/Test.mp4"

@@ -1,4 +1,4 @@
-"""Classic addresses are bookmarks only. A link never authorizes an operation."""
+"""History mode loads only registered pages. A link never authorizes an operation."""
 
 from pathlib import Path
 from unittest import TestCase
@@ -23,106 +23,63 @@ class WebBookmarks(TestCase):
             sess["_user_id"] = self.user.id
             sess["account_key"] = self.user.account_key
 
-    def test_all_dashboard_urls_are_bookmarks_with_and_without_login(self):
-        destinations = {
-            "index": "", "for_you": "/discover", "search": "/resources",
-            "recommend": "/discover", "discovery_person": "/discover", "media_detail": "",
-            "ranking": "/discover?tab=ranking", "bangumi": "/discover?tab=sources&source=bangumi",
-            "movie_rss": "/subscriptions", "tv_rss": "/subscriptions",
-            "rss_history": "/subscriptions?tab=history", "rss_calendar": "/following?calendar=1",
-            "user_rss": "/subscriptions?tab=feeds", "rss_parser": "/subscriptions?tab=feeds",
-            "resources": "/manage?item=sitelist", "downloading": "/activity?tools=1&view=queue",
-            "downloaded": "/activity?tools=1&view=history&history=submitted", "service": "/operations?tab=schedule",
-            "history": "/files?tab=history", "unidentification": "/activity?tab=issues",
-            "mediafile": "/files", "library_subtitles": "/library", "viewing": "/profile",
-        }
-        for source in ("tmdb", "douban"):
-            for section, kind in (("movie", "MOV"), ("tv", "TV")):
-                destinations[f"{source}_{section}"] = f"/discover?tab=sources&source={source}&kind={kind}"
-        for name in (
-            "site sitelist statistics brushtask userdownloader torrent_remove tmdbcache basic customwords "
-            "directorysync douban trakt mdblist downloader download_setting indexer library mediaserver "
-            "notification subtitle users filterrule"
-        ).split():
-            destinations[name] = "/manage?item=" + name
-        anonymous = App.test_client()
-        self.user.id = 0
+    def test_history_routes_survive_direct_navigation_and_refresh(self):
+        self.assertEqual(self.client.get("/").location, "/login")
+        guest = App.test_client()
         self.login()
-        for name, route in destinations.items():
-            with self.subTest(name=name):
-                link = "/" + name
-                expected = "/ui/" + ("#" + route if route else "")
-                first = anonymous.get(link)
-                self.assertEqual(first.status_code, 302)
-                self.assertEqual(parse_qs(urlsplit(first.location).query), {"next": [link]})
-                for r in (self.client.get(link), self.client.get(first.location)):
-                    self.assertEqual(r.status_code, 302)
-                    self.assertEqual(r.location, expected)
-                    self.assertIn("no-store", r.cache_control)
-        self.assertEqual(self.client.get("/unknown-dashboard").status_code, 404)
+        with (patch("web.ui.ui_assets", return_value={"file": "main.js", "css": ["main.css"]}),
+              patch("web.ui.ViewingProfiles.revision", return_value="same-account")):
+            self.assertEqual(self.client.get("/").status_code, 200)
+            for path in ("/discover", "/following", "/library", "/activity", "/activity/issues",
+                         "/downloads", "/settings", "/search", "/resources", "/resources/abc-123",
+                         "/subscriptions", "/operations", "/manage", "/files", "/upgrade"):
+                with self.subTest(path=path):
+                    first = guest.get(path)
+                    self.assertEqual(first.status_code, 302)
+                    self.assertEqual(urlsplit(first.location).path, "/login")
+                    self.assertEqual(parse_qs(urlsplit(first.location).query), {"next": [path]})
+                    page = self.client.get(path)
+                    self.assertEqual(page.status_code, 200)
+                    self.assertIn("data-session", page.text)
+                    self.assertIn("no-store", page.cache_control)
+                    self.assertEqual(self.client.post(path).status_code, 405)
 
-    def test_restricted_settings_reject_bookmarks_and_api_calls(self):
+    def test_history_does_not_shadow_apis_files_or_retired_routes(self):
         self.login()
+        for path in ("/ui", "/ui/", "/downloaded", "/profile", "/history", "/unidentification", "/users",
+                     "/resources/a/b", "/resources/a!", "/unknown-dashboard", "/static/missing.js", "/api/web/missing"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
         for path in ("users", "mediaserver", "basic", "trakt"):
-            for link in ("/" + path, "/?next=" + path, "/api/web/manage/" + path):
-                with self.subTest(link=link):
-                    self.assertEqual(self.client.get(link).status_code, 403)
+            self.assertEqual(self.client.get("/api/web/manage/" + path).status_code, 403)
         self.assertEqual(self.client.get("/api/web/downloads/manager").status_code, 403)
+        with patch("web.main.WebAction") as action:
+            self.assertEqual(self.client.post("/downloading", data={"cmd": "remove"}).status_code, 404)
+            action.assert_not_called()
 
-    def test_unauthenticated_bookmark_survives_password_login(self):
-        first = self.client.get("/search?sid=abc-123&pick=32")
+    def test_login_keeps_only_local_navigation_state(self):
+        deep = "/resources/abc-123?view=download&pick=32"
+        first = self.client.get(deep + "&preview=discard&token=private")
         target = parse_qs(urlsplit(first.location).query)["next"][0]
+        self.assertEqual(target, deep)
         with patch("web.main.get_login_wallpaper", return_value=None):
             login = self.client.get(first.location)
-        self.assertIn('name="next" value="search?sid=abc-123&amp;pick=32"', login.text)
+        self.assertIn('name="next" value="/resources/abc-123?view=download&amp;pick=32"', login.text)
         with patch.object(self.user, "verify_password", return_value=True):
-            result = self.client.post("/", data={"username": "reader", "password": "test", "next": target})
-        self.assertEqual(result.location, "/ui/#/resources/abc-123?view=download&pick=32")
-        self.assertEqual(self.client.get("/api/web/searches/abc-123").status_code, 403)
-
-    def test_only_safe_page_state_survives_both_kinds_of_bookmark(self):
-        self.login()
-        partial = self.client.get("/?next=media_detail?type=TV&id=56&password=private")
-        self.assertEqual(partial.location, "/ui/#/?film=56&kind=TV")
-        cases = {
-            "ranking?tab=upnext": "/discover?tab=upcoming",
-            "search?sid=history-47_1&pick=2": "/resources/history-47_1?view=download&pick=2",
-            "search?search_id=../users&pick=12": "/resources",
-            "search?page=7&token=hidden": "/resources?page=7",
-            "search?search_id=row&pick=oops": "/resources/row",
-            "media_detail?type=TV&id=56&library_item=secret": "/?film=56&kind=TV",
-            "media_detail?type=MOV&id=DB:77": "/?film=DB%3A77&kind=MOV",
-            "unidentification?focus=1&preview=secret&path=private": "/activity?tab=issues",
-            "recommend?type=TRAKT&subtype=show": "/discover?tab=sources&source=trakt&kind=TV",
-            "recommend?type=SEARCH&keyword=A%26B&source=DOUBAN": "/search?source=douban&q=A%26B",
-            "site?edit=1&password=secret": "/manage?item=site",
-        }
-        for name, route in cases.items():
-            with self.subTest(name=name):
-                link = "/ui/#" + route
-                self.assertEqual(self.client.get("/" + name).location, link)
-                self.assertEqual(self.client.get("/", query_string={"next": name}).location, link)
-
-    def test_unknown_targets_and_external_redirects_use_authorized_home(self):
-        self.login()
+            result = self.client.post("/login", data={"username": "reader", "password": "test", "next": target})
+        self.assertEqual(result.location, deep)
+        search = App.test_client().get("/search", query_string={"q": "猫 & 99 + #"})
+        self.assertEqual(parse_qs(urlsplit(search.location).query)["next"][0],
+                         "/search?q=%E7%8C%AB+%26+99+%2B+%23")
         for target in ("", "index", "ui/", "/ui/", "//evil.invalid", r"/\evil.invalid", "https://evil.invalid",
-                       "/do?cmd=logout", "ui/#/admin", "media_detail?id=../", "classic", "users/../do"):
+                       "/do?cmd=logout", "/login", "/resources/../../do", "/api/web/account-version"):
             with self.subTest(target=target):
-                self.assertEqual(self.client.get("/", query_string={"next": target}).location, "/ui/")
-
-    def test_post_to_retired_page_does_not_replay_body_or_trigger_actions(self):
-        self.login()
-        with patch("web.main.WebAction") as action:
-            response = self.client.post("/downloading", data={"cmd": "remove", "id": "sensitive"})
-            self.assertEqual(response.status_code, 303)
-            self.assertEqual(response.location, "/ui/#/activity?tools=1&view=queue")
-            action.assert_not_called()
+                self.assertEqual(self.client.get("/login", query_string={"next": target}).location, "/")
 
     def test_server_rendered_access_error_has_protected_sign_out(self):
         self.user.pris = ""
         self.login()
-        self.assertEqual(self.client.get("/").location, "/ui/")
-        page = self.client.get("/ui/")
+        page = self.client.get("/")
         self.assertEqual(page.status_code, 403)
         self.assertNotIn("data-session", page.text)
         with self.client.session_transaction() as sess:
@@ -132,7 +89,7 @@ class WebBookmarks(TestCase):
         self.assertEqual(self.client.post("/logout", data={"csrf": "stale"}).status_code, 403)
         response = self.client.post("/logout", data={"csrf": csrf})
         self.assertEqual(response.status_code, 303)
-        self.assertEqual(response.location, "/")
+        self.assertEqual(response.location, "/login")
         self.assertEqual(self.client.get("/api/web/account-version").status_code, 401)
 
     def test_vue_sources_do_not_offer_the_retired_shell(self):

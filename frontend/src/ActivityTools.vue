@@ -51,6 +51,7 @@ import QueueDialog from './QueueDialog.vue'
 import Notice from './Notice.vue'
 import Art from './Art.vue'
 import FilmListFormats from './FilmListFormats.vue'
+defineProps<{ extraIssues: number }>()
 const emit = defineEmits<{ details: [film: Film] }>()
 const route = useRoute(),
   router = useRouter()
@@ -97,8 +98,8 @@ const history = useInfiniteQuery({
 function showHistory(legacy: boolean) {
   change('history')
   router.replace({
-    path: '/activity',
-    query: { tools: '1', view: 'history', history: legacy ? 'submitted' : undefined },
+    path: '/downloads',
+    query: { view: 'history', history: legacy ? 'submitted' : undefined },
   })
 }
 const term = computed(() => word.value.trim())
@@ -194,7 +195,7 @@ watch(
     if (!view || view === selected || failure) return
     tab.value = view
     state.value = ''
-    router.replace({ path: '/activity', query: { ...route.query, view } })
+    router.replace({ path: '/downloads', query: { ...route.query, view } })
   },
 )
 watch(
@@ -258,20 +259,20 @@ function change(key: string, id = '') {
 watch(
   () => route.fullPath,
   () => {
-    const v = String(route.query.view || '')
+    const v = String(route.query.view || 'queue')
     if (v === tab.value && (route.query.id || '') === picked.value) return
     change(v === 'history' || v === 'seed' ? v : 'queue', String(route.query.id || ''))
   },
   { immediate: true },
 )
 function listTab(key: string) {
-  router.replace({ path: '/activity', query: { tools: '1', view: key, client: client.value || undefined } })
+  router.replace({ path: '/downloads', query: { view: key === 'queue' ? undefined : key, client: client.value || undefined } })
   change(key)
 }
 function backToList() {
   if (!picked.value) return
   picked.value = ''
-  router.replace({ path: '/activity', query: { ...route.query, id: undefined, added: undefined } })
+  router.replace({ path: '/downloads', query: { ...route.query, id: undefined, added: undefined } })
 }
 function schedule(job: Job, op: ScheduleAction) {
   // Pin the implicit first row before changing its queue position.
@@ -281,12 +282,12 @@ function schedule(job: Job, op: ScheduleAction) {
 function select(job: Job) {
   picked.value = job.id
   router.replace({
-    path: '/activity',
+    path: '/downloads',
     query: {
       ...route.query,
       id: job.id,
       added: job.added || undefined,
-      view: tab.value,
+      view: tab.value === 'queue' ? undefined : tab.value,
       client: client.value || undefined,
     },
   })
@@ -309,7 +310,7 @@ function searching() {
 async function added(id: string, name: string) {
   adding.value = false
   client.value = name
-  await router.replace({ path: '/activity', query: { tools: '1', view: 'queue', client: name, id } })
+  await router.replace({ path: '/downloads', query: { client: name, id } })
   message.value = '已提交任务，等待下载器确认'
   await refresh()
 }
@@ -479,8 +480,8 @@ async function removed() {
       <div class="dq-line dq-links">
         <RouterLink to="/activity" class="link"><Inbox />我的动态</RouterLink>
         <RouterLink v-if="files" class="link" to="/files?tab=history&from=downloads"><Folder />整理记录</RouterLink>
-        <RouterLink to="/activity?tab=issues" class="link"
-          ><ListChecks />待处理 {{ problems.data.value?.issues || '' }}</RouterLink
+        <RouterLink to="/activity/issues" class="link"
+          ><ListChecks />待处理 {{ (problems.data.value?.issues ?? 0) + extraIssues || '' }}</RouterLink
         >
       </div>
     </section>

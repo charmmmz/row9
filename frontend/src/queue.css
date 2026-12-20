@@ -29,7 +29,6 @@
   font-size: 34px;
 }
 .dq-line,
-.dq-tabs,
 .dq-row,
 .dq-info small,
 .dq-title,
@@ -67,30 +66,8 @@
   margin: 12px 0;
   color: var(--quiet);
 }
-.dq-tabs {
-  gap: clamp(15px, 2vw, 26px);
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 11px;
-}
-.dq-tabs button {
-  min-height: 48px;
-  color: var(--quiet);
-  position: relative;
-  gap: 5px;
-}
-.dq-tabs button[aria-pressed='true'] {
-  color: var(--ink);
-  font-weight: 590;
-}
 .r9-tab-tools .dq-sorted {
   color: var(--signal);
-}
-.dq-tabs button[aria-pressed='true']:after {
-  content: '';
-  height: 2px;
-  position: absolute;
-  inset: auto 0 -1px;
-  background: var(--red);
 }
 .dq-row {
   padding: 6px 10px;
@@ -582,8 +559,7 @@
   .dq-detail {
     position: static;
   }
-  .dq-toggle,
-  .dq-tabs button {
+  .dq-toggle {
     min-height: 44px;
   }
   .dq-pop {
@@ -614,9 +590,6 @@
   .dq-info small,
   .dq-pick > small {
     font-size: 12px;
-  }
-  .dq-tabs {
-    gap: clamp(8px, 3vw, 13px);
   }
   .dq-pop {
     padding-inline: 14px;

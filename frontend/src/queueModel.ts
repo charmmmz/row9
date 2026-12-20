@@ -1,5 +1,16 @@
 import type { Job } from './queue'
 
+// The iOS queue excludes finished transfers. A linked issue already has an inbox row.
+export function extraQueueIssues(rows: Job[]) {
+  const seen = new Set<string>()
+  return rows.filter(job => {
+    const id = job.identity || job.id
+    if (job.complete || seen.has(id)) return false
+    seen.add(id)
+    return job.state === 'Error' && !job.issue
+  })
+}
+
 export function matchesQueueJob(job: Job, title: string, word: string, keys: ReadonlySet<string>) {
   return !word || (!!job.type && !!job.tmdbid && keys.has(job.type + ':' + job.tmdbid)) ||
     [title, job.name, job.site, job.year, job.episode, job.client].join(' ').toLowerCase().includes(word.toLowerCase())

@@ -165,7 +165,7 @@ const matching = computed(() =>
           <span class="mg-grow"><strong>工具权限</strong><small>预览管理员与仅服务权限的区别</small></span
           ><ChevronRight />
         </RouterLink>
-        <RouterLink class="mg-line" to="/profile"
+        <RouterLink class="mg-line" to="/settings"
           ><span class="mg-grow"><strong>个人首页</strong><small>选择当前账号登录后打开的页面</small></span
           ><ChevronRight
         /></RouterLink>

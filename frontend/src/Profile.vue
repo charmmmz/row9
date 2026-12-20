@@ -31,7 +31,7 @@ import {
 import SettingRow from './SettingRow.vue'
 import { useSettingsRows } from './settingsRows'
 import { session, allowed, request } from './api'
-import { canManage, destinations, pages } from './pages'
+import { canManage, destinations, homeKey, pages } from './pages'
 import { appearance, motion, setTheme, preset, density, families, resetAppearance } from './appearance'
 import { usePreferences } from './resourceData'
 import { weights, type Profile } from './resourceScore'
@@ -54,13 +54,13 @@ function previewDone(keep: boolean) {
   if (keep) undoAppearance.value = undefined
 }
 const homePages = destinations.filter((page) =>
-  ['/discover', '/following', '/library', '/activity', '/resources', '/manage', '/profile'].includes(
+  ['/discover', '/following', '/library', '/activity', '/resources', '/manage', '/settings'].includes(
     page.path,
   ),
 )
-const savedHome = ref(homePages.find((page) => page.path === '/' + session.home)?.path.slice(1) || 'default')
+const savedHome = ref(homePages.some(page => homeKey(page.path) === session.home) ? session.home! : 'default')
 const home = ref(savedHome.value)
-const homePreview = computed(() => homePages.find((page) => page.path === '/' + home.value) || pages[0])
+const homePreview = computed(() => homePages.find((page) => homeKey(page.path) === home.value) || pages[0])
 const homeStatus = ref('')
 async function saveHome() {
   pending.value = true
@@ -128,7 +128,7 @@ async function signOut() {
   try {
     await request('logout', undefined, {})
     document.documentElement.style.visibility = 'hidden'
-    window.location.replace('/')
+    window.location.replace('/login')
   } catch (e) {
     failure.value = (e as Error).message
     pending.value = false
@@ -161,7 +161,7 @@ const current = computed(
 watch(current, () => {
   expanded.value = ''
 })
-const link = (id: string) => ({ path: '/profile', query: id === 'appearance' ? {} : { section: id } })
+const link = (id: string) => ({ path: '/settings', query: id === 'appearance' ? {} : { section: id } })
 const checks = { mediaserver: '媒体服务器', downloader: '下载器', indexer: '索引器' }
 const results = ref<Record<string, string>>({})
 const checking = ref('')
@@ -230,7 +230,7 @@ const {
     </aside>
     <div class="detail">
       <div class="heading">
-        <RouterLink v-if="current.id !== 'appearance'" to="/profile" class="back" aria-label="返回设置"
+        <RouterLink v-if="current.id !== 'appearance'" to="/settings" class="back" aria-label="返回设置"
           ><ChevronLeft
         /></RouterLink>
         <h2>{{ current.label }}</h2>
@@ -279,7 +279,7 @@ const {
             ><span v-if="!mobile">登录后打开</span>
             <select aria-label="登录后打开" v-model="home" :disabled="pending" @change="homeStatus = ''">
               <option value="default">默认 · {{ pages[0].name }}</option>
-              <option v-for="page in homePages" :key="page.path" :value="page.path.slice(1)">
+              <option v-for="page in homePages" :key="page.path" :value="homeKey(page.path)">
                 {{ page.name }}
               </option>
             </select>

@@ -51,12 +51,11 @@ export type Choice = { id: string; label: string }
 export type DownloadDisk = Choice & { free: number | null; used?: number | null; total?: number | null }
 export type Snapshot = { clients: Choice[]; client: string; items: Job[] }
 export const destination = (job?: Job) => ({
-  path: '/activity',
+  path: '/downloads',
   query: {
-    tools: '1',
     id: job?.id,
     added: job?.added || undefined,
-    view: job?.complete ? 'seed' : 'queue',
+    view: job?.complete ? 'seed' : undefined,
     client: job?.client,
   },
 })
@@ -115,7 +114,7 @@ export function provideQueue() {
     client = ref(''),
     message = ref(''),
     busy = reactive(new Set<string>())
-  const managing = computed(() => route.path === '/activity' && route.query.tools === '1')
+  const managing = computed(() => route.path === '/downloads')
   watch(
     () => route.query.client,
     (v) => {

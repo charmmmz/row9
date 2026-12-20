@@ -2,7 +2,7 @@
 import LoadingStatus from './LoadingStatus.vue'
 import ActivityFormats from './ActivityFormats.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from '@tanstack/vue-query'
+import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 import {
   CheckCheck,
@@ -15,11 +15,14 @@ import {
   Undo2,
   Inbox as InboxIcon,
   CircleCheck,
+  CircleAlert,
   Clock3,
   FileVideo,
 } from '@lucide/vue'
 import { allowed, request, session, type Film } from './api'
 import { searchNotice } from './filmLookup'
+import { destination, jobTitle, useQueue } from './queue'
+import { extraQueueIssues, matchesQueueJob } from './queueModel'
 import {
   day,
   time,
@@ -40,15 +43,35 @@ import ActivityTools from './ActivityTools.vue'
 import Poster from './Poster.vue'
 import Notice from './Notice.vue'
 import DownloadRing from './DownloadRing.vue'
-import {reviewRef,reviewSelection,reviewQuery} from './reviewSelection'
+import { reviewFilename, reviewRef, reviewSelection, reviewQuery } from './reviewSelection'
 
 const emit = defineEmits<{ details: [film: Film] }>()
 const route = useRoute()
 const router = useRouter()
 const cache = useQueryClient()
-const canManage = allowed('下载管理') || allowed('媒体整理')
-const tools = computed(() => route.query.tools === '1' && canManage)
-const filter = ref<Tab>(route.query.tab === 'issues' || route.query.tab === 'watchable' ? route.query.tab : 'all')
+const downloads = allowed('下载管理')
+const canReviewFiles = session.admin && allowed('媒体整理')
+const canManage = downloads || allowed('媒体整理')
+const queue = useQueue()
+const unmatched = useQuery({
+  queryKey: ['activity-unmatched'],
+  enabled: canReviewFiles,
+  queryFn: ({ signal }) => request<{ items: { id: number; path: string }[] }>('activity/unmatched', signal),
+  staleTime: 0,
+  gcTime: 0,
+  refetchOnWindowFocus: true,
+  refetchInterval: 15000,
+})
+const files = computed(() => canReviewFiles ? unmatched.data.value?.items ?? [] : [])
+const failures = computed(() => downloads ? extraQueueIssues(queue.rows.value) : [])
+const extraIssues = computed(() => failures.value.length + files.value.length)
+const tools = computed(() => route.path === '/downloads')
+function routeFilter(): Tab {
+  if (route.path === '/activity/issues') return 'issues'
+  const tab = route.query.tab
+  return tab === 'watchable' || tab === 'active' || tab === 'unread' ? tab : 'all'
+}
+const filter = ref<Tab>(routeFilter())
 const sizeQuery = matchMedia('(max-width:800px)')
 const mobile = ref(sizeQuery.matches)
 function resized() {
@@ -81,6 +104,8 @@ const results = useInfiniteQuery({
   enabled: computed(() => !tools.value),
   queryFn: ({ signal, pageParam, queryKey }) => {
     const params = new URLSearchParams({ tab: queryKey[1], q: queryKey[2] })
+    if (queryKey[1] === 'issues' && queryKey[2] && downloads && allowed('资源搜索') && allowed('我的媒体库'))
+      params.set('queue', '1')
     if (pageParam) params.set('before', String(pageParam))
     return request<Inbox>('activity?' + params, signal)
   },
@@ -90,9 +115,38 @@ const results = useInfiniteQuery({
   staleTime: 0,
 })
 const summary = computed(() => results.data.value?.pages[0])
-watch(summary, (data) => {
-  if (data) cache.setQueryData(['activityCount'], { unread: data.unread })
+// The server total is independent of the active filter and search.
+const taskIssues = ref(0)
+const issueCount = computed(() => taskIssues.value + extraIssues.value)
+const issueTab = computed(() => filter.value === 'issues')
+const shownFailures = computed(() => {
+  if (!issueTab.value) return []
+  const keys = new Set(summary.value?.queueKeys)
+  return failures.value.filter(job => matchesQueueJob(job, jobTitle(job), search.value, keys))
 })
+const shownFiles = computed(() => {
+  if (!issueTab.value) return []
+  const word = search.value.toLowerCase()
+  return files.value
+    .filter(file => file.path.toLowerCase().includes(word))
+    .map(file => ({ ...file, ...reviewFilename(file.path) }))
+})
+const waiting = computed(() => results.isPending.value || (issueTab.value && (
+  (canReviewFiles && unmatched.isPending.value) || (downloads && queue.query.isPending.value)
+)))
+const loadError = computed(() => results.error.value || (issueTab.value && (
+  (canReviewFiles && unmatched.error.value) || (downloads && queue.query.error.value)
+)) || null)
+function retryInbox() {
+  if (results.error.value) void results.refetch()
+  if (issueTab.value && canReviewFiles && unmatched.error.value) void unmatched.refetch()
+  if (issueTab.value && downloads && queue.query.error.value) void queue.query.refetch()
+}
+watch(summary, (data) => {
+  if (!data) return
+  taskIssues.value = data.issues
+  cache.setQueryData(['activityCount'], { unread: data.unread })
+}, { immediate: true })
 const rows = computed(() => {
   const list = results.data.value?.pages.flatMap((p) => p.items) || []
   const seen = new Set<number>()
@@ -118,7 +172,7 @@ function openDetails(film: Film) {
   selected.value = current.value
   emit('details', film)
 }
-const batchAvailable=computed(()=>filter.value==='issues'&&session.admin&&allowed('媒体整理'))
+const batchAvailable = computed(() => issueTab.value && canReviewFiles)
 const eligible=computed(()=>rows.value.filter(r=>r.review==='identify').map(reviewRef))
 const marked=computed(()=>checked.value.filter(v=>eligible.value.includes(v)))
 const context=computed(()=>({
@@ -128,7 +182,7 @@ const context=computed(()=>({
 async function openBatch(){
   const initial = context.value.checked || (current.value?.review==='identify'?reviewRef(current.value):undefined)
   const saved={...context.value,checked:initial}
-  await router.replace({path:'/activity',query:{tab:'issues',...saved}})
+  await router.replace({path:'/activity/issues',query:saved})
   await router.push({path:'/files',query:{tab:'unknown',issues:'1',...saved}})
 }
 const groups = computed(() => {
@@ -138,9 +192,7 @@ const groups = computed(() => {
       filter.value === 'issues'
         ? deferred.value.includes(item.id)
           ? '稍后处理'
-          : item.review
-            ? '入库异常'
-            : '其他待处理'
+          : '待核对任务'
         : day(item.events[0].time)
     if (!output.has(key)) output.set(key, [])
     output.get(key)!.push(item)
@@ -160,12 +212,12 @@ watch([filter, search], () => {
   selected.value = undefined
   message.value = ''
 })
-watch(
-  () => route.query.tab,
-  (tab) => {
-    if ((tab === 'issues' || tab === 'watchable') && !tools.value) filter.value = tab
-  },
-)
+watch([() => route.path, () => route.query.tab], () => {
+  if (tools.value) return
+  filter.value = routeFilter()
+  finished.value = false
+  last.value = undefined
+})
 watch(
   () => route.query.task,
   async (id) => {
@@ -181,7 +233,7 @@ watch(
 )
 function back() {
   if (window.history.state?.back?.startsWith('/activity')) router.back()
-  else router.replace('/activity')
+  else router.replace({ path: route.path, query: { ...route.query, task: undefined } })
 }
 function resetFilters() {
   changeFilter('all')
@@ -191,7 +243,10 @@ function changeFilter(key: Tab) {
   finished.value = false
   last.value = undefined
   filter.value = key
-  if (route.query.tab || phoneDetail.value) router.replace('/activity')
+  router.push({
+    path: key === 'issues' ? '/activity/issues' : '/activity',
+    query: { tab: key === 'all' || key === 'issues' ? undefined : key },
+  })
 }
 function toggleSearch() {
   finding.value = !finding.value
@@ -239,7 +294,7 @@ function select(item: Activity) {
   selected.value = item
   message.value = ''
   if (item.unread) void mark('read', item)
-  if (matchMedia('(max-width:800px)').matches) router.push({ path: '/activity', query: { task: item.id } })
+  if (matchMedia('(max-width:800px)').matches) router.push({ path: route.path, query: { ...route.query, task: item.id } })
 }
 function move(e: KeyboardEvent, item: Activity) {
   const target = rows.value[rows.value.indexOf(item) + (e.key === 'ArrowDown' ? 1 : -1)]
@@ -256,7 +311,7 @@ async function openRecord(id: number) {
     const record = (await request<Inbox>('activity?item=' + id)).items[0]
     if (!record) throw new Error('没有找到这条动态')
     selected.value = record
-    if (mobile.value) await router.replace({ path: '/activity', query: { task: id } })
+    await router.replace({ path: '/activity', query: mobile.value ? { task: id } : {} })
     if (record.unread) void mark('read', record)
   } catch (e) {
     message.value = (e as Error).message
@@ -307,11 +362,9 @@ async function advance(item: Activity, outcome?: ReviewOutcome) {
       rows.value.find((r) => r.review && r.id !== item.id && !deferred.value.includes(r.id))
     while (!candidate() && results.hasNextPage.value) await results.fetchNextPage({ throwOnError: true })
     const next = candidate()
+    await router.replace({ path: '/activity/issues', query: mobile.value && next ? { task: next.id } : {} })
     finished.value = !next
     selected.value = next
-    if (mobile.value || phoneDetail.value) {
-      await router.replace({ path: '/activity', query: mobile.value && next ? { task: next.id } : {} })
-    }
     if (next?.unread) void mark('read', next)
     await nextTick()
     if (next && !mobile.value)
@@ -327,6 +380,8 @@ async function advance(item: Activity, outcome?: ReviewOutcome) {
     wrapping.value = false
   }
 }
+const empty = computed(() => !rows.value.length && !shownFailures.value.length && !shownFiles.value.length)
+const hasOutstanding = computed(() => issueCount.value > 0 || waiting.value || !!loadError.value)
 const laterItems = computed(() => rows.value.filter((r) => deferred.value.includes(r.id)))
 const remaining = computed(() => rows.value.find((r) => r.review && !deferred.value.includes(r.id)))
 const reviewed = computed(() =>
@@ -342,12 +397,12 @@ const reviewed = computed(() =>
         <RouterLink class="link" to="/activity"><ChevronLeft />返回动态</RouterLink>
         <RouterLink v-if="session.admin&&allowed('媒体整理')" to="/files" class="link">文件与整理<ChevronRight/></RouterLink>
       </div>
-      <ActivityTools @details="emit('details', $event)" />
+      <ActivityTools :extra-issues="extraIssues" @details="emit('details', $event)" />
     </template>
     <div
       v-else
       class="feed"
-      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping }"
+      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping, 'issues-only': issueTab && !current && !finished && !wrapping }"
       @keydown.esc="!$event.isComposing && (phoneDetail ? back() : finding && toggleSearch())"
     >
       <section class="entries" aria-label="我的动态">
@@ -378,7 +433,7 @@ const reviewed = computed(() =>
             @click="changeFilter(key)"
           >
             {{ label }}<small v-if="key === 'unread' && summary?.unread">{{ summary.unread }}</small>
-            <small v-if="key === 'issues' && summary?.issues" class="issue-count">{{ summary.issues }}</small>
+            <small v-if="key === 'issues' && issueCount" class="issue-count">{{ issueCount }}</small>
           </button>
           <div class="r9-tab-tools">
             <button
@@ -399,7 +454,7 @@ const reviewed = computed(() =>
             type="text"
             inputmode="search"
             maxlength="120"
-            :placeholder="allowed('我的媒体库') ? '片名、别名、年份、集数或画质' : '片名、年份、集数或画质'"
+            :placeholder="issueTab ? '片名或文件名' : allowed('我的媒体库') ? '片名、别名、年份、集数或画质' : '片名、年份、集数或画质'"
             aria-label="筛选动态"
           />
           <button @click="toggleSearch" aria-label="关闭搜索"><X /></button>
@@ -407,18 +462,14 @@ const reviewed = computed(() =>
         <p v-if="finding && search === query.trim() && !results.error.value && searchNotice(summary)" role="status">
           {{ searchNotice(summary) }}
         </p>
-        <div v-if="batchAvailable" class="batch-bar">
-          <button class="link" :disabled="query.trim()!==search" @click="openBatch"><ListChecks/>批量核对未识别记录{{marked.length?' · '+marked.length:''}}</button>
-          <button class="link" v-if="eligible.length" @click="checked=marked.length?[]:eligible.slice(0,80)">{{marked.length?'取消选择':eligible.length>80?'选前 80 条':'全选本页'}}</button>
-        </div>
         <Notice
           loading-label="正在加载动态"
-          v-if="!wrapping && !results.isFetchingNextPage.value && (results.isPending.value || results.error.value)"
-          :busy="results.isFetching.value"
-          :error="results.error.value"
-          @retry="results.refetch()"
+          v-if="!wrapping && !results.isFetchingNextPage.value && (waiting || loadError)"
+          :busy="waiting"
+          :error="loadError"
+          @retry="retryInbox"
         />
-        <div v-else-if="!rows.length && !finished && !wrapping && !results.isFetchingNextPage.value" class="blank">
+        <div v-else-if="empty && !finished && !wrapping && !results.isFetchingNextPage.value" class="blank">
           <InboxIcon />
           {{
             search
@@ -431,15 +482,31 @@ const reviewed = computed(() =>
                     ? '没有进行中的任务'
                     : filter === 'watchable'
                       ? '暂无可观看的影片或剧集'
-                      : '没有待处理的任务'
+                      : '没有待处理事项'
           }}
           <button v-if="search || filter !== 'all'" class="link" @click="resetFilters">查看全部动态</button>
           <RouterLink v-else-if="canManage" :to="toolsLink" class="link"
             >{{allowed('下载管理')?'下载管理':'整理记录'}} <ChevronRight
           /></RouterLink>
         </div>
-        <section v-for="[date, items] in groups" :key="date" class="group">
+        <section v-if="shownFailures.length" class="group">
+          <h3>下载异常</h3>
+          <RouterLink v-for="job in shownFailures" :key="job.identity || job.id" class="entry-row" :to="destination(job)">
+            <Poster v-if="job.image" :src="job.image" />
+            <span v-else class="pending-file issue"><CircleAlert /></span>
+            <span class="copy">
+              <strong class="name filename" :title="job.name">{{ jobTitle(job) }}</strong>
+              <span class="event">{{ job.failure || job.client }}</span>
+            </span>
+            <small>查看下载</small><ChevronRight class="next" />
+          </RouterLink>
+        </section>
+        <section v-for="([date, items], groupIndex) in groups" :key="date" class="group">
           <h3>{{ date }}</h3>
+          <div v-if="batchAvailable && eligible.length && groupIndex === 0" class="batch-bar">
+            <button class="link" :disabled="query.trim()!==search" @click="openBatch"><ListChecks/>批量核对未识别记录{{marked.length?' · '+marked.length:''}}</button>
+            <button class="link" @click="checked=marked.length?[]:eligible.slice(0,80)">{{marked.length?'取消选择':eligible.length>80?'选前 80 条':'全选本页'}}</button>
+          </div>
           <div v-for="item in items" :key="item.id" class="batch-row">
           <label v-if="batchAvailable&&item.review==='identify'" class="batch-check">
             <input type="checkbox" :aria-label="'选择 '+item.title" v-model="checked" :value="reviewRef(item)" :disabled="marked.length>=80&&!marked.includes(reviewRef(item))"/>
@@ -492,17 +559,34 @@ const reviewed = computed(() =>
           <LoadingStatus v-if="results.isFetchingNextPage.value && !wrapping" label="正在加载更多" />
           <template v-else>更早的动态</template>
         </button>
+        <section v-if="shownFiles.length" class="group">
+          <h3>待确认文件</h3>
+          <RouterLink
+            v-for="file in shownFiles"
+            :key="file.id"
+            class="entry-row"
+            :to="{ path: '/files', query: { from: 'unknown', ids: file.id, filter: context.filter, via: 'issues' } }"
+          >
+            <span class="pending-file"><FileVideo /></span>
+            <span v-if="file.detail" class="file-lines" :title="file.path" :aria-label="file.name">
+              <strong class="name">{{ file.title }}</strong>
+              <span class="event">{{ file.detail }}</span>
+            </span>
+            <strong v-else class="name filename" :title="file.path">{{ file.name }}</strong>
+            <small>核对</small><ChevronRight class="next" />
+          </RouterLink>
+        </section>
       </section>
       <aside v-if="wrapping" class="detail"><LoadingStatus label="正在核对下一条" /></aside>
       <aside v-else-if="finished" class="detail review-done" aria-live="polite">
-        <Clock3 v-if="summary?.issues" /><CircleCheck v-else />
+        <Clock3 v-if="hasOutstanding" /><CircleCheck v-else />
         <h2>
           {{
             remaining
               ? '还有入库异常待处理'
               : laterItems.length
                 ? '还有 ' + laterItems.length + ' 条稍后处理'
-                : summary?.issues
+                : hasOutstanding
                   ? '已处理本轮入库异常'
                   : '待处理已清空'
           }}
@@ -521,8 +605,8 @@ const reviewed = computed(() =>
         >
           继续处理<ChevronRight />
         </button>
-        <button class="link" @click="changeFilter(summary?.issues ? 'issues' : 'all')">
-          {{ summary?.issues ? '返回待处理' : '查看全部动态' }}
+        <button class="link" @click="changeFilter(hasOutstanding ? 'issues' : 'all')">
+          {{ hasOutstanding ? '返回待处理' : '查看全部动态' }}
         </button>
       </aside>
       <div v-else-if="current?.review && (!mobile || phoneDetail)" class="detail review-holder">
@@ -579,6 +663,9 @@ const reviewed = computed(() =>
   grid-template-columns: minmax(0, 43fr) minmax(0, 57fr);
   align-items: start;
   gap: clamp(32px, 5vw, 85px);
+}
+.feed.issues-only {
+  grid-template-columns: minmax(0, 720px);
 }
 .heading,
 .name,
@@ -689,7 +776,16 @@ const reviewed = computed(() =>
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.file-lines {
+  min-width: 0;
+}
+.file-lines > * {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   overflow: hidden;
 }
 .event {

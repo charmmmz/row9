@@ -125,7 +125,7 @@ const choices = computed<Choice[]>(() => {
           .filter((t) => [t.name, t.title, t.episode].join(' ').toLowerCase().includes(needle))
           .slice(0, 4)
       : []
-  const active = route.query.tools === '1' ? rows.value.find((t) => t.id === route.query.id) : undefined
+  const active = route.path === '/downloads' ? rows.value.find((t) => t.id === route.query.id) : undefined
   const commands: Choice[] = [
     ...(context ? [{ name: '影片详情', sub: title(context), run: () => emit('details', context) }] : []),
     ...(context&&target&&allowed('订阅管理')?[{name:'管理订阅',sub:scope,run:()=>emit('manage',context)}]:[]),
@@ -149,7 +149,7 @@ const choices = computed<Choice[]>(() => {
         ]
       : []),
     ...(allowed('下载管理')
-      ? [{ name: '下载管理', sub: '队列、做种和下载历史', run: jump('/activity', { tools: '1' }) }]
+      ? [{ name: '下载管理', sub: '队列、做种和下载历史', run: jump('/downloads') }]
       : []),
     ...queueItems.map((t) => ({
       name: jobTitle(t),

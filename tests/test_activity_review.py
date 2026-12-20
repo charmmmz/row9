@@ -101,14 +101,24 @@ class ReviewTest(ReviewFixture):
         self.begin()
         return self.call("preview", tmdbid="42")
 
+    def test_unmatched_files_require_admin_and_organize_permission(self):
+        files = self.mock("web.ui.WebAction")
+        with patch("web.ui.is_admin", return_value=False):
+            self.assertEqual(self.client.get("/api/web/activity/unmatched").json, {"items": []})
+        with patch("web.ui.permissions", return_value={"下载管理"}):
+            self.assertEqual(self.client.get("/api/web/activity/unmatched").status_code, 403)
+        files.assert_not_called()
+
     def test_mobile_file_review_is_scoped_and_not_listed_twice(self):
         self.begin()
         self.mock("web.security.token_user").return_value = self.user
         self.mock("web.ui.WebAction").return_value.get_unknown_list.return_value = {
-            "items": [{"id": 1}, {"id": 2}]}
+            "code": 0, "items": [{"id": 1}, {"id": 2}]}
         headers = {"Authorization": "personal"}
         url = "/api/v1/mobile/companion/activity/"
         self.assertEqual(self.client.get(url+"unmatched", headers=headers).json["items"], [{"id": 2}])
+        self.assertEqual(self.client.get("/api/web/activity/unmatched").json["items"], [{"id": 2}])
+        self.assertEqual(self.client.get("/api/web/unknown").json["items"], [{"id": 1}, {"id": 2}])
         preview = self.client.post(url+"review/preview", headers=headers, json=dict(self.keys, tmdbid="42"))
         self.assertEqual(preview.status_code, 200, preview.text)
         fields = dict(self.keys, ticket=preview.json["ticket"], method="link", subtitles=True, decision="import")

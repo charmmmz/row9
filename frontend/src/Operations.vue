@@ -189,7 +189,7 @@ function download() {
         class="mg-line"
         :to="
           s.target === 'queue' && allowed('下载管理')
-            ? '/activity?tools=1'
+            ? '/downloads'
             : { path: '/manage', query: { item: s.target === 'queue' ? 'downloader' : s.target } }
         "
       >

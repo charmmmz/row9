@@ -118,7 +118,7 @@ export const labels: Record<string, string> = {
   keep: '保留两个版本',
   sync: '同步片库',
 }
-export const toolsLink = { path: '/activity', query: { tools: '1' } }
+export const toolsLink = { path: '/downloads' }
 export function task(item: Activity): Download {
   return { id: String(item.id), state: 'Downloading', name: item.title, progress: item.live?.progress }
 }
