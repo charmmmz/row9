@@ -153,6 +153,14 @@ jobs:
           test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE_ID")" = "${{ matrix.arch }}"
           version=$(sed -n 's/^version=//p' docker/build-mediainfo.sh)
           docker run --rm --network none --entrypoint mediainfo "$IMAGE_ID" --Version | grep -F "MediaInfoLib - v$version"
+          docker run --rm --network none --tmpfs /config --entrypoint sh "$IMAGE_ID" -ec '
+            grep -q "^3\.25\." /etc/alpine-release
+            python3 -c "import sys; assert sys.version_info[:2] == (3, 12)"
+            python3 -m pip check
+            cp config/config.yaml config/default-category.yaml /config/
+            python3 -c "from app.db import init_db; init_db()"
+            python3 -m unittest discover -s tests -t .
+          '
 
       - name: Record image digest
         if: env.PUBLISH_IMAGE == 'true'

@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM alpine:3.17 AS streams
+FROM alpine:3.25 AS streams
 WORKDIR /build
 COPY docker/build-mediainfo.sh ./
 RUN sh build-mediainfo.sh
@@ -15,7 +15,7 @@ RUN sh build-mediainfo.sh
 FROM scratch AS mediainfo
 COPY --from=streams /usr/local/bin/mediainfo /usr/local/bin/mediainfo
 
-FROM python:3.10-alpine3.17
+FROM python:3.12-alpine3.25
 
 ARG NASTOOL_VERSION=custom
 ENV LANG="C.UTF-8" \
@@ -41,10 +41,9 @@ RUN apk add --no-cache libffi-dev $(grep -Ev '^(python3-dev|py3-pip)$' package_l
     && ln -sf /usr/share/zoneinfo/${TZ} /etc/localtime \
     && echo "${TZ}" > /etc/timezone \
     && ln -sf "$(which python3)" /usr/bin/python \
-    && curl https://rclone.org/install.sh | bash \
-    && pip install --upgrade "pip<24" "setuptools<66" "wheel<0.42" \
-    && pip install "cython<3" \
-    && pip install --no-build-isolation -r requirements.txt \
+    && curl -fsSL https://rclone.org/install.sh | bash \
+    && pip install --no-cache-dir -r requirements.txt \
+    && pip check \
     && npm install pm2 -g \
     && rm -rf /tmp/* /root/.cache /var/cache/apk/*
 

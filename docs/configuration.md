@@ -173,15 +173,15 @@ docker exec -it row9 python3 /nas-tools/app/filetransfer.py \
 
 ## 源码运行
 
-服务端使用 Python 3.10，前端使用 Node.js 22.12 或更新的 22.x 版本。安装系统依赖时可参考 [Dockerfile](../docker/Dockerfile) 和 [Alpine 软件包清单](../package_list.txt)。不同系统的依赖包名可能不同。
+服务端使用 Python 3.12，前端使用 Node.js 22.12 或更新的 22.x 版本。升级旧版源码部署时，用 Python 3.12 新建虚拟环境并重新安装依赖，继续使用原有的 `NASTOOL_CONFIG`。安装系统依赖时可参考 [Dockerfile](../docker/Dockerfile) 和 [Alpine 软件包清单](../package_list.txt)。不同系统的依赖包名可能不同。
 
 ```sh
 git clone --recurse-submodules https://github.com/charmmmz/row9.git
 cd row9
-python3.10 -m venv .venv
+python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'pip<24' 'setuptools<66' 'wheel<0.42' 'cython<3'
-python -m pip install --no-build-isolation -r requirements.txt
+python -m pip install -r requirements.txt
+python -m pip check
 (cd frontend && npm ci && npm run build)
 mkdir -p "$HOME/.config/row9"
 export NASTOOL_CONFIG="$HOME/.config/row9/config.yaml"

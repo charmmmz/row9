@@ -4,6 +4,8 @@ Row 9 的[容器镜像](https://github.com/users/charmmmz/packages/container/pac
 
 GitHub Actions 发布 Linux amd64 和 arm64 两种架构。镜像已经包含代码，请保持 `NASTOOL_AUTO_UPDATE=false`。
 
+当前源码构建的主镜像使用 Alpine 3.25 和 Python 3.12。升级时保留原配置、数据库及媒体目录挂载，拉取含此变更的镜像并重新创建容器即可。若挂载了自行安装的 Python 包或原生程序，请先在新环境里重新安装或编译。
+
 | 想部署的版本 | 选择的标签 |
 | --- | --- |
 | 稳定版 | `ghcr.io/charmmmz/row9:5.0.0`，或用 `ghcr.io/charmmmz/row9:latest` 跟随最新稳定版 |
