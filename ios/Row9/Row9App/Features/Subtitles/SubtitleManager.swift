@@ -9,6 +9,7 @@ struct SubtitleManager: View {
     @State private var store: SubtitleStore
     @State private var filter = Filter.all
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     init(session: CompanionSession, target: SubtitleTarget, title: String, file: FilmHoldings.Version,
          update: @escaping (SubtitleListing) -> Void) {
@@ -62,6 +63,15 @@ struct SubtitleManager: View {
         .tint(Cinema.accent)
         .interactiveDismissDisabled(store.busy == .save)
         .task { await store.refresh() }
+        .task(id: scenePhase == .active && store.followingSync) {
+            var seconds = 4
+            while scenePhase == .active && store.followingSync {
+                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                guard !Task.isCancelled, store.followingSync else { return }
+                await store.refresh(quiet: true)
+                seconds = min(15, seconds * 2)
+            }
+        }
         .onChange(of: store.listing?.id) {
             if let listing = store.listing { update(listing) }
         }
@@ -119,7 +129,40 @@ struct SubtitleManager: View {
                 }
                 .pickerStyle(.segmented)
             }
-            ForEach(rows) { row in TrackLine(track: row.track, showPending: store.notice == nil) }
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 5) {
+                    TrackLine(track: row.track, showPending: store.notice == nil || row.synced_copy == true)
+                    if row.synced_copy == true {
+                        Label("校时版", systemImage: "clock.badge.checkmark").font(.footnote)
+                    } else if let timing = row.sync {
+                        Label(timing.summary, systemImage: timing.active ? "clock" : "waveform")
+                            .font(.subheadline)
+                        if let confidence = timing.confidence, (0...1).contains(confidence) {
+                            Text("置信度 \(confidence.formatted(.percent.precision(.fractionLength(0...1))))")
+                                .font(.footnote).foregroundStyle(Cinema.quiet)
+                        }
+                        if let output = timing.output?.filmText {
+                            Text(output).font(.footnote).foregroundStyle(Cinema.quiet).textSelection(.enabled)
+                        }
+                    }
+                    if store.canSync(row) {
+                        Button {
+                            Task { await store.sync(row) }
+                        } label: {
+                            if store.busy == .sync(row.id) {
+                                CinemaLoading("正在提交校准").frame(minHeight: 44)
+                            } else {
+                                Label(row.sync == nil ? "校准时间轴" : "重新校准", systemImage: "waveform")
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                        .font(.subheadline).buttonStyle(.borderless)
+                        .accessibilityIdentifier("subtitles.sync.\(row.id)")
+                        .accessibilityHint("校准后另存一份，原字幕保留")
+                        .disabled(store.busy != nil || store.error != nil)
+                    }
+                }
+            }
             if rows.isEmpty, store.busy == nil, store.error == nil {
                 Text(!listing.known && listing.tracks.isEmpty ? "暂无字幕信息" :
                      filter == .all ? "未发现字幕" : "未发现\(filter.rawValue)字幕")
@@ -231,7 +274,7 @@ private struct SubtitleResults: View {
 }
 
 private struct SubtitleReview: View {
-    let store: SubtitleStore
+    @Bindable var store: SubtitleStore
     @State private var replacement: SubtitleOption?
 
     var body: some View {
@@ -284,6 +327,15 @@ private struct SubtitleReview: View {
                 case .copy, .replace:
                     let replacing = store.choice == .replace
                     Text(replacing ? (plan.replace ?? "") : plan.copy).font(.subheadline).textSelection(.enabled)
+                    if plan.can_sync == true {
+                        Toggle("下载后自动校准", isOn: $store.autoSync)
+                            .disabled(store.busy != nil)
+                            .accessibilityIdentifier("subtitles.autoSync")
+                        if store.autoSync {
+                            Text("服务器在后台核对时间轴。需要调整且匹配可靠时另存校时版，保留下载的字幕。")
+                                .font(.footnote).foregroundStyle(Cinema.quiet)
+                        }
+                    }
                     Button(role: replacing ? .destructive : nil) {
                         if replacing { replacement = plan }
                         else { Task { await store.save() } }

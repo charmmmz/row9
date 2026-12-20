@@ -60,11 +60,25 @@ private final class SubtitleProtocol: URLProtocol {
               args["key"] as? String == versionKey, args["path"] == nil else { throw URLError(.badURL) }
         switch url.lastPathComponent {
         case "list":
+            if ["manual.invalid", "readonly.invalid", "sync-expired.invalid"].contains(host) {
+                return (200, """
+                {"tracks":[{"file":"Film.zh.srt","external":true,"label":"简体中文","sync_ticket":"handle"},
+                           {"label":"English","external":false,"sync_ticket":"embedded"}],
+                 "known":true,"chinese":true,"reason":"请配置 Assrt"}
+                """)
+            }
+            if host == "running.invalid" {
+                return (200, #"{"tracks":[{"external":true,"label":"简中","sync":{"state":"running"}}],"known":true,"reason":""}"#)
+            }
             if host == "pending.invalid" {
                 return (200, #"{"tracks":[{"file":"c.ass","label":"Chinese","external":true,"indexed":false}],"chinese":true,"known":true,"reason":""}"#)
             }
             let reason = host == "unconfigured.invalid" ? "请配置 Assrt" : ""
             return (200, #"{"tracks":[{"label":"English","external":false,"format":"SRT"}],"known":true,"reason":"\#(reason)"}"#)
+        case "sync":
+            guard args["ticket"] as? String == "handle", args.count == 7 else { throw URLError(.badURL) }
+            if host == "manual.invalid" { return (200, #"{"sync":{"state":"queued"}}"#) }
+            return (409, #"{"msg":"请刷新字幕列表"}"#)
         case "search":
             if host == "noresults.invalid" { return (200, #"{"results":[]}"#) }
             return (200, """
@@ -76,12 +90,26 @@ private final class SubtitleProtocol: URLProtocol {
         case "preview":
             guard args["candidate"] as? String == "one" else { throw URLError(.badURL) }
             if host == "expired.invalid" { return (409, #"{"msg":"请重新搜索字幕"}"#) }
+            if host.hasPrefix("auto") {
+                return (200, """
+                {"options":[{"ticket":"third","file":"c.ass","copy":"c.ass","can_replace":false,"can_sync":true},
+                            {"ticket":"english","file":"en.ass","copy":"en.ass","can_replace":false}]}
+                """)
+            }
             return (200, """
             {"options":[{"ticket":"first","file":"a.ass","copy":"a.1.ass","replace":"a.ass","can_replace":true},
                         {"ticket":"second","file":"b.ass","copy":"b.1.ass","replace":"b.ass","can_replace":false},
                         {"ticket":"third","file":"c.ass","copy":"c.ass","replace":null,"can_replace":false}]}
             """)
         case "save":
+            if host == "auto.invalid" {
+                guard args["sync"] as? Bool == true else { throw URLError(.badURL) }
+                return (200, #"{"file":"c.ass","replaced":false,"sync":{"state":"failed"}}"#)
+            }
+            guard args["sync"] == nil else { throw URLError(.badURL) }
+            if args["ticket"] as? String == "english" {
+                return (200, #"{"file":"en.ass","replaced":false}"#)
+            }
             if host == "changed.invalid" { return (409, #"{"msg":"文件已变化"}"#) }
             if host == "timeout.invalid" { throw URLError(.timedOut) }
             if args["ticket"] as? String == "first", args["mode"] as? String == "replace",
@@ -142,6 +170,58 @@ struct SubtitleTests {
             let unknown: FilmHoldings.Version = try decode(#"{"file_key":"\#(versionKey)"}"#)
             #expect(SubtitleTarget(film: film, file: unknown, season: 1, episode: nil) == nil)
         }
+    }
+
+    @Test func syncIsBoundToTheSelectedExternalTrackAndDoesNotRequireAssrt() async throws {
+        let store = try await manager("manual")
+        await store.refresh()
+        let listing = try #require(store.listing)
+        let entry = listing.tracks[0]
+        #expect(!store.canSearch && store.canSync(entry))
+        #expect(!store.canSync(listing.tracks[1]))
+        let other: SubtitleListing = try decode("""
+            {"known":true,"reason":"","tracks":[{"label":"另一份","external":true,"sync_ticket":"other"}]}
+            """)
+        await store.sync(other.tracks[0])
+        #expect(store.listing === listing)
+        await store.sync(entry)
+        #expect(store.error == nil && store.listing !== listing)
+        let readOnly = try await manager("readonly")
+        await readOnly.refresh()
+        #expect(!readOnly.canSync(entry))
+        let expired = try await manager("sync-expired")
+        await expired.refresh()
+        let stale = try #require(expired.listing?.tracks.first)
+        await expired.sync(stale)
+        #expect(expired.error == "请刷新字幕列表")
+        let running = try await manager("running")
+        await running.refresh()
+        #expect(running.followingSync)
+        #expect(!running.canSync(try #require(running.listing?.tracks.first)))
+    }
+
+    @Test(arguments: ["auto", "auto-off", "auto-english"])
+    func onlyRequestSyncWhenOfferedAndEnabled(host: String) async throws {
+        let store = try await manager(host)
+        await store.refresh()
+        await store.search()
+        let result = try #require(store.visibleResults.first)
+        await store.preview(result)
+        #expect(store.selected?.can_sync == true && store.autoSync)
+        if host == "auto-off" { store.autoSync = false }
+        if host == "auto-english" { store.select("english") }
+        await store.save()
+        #expect(store.notice != nil && store.saveIssue == nil)
+        #expect((store.notice?.contains("校准未启动") == true) == (host == "auto"))
+    }
+
+    @Test func timingReportsTheAppliedOffsetAndKeepsReviewDistinctFromSuccess() throws {
+        let delayed: SubtitleSync = try decode(#"{"state":"synced","offset_ms":23946,"confidence":0.98}"#)
+        let advanced: SubtitleSync = try decode(#"{"state":"synced","offset_ms":-500}"#)
+        let review: SubtitleSync = try decode(#"{"state":"review"}"#)
+        #expect(delayed.summary.contains("延后 23.946 秒"))
+        #expect(advanced.summary.contains("提前 0.500 秒"))
+        #expect(review.summary.contains("核对片源") && !review.active)
     }
 
     @Test func libraryFiltersApplyToOneFileAndNeverTreatUnknownAsMissing() throws {

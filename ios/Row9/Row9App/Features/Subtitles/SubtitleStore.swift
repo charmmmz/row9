@@ -35,11 +35,45 @@ struct SubtitleTarget: Hashable, Identifiable {
     }
 }
 
+struct SubtitleSync: Decodable, Sendable {
+    let state: String
+    let offset_ms: Int?
+    let confidence: Double?
+    let output: String?
+
+    var active: Bool { state == "queued" || state == "running" }
+    var summary: String {
+        switch state {
+        case "queued": return "等待校准"
+        case "running": return "正在校准时间轴"
+        case "aligned": return "时间轴已匹配"
+        case "synced":
+            guard let offset_ms, offset_ms != 0 else { return "已生成校时版" }
+            let seconds = String(format: "%.3f", abs(Double(offset_ms)) / 1000)
+            return "已生成校时版 · \(offset_ms > 0 ? "延后" : "提前") \(seconds) 秒"
+        case "review": return "匹配不确定，请核对片源"
+        case "failed": return "校准失败，原字幕已保留"
+        default: return "校准状态未知"
+        }
+    }
+}
+
 final class SubtitleListing: Decodable, Identifiable, Sendable {
     struct Entry: Decodable, Identifiable {
-        let id = UUID()
+        let id: Int
         let track: FilmHoldings.Version.Subtitle
-        init(from decoder: Decoder) throws { track = try .init(from: decoder) }
+        let sync: SubtitleSync?
+        let sync_ticket: String?
+        let synced_copy: Bool?
+        private enum Keys: CodingKey { case sync, sync_ticket, synced_copy }
+        init(from decoder: Decoder) throws {
+            id = decoder.codingPath.last?.intValue ?? 0
+            track = try .init(from: decoder)
+            let fields = try decoder.container(keyedBy: Keys.self)
+            sync = try fields.decodeIfPresent(SubtitleSync.self, forKey: .sync)
+            sync_ticket = try fields.decodeIfPresent(String.self, forKey: .sync_ticket)
+            synced_copy = try fields.decodeIfPresent(Bool.self, forKey: .synced_copy)
+        }
     }
     let known: Bool
     let chinese: Bool?
@@ -111,6 +145,7 @@ struct SubtitleOption: Decodable, Identifiable {
     let file, copy, ticket: String
     let replace: String?
     let can_replace: Bool
+    let can_sync: Bool?
     var id: String { ticket }
 }
 
@@ -123,7 +158,7 @@ struct SubtitlePreferences: Decodable {
 @Observable @MainActor
 final class SubtitleStore {
     enum Page { case library, results, review }
-    enum Operation { case list, search, preview, save }
+    enum Operation: Equatable { case list, search, preview, save, sync(Int) }
     enum Choice { case ask, skip, copy, replace }
 
     let target: SubtitleTarget
@@ -134,10 +169,14 @@ final class SubtitleStore {
     private struct Saved: Decodable {
         let file: String
         let replaced: Bool
+        let sync: SubtitleSync?
     }
     private var saved: Saved?
     var notice: String? {
         guard let saved else { return nil }
+        if saved.sync?.state == "failed" {
+            return filmLine("已保存，校准未启动，可稍后手动校准", saved.file)
+        }
         if listing?.waitingForIndex(saved.file) == true {
             return filmLine("已保存，等待媒体库更新", saved.file)
         }
@@ -153,6 +192,7 @@ final class SubtitleStore {
     private var duplicate = SubtitlePreferences.Duplicate.copy
     var language = SubtitleLanguage.all
     var format = ""
+    var autoSync = true
 
     init(session: CompanionSession, target: SubtitleTarget) {
         self.session = session
@@ -177,18 +217,51 @@ final class SubtitleStore {
         try await session.api.companion("library/subtitles/" + operation, body: target.fields.merging(extra) { a, _ in a })
     }
 
-    func refresh() async {
+    var followingSync: Bool {
+        page == .library && error == nil && session.subtitleManagement
+            && listing?.tracks.contains(where: { $0.sync?.active == true }) == true
+    }
+
+    func refresh(quiet: Bool = false) async {
         guard session.subtitleManagement, page == .library, busy == nil else { return }
-        busy = .list
+        let previous = listing
+        if !quiet { busy = .list }
         error = nil
-        defer { busy = nil }
+        defer { if !quiet { busy = nil } }
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && session.subtitleManagement && page == .library
+                && (!quiet || (busy == nil && listing === previous))
+        }
         do {
             let response: SubtitleListing = try await request("list")
-            guard !Task.isCancelled, session.subtitleManagement else { return }
+            guard stillCurrent() else { return }
             listing = response
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if stillCurrent() { self.error = error.localizedDescription }
         }
+    }
+
+    func canSync(_ entry: SubtitleListing.Entry) -> Bool {
+        session.subtitleManagement && session.can("下载管理") && entry.track.external
+            && entry.synced_copy != true && entry.sync?.active != true && entry.sync_ticket?.filmText != nil
+    }
+
+    func sync(_ entry: SubtitleListing.Entry) async {
+        guard busy == nil, error == nil, page == .library, canSync(entry), let ticket = entry.sync_ticket,
+              listing?.tracks.contains(where: { $0.sync_ticket == ticket }) == true else { return }
+        struct Submitted: Decodable { let sync: SubtitleSync }
+        busy = .sync(entry.id)
+        saved = nil
+        saveIssue = nil
+        error = nil
+        do {
+            let response: Submitted = try await request("sync", ["ticket": ticket])
+            if response.sync.state == "failed" { error = response.sync.summary }
+        } catch {
+            self.error = error.localizedDescription
+        }
+        busy = nil
+        if error == nil && !Task.isCancelled { await refresh() }
     }
 
     func search() async {
@@ -233,6 +306,7 @@ final class SubtitleStore {
             }
             page = .review
             options = response.options
+            autoSync = true
             select(first.id)
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
@@ -273,10 +347,11 @@ final class SubtitleStore {
         busy = .save
         error = nil
         do {
-            let fields: [String: any Sendable] = [
+            var fields: [String: any Sendable] = [
                 "ticket": selected.ticket, "mode": choice == .replace ? "replace" : "copy",
                 "confirmed": choice == .replace
             ]
+            if selected.can_sync == true && autoSync { fields["sync"] = true }
             saved = try await request("save", fields)
         } catch NastoolAPIError.serverMessage(let message) {
             saveIssue = message

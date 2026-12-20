@@ -1,3 +1,9 @@
+export type SubtitleSync = {
+  state: 'queued' | 'running' | 'aligned' | 'synced' | 'review' | 'failed'
+  offset_ms?: number
+  confidence?: number
+  output?: string
+}
 export type Track = {
   label: string
   language: string
@@ -9,8 +15,12 @@ export type Track = {
   forced?: boolean
   sdh?: boolean
   commentary?: boolean
+  indexed?: boolean
+  sync?: SubtitleSync
+  sync_ticket?: string
+  synced_copy?: boolean
 }
-export type SubtitleListing = { known: boolean; tracks: Track[]; reason: string }
+export type SubtitleListing = { known: boolean; tracks: Track[]; reason: string; chinese?: boolean | null }
 export type Candidate = {
   candidate: string
   language: string
@@ -26,6 +36,31 @@ export type Output = {
   replace: string | null
   ticket: string
   can_replace: boolean
+  can_sync?: boolean
+}
+
+export function syncing(track: Track) {
+  return track.sync?.state === 'queued' || track.sync?.state === 'running'
+}
+
+export function canSync(track: Track) {
+  return track.external && !track.synced_copy && !!track.sync_ticket && !syncing(track)
+}
+
+export function syncLabel(track: Track) {
+  if (track.synced_copy) return '校时版'
+  if (!track.sync) return ''
+  const { state, offset_ms: offset } = track.sync
+  switch (state) {
+    case 'queued': return '等待校准'
+    case 'running': return '正在校准时间轴'
+    case 'aligned': return '时间轴已匹配'
+    case 'synced':
+      return '已生成校时版' + (offset ? ' · ' + (offset > 0 ? '延后' : '提前') + ' ' + (Math.abs(offset) / 1000).toFixed(3) + ' 秒' : '')
+    case 'review': return '匹配不确定，请核对片源'
+    case 'failed': return '校准失败，原字幕已保留'
+    default: return '校准状态未知'
+  }
 }
 
 const languages = new Intl.DisplayNames('zh-CN', { type: 'language', fallback: 'none' })
@@ -142,6 +177,7 @@ export function filterTracks(tracks: Track[], mode: number, term: string) {
       t.label,
       t.format,
       trackNote(t),
+      syncLabel(t),
       /简体|简英/.test(name) ? '简中 中文' : /繁体|繁英/.test(name) ? '繁中 中文' : '',
     ]
       .join(' ')

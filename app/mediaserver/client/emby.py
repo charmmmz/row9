@@ -526,6 +526,14 @@ class Emby(_IMediaClient):
             return False
         return False
 
+    def refresh_item(self, item_id):
+        """Keep subtitle updates separate from recursive library refreshes."""
+        if not self._host or not self._apikey or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+            return False
+        url = f"{self._host}emby/Items/{item_id}/Refresh?Recursive=false&MetadataRefreshMode=Default&ImageRefreshMode=None"
+        response = RequestUtils(headers={"X-Emby-Token": self._apikey}).post_res(url, allow_redirects=False)
+        return response is not None and 200 <= response.status_code < 300
+
     def refresh_root_library(self):
         """
         通知Emby刷新整个媒体库

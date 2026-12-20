@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Replace,
   Search,
+  Timer,
   X,
 } from '@lucide/vue'
 import { request } from './api'
@@ -34,12 +35,16 @@ import {
 import type { ShelfItem, Edition } from './library'
 import type { Holdings } from './filmDetail'
 import {
+  canSync,
   filterTracks,
   language,
+  syncing,
+  syncLabel,
   trackNote,
   type Candidate,
   type Output,
   type SubtitleListing,
+  type SubtitleSync,
   type Track,
 } from './subtitles'
 
@@ -48,7 +53,7 @@ const props = defineProps<{ film: ShelfItem; version: Edition; season: number; e
 const target = {
   kind: props.film.type,
   mid: String(props.film.tmdbid || 'local'),
-  item: props.film.item_id,
+  item: props.version.item_id || props.film.item_id,
   season: props.season,
   episode: props.episode,
   key: props.version.file_key,
@@ -116,6 +121,7 @@ const choice = ref<SaveChoice>('copy')
 const replace = computed(() => choice.value === 'replace')
 const confirmed = ref(false)
 const checkAgain = ref(false)
+const autoSync = ref(true)
 watch(
   plan,
   (value) => {
@@ -164,25 +170,79 @@ async function action<T>(operation: string, extra: Record<string, unknown> = {})
     pending.value = ''
   }
 }
-async function load() {
+async function load(keepPage = false) {
   const listing = await action<SubtitleListing>('list')
   if (!listing) return
+  applyListing(listing, keepPage)
+}
+
+function applyListing(listing: SubtitleListing, keepPage: boolean) {
   ready.value = true
   tracks.value = listing.tracks
   known.value = listing.known
   reason.value = listing.reason
-  page.value = 1
+  page.value = keepPage ? Math.min(page.value, pages.value) : 1
+  if (screen.value === 'detail' && selected.value?.external) {
+    selected.value = listing.tracks.find((t) => t.external && t.file === selected.value?.file)
+    if (!selected.value) screen.value = 'list'
+  }
   // Keep the file view in sync while the media server still has its previous index.
-  const subs = listing.known || listing.tracks.length ? listing.tracks : null
+  const subs = listing.known || listing.tracks.length
+    ? listing.tracks.map(({ sync_ticket, ...track }) => track)
+    : null
   cache.setQueriesData<Holdings>({ queryKey: ['film-library', target.kind, target.mid] }, (stock) => {
     if (!stock) return stock
     const update = (versions: Holdings['versions']) =>
-      versions.map((v) => (v.file_key === target.key ? { ...v, subtitles: subs } : v))
+      versions.map((v) => {
+        if (v.file_key !== target.key || (v.item_id && v.item_id !== target.item)) return v
+        return { ...v, subtitles: subs, chinese: listing.chinese === undefined ? v.chinese : listing.chinese }
+      })
     if (!target.episode) return { ...stock, versions: update(stock.versions) }
     const list = stock.episodes[target.episode]
     if (!list) return stock
     return { ...stock, episodes: { ...stock.episodes, [target.episode]: update(list) } }
   })
+}
+
+let pollDelay = 4000
+watch([tracks, screen, pending, error], (_, __, cleanup) => {
+  if (!tracks.value.some(syncing)) {
+    pollDelay = 4000
+    return
+  }
+  if (pending.value || error.value || !['list', 'detail'].includes(screen.value)) return
+  const refresh = new AbortController()
+  let timer = window.setTimeout(poll, pollDelay)
+  cleanup(() => {
+    clearTimeout(timer)
+    refresh.abort()
+  })
+  async function poll() {
+    if (document.hidden) {
+      timer = window.setTimeout(poll, pollDelay)
+      return
+    }
+    try {
+      const listing = await request<SubtitleListing>('library/subtitles/list', refresh.signal, target)
+      if (refresh.signal.aborted) return
+      pollDelay = Math.min(15000, pollDelay * 2)
+      applyListing(listing, true)
+    } catch (e) {
+      if (!refresh.signal.aborted) error.value = (e as Error).message
+    }
+  }
+})
+
+async function syncTrack() {
+  const track = selected.value
+  if (!track || !canSync(track) || pending.value || error.value) return
+  const result = await action<{ sync: SubtitleSync }>('sync', { ticket: track.sync_ticket })
+  if (!result) return
+  if (result.sync.state === 'failed') {
+    error.value = '校准未启动，原字幕已保留。请重新核对后再试。'
+    return
+  }
+  await load(true)
 }
 async function search() {
   notice.value = ''
@@ -199,6 +259,7 @@ async function review(row: Candidate) {
   const data = await action<{ options: Output[] }>('preview', { candidate: row.candidate })
   if (!data) return
   options.value = data.options
+  autoSync.value = true
   slot.value = 0
   choice.value = initialChoice(plan.value, duplicate.value)
   confirmed.value = checkAgain.value = false
@@ -206,22 +267,26 @@ async function review(row: Candidate) {
 }
 async function save() {
   if (!plan.value || checkAgain.value || !mayWrite(plan.value, choice.value, confirmed.value)) return
-  const saved = await action<{ file: string; replaced: boolean }>('save', {
+  const saved = await action<{ file: string; replaced: boolean; sync?: SubtitleSync }>('save', {
     ticket: plan.value.ticket,
     mode: replace.value ? 'replace' : 'copy',
     confirmed: replace.value && confirmed.value,
+    ...(plan.value.can_sync && autoSync.value ? { sync: true } : {}),
   })
   if (!saved) {
     checkAgain.value = true
     return
   }
   notice.value = (saved.replaced ? '已替换外挂字幕' : '已添加外挂字幕') + ' · ' + saved.file
+  if (saved.sync?.state === 'failed') notice.value += ' · 校准未启动，可稍后手动校准'
   mode.value = 1
   keyword.value = ''
   selected.value = undefined
   screen.value = 'list'
   ready.value = false
   await load()
+  const index = filtered.value.findIndex((track) => track.file === saved.file)
+  if (index >= 0) page.value = Math.floor(index / pageSize) + 1
 }
 load()
 </script>
@@ -255,11 +320,11 @@ load()
     </div>
     <p v-if="error" class="lib-hint cc-warn" role="alert">
       {{ error }}
-      <button v-if="screen === 'list'" @click="load"><RefreshCw />重新核对</button>
+      <button v-if="screen === 'list' || screen === 'detail'" @click="load(true)"><RefreshCw />重新核对</button>
       <button v-if="screen === 'search'" @click="search"><RefreshCw />重新搜索</button>
     </p>
     <LoadingStatus
-      v-if="pending && pending !== 'save'"
+      v-if="pending && pending !== 'save' && pending !== 'sync' && !(pending === 'list' && ready)"
       class="cc-busy"
       :label="pending === 'search' ? '正在搜索 Assrt' : pending === 'preview' ? '正在核对字幕文件' : '正在读取字幕'"
     />
@@ -295,7 +360,9 @@ load()
         >
           <span class="cc-name"
             ><strong>{{ language(track) }}</strong
-            ><small>{{ trackNote(track) }}</small></span
+            ><small>{{ trackNote(track) }}</small>
+            <span v-if="syncLabel(track)" class="cc-sync-state">{{ syncLabel(track) }}</span>
+            <span v-else-if="canSync(track)" class="cc-sync-state">可校准时间轴</span></span
           >
           <span class="cc-format">{{ track.format || '未知' }}</span>
           <span class="cc-type" :class="{ 'cc-out': track.external }"
@@ -353,11 +420,25 @@ load()
         </div>
         <div v-if="selected.file">
           <dt>字幕文件</dt>
-          <dd>{{ selected.file }}</dd>
+          <dd>{{ selected.file }}<small v-if="selected.indexed === false">已保存，等待媒体库更新</small></dd>
+        </div>
+        <div v-if="syncLabel(selected) || canSync(selected)">
+          <dt>时间轴</dt>
+          <dd aria-live="polite">
+            {{ syncLabel(selected) || '未校准' }}
+            <small v-if="selected.sync?.confidence != null">置信度 {{ (selected.sync.confidence * 100).toFixed(1) }}%</small>
+            <small v-if="selected.sync?.output">{{ selected.sync.output }}</small>
+            <small v-if="canSync(selected)">校准后另存一份，保留原字幕。</small>
+          </dd>
         </div>
       </dl>
-      <div v-if="!reason" class="cc-confirm lib-flex">
-        <button class="lib-primary" :disabled="loadingPrefs" @click="search"><Search />搜索其他字幕</button>
+      <div v-if="!reason || canSync(selected)" class="cc-confirm lib-flex">
+        <button v-if="!reason" :class="canSync(selected) ? 'cc-cancel' : 'lib-primary'" :disabled="loadingPrefs || !!pending" @click="search">
+          <Search />搜索其他字幕
+        </button>
+        <button v-if="canSync(selected)" class="lib-primary" :disabled="!!pending || !!error" @click="syncTrack">
+          <Timer />{{ pending === 'sync' ? '正在提交校准' : selected.sync ? '重新校准' : '校准时间轴' }}
+        </button>
       </div>
     </template>
     <template v-else-if="screen === 'search'">
@@ -472,6 +553,12 @@ load()
       </template>
       <p v-if="!choice" class="lib-hint">请选择同名文件的处理方式。</p>
       <p v-else-if="choice === 'copy'" class="lib-hint">保留已有字幕，视频和内嵌轨道不变。</p>
+      <label v-if="plan.can_sync && (choice === 'copy' || replace)" class="cc-ack lib-flex">
+        <input v-model="autoSync" type="checkbox" :disabled="!!pending" />下载后自动校准
+      </label>
+      <p v-if="plan.can_sync && autoSync && (choice === 'copy' || replace)" class="lib-hint">
+        服务器在后台核对时间轴。需要调整且匹配可靠时另存校时版，保留下载的字幕。
+      </p>
       <div class="cc-confirm lib-flex">
         <button class="cc-cancel" :disabled="!!pending" @click="back">取消</button>
         <button v-if="checkAgain" class="lib-primary" @click="recheck">重新核对文件</button>

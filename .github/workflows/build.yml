@@ -153,6 +153,8 @@ jobs:
           test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE_ID")" = "${{ matrix.arch }}"
           version=$(sed -n 's/^version=//p' docker/build-mediainfo.sh)
           docker run --rm --network none --entrypoint mediainfo "$IMAGE_ID" --Version | grep -F "MediaInfoLib - v$version"
+          lapse_version=$(sed -n 's/^version=//p' docker/install-lapse.sh)
+          test "$(docker run --rm --network none --entrypoint lapse "$IMAGE_ID" --version)" = "$lapse_version"
           docker run --rm --network none --tmpfs /config --entrypoint sh "$IMAGE_ID" -ec '
             grep -q "^3\.25\." /etc/alpine-release
             python3 -c "import sys; assert sys.version_info[:2] == (3, 12)"

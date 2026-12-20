@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { language, trackNote, filterTracks, groupCaptions } from '../src/subtitles.ts'
+import { canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions } from '../src/subtitles.ts'
 
 const base = { file: '', language: 'eng', label: 'English', format: 'PGS', external: false }
 const cn = {
@@ -15,6 +15,32 @@ const cn = {
 const tc = { ...base, language: 'zho', label: 'Chinese (Traditional)' }
 const en = { ...base, default: true, sdh: true }
 const all = [cn, tc, en]
+
+test('only verified external originals can request timing, active jobs cannot be submitted again', () => {
+  const source = { ...cn, sync_ticket: 'signed' }
+  assert.equal(canSync(source), true)
+  assert.equal(canSync(cn), false)
+  assert.equal(canSync({ ...source, external: false }), false)
+  assert.equal(canSync({ ...source, synced_copy: true }), false)
+  for (const state of ['queued', 'running']) {
+    const row = { ...source, sync: { state } }
+    assert.equal(syncing(row), true)
+    assert.equal(canSync(row), false)
+  }
+  assert.equal(syncing({ ...source, sync: { state: 'review' } }), false)
+})
+
+test('timing labels distinguish directions, confidence failures, originals and output copies', () => {
+  const status = (state, offset_ms) => syncLabel({ ...cn, sync: { state, offset_ms } })
+  assert.equal(status('synced', 23946), '已生成校时版 · 延后 23.946 秒')
+  assert.equal(status('synced', -500), '已生成校时版 · 提前 0.500 秒')
+  assert.equal(status('aligned', 0), '时间轴已匹配')
+  assert.match(status('review'), /核对片源/)
+  assert.match(status('failed'), /原字幕已保留/)
+  assert.equal(syncLabel(cn), '')
+  const copy = { ...cn, synced_copy: true }
+  assert.deepEqual(filterTracks([cn, copy], 0, '校时版'), [copy])
+})
 
 test('language summaries ignore storage, merge formats and preserve accessibility and commentary', () => {
   const tracks = [

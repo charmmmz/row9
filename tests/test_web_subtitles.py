@@ -225,6 +225,138 @@ class WebSubtitles(TestCase):
         self.search.assert_not_called()
         self.fetch.assert_not_called()
 
+    def timing_engine(self):
+        backend = self.mock("web.backend.subtitles.timing.engine").return_value
+        backend.status.return_value = None
+        backend.submit.return_value = {"state": "queued"}
+        return backend
+
+    def test_sync_only_after_confirmed_download_uses_actual_copy_name(self):
+        engine = self.timing_engine()
+        self.old.write_bytes(b"original")
+        option = self.plan()
+        self.assertTrue(option["can_sync"])
+        engine.submit.assert_not_called()
+        self.save(option, 400, sync="true")
+        self.fetch.assert_not_called()
+        saved = self.save(option, sync=True)
+        self.assertEqual(saved["sync"], {"state": "queued"})
+        self.assertNotEqual(saved["file"], self.old.name)
+        self.assertEqual(self.old.read_bytes(), b"original")
+        engine.submit.assert_called_once_with(self.video, self.root / saved["file"], item_id="item", server="Jellyfin")
+        self.save(option, 409, sync=True)
+        self.save(self.plan())
+        engine.submit.assert_called_once()
+
+    def test_queue_failure_never_undoes_a_successful_download(self):
+        engine = self.timing_engine()
+        engine.submit.side_effect = RuntimeError("private queue details")
+        saved = self.save(self.plan(), sync=True)
+        self.assertEqual(saved["sync"], {"state": "failed"})
+        self.assertEqual(self.old.read_bytes(), self.content)
+        self.fetch.assert_called_once()
+        self.downloads.return_value[0]["filename"] = "Demo.eng.srt"
+        english = self.plan()
+        self.assertFalse(english.get("can_sync"))
+        self.save(english, 400, sync=True)
+        self.fetch.assert_called_once()
+
+    def test_manual_sync_is_local_scoped_and_independent_of_assrt(self):
+        engine = self.timing_engine()
+        self.settings["server"] = "disabled"
+        self.old.write_bytes(b"original")
+        for suffix in (".eng.srt", ".zh-CN.idx", ".srt", ".校时版.zh-CN.srt"):
+            self.video.with_suffix(suffix).write_bytes(b"not eligible")
+        self.video.with_suffix(".chs.srt").symlink_to(self.old)
+        listing = self.call("list")
+        self.assertIn("Assrt", listing["reason"])
+        track, = [t for t in listing["tracks"] if t.get("sync_ticket")]
+        self.assertEqual(track["file"], self.old.name)
+        self.assertTrue(any(t.get("synced_copy") for t in listing["tracks"]))
+        engine.submit.assert_not_called()
+        token = track["sync_ticket"]
+        self.call("sync", 400, ticket=token, path=str(self.old))
+        self.call("sync", 409, ticket=token, key=self.b["file_key"])
+        self.call("sync", 403, ticket=token, csrf="wrong")
+        self.assertEqual(self.call("sync", ticket=token)["sync"]["state"], "queued")
+        engine.submit.assert_called_once_with(self.video, self.old, item_id="item", server="Jellyfin")
+        engine.status.return_value = {"state": "running"}
+        self.assertEqual(self.call("sync", ticket=token)["sync"]["state"], "running")
+        engine.submit.assert_called_once()
+        self.user.pris = "我的媒体库"
+        self.call("sync", 403, ticket=token)
+        engine.status.return_value = {"state": "synced", "offset_ms": 23946, "confidence": 0.97,
+                                      "output": str(self.old), "stderr": "never-expose"}
+        result = next(t for t in self.call("list")["tracks"] if t["file"] == self.old.name)
+        self.assertNotIn("sync_ticket", result)
+        self.assertEqual(result["sync"], {"state": "synced", "offset_ms": 23946, "confidence": 0.97})
+        self.search.assert_not_called()
+
+    def test_manual_sync_checks_identity_session_expiry_and_disk_again(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").side_effect = lambda token: self.user if token == "phone" else None
+        engine = self.timing_engine()
+        self.old.write_bytes(b"before")
+        self.user.mobile_session_id = "phone"
+        ticket = self.native("list")["tracks"][0]["sync_ticket"]
+        self.call("sync", 409, ticket=ticket)
+        self.assertEqual(self.native("sync", token="", ticket=ticket)["error"], "invalid_session")
+        self.user.mobile_session_id = "other"
+        self.native("sync", 409, ticket=ticket)
+        self.user.mobile_session_id = "phone"
+        with patch("itsdangerous.timed.time.time", return_value=time.time() + 360):
+            self.native("sync", 409, ticket=ticket)
+        self.old.write_bytes(b"changed")
+        self.native("sync", 409, ticket=ticket)
+        fresh = self.native("list")["tracks"][0]["sync_ticket"]
+        self.old.unlink()
+        self.old.symlink_to(self.other)
+        self.native("sync", 409, ticket=fresh)
+        engine.submit.assert_not_called()
+
+    def test_sync_episode_passes_real_episode_id_and_rejects_cross_episode(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        engine = self.timing_engine()
+        self.old.write_bytes(b"original")
+        self.info.update(Id="episode-3", ParentIndexNumber=2, IndexNumber=3, IndexNumberEnd=4)
+        self.media.server.film_episodes.return_value = {"Items": [self.info]}
+        key = next(_versions(self.info, "", "", False))["file_key"]
+        self.target.update(kind="TV", season=2, episode=3, key=key)
+        ticket = self.native("list")["tracks"][0]["sync_ticket"]
+        self.native("sync", 409, episode=4, ticket=ticket)
+        self.native("sync", ticket=ticket)
+        engine.submit.assert_called_once_with(self.video, self.old, item_id="episode-3", server="Jellyfin")
+
+    def test_no_sync_engine_preserves_legacy_download_contract(self):
+        self.mock("web.backend.subtitles.timing.engine").return_value = None
+        plan = self.plan()
+        self.assertNotIn("can_sync", plan)
+        self.assertEqual(self.save(plan), {"file": self.old.name, "replaced": False})
+        self.assertNotIn("sync_ticket", self.call("list")["tracks"][0])
+
+    def test_sync_engine_disappears_after_preview_preserves_saved_copy(self):
+        engine = self.timing_engine()
+        plan = self.plan()
+        self.assertTrue(plan["can_sync"])
+        with patch("web.backend.subtitles.timing.engine", return_value=None):
+            saved = self.save(plan, sync=True)
+        self.assertEqual(saved["sync"]["state"], "failed")
+        engine.submit.assert_not_called()
+        self.assertEqual(self.old.read_bytes(), self.content)
+
+    def test_manual_sync_validates_supported_chinese_sidecars_before_media_indexing(self):
+        engine = self.timing_engine()
+        files = [self.video.with_suffix(ext) for ext in (".zho.0.srt", ".zh_TW.ssa", ".chi.ass")]
+        for file in files:
+            file.write_bytes(self.content)
+        self.video.with_suffix(".zh-CN.vtt").write_bytes(b"unsupported")
+        tracks = self.call("list")["tracks"]
+        self.assertEqual({t["file"] for t in tracks if t.get("sync_ticket")}, {p.name for p in files})
+        engine.submit.assert_not_called()
+        engine.status.return_value = {"state": "aligned", "offset_ms": 0}
+        self.assertFalse(any(t.get("sync_ticket") for t in self.call("list")["tracks"]))
+
     def test_version_with_longer_shared_prefix_does_not_leak_its_sidecar(self):
         self.video.with_suffix(".Extended.mkv").write_bytes(b"extended edition")
         self.video.with_suffix(".Extended.zh-CN.assrt.srt").write_bytes(b"extended subtitles")

@@ -19,6 +19,14 @@ GitHub Actions 发布 Linux amd64 和 arm64 两种架构。镜像已经包含代
 
 GitHub Actions 在原生 amd64 和 arm64 环境中并行构建。MediaInfo 按架构和编译配方单独缓存，版本、校验值、编译参数或基础镜像声明改变，以及缓存失效时会重新编译。应用和依赖的 Docker 缓存按架构隔离。两种架构都构建成功后才发布合并镜像。手动运行工作流或提交拉取请求只验证镜像，不更新仓库标签。
 
+### 字幕校准
+
+当前源码构建的镜像包含 [LAPSE 2.6.0](https://github.com/Schwponaco-org/lapse/releases/tag/v2.6.0) 和本地语音检测模型。构建时按目标架构校验官方 musl 安装包，运行时无需下载模型、增加端口或部署其他容器。可在容器内执行 `lapse --version` 和 `lapse --vad` 检查版本和语音检测器，随镜像提供的检测器应显示 `silero`。
+
+用 [字幕管理](../docs/subtitle-management.md) 校准时，Row 9 需要能读取视频和外挂字幕，并在同一媒体目录内创建文件和硬链接。每次处理一个任务，最多同时受理 32 个，单次分析最长 30 分钟。只为需要调整且结果可靠的字幕另存校时版，再通知 Jellyfin 或 Emby 刷新对应电影或单集。原视频、内嵌字幕和原外挂都保留。
+
+任务完成后，状态缓存在 `/config/cache/subtitle-sync.sqlite3`。视频、原字幕或校时版变更后可重新校准。容器重启会中断尚未完成的任务，重新打开字幕管理核对后可再次提交。
+
 ## 迁移已有部署
 
 - 使用开发版时，将 `image` 从 `ghcr.io/charmmmz/nas-tools:edge` 改为 `ghcr.io/charmmmz/row9:edge`。先拉取新镜像，备份 `/config`，再[只重建这个服务](#更新与回退)。如果配置了 `pull_policy: never`，请先在部署主机运行 `docker pull ghcr.io/charmmmz/row9:edge`。

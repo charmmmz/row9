@@ -14,6 +14,7 @@ on:
       - third_party.txt
       - docker/Dockerfile
       - docker/build-mediainfo.sh
+      - docker/install-lapse.sh
       - docker/entrypoint.sh
       - .dockerignore
       - .github/workflows/build-beta.yml

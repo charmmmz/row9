@@ -12,10 +12,11 @@ from app.library_subtitle import LibrarySubtitleService
 from app.mediaserver import MediaServer
 from app.subtitle_candidates import CandidateSource
 from app.subtitle_files import SubtitleError, digest, fingerprint, local_video, output_plan, publish
+from web.backend import subtitle_timing as timing
 from web.backend.film_detail import _episode_items, _local_path, subtitle_track, version_sources
 
 _TARGET = {"kind", "mid", "item", "season", "episode", "key"}
-_EXTRA = {"list": set(), "search": set(), "preview": {"candidate"},
+_EXTRA = {"list": set(), "sync": {"ticket"}, "search": set(), "preview": {"candidate"},
           "save": {"ticket", "mode", "confirmed"}}
 
 
@@ -54,16 +55,22 @@ def _resolve(data, types, *, exact_item):
                 continue
             for key, _, streams, remote in version_sources(info, row.PATH if kind == "MOV" else None):
                 if key == data["key"]:
-                    return row, streams, remote
+                    item_id = str(info.get("Id") or (row.ITEM_ID if kind == "MOV" else ""))
+                    return row, streams, remote, item_id
     raise SubtitleError("版本或分集已变化，请刷新片库")
 
 
-def _tracks(streams, video):
+def _sidecars(video):
     disk = {}
     if video:
         for f in LibrarySubtitleService(media_paths=[]).scan_existing_subtitles(str(video)):
             if not os.path.islink(f["path"]):
                 disk[f["filename"]] = f
+    return disk
+
+
+def _tracks(streams, sidecars):
+    disk = sidecars.copy()
     tracks = []
     languages = []
     for s in streams or []:
@@ -98,11 +105,18 @@ def _open(signer, token, scope, action):
                 return payload
     except BadData:
         pass
+    if action == "sync":
+        raise SubtitleError("视频或字幕已变化，或校准凭证已过期，请刷新字幕列表")
     raise SubtitleError("选择已过期或文件已变更，请重新搜索字幕")
 
 
 def handle(operation, data, types, signer, download, organize, *, exact_item=False):
-    if operation not in _EXTRA or set(data) != _TARGET | _EXTRA[operation]:
+    if not isinstance(data, dict):
+        raise SubtitleError("字幕操作参数无效", 400)
+    fields = set(data)
+    if operation == "save" and type(data.get("sync")) is bool:
+        fields.discard("sync")
+    if operation not in _EXTRA or fields != _TARGET | _EXTRA[operation]:
         raise SubtitleError("字幕操作参数无效", 400)
     if operation != "list" and not download:
         raise SubtitleError("没有字幕下载权限", 403)
@@ -111,22 +125,40 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             raise SubtitleError("请明确确认是否替换同名外挂字幕", 400)
         if data["mode"] == "replace" and not organize:
             raise SubtitleError("替换外挂字幕需要媒体整理权限", 403)
-    row, streams, remote = _resolve(data, types, exact_item=exact_item)
+    row, streams, remote, item_id = _resolve(data, types, exact_item=exact_item)
     video = local_video(remote, data["kind"])
-    provider = CandidateSource()
-    if operation == "list":
+    backend = None
+    needs_timing = operation in ("list", "sync", "preview") or data.get("sync")
+    if video and needs_timing and re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+        backend = timing.engine()
+    identity = fingerprint(video) if video else None
+    scope = digest((row.SERVER, row.ITEM_ID, identity, sorted((k, data[k]) for k in _TARGET)))
+    if operation in ("list", "sync"):
+        token = _open(signer, data["ticket"], scope, "sync") if operation == "sync" else None
+        disk = _sidecars(video)
+        listing = _tracks(streams, disk)
+        sources = timing.describe(backend, video, listing["tracks"], disk, scope,
+                                  signer if download and not token else None)
+        if token:
+            if not backend:
+                raise SubtitleError("字幕校准暂不可用，请刷新字幕列表", 503)
+            if token["source"] not in sources:
+                raise SubtitleError("字幕文件已变化，请刷新字幕列表")
+            subtitle, current = sources[token["source"]]
+            if current and current["state"] not in ("failed", "review"):
+                return {"sync": current}
+            return {"sync": timing.enqueue(backend, video, subtitle, item_id, row.SERVER)}
         reason = ""
         if not download:
             reason = "当前账号只能查看字幕"
         elif not video:
             reason = "无法定位唯一的视频文件，请核对媒体库目录映射"
-        elif not provider.enabled:
+        elif not CandidateSource().enabled:
             reason = "请在字幕设置中启用并配置 Assrt"
-        return {**_tracks(streams, video), "reason": reason}
+        return {**listing, "reason": reason}
+    provider = CandidateSource()
     if not video or not provider.enabled:
         raise SubtitleError("视频文件或字幕服务不可用，请重新核对")
-    identity = fingerprint(video)
-    scope = digest((row.SERVER, row.ITEM_ID, identity, sorted((k, data[k]) for k in _TARGET)))
     code = f"S{data['season']:02}E{data['episode']:02}" if data["kind"] == "TV" else ""
     if operation == "search":
         results = []
@@ -141,15 +173,18 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
         options = []
         for key, name, tag, ext in provider.options(selected["sid"], code, selected["name"]):
             plan = output_plan(video, tag, ext)
+            sync = {"can_sync": True} if backend and timing.supported(tag.lstrip("."), ext) else {}
             ticket = signer.dumps({**selected, "action": "save", "key": key, "tag": tag, "ext": ext,
-                                   "plan": plan})
+                                   "plan": plan, **sync})
             options.append({"file": name, "copy": plan["copy"], "replace": plan["replace"],
-                            "can_replace": organize and bool(plan["replace"]), "ticket": ticket})
+                            "can_replace": organize and bool(plan["replace"]), "ticket": ticket, **sync})
         if not options:
             raise SubtitleError("没有适用于此版本或分集的字幕文件，请换一个候选", 422)
         return {"options": options}
 
     selected = _open(signer, data["ticket"], scope, "save")
+    if data.get("sync") and not selected.get("can_sync"):
+        raise SubtitleError("此字幕不支持自动校准，请重新确认", 400)
     plan = selected["plan"]
     replace = data["mode"] == "replace"
     if (replace and not plan["replace"]) or output_plan(video, selected["tag"], selected["ext"]) != plan:
@@ -158,4 +193,7 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
     if not content:
         raise SubtitleError("字幕候选已更新，请重新搜索")
     name = publish(video, identity, selected["tag"], selected["ext"], plan, replace, content)
-    return {"file": name, "replaced": replace}
+    saved = {"file": name, "replaced": replace}
+    if data.get("sync"):
+        saved["sync"] = timing.enqueue(backend, video, video.with_name(name), item_id, row.SERVER)
+    return saved

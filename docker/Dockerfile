@@ -15,6 +15,11 @@ RUN sh build-mediainfo.sh
 FROM scratch AS mediainfo
 COPY --from=streams /usr/local/bin/mediainfo /usr/local/bin/mediainfo
 
+FROM --platform=$BUILDPLATFORM alpine:3.25 AS subtitle-tools
+ARG TARGETARCH
+COPY docker/install-lapse.sh /build/
+RUN apk add --no-cache curl && sh /build/install-lapse.sh "$TARGETARCH"
+
 FROM python:3.12-alpine3.25
 
 ARG NASTOOL_VERSION=custom
@@ -49,6 +54,9 @@ RUN apk add --no-cache libffi-dev $(grep -Ev '^(python3-dev|py3-pip)$' package_l
 
 COPY --from=mediainfo /usr/local/bin/mediainfo /usr/local/bin/mediainfo
 RUN mediainfo --Version
+COPY --from=subtitle-tools /opt/lapse/ /opt/lapse/
+ENV PATH="/opt/lapse:${PATH}"
+RUN lapse --version && test "$(lapse --vad)" = silero
 COPY . ${WORKDIR}
 COPY --from=ui /web/static/ui/ ${WORKDIR}/web/static/ui/
 

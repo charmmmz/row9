@@ -393,6 +393,14 @@ class Jellyfin(_IMediaClient):
             return None
         return None
 
+    def refresh_item(self, item_id):
+        """Re-read one movie or episode without replacing its artwork."""
+        if not self._host or not self._apikey or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+            return False
+        url = f"{self._host}Items/{item_id}/Refresh?metadataRefreshMode=Default&imageRefreshMode=None"
+        response = self._request().post_res(url, allow_redirects=False)
+        return response is not None and 200 <= response.status_code < 300
+
     def refresh_root_library(self):
         """
         通知Jellyfin刷新整个媒体库

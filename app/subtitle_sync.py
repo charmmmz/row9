@@ -1,0 +1,270 @@
+"""Single-worker subtitle timing for already resolved, local media files."""
+
+import json
+import math
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+from collections import OrderedDict, deque
+from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import log
+from app.library_subtitle import VIDEO_EXTENSIONS
+from app.subtitle_files import SubtitleError, digest, fingerprint
+from config import Config
+
+_MAX_SIZE = 8 * 1024 * 1024
+_MIN_SHIFT = 100
+_MAX_JOBS = 32
+_TIMEOUT = 1800
+_MARK = "校时版"
+
+
+@lru_cache(maxsize=2)
+def _ready(binary, mtime):
+    result = subprocess.run([binary, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=2)
+    version = re.fullmatch(rb"2\.(\d+)\.\d+", result.stdout.strip())
+    return result.returncode == 0 and version is not None and int(version[1]) >= 6
+
+
+def available():
+    binary = shutil.which("lapse")
+    try:
+        return bool(binary and _ready(binary, os.stat(binary).st_mtime_ns))
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _identity(video, subtitle):
+    if (not video.is_absolute() or video.parent != subtitle.parent
+            or video.suffix.lower() not in VIDEO_EXTENSIONS
+            or subtitle.suffix.lower() not in (".srt", ".ass", ".ssa")
+            or not subtitle.name.startswith(video.stem + ".")
+            or _MARK in subtitle.stem[len(video.stem):].split(".")):
+        raise SubtitleError("请选择当前视频的原始外挂字幕")
+    return digest((fingerprint(video), fingerprint(subtitle)))
+
+
+@dataclass(frozen=True)
+class _Job:
+    video: Path
+    subtitle: Path
+    key: str
+    item_id: str
+    server: str
+
+    def check(self):
+        if _identity(self.video, self.subtitle) != self.key:
+            raise SubtitleError("视频或字幕已变化")
+        # A longer video name may now own this sidecar (Movie vs Movie.4K).
+        for sibling in self.video.parent.iterdir():
+            if (sibling.suffix.lower() in VIDEO_EXTENSIONS and sibling.stem.startswith(self.video.stem + ".")
+                    and self.subtitle.name.startswith(sibling.stem + ".")):
+                raise SubtitleError("字幕所属版本已变化")
+
+
+def _read(path):
+    if path.is_symlink() or not path.is_file():
+        raise SubtitleError("无法读取字幕")
+    with path.open("rb") as stream:
+        data = stream.read(_MAX_SIZE + 1)
+    if not data or len(data) > _MAX_SIZE:
+        raise SubtitleError("字幕为空或过大")
+    return data
+
+
+def _only_times_changed(original, corrected):
+    # Preserve text, styling and encoding. Refuse partial or truncated engine output.
+    stamp = re.compile(rb"\d{1,3}:\d{2}:\d{2}[,.]\d{1,3}")
+    if original.startswith((b"\xff\xfe", b"\xfe\xff")):
+        if corrected[:2] != original[:2]:
+            return False
+        original = original.decode("utf-16").encode()
+        corrected = corrected.decode("utf-16").encode()
+    return stamp.search(original) is not None and stamp.split(original) == stamp.split(corrected)
+
+
+def _publish(job, content):
+    """Link a completed file without ever opening a library file for writing."""
+    parent = job.video.parent
+    suffix = job.subtitle.name[len(job.video.stem):]
+    with tempfile.NamedTemporaryFile(dir=parent, prefix=".row9-", suffix=".tmp") as tmp:
+        tmp.write(content)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        os.fchmod(tmp.fileno(), 0o644)
+        job.check()
+        for number in range(1, 1001):
+            extra = "" if number == 1 else f".{number}"
+            dest = parent / f"{job.video.stem}.{_MARK}{extra}{suffix}"
+            try:
+                os.link(tmp.name, dest)
+            except FileExistsError:
+                # A previous run may have published just before a restart.
+                if (not dest.is_symlink() and dest.is_file() and dest.stat().st_size == len(content)
+                        and _read(dest) == content):
+                    return dest
+                continue
+            return dest
+    raise SubtitleError("同名校时版过多")
+
+
+def _run(job):
+    job.check()
+    original = _read(job.subtitle)
+    ext = job.subtitle.suffix.lower()
+    # Never give the engine a writable original or let guesses enter the library.
+    with tempfile.TemporaryDirectory(prefix="row9-timing-") as folder:
+        source = Path(folder) / ("source" + ext)
+        output = Path(folder) / ("result" + ext)
+        source.write_bytes(original)
+        proc = subprocess.run(
+            ["lapse", str(job.video), str(source), "--output", str(output), "--json",
+             "--no-backup", "--no-sidecar", "--no-cache", "--min-shift", str(_MIN_SHIFT), "--threads", "2"],
+            cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=_TIMEOUT,
+        )
+        job.check()
+        report = json.loads(proc.stdout)
+        if proc.returncode not in (0, 2, 3) or not isinstance(report, dict):
+            return {"state": "failed"}
+        result = {}
+        confidence = report.get("confidence")
+        if type(confidence) in (int, float) and math.isfinite(confidence) and 0 <= confidence <= 1:
+            result["confidence"] = confidence
+        if proc.returncode in (2, 3) or report.get("verdict") != "solid":
+            return dict(result, state="review")
+        # A single offset cannot describe a different cut or a changing frame rate.
+        shift = report.get("offset_ms")
+        if report.get("mode") == "auto/shifted" and type(shift) is int:
+            result["offset_ms"] = shift
+        if report.get("unchanged") is True or ("offset_ms" in result and abs(shift) < _MIN_SHIFT):
+            return dict(result, state="aligned")
+        if report.get("written") is not True:
+            return {"state": "failed"}
+        content = _read(output)
+        if content == original:
+            return dict(result, state="aligned")
+        if not _only_times_changed(original, content):
+            return dict(result, state="review")
+        dest = _publish(job, content)
+    return dict(result, state="synced", output=dest.name)
+
+
+def _refresh(job):
+    from app.mediaserver import MediaServer
+
+    media = MediaServer()
+    if media.get_type().value == job.server and media.server and media.server.refresh_item(job.item_id):
+        return
+    log.warn("【字幕校准】已另存校时版，媒体服务器未确认单条刷新")
+
+
+def _history(key, record=None):
+    """Persist only finished results and file fingerprints, never library paths."""
+    path = Path(Config().get_config_path()) / "cache" / "subtitle-sync.sqlite3"
+    if record is None and not path.is_file():
+        return None
+    path.parent.mkdir(exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=0.25)) as db, db:
+        if record is None:
+            row = db.execute("SELECT result, stamp FROM history WHERE key = ?", (key,)).fetchone()
+            if row:
+                return json.loads(row[0]), row[1]
+        else:
+            result, stamp = record
+            db.execute("CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, result TEXT, stamp TEXT)")
+            db.execute("INSERT OR REPLACE INTO history VALUES (?, ?, ?)", (key, json.dumps(result), stamp))
+            db.execute("DELETE FROM history WHERE rowid <= (SELECT MAX(rowid) FROM history) - 8192")
+
+
+_lock = threading.Lock()
+_pending = deque()
+_active = {}
+_recent = OrderedDict()
+
+
+def _lookup(key, video):
+    if key in _active:
+        return {"state": _active[key]}
+    try:
+        record = _recent.get(key) or _history(key)
+        if not record:
+            return None
+        saved, stamp = record
+        if "output" in saved:
+            name = saved["output"]
+            if name != Path(name).name or fingerprint(video.parent / name) != stamp:
+                return None
+        return dict(saved)
+    except (OSError, sqlite3.Error, ValueError, SubtitleError):
+        return None
+
+
+def status(video: Path, subtitle: Path) -> dict | None:
+    key = _identity(video, subtitle)
+    with _lock:
+        return _lookup(key, video)
+
+
+def submit(video: Path, subtitle: Path, *, item_id: str, server: str) -> dict:
+    if server not in ("Jellyfin", "Emby") or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+        raise SubtitleError("无法定位媒体服务器条目")
+    key = _identity(video, subtitle)
+    if not available():
+        return {"state": "failed"}
+    with _lock:
+        previous = _lookup(key, video)
+        if previous and previous["state"] not in ("failed", "review"):
+            return previous
+        if len(_active) >= _MAX_JOBS:
+            return {"state": "failed"}
+        _pending.append(_Job(video, subtitle, key, item_id, server))
+        _active[key] = "queued"
+        if len(_active) == 1:
+            try:
+                threading.Thread(target=_work, name="subtitle-sync", daemon=True).start()
+            except RuntimeError:
+                del _active[key]
+                _pending.pop()
+                return {"state": "failed"}
+        return {"state": "queued"}
+
+
+def _work():
+    while True:
+        with _lock:
+            job = _pending.popleft()
+            _active[job.key] = "running"
+        try:
+            result = _run(job)
+            stamp = fingerprint(job.video.parent / result["output"]) if "output" in result else None
+        except Exception as error:
+            log.warn(f"【字幕校准】校准失败：{type(error).__name__}")
+            result, stamp = {"state": "failed"}, None
+        if result["state"] == "synced":
+            try:
+                _refresh(job)
+            except Exception as error:
+                log.warn(f"【字幕校准】已另存校时版，单条刷新失败：{type(error).__name__}")
+        try:
+            _history(job.key, (result, stamp))
+        except Exception as error:
+            log.warn(f"【字幕校准】状态保存失败：{type(error).__name__}")
+        with _lock:
+            # Keep polling responsive even when the on-disk cache is read-only.
+            _recent[job.key] = (result, stamp)
+            _recent.move_to_end(job.key)
+            if len(_recent) > 128:
+                _recent.popitem(last=False)
+            del _active[job.key]
+            if not _pending:
+                return

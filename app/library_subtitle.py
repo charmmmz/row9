@@ -8,6 +8,10 @@ VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".m4v", ".ts", ".m2ts", ".wm
 LANGUAGE_ALIASES = {
     "zh-cn": "zh-CN",
     "zh": "zh-CN",
+    "zho": "zh",
+    "chi": "zh",
+    "cmn": "zh",
+    "yue": "yue",
     "zh-hans": "zh-CN",
     "chs": "zh-CN",
     "sc": "zh-CN",
@@ -236,7 +240,7 @@ class LibrarySubtitleService:
     @staticmethod
     def __detect_language(tokens):
         for token in tokens:
-            language = LANGUAGE_ALIASES.get(token.lower())
+            language = LANGUAGE_ALIASES.get(token.lower().replace("_", "-"))
             if language:
                 return language
         return ""
