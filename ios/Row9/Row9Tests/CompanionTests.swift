@@ -61,6 +61,32 @@ struct CompanionTests {
         #expect(old.metadata == nil)
     }
 
+    @Test func filmHistoryKeepsReadyTasksAndDoesNotMakeHistoryActionable() throws {
+        let decoder = JSONDecoder()
+        let response = try decoder.decode(InboxPage.self, from: Data("""
+            {"items":[{"id":9,"title":"Film","state":"ready","revision":12,"unread":false,
+              "events":[{"kind":"ready","time":90}]}],"more":true,"unread":0,"issues":0,"revision":12,
+             "history":[{"kind":"indexed","time":80,"detail":"Jellyfin"},
+                        {"kind":"sorted","time":70,"detail":"电影.mkv"},{"kind":"submitted","time":20}]}
+            """.utf8))
+        let older = try decoder.decode(InboxPage.self, from: Data("""
+            {"items":[{"id":9,"title":"Film","state":"ready","revision":11,"unread":false,"events":[]},
+                      {"id":3,"title":"Film","state":"ready","revision":7,"unread":false,"events":[]}],
+             "more":false,"unread":0,"issues":0,"revision":12}
+            """.utf8))
+        var records = FilmTaskPages()
+        records.receive(response, first: true)
+        #expect(records.tasks.map(\.statusTitle) == ["已入库"])
+        #expect(records.before == 12)
+        records.receive(older, first: false)
+        #expect(records.tasks.map(\.id) == [9, 3])
+        #expect(records.tasks.first?.revision == 12)
+        #expect(records.history.map(\.title) == ["已入库", "整理完成", "已提交下载"])
+        #expect(records.before == nil)
+        records.receive(older, first: true)
+        #expect(records.history.isEmpty)
+    }
+
     @Test func watchableActivityRequiresConfirmationAndKeepsTheOriginalMilestones() throws {
         let decoder = JSONDecoder()
         let row = try decoder.decode(InboxItem.self, from: Data("""

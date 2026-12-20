@@ -49,7 +49,6 @@ struct FilmSummary: View {
         session.canWatchLater ? WatchTarget(film: film, holdings: holdings) : nil
     }
     @State private var subscriptions: [FilmSubscription]?
-    @State private var jobs: [InboxItem]?
     @State private var season: Int?
     @State private var selected: InboxItem?
     @State private var resources = false
@@ -395,43 +394,14 @@ struct FilmSummary: View {
                 }.padding(.vertical)
             }
         case .library: collection
-        case .activity: activity
-        }
-    }
-
-    @ViewBuilder private var activity: some View {
-        if let jobs {
-            if jobs.isEmpty {
-                Text("暂无任务记录").font(.callout).foregroundStyle(Cinema.quiet).padding(.vertical)
+        case .activity:
+            if let mid = film.mediaID {
+                let key = film.type + ":" + mid
+                FilmTaskList(session: session, filmKey: key, originTaskID: originTaskID) { task in
+                    if task.id == originTaskID { close() } else { selected = task }
+                }
+                .id(key)
             }
-            ForEach(jobs) { task in
-                let isOrigin = task.id == originTaskID
-                Button {
-                    if isOrigin { close() } else { self.selected = task }
-                } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            HStack {
-                                StageMark(state: task.state, progress: task.progress)
-                                Text(task.statusTitle)
-                            }.font(.subheadline).foregroundStyle(Cinema.quiet)
-                            if let episode = task.episode?.filmText { Text(episode).font(.headline) }
-                            if let formats = task.listFormats { FilmListFormats(formats: formats) }
-                            Text(task.summary).font(.caption).foregroundStyle(Cinema.quiet)
-                        }
-                        Spacer(minLength: 0)
-                        Text(isOrigin ? "返回任务" : "查看任务")
-                            .font(.footnote).foregroundStyle(Cinema.accent)
-                        Image(systemName: isOrigin ? "chevron.left" : "chevron.right").font(.caption).foregroundStyle(
-                            Cinema.accent)
-                    }.padding(.vertical, 17).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityIdentifier("film.task.\(task.id)")
-                Divider()
-            }
-        } else if fetching {
-            CinemaLoading("正在核对任务").padding(.vertical)
-        } else {
-            Text("任务状态暂不可用").font(.footnote).padding(.vertical)
         }
     }
 
@@ -642,12 +612,6 @@ struct FilmSummary: View {
             }
         }
         if let mid = film.mediaID {
-            if session.hasInbox {
-                let page: InboxPage? = try? await session.api.companion(
-                    "activity", query: ["film": film.type + ":" + mid])
-                guard !Task.isCancelled else { return }
-                jobs = page?.items.filter { $0.state != "ready" || $0.id == originTaskID }
-            }
             if session.can("订阅管理") {
                 struct Subscriptions: Decodable { let items: [FilmSubscription] }
                 let response: Subscriptions? = try? await session.api.companion(
@@ -661,5 +625,88 @@ struct FilmSummary: View {
             online = data
             if firstBackdrop == nil { firstBackdrop = film.art ?? data.backdrop?.filmText }
         }
+    }
+}
+
+struct FilmTaskList: View {
+    let session: CompanionSession
+    let filmKey: String
+    let originTaskID: Int?
+    let select: (InboxItem) -> Void
+
+    @State private var page = FilmTaskPages()
+    @State private var loading = true
+    @State private var failed = false
+    @State private var before: Int?
+    @State private var historyLimit = 30
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !page.tasks.isEmpty && !page.history.isEmpty {
+                Text("我的动态").font(.headline).padding(.top, 16)
+            }
+            ForEach(page.tasks) { task in
+                let isOrigin = task.id == originTaskID
+                Button {
+                    select(task)
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack {
+                                StageMark(state: task.state, progress: task.progress)
+                                Text(task.statusTitle)
+                            }.font(.subheadline).foregroundStyle(Cinema.quiet)
+                            if let episode = task.episode?.filmText { Text(episode).font(.headline) }
+                            if let formats = task.listFormats { FilmListFormats(formats: formats) }
+                            Text(task.summary).font(.caption).foregroundStyle(Cinema.quiet)
+                            Text(task.date, format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute())
+                                .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                        }
+                        Spacer(minLength: 0)
+                        Text(isOrigin ? "返回任务" : "查看任务")
+                            .font(.footnote).foregroundStyle(Cinema.accent)
+                        Image(systemName: isOrigin ? "chevron.left" : "chevron.right").font(.caption).foregroundStyle(
+                            Cinema.accent)
+                    }.padding(.vertical, 17).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("film.task.\(task.id)")
+                Divider()
+            }
+            if loading {
+                CinemaLoading(before == nil ? "正在核对任务" : "正在加载更多").padding(.vertical)
+            } else if failed {
+                Button("任务记录加载失败，重试") { Task { await load() } }
+                    .frame(minHeight: 44)
+            } else if let next = page.before {
+                Button("更早的记录") { before = next }.frame(minHeight: 44)
+            } else if page.tasks.isEmpty && page.history.isEmpty {
+                Text("暂无任务记录").font(.callout).foregroundStyle(Cinema.quiet).padding(.vertical)
+            }
+            if !page.history.isEmpty {
+                Text("历史记录").font(.headline).padding(.vertical, 16)
+                ActivityTimeline(history: Array(page.history.prefix(historyLimit)))
+                if historyLimit < page.history.count {
+                    Button("更早的历史记录") { historyLimit += 30 }.frame(minHeight: 44)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: before) { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        failed = false
+        var query = ["film": filmKey]
+        if let before { query["before"] = String(before) }
+        else { query["history"] = "1" }
+        do {
+            let response: InboxPage = try await session.api.companion("activity", query: query)
+            guard !Task.isCancelled else { return }
+            page.receive(response, first: before == nil)
+        } catch {
+            guard !Task.isCancelled else { return }
+            failed = true
+        }
+        loading = false
     }
 }

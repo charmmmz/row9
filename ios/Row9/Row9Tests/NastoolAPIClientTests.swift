@@ -4,6 +4,58 @@ import XCTest
 
 final class NastoolAPIClientTests: XCTestCase {
     @MainActor
+    func testFilmTasksRequestHistoryAndRenderWithoutPersonalActivity() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let loaded = expectation(description: "Load history in film tab")
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            XCTAssertEqual(url.path, "/api/v1/mobile/companion/activity")
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertTrue(query.contains(URLQueryItem(name: "film", value: "MOV:9277")))
+            XCTAssertTrue(query.contains(URLQueryItem(name: "history", value: "1")))
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            loaded.fulfill()
+            return (response, Data("""
+            {"items":[],"more":false,"issues":0,"unread":0,"revision":0,"history":[
+             {"kind":"indexed","time":1797548622,"detail":"Jellyfin · The Sting (1973).mkv"},
+             {"kind":"sorted","time":1797548519,"detail":"硬链接 · The Sting (1973).mkv"},
+             {"kind":"submitted","time":1796735310,"detail":"The.Sting.1973.2160p.BluRay"}]}
+            """.utf8))
+        }
+        let controller = UIHostingController(rootView:
+            FilmTaskList(session: CompanionSession(api: api), filmKey: "MOV:9277", originTaskID: nil) { _ in
+                XCTFail("History must not open a personal task")
+            })
+        window.rootViewController = controller
+        window.isHidden = false
+        let result = await XCTWaiter.fulfillment(of: [loaded], timeout: 4)
+        XCTAssertEqual(result, .completed)
+        let phone = CGSize(width: 320, height: 1400)
+        for _ in 0..<50 where controller.sizeThatFits(in: phone).height < 180 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for width: CGFloat in [320, 402, 560] {
+            let size = controller.sizeThatFits(in: CGSize(width: width, height: 1400))
+            XCTAssertGreaterThan(size.height, 180)
+            XCTAssertLessThanOrEqual(size.width, width + 1)
+        }
+    }
+
+    @MainActor
     func testSubscriptionEditorLoadsWithPersonalTokenWithoutWriting() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

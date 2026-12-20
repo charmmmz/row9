@@ -10,7 +10,7 @@ from functools import wraps
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import Text, func, or_, select, text
 from sqlalchemy.orm import Session
 
 import log
@@ -363,7 +363,7 @@ class ActivityLog:
         return tasks
 
     def inbox(self, owner, admin, *, count_only=False, tab="all", query="", film_keys=(), queue=False, limit=50, before=None,
-              files=False, item_id=None, film=None, plans=False, library=False, downloads=False):
+              files=False, item_id=None, film=None, plans=False, library=False, downloads=False, history=False):
         from app.activity_specs import declared_formats, library_formats
 
         with Session(self.engine) as db:
@@ -389,7 +389,13 @@ class ActivityLog:
             if film:
                 kind, mid = film
                 tasks = tasks.filter(func.json_extract(Task.media, "$.type") == kind,
-                                     func.json_extract(Task.media, "$.tmdbid") == mid)
+                                     func.json_extract(Task.media, "$.tmdbid").cast(Text) == mid)
+                if history and (downloads or files):
+                    from app.film_history import film_history
+                    # Compare against all visible tasks, including older pages. History
+                    # has no personal ownership, revision, actions or unread state.
+                    result["history"] = film_history(db, tasks, kind, mid, downloads=downloads,
+                                                     organize=files, library=library)
             saved_only = func.coalesce(func.json_extract(Task.media, "$.delivery"), "") == "save"
             if tab == "unread":
                 tasks = tasks.filter(Task.unread == 1)

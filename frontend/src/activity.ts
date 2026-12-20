@@ -96,6 +96,7 @@ export function reviewLabel(result: ReviewOutcome) {
 }
 export type Inbox = {
   items: Activity[]
+  history?: Activity['events']
   queueKeys?: string[]
   fallback?: boolean
   partial?: boolean
@@ -103,6 +104,15 @@ export type Inbox = {
   issues: number
   more: boolean
   revision: number
+}
+
+export function filmRecords(pages: Inbox[] = []) {
+  // The shared history accompanies only the first page. It has no task actions.
+  const tasks = new Map<number, Activity>()
+  for (const page of pages) {
+    for (const item of page.items) if (!tasks.has(item.id)) tasks.set(item.id, item)
+  }
+  return { tasks: [...tasks.values()], history: pages[0]?.history ?? [] }
 }
 export const tabs = { all: '全部', unread: '未读', active: '进行中', watchable: '可观看', issues: '待处理' }
 export type Tab = keyof typeof tabs

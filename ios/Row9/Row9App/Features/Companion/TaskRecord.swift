@@ -266,8 +266,22 @@ struct TaskRecord: View {
 }
 
 struct ActivityTimeline: View {
-    let item: InboxItem
-    var showsHeading = true
+    private let events: [InboxItem.Event]
+    private let state: String?
+    private let headingDate: Date?
+
+    init(item: InboxItem, showsHeading: Bool = true) {
+        events = item.timeline
+        state = item.state
+        headingDate = showsHeading ? item.date : nil
+    }
+
+    init(history: [InboxItem.Event]) {
+        events = history
+        state = nil
+        headingDate = nil
+    }
+
     private struct Step: Identifiable {
         let id: String
         let value: InboxItem.Event
@@ -275,7 +289,7 @@ struct ActivityTimeline: View {
     }
     private var steps: [Step] {
         var occurrences = [String: Int]()
-        return item.timeline.reversed().enumerated().map { index, event in
+        return events.reversed().enumerated().map { index, event in
             let key = "\(event.time)-\(event.kind)"
             let occurrence = occurrences[key, default: 0]
             occurrences[key] = occurrence + 1
@@ -284,11 +298,11 @@ struct ActivityTimeline: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsHeading {
+            if let headingDate {
                 HStack {
                     Text("任务记录").font(.headline)
                     Spacer()
-                    Text(item.date, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN")))
+                    Text(headingDate, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN")))
                         .font(.caption).foregroundStyle(Cinema.quiet)
                 }.padding(.vertical, 16)
             }
@@ -298,20 +312,26 @@ struct ActivityTimeline: View {
                     StageMark(state: event.kind).frame(height: 21)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(
-                            event.kind == "running" && event.kind != item.state
+                            event.kind == "running" && event.kind != state
                                 ? "开始下载" : event.title
                         )
                         .font(.subheadline)
+                        if state == nil {
+                            Text(Date(timeIntervalSince1970: event.time), format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute())
+                                .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                        }
                         if let detail = event.detail?.filmText {
                             Text(detail).font(.caption).foregroundStyle(Cinema.quiet)
                         }
                     }
                     Spacer()
-                    Text(
-                        Date(timeIntervalSince1970: event.time),
-                        format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute()
-                    )
-                    .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                    if state != nil {
+                        Text(
+                            Date(timeIntervalSince1970: event.time),
+                            format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute()
+                        )
+                        .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                    }
                 }
                 .padding(.bottom, 14).frame(minHeight: 52, alignment: .top)
                 .background(alignment: .leading) {

@@ -1066,6 +1066,8 @@ def activity():
         files=ORGANIZE in rights, item_id=int(item) if item else None, downloads=DOWNLOAD in rights,
         plans=DOWNLOAD in rights and bool(film or item), library=LIBRARY in rights,
         film=film.split(":") if film else None,
+        history=bool(film and request.args.get("history") == "1" and tab == "all"
+                     and not (before or item or query or count_only)),
     )
     # Older transfers may have a library identity without a personal task.
     # Pending titles are private: only the scoped inbox may contribute those IDs.

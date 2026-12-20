@@ -507,6 +507,7 @@ extension CompanionFilm {
 
 struct InboxPage: Decodable {
     let items: [InboxItem]
+    let history: [InboxItem.Event]?
     let revision, issues, unread: Int
     let more: Bool
     let queueKeys: Set<String>?
@@ -516,6 +517,22 @@ struct InboxPage: Decodable {
         if fallback == true { return "多语言搜索暂不可用，已按本地记录查找" }
         if partial == true { return "部分别名未能匹配，请尝试更完整的片名" }
         return nil
+    }
+}
+
+struct FilmTaskPages {
+    private(set) var tasks: [InboxItem] = []
+    private(set) var history: [InboxItem.Event] = []
+    private(set) var before: Int?
+
+    mutating func receive(_ page: InboxPage, first: Bool) {
+        if first {
+            history = page.history ?? []
+            tasks = []
+        }
+        var seen = Set(tasks.map(\.id))
+        tasks.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+        before = page.more ? page.items.last?.revision : nil
     }
 }
 

@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activityLabel, tabs, timelineSteps } from '../src/activity.ts'
+import { activityLabel, filmRecords, tabs, timelineSteps } from '../src/activity.ts'
 
 const at = new Date(2020, 11, 15, 12, 4, 11).getTime() / 1000
 const event = (kind, time = at) => ({ kind, time, detail: kind === 'manual' ? '' : 'Qbittorrent' })
 const job = { id: '1', name: 'Movie', state: 'Downloading', progress: 1 }
+
+test('film history keeps ready tasks, reads shared milestones once and supports older servers', () => {
+  const ready = { id: 3, state: 'ready', revision: 12 }
+  const history = [event('indexed'), event('sorted', at - 100), event('submitted', at - 86400)]
+  const records = filmRecords([
+    { items: [ready], history },
+    { items: [{ ...ready, revision: 9 }, { id: 1, state: 'ready' }] },
+  ])
+  assert.deepEqual(records.tasks, [ready, { id: 1, state: 'ready' }])
+  assert.deepEqual(timelineSteps(records.history).map(s => s.title), ['已入库', '整理完成', '已提交下载'])
+  assert.deepEqual(filmRecords([{ items: [ready] }]), { tasks: [ready], history: [] })
+  assert.deepEqual(filmRecords([{ items: [], history }]), { tasks: [], history })
+})
 
 test('watchability is separate from import and save-only completion', () => {
   assert.equal(tabs.watchable, '可观看')

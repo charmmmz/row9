@@ -18,7 +18,7 @@ from app import activity_titles, library_search
 from app.activity import ActivityLog, SHARED, Task, torrent_digest
 from app.activity_monitor import completed, confirm_library, monitor_client, transferred, library_synced, monitor_activity
 from app.db import ensure_account_schema
-from app.db.models import Base, TRANSFERHISTORY
+from app.db.models import Base, DOWNLOADHISTORY, DOWNLOADMEDIAIDENTITY, TRANSFERHISTORY
 from app.downloader import Downloader
 from app.helper import DbHelper
 from app.mediaserver.client.jellyfin import Jellyfin
@@ -82,6 +82,111 @@ class ActivityTest(TestCase):
         self.assertFalse(self.feed("?film=TV:1")["items"])
         self.assertEqual(self.client.get("/api/web/activity?film=14").status_code, 400)
         self.assertEqual(self.feed("?count=1")["unread"], 2)
+
+    def film_rows(self, *records):
+        with self.store.writer() as db:
+            db.add_all(records)
+
+    def test_film_history_is_read_only_and_identical_on_web_and_mobile(self):
+        self.film_rows(
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="9277", TORRENT="The.Sting.1973", DATE="2026-12-08 21:08:30",
+                            ENCLOSURE="https://example.invalid/secret?passkey=hidden"),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=9277, MODE="硬链接", DATE="2026-12-18 07:01:59",
+                            DEST_PATH="/private/The Sting", DEST_FILENAME="The Sting.mkv"),
+            TRANSFERHISTORY(TYPE="电视剧", TMDBID=9277, MODE="复制", DATE="2026-12-18 07:02:00",
+                            DEST_PATH="/tv/Season 1", DEST_FILENAME="Episode.mkv", SEASON_EPISODE="S01E02"),
+            DOWNLOADHISTORY(TYPE="动漫", TMDBID="9277", TORRENT="Series", DATE="2026-12-08 21:08:30"),
+        )
+        before = self.feed()
+        row = SimpleNamespace(PATH="/jellyfin/The Sting/The Sting.mkv", DATE_CREATED="2026-12-18T21:03:42.0000000Z")
+        with patch("app.mediaserver.media_server.MediaServer") as server, patch(
+                "app.db.media_db.MediaDb.film_rows", return_value=[row]) as library:
+            server.return_value.get_type.return_value = MediaServerType.JELLYFIN
+            query = "?film=MOV:9277&history=1"
+            page = self.feed(query)
+            library.assert_called_once_with("Jellyfin", ["Movie", "movie"], tmdbid="9277")
+            self.assertEqual(page["items"], [])
+            self.assertEqual([e["kind"] for e in page["history"]], ["indexed", "sorted", "submitted"])
+            self.assertEqual(page["history"][1]["detail"], "硬链接 · The Sting.mkv")
+            self.assertEqual(page["history"][2]["time"], int(time.mktime((2026, 12, 8, 21, 8, 30, 0, 0, -1))))
+            self.assertNotIn("/private/", str(page))
+            self.assertNotIn("passkey", str(page))
+            with patch("web.security.token_user", return_value=self.user), patch(
+                    "web.security.is_api_key_authorized", return_value=False):
+                mobile = self.client.get("/api/v1/mobile/companion/activity" + query, headers={"Authorization": "personal"})
+                self.assertEqual(mobile.json, page)
+            tv = self.feed("?film=TV:9277&history=1")
+            self.assertEqual([e["kind"] for e in tv["history"]], ["sorted", "submitted"])
+            self.assertIn("S01E02", tv["history"][0]["detail"])
+            row.PATH = "/jellyfin/Other/The Sting.mkv"
+            self.assertEqual([e["kind"] for e in self.feed(query)["history"]], ["sorted", "submitted"])
+            self.assertEqual(self.feed(), before)
+            self.assertFalse(self.feed("?tab=watchable")["items"])
+            for suffix in ("?film=MOV:9277", "?history=1", query + "&tab=unread", query + "&before=42",
+                           query + "&item=5", query + "&q=abc", query + "&count=1"):
+                self.assertNotIn("history", self.feed(suffix))
+
+    def test_film_history_obeys_independent_permissions_and_never_exposes_other_accounts(self):
+        self.create("other")
+        self.film_rows(
+            DOWNLOADHISTORY(TYPE="MOV", TMDBID="14", TORRENT="Release", DATE="2026-11-30 21:08:30"),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE="2026-12-01 01:20:00", MODE="复制",
+                            DEST_PATH="/movie/Film", DEST_FILENAME="Film.mkv"),
+        )
+        with patch("app.film_history._library_dates") as library:
+            for rights, expected in [("下载管理", ["submitted"]), ("媒体整理", ["sorted"]), ("订阅管理", [])]:
+                self.user.pris = rights
+                result = self.feed("?film=MOV:14&history=1")
+                self.assertEqual(result["items"], [])
+                self.assertEqual([e["kind"] for e in result.get("history", [])], expected)
+            library.assert_not_called()
+
+    def test_film_history_deduplicates_visible_tasks_across_pages_but_keeps_other_editions_and_repeats(self):
+        now = int(time.time())
+
+        def date(seconds):
+            return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now + seconds))
+
+        job = self.create()
+        self.store.observe(job, "complete")
+        self.store.transfer(job, ["/movie/Film/Film.mkv"])
+        self.store.ready(job, self.task(job).latest, "Jellyfin")
+        self.film_rows(
+            DOWNLOADMEDIAIDENTITY(TYPE="MOV", TMDBID="14", DOWNLOAD_ID=self.digest.upper(), TORRENT_NAME="Release"),
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="14", TORRENT="Release", DATE=date(0)),
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="14", TORRENT="Release", DATE=date(-86400)),
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="14", TORRENT="New release", DATE=date(0)),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE=date(0), DEST_PATH="/movie/Film", DEST_FILENAME="Film.mkv"),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE=date(0), DEST_PATH="/movie/Film", DEST_FILENAME="4K.mkv"),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE=date(0), DEST_PATH="/movie/Film", DEST_FILENAME="4K.mkv"),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE="bad", DEST_FILENAME="bad.mkv"),
+        )
+        self.user.pris = "下载管理,媒体整理"
+        page = self.feed("?film=MOV:14&history=1")
+        self.assertEqual([task["id"] for task in page["items"]], [job])
+        self.assertEqual([e["detail"] for e in page["history"]], ["4K.mkv", "New release", "Release"])
+        self.store.create("viewer", self.media)
+        result = self.store.inbox("viewer", False, limit=1, film=("MOV", "14"), history=True, downloads=True, files=True)
+        self.assertTrue(result["more"])
+        self.assertEqual(result["history"], page["history"])
+
+    def test_film_history_matches_magnet_hash_without_guessing_from_ambiguous_names(self):
+        job = self.create()
+        date = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(self.task(job).created))
+        self.film_rows(
+            DOWNLOADMEDIAIDENTITY(TYPE="MOV", TMDBID="14", DOWNLOAD_ID=self.digest, TORRENT_NAME="Same"),
+            DOWNLOADMEDIAIDENTITY(TYPE="MOV", TMDBID="14", DOWNLOAD_ID="c" * 40, TORRENT_NAME="Same"),
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="14", TORRENT="Same", DATE=date),
+            DOWNLOADHISTORY(TYPE="电影", TMDBID="14", TORRENT="Other", DATE=date,
+                            ENCLOSURE="magnet:?xt=urn:btih:" + self.digest.upper()),
+            TRANSFERHISTORY(TYPE="电影", TMDBID=14, DATE=date, MODE="复制",
+                            SOURCE_PATH="/private/discs", SOURCE_FILENAME="Movie.BDMV"),
+        )
+        with patch("app.film_history._library_dates") as library:
+            page = self.feed("?film=MOV:14&history=1")
+            library.assert_not_called()
+        self.assertEqual([e["detail"] for e in page["history"]], ["复制 · Movie.BDMV", "Same"])
+        self.assertNotIn(self.digest, str(page))
 
     def multilingual_search(self):
         from app.db.models import BaseMedia, MEDIASYNCITEMS

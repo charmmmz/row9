@@ -6,7 +6,7 @@ import { computed, ref } from 'vue'
 import { useInfiniteQuery } from '@tanstack/vue-query'
 import { ChevronDown, ArrowUpRight, ArrowLeft, Play, Pause } from '@lucide/vue'
 import { allowed, request, type Download } from './api'
-import { activityLabel, status, day, time, task, type Inbox } from './activity'
+import { activityLabel, filmRecords, status, day, time, task, type Inbox } from './activity'
 import { taskLabel } from './filmStatus'
 import DownloadRing from './DownloadRing.vue'
 import ActivityTimeline from './ActivityTimeline.vue'
@@ -30,12 +30,13 @@ function selectRecord(id: number) {
   selected.value = selected.value === id ? undefined : id
 }
 const { data, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
-  queryKey: ['activity', 'film', props.filmKey],
+  queryKey: computed(() => ['activity', 'film', props.filmKey]),
   enabled: canRead && /^(TV|MOV):[1-9]\d*$/.test(props.filmKey),
   initialPageParam: 0,
   queryFn: ({ pageParam, signal }) => {
     const params = new URLSearchParams({ film: props.filmKey })
     if (pageParam) params.set('before', String(pageParam))
+    else params.set('history', '1')
     return request<Inbox>('activity?' + params, signal)
   },
   getNextPageParam: (p) => (p.more ? p.items.at(-1)?.revision : undefined),
@@ -43,7 +44,8 @@ const { data, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage,
   refetchInterval: 12000,
   refetchOnWindowFocus: true,
 })
-const records = computed(() => data.value?.pages.flatMap((p) => p.items) || [])
+const records = computed(() => filmRecords(data.value?.pages))
+const historyLimit = ref(30)
 </script>
 <template>
   <section aria-label="关联任务">
@@ -69,12 +71,12 @@ const records = computed(() => data.value?.pages.flatMap((p) => p.items) || [])
     <p v-if="error" role="alert">
       {{ error.message }} <button class="fd-link" @click="refetch()">重试</button>
     </p>
-    <p v-else-if="!records.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
+    <p v-else-if="!records.tasks.length && !records.history.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
       <LoadingStatus v-if="busy || isFetching" label="正在核对任务" />
       <template v-else>暂无可确认的关联任务</template>
     </p>
-    <div v-if="records.length && tasks.length" class="fd-section-name">我的动态</div>
-    <article v-for="record of records" :key="record.id">
+    <div v-if="records.tasks.length && (tasks.length || records.history.length)" class="fd-section-name">我的动态</div>
+    <article v-for="record of records.tasks" :key="record.id">
       <button
         class="fd-row inline-toggle"
         :aria-expanded="originTaskId === record.id ? undefined : selected === record.id"
@@ -113,5 +115,12 @@ const records = computed(() => data.value?.pages.flatMap((p) => p.items) || [])
       <LoadingStatus v-if="isFetchingNextPage" label="正在加载更多" />
       <template v-else>更早的记录</template>
     </button>
+    <section v-if="records.history.length" aria-label="历史记录">
+      <div class="fd-section-name">历史记录</div>
+      <ActivityTimeline :events="records.history.slice(0, historyLimit)" />
+      <button v-if="records.history.length > historyLimit" class="fd-link" @click="historyLimit += 30">
+        更早的历史记录
+      </button>
+    </section>
   </section>
 </template>
