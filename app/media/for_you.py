@@ -1,25 +1,28 @@
 # -*- coding: utf-8 -*-
 
 import datetime
+import hashlib
 import json
 import re
+import threading
 import time
 import uuid
+from collections import Counter
 
 import log
 from app.helper import DictHelper
+from app.media.library_lineup import WEEK, plan_week
 from app.media.library_recommendation import LibraryRecommendationService, media_timestamp
 from app.media.media import Media
 from app.media.ratings import build_rating
 from app.utils.types import MediaType
 
 
-FOR_YOU_CACHE_TYPE = "ForYouRecommendation"
 FOR_YOU_FEEDBACK_TYPE = "ForYouFeedback"
-FOR_YOU_CARD_TTL = 7 * 24 * 60 * 60
 FOR_YOU_UNDO_TTL = 15 * 60
 FOR_YOU_DEFAULT_LIMIT = 10
 FOR_YOU_MAX_LIMIT = 20
+_lineup_locks = [threading.Lock() for _ in range(32)]
 
 
 class ForYouStore:
@@ -28,7 +31,7 @@ class ForYouStore:
         self._now = now or time.time
 
     def hidden_keys(self, scope):
-        payload = self.__get(FOR_YOU_FEEDBACK_TYPE, "hidden:%s" % scope)
+        payload = self.__get("hidden:%s" % scope)
         if not isinstance(payload, dict):
             return set()
         return {
@@ -37,20 +40,38 @@ class ForYouStore:
             if key and isinstance(value, dict)
         }
 
+    def lineup(self, scope):
+        raw = self._dict_helper.get("ForYouLineup", "v1:" + scope)
+        try:
+            data = json.loads(raw) if raw else {}
+            if not isinstance(data, dict) or not isinstance(data.get("days"), list):
+                return {}
+            for day in data["days"]:
+                if (not isinstance(day, dict) or not isinstance(day.get("day"), int)
+                        or any(not isinstance(day.get(k), str) for k in ("ref", "person"))
+                        or any(not isinstance(day.get(k), list) or len(day[k]) != 10
+                               or not all(isinstance(s, str) for s in day[k]) for k in ("ids", "reasons"))):
+                    return {}
+            return data
+        except (ValueError, TypeError):
+            return {}
+
+    def save_lineup(self, scope, data):
+        self._dict_helper.set("ForYouLineup", "v1:" + scope, json.dumps(data, ensure_ascii=False))
+
     def hide(self, scope, item_key, section=""):
         if not re.fullmatch(r"(local|tmdb):[A-Za-z0-9-]+", item_key or ""):
             return None
-        hidden = self.__get(FOR_YOU_FEEDBACK_TYPE, "hidden:%s" % scope)
+        hidden = self.__get("hidden:%s" % scope)
         hidden = hidden if isinstance(hidden, dict) else {}
         previous = hidden.get(item_key)
         hidden[item_key] = {
             "hidden_at": int(self._now()),
             "section": str(section or "")
         }
-        self.__set(FOR_YOU_FEEDBACK_TYPE, "hidden:%s" % scope, hidden)
+        self.__set("hidden:%s" % scope, hidden)
         token = uuid.uuid4().hex
         self.__set(
-            FOR_YOU_FEEDBACK_TYPE,
             "undo:%s:%s" % (scope, token),
             {
                 "expires_at": int(self._now()) + FOR_YOU_UNDO_TTL,
@@ -64,7 +85,7 @@ class ForYouStore:
         if not re.fullmatch(r"[a-f0-9]{32}", str(token or "")):
             return False
         undo_key = "undo:%s:%s" % (scope, token)
-        payload = self.__get(FOR_YOU_FEEDBACK_TYPE, undo_key)
+        payload = self.__get(undo_key)
         if not isinstance(payload, dict):
             return False
         if int(payload.get("expires_at") or 0) < int(self._now()):
@@ -72,40 +93,18 @@ class ForYouStore:
             return False
         item_key = payload.get("item_key")
         hidden_key = "hidden:%s" % scope
-        hidden = self.__get(FOR_YOU_FEEDBACK_TYPE, hidden_key)
+        hidden = self.__get(hidden_key)
         hidden = hidden if isinstance(hidden, dict) else {}
         if payload.get("previous") is None:
             hidden.pop(item_key, None)
         else:
             hidden[item_key] = payload.get("previous")
-        self.__set(FOR_YOU_FEEDBACK_TYPE, hidden_key, hidden)
+        self.__set(hidden_key, hidden)
         self._dict_helper.delete(FOR_YOU_FEEDBACK_TYPE, undo_key)
         return True
 
-    def get_card(self, server_type, item_id):
-        payload = self.__get(
-            FOR_YOU_CACHE_TYPE,
-            "card-v1:%s:%s" % (server_type, item_id)
-        )
-        if not isinstance(payload, dict):
-            return None
-        if int(payload.get("expires_at") or 0) <= int(self._now()):
-            return None
-        card = payload.get("card")
-        return card if isinstance(card, dict) else None
-
-    def set_card(self, server_type, item_id, card):
-        return self.__set(
-            FOR_YOU_CACHE_TYPE,
-            "card-v1:%s:%s" % (server_type, item_id),
-            {
-                "expires_at": int(self._now()) + FOR_YOU_CARD_TTL,
-                "card": card
-            }
-        )
-
-    def __get(self, dtype, key):
-        value = self._dict_helper.get(dtype, key)
+    def __get(self, key):
+        value = self._dict_helper.get(FOR_YOU_FEEDBACK_TYPE, key)
         if not value:
             return None
         try:
@@ -113,17 +112,16 @@ class ForYouStore:
         except (TypeError, ValueError):
             return None
 
-    def __set(self, dtype, key, value):
+    def __set(self, key, value):
         return self._dict_helper.set(
-            dtype,
+            FOR_YOU_FEEDBACK_TYPE,
             key,
             json.dumps(value, ensure_ascii=False)
         )
 
 
 class ForYouService:
-    def __init__(self, media_server=None, media=None, store=None, now=None,
-                 max_workers=6, ranker=None):
+    def __init__(self, media_server=None, media=None, store=None, now=None, ranker=None):
         if media_server is None:
             from app.mediaserver import MediaServer
             media_server = MediaServer()
@@ -131,7 +129,6 @@ class ForYouService:
         self._media = media or Media()
         self._now = now or time.time
         self._store = store or ForYouStore(now=self._now)
-        self._max_workers = max(1, int(max_workers or 1))
         self._ranker = ranker
 
     def get_page(self, user_id=None, limit=FOR_YOU_DEFAULT_LIMIT, library_home=False, *, scope=None):
@@ -168,7 +165,8 @@ class ForYouService:
             str(item["tmdbid"]).strip() for item in history if item.get("tmdbid")
         )
         hidden = self._store.hidden_keys(scope)
-        day = datetime.datetime.fromtimestamp(self._now()).strftime("%Y-%m-%d")
+        now = self._now()
+        day = datetime.date.fromtimestamp(now)
         ranker = self._ranker or LibraryRecommendationService(
             media_server=self._media_server,
             media=self._media,
@@ -187,11 +185,16 @@ class ForYouService:
             item for item in ranked
             if self.__position_ticks(item) > 0
         ]
-        fresh = [
-            item for item in ranked
-            if self.__position_ticks(item) <= 0
-            and str(item.get("tmdbid") or "").strip() not in watched
-        ]
+        excluded = watched | {
+            str(item.get("tmdbid") or "").strip() for item in candidates
+            if item.get("playback_position_ticks") not in (None, "", 0, "0")
+            or self.__local_key(item) in hidden
+        }
+        fresh = {}
+        for item in ranked:
+            key = str(item.get("tmdbid") or "").strip()
+            if key and key not in excluded and "tmdb:" + key not in hidden:
+                fresh.setdefault(key, item)
 
         used = set()
         local_sections = []
@@ -211,7 +214,9 @@ class ForYouService:
                 "items": continue_items
             })
 
-        top_picks = self.__take_unique(fresh, used, limit)
+        top_picks = self.__lineup(fresh, history, user_id, scope, now, day.toordinal())[:limit]
+        used.update(str(item["id"]) for item in top_picks)
+        fresh = list(fresh.values())
         if top_picks:
             local_sections.append({
                 "id": "top_picks",
@@ -318,6 +323,85 @@ class ForYouService:
             "sections": sections
         }
 
+    def __lineup(self, fresh, history, user_id, scope, now, today):
+        if not fresh:
+            return []
+        # Web and mobile can open concurrently with different shelf limits.
+        # Persist the same ten identities, never stale cards or playback state.
+        with _lineup_locks[hash(scope) % len(_lineup_locks)]:
+            state = self._store.lineup(scope)
+            records = state.get("days") or []
+            current = next((d for d in records if d["day"] == today), None)
+            past = [d for d in records if 0 < today - d["day"] <= WEEK]
+            signature = hashlib.sha256(json.dumps([
+                sorted(fresh), [h.get("tmdbid") for h in history[:50]]
+            ]).encode()).hexdigest()
+            new_day = state.get("served") != today
+            if not current or (new_day and (state.get("signature") != signature or state.get("pending"))):
+                items = list(fresh.values())
+                pending = False
+                loader = getattr(self._media_server, "get_lineup_credits", None)
+                if loader and history:
+                    keys = [i["id"] for i in history[:50] + items if i.get("id")]
+                    try:
+                        credits = loader(user_id, scope, keys)
+                    except Exception as err:
+                        log.warn("【片库精选】演职员暂不可用：%s" % type(err).__name__)
+                        credits = {}
+                    if isinstance(credits, dict):
+                        pending = not credits or any(k not in credits for k in keys)
+                        items = [dict(i, people=credits.get(i["id"], i.get("people"))) for i in items]
+                        history = [dict(h, people=credits.get(h.get("id"), h.get("people"))) for h in history]
+                week = plan_week(items, history, now, past)
+                current = week[0]
+                state = {"days": past + week, "signature": signature, "pending": pending}
+                new_day = True
+
+            anchors = {str(i.get("tmdbid")): i.get("title") for i in history}
+            selected = []
+            retained = [fresh[k] for k in current["ids"] if k in fresh]
+            recent = {k for d in past for k in d["ids"] + d.get("extras", [])}
+            spare = set(fresh).difference(current["ids"])
+            changed = False
+            for index, key in enumerate(current["ids"]):
+                reason = current["reasons"][index]
+                if key not in fresh:
+                    if not spare:
+                        continue
+                    key = self.__replacement(fresh, spare, retained, recent, index)
+                    spare.remove(key)
+                    retained.append(fresh[key])
+                    reason = "片库精选"
+                    if key not in current.setdefault("extras", []):
+                        current["extras"].append(key)
+                        state["pending"] = True
+                        changed = True
+                elif index == 5 and current["ref"]:
+                    title = anchors.get(current["ref"])
+                    reason = f"看过《{title}》" if title else "片库精选"
+                selected.append(dict(fresh[key], reason=reason))
+            if new_day or changed:
+                state["served"] = today
+                self._store.save_lineup(scope, state)
+            return selected
+
+    @staticmethod
+    def __replacement(fresh, spare, retained, recent, index):
+        # Preserve unaffected positions and the original plan for undo.
+        def genre(item):
+            return (item.get("genres") or [""])[0]
+
+        counts = Counter(genre(i) for i in retained)
+        series = {i["collection_id"] for i in retained if i.get("collection_id")}
+
+        def preference(key):
+            item = fresh[key]
+            return (key in recent, item.get("collection_id") in series, counts[genre(item)] >= 2,
+                    index == 5 and ForYouService.__quality_value(item) < 7,
+                    -(item.get("score") or 0), key)
+
+        return min(spare, key=preference)
+
     def hide(self, user_id, item_key, section="", *, scope=None):
         scope = scope or "%s:%s" % (
             self.__server_type().lower(),
@@ -373,7 +457,7 @@ class ForYouService:
             "rating": rating,
             "media_server": server_type.lower(),
             "media_server_url": self.__media_server_item_url(item_id),
-            "detail_route": "media_detail?type=MOV&id=%s" % tmdbid
+            "detail_route": "/discover?kind=MOV&film=%s" % tmdbid
         }
         return card
 
@@ -436,7 +520,7 @@ class ForYouService:
                 "media_server_url": self.__media_server_item_url(
                     local.get("id")
                 ) if local else "",
-                "detail_route": "media_detail?type=MOV&id=%s" % tmdbid,
+                "detail_route": "/discover?kind=MOV&film=%s" % tmdbid,
                 "progress_percent": self.__progress_percent(local or {})
             }
             cards.append(card)

@@ -239,7 +239,7 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertTrue(first.allSatisfy(\.item.local))
     }
 
-    func testForYouStoreLoadsAdvancesHidesAndUndoes() async throws {
+    func testForYouStoreSelectsHidesAndRestoresACard() async throws {
         let api = ForYouAPISpy()
         api.response = makeForYouResponse()
         let store = ForYouStore(api: api)
@@ -250,7 +250,7 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(store.cards.count, 2)
         let firstCard = try XCTUnwrap(store.currentCard)
 
-        store.advance()
+        store.select(store.cards[1].item)
 
         XCTAssertNotEqual(store.currentCard?.id, firstCard.id)
 
@@ -393,13 +393,13 @@ final class HomeStoreTests: XCTestCase {
         let store = ForYouStore(api: api)
 
         await store.loadIfNeeded()
-        let itemID = try XCTUnwrap(store.currentCard?.item.itemID)
-        XCTAssertFalse(store.isCurrentInContinueWatching)
+        let item = try XCTUnwrap(store.currentCard?.item)
+        XCTAssertFalse(store.isInContinueWatching(item))
 
         await store.addCurrentToContinueWatching()
 
-        XCTAssertEqual(api.continueItemIDs, [itemID])
-        XCTAssertTrue(store.isCurrentInContinueWatching)
+        XCTAssertEqual(api.continueItemIDs, [item.itemID])
+        XCTAssertTrue(store.isInContinueWatching(item))
     }
 
     func testFeaturedHeroKeepsFixedLoadingHeight() {

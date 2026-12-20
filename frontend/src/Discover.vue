@@ -2,7 +2,7 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { ArrowRight, ChevronLeft, ChevronRight, SlidersHorizontal } from '@lucide/vue'
+import { ArrowRight, ChevronLeft, ChevronRight, Play, SlidersHorizontal } from '@lucide/vue'
 import {
   allowed,
   badge,
@@ -25,7 +25,7 @@ import FilmLayout from './FilmLayout.vue'
 import FilmCollection from './FilmCollection.vue'
 import { useFilmLayout } from './filmLayout'
 import PosterShelf from './PosterShelf.vue'
-import Poster from './Poster.vue'
+import DiscoverStill from './DiscoverStill.vue'
 import Art from './Art.vue'
 import Notice from './Notice.vue'
 
@@ -313,7 +313,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           :lineup="lineup"
           :full="fullLineup"
           :preview="preview"
-          :saved="saved(current)"
+          :saved="saved"
           :busy="!settings || busy || refreshing || !!settings.favorites_error"
           @select="selectPick"
           @details="detailFor($event, main.id)"
@@ -328,7 +328,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           @retry="refetch()"
         />
         <template v-for="row of shelves" :key="row.id">
-          <section class="recents" v-if="row.id === 'continue'">
+          <section class="recents resume-shelf" v-if="row.id === 'continue'">
             <div class="block-title">
               <h2>
                 {{ row.title }} <small>{{ serverName(row.items[0]) }}</small>
@@ -341,15 +341,19 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
             <FilmCollection v-if="resumeList" v-model:selected="resumeSelection" :items="row.items.slice(0, 3)"
               list :summary="resumeSummary" @details="detailFor($event, row.id)" />
             <div v-else class="db-resume">
-              <button v-for="f in row.items.slice(0, 3)" :key="f.key" @click="resumeSelection = f.key; detailFor(f, row.id)">
-                <Poster :src="f.image" />
-                <span>
-                  <strong>{{ title(f) }}</strong>
-                  <small>{{ remaining(f) }}</small>
-                  <progress v-if="f.progress_percent" :value="f.progress_percent" max="100"
-                    :aria-label="title(f) + ' 的观看进度'"></progress>
+              <button v-for="f in row.items.slice(0, 3)" :key="f.key" type="button"
+                :aria-label="[title(f), remaining(f), '查看详情'].filter(Boolean).join('，')"
+                @click="resumeSelection = f.key; detailFor(f, row.id)">
+                <DiscoverStill :film="f" />
+                <span class="resume-copy">
+                  <span class="resume-icon" aria-hidden="true"><Play /></span>
+                  <span>
+                    <strong :title="title(f)">{{ title(f) }}</strong>
+                    <small>{{ remaining(f) }}</small>
+                  </span>
                 </span>
-                <ChevronRight />
+                <progress v-if="f.progress_percent && f.progress_percent > 0" :value="f.progress_percent" max="100"
+                  :aria-label="title(f) + ' 的观看进度'"></progress>
               </button>
             </div>
           </section>

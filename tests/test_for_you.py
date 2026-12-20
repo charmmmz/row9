@@ -23,20 +23,13 @@ class MemoryDict:
         return True
 
 
-class FakeStore:
+class FakeStore(ForYouStore):
     def __init__(self, hidden=None):
+        super().__init__(dict_helper=MemoryDict())
         self.hidden = set(hidden or [])
-        self.cards = {}
 
     def hidden_keys(self, scope):
         return set(self.hidden)
-
-    def get_card(self, server_type, item_id):
-        return self.cards.get((server_type, str(item_id)))
-
-    def set_card(self, server_type, item_id, card):
-        self.cards[(server_type, str(item_id))] = dict(card)
-        return True
 
     def hide(self, scope, item_key, section=""):
         self.hidden.add(item_key)
@@ -153,6 +146,14 @@ class ForYouStoreTest(TestCase):
         store = ForYouStore(dict_helper=MemoryDict(), now=lambda: 1000)
         self.assertIsNone(store.hide("emby:user-1", "../movie", "top_picks"))
 
+    def test_expired_undo_keeps_the_hidden_movie(self):
+        now = 1000
+        store = ForYouStore(dict_helper=MemoryDict(), now=lambda: now)
+        token = store.hide("jellyfin:user-1", "local:42")
+        now += 15 * 60 + 1
+        self.assertFalse(store.undo("jellyfin:user-1", token))
+        self.assertEqual(store.hidden_keys("jellyfin:user-1"), {"local:42"})
+
 
 class ForYouServiceTest(TestCase):
     def service(self, hidden=None):
@@ -178,7 +179,6 @@ class ForYouServiceTest(TestCase):
             media=FakeMedia(),
             store=FakeStore(hidden),
             now=lambda: 1785124800,
-            max_workers=1,
             ranker=FakeRanker()
         ), server
 
@@ -207,20 +207,20 @@ class ForYouServiceTest(TestCase):
         )
         self.assertEqual(
             sections["top_picks"]["items"][0]["title"],
-            "Original Movie 2"
+            "Original Movie 3"
         )
-        self.assertEqual(sections["top_picks"]["items"][0]["display_title"], "本地化电影2")
+        self.assertEqual(sections["top_picks"]["items"][0]["display_title"], "本地化电影3")
         self.assertEqual(sections["trending"]["items"][0]["title"], "本地化标题")
         self.assertEqual(sections["trending"]["items"][0]["original_title"], "Original Trending")
         self.assertEqual(sections["because_watched"]["title"], "同类影片")
         self.assertEqual(sections["because_watched"]["subtitle"], "《本地化锚点》")
         self.assertEqual(
             sections["top_picks"]["items"][0]["image"],
-            "/mediaserver/image?item_id=2&image_type=Primary"
+            "/mediaserver/image?item_id=3&image_type=Primary"
         )
         self.assertEqual(
             sections["top_picks"]["items"][0]["genres"],
-            ["Crime"]
+            ["Science Fiction"]
         )
         self.assertEqual(
             sections["top_picks"]["items"][0]["runtime_minutes"],
@@ -276,7 +276,8 @@ class ForYouServiceTest(TestCase):
         service, server = self.service()
         server.history = []
         server.candidates.extend([
-            movie(81, date_created="2026-12-08T01:00:00.1234567Z"),
+            # Keep this item on the recent shelf, outside the dated picks.
+            movie(81, year=None, date_created="2026-12-08T01:00:00.1234567Z"),
             movie(82, playback_position_ticks=20, last_played_date="2026-12-08T01:00:00.1234567Z")
         ])
         result = service.get_page(user_id="user-1", limit=4)

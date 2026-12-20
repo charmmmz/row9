@@ -62,7 +62,7 @@ class AccountIsolation(TestCase):
         self.replace(patch("app.viewing_profiles.MediaServer", return_value=self.server))
         self.replace(patch("web.action.MediaServer", return_value=self.server))
         service = ForYouService(media_server=self.server, media=FakeMedia(), ranker=FakeRanker(),
-                                store=ForYouStore(dict_helper=MemoryDict()), max_workers=1)
+                                store=ForYouStore(dict_helper=MemoryDict()))
         self.replace(patch("web.action.ForYouService", return_value=service))
         self.profiles = ViewingProfiles()
         self.admin = self.client(self.a)

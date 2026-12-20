@@ -151,7 +151,7 @@ class LibraryRecommendationCache:
         )
         with self._detail_lock:
             self._detail_memory[cache_key] = {
-                "expires_at": int(self._now()) + LIBRARY_RECOMMENDATION_DETAIL_TTL,
+                "expires_at": None if detail.get("etag") else int(self._now()) + LIBRARY_RECOMMENDATION_DETAIL_TTL,
                 "detail": detail
             }
             self._detail_memory.move_to_end(cache_key)
@@ -288,7 +288,7 @@ class LibraryRecommendationService:
         return {"code": 1, "msg": "推荐候选暂时缺少可用的电影图片"}
 
     def rank_candidates(self, candidates, history, seed):
-        taste = self.__taste_profile(history)
+        taste = self.taste_profile(history)
         now = self._now()
         ranked = []
         for item in candidates or []:
@@ -299,8 +299,8 @@ class LibraryRecommendationService:
                 for genre in item.get("genres") or []
                 if str(genre).strip()
             ]
-            quality = self.__quality_score(item)
-            taste_score, taste_genre = self.__taste_score(genres, taste)
+            quality = self.quality_score(item)
+            taste_score, taste_genre = self.taste_score(genres, taste)
             recent = self.__recent_score(item.get("date_created"), now)
             favorite = 1.0 if item.get("is_favorite") else 0.0
             in_progress = self.__is_in_progress(item)
@@ -396,7 +396,7 @@ class LibraryRecommendationService:
             return 0.0
 
     @staticmethod
-    def __quality_score(item):
+    def quality_score(item):
         scores = []
         try:
             community = float(item.get("community_rating"))
@@ -416,7 +416,7 @@ class LibraryRecommendationService:
         return sum(value * weight for value, weight in scores) / total_weight
 
     @staticmethod
-    def __taste_profile(history):
+    def taste_profile(history):
         genre_weights = {}
         for index, item in enumerate((history or [])[:50]):
             weight = max(0.2, 1.0 - index / 60.0)
@@ -433,7 +433,7 @@ class LibraryRecommendationService:
         }
 
     @staticmethod
-    def __taste_score(genres, taste):
+    def taste_score(genres, taste):
         matches = []
         for genre in genres or []:
             value = taste.get(genre, 0.0)
@@ -486,8 +486,11 @@ class LibraryRecommendationService:
         return "片库精选"
 
     def __enrich_item(self, server_type, item, cache_namespace):
-        cached = self._cache.get_detail(cache_namespace, item.get("id"))
-        if cached:
+        jellyfin = server_type == "Jellyfin"
+        etag = item.get("etag") if jellyfin else None
+        cacheable = not jellyfin or bool(etag)
+        cached = self._cache.get_detail(cache_namespace, item.get("id")) if cacheable else None
+        if cached and (not jellyfin or cached.get("etag") == etag):
             detail = dict(cached)
             detail["reason"] = item.get("reason") or detail.get("reason")
             detail["score"] = item.get("score")
@@ -567,10 +570,19 @@ class LibraryRecommendationService:
             "score": item.get("score"),
             "played": bool(item.get("played")),
             "playback_position_ticks": self.__position_ticks(item),
-            "detail_route": "media_detail?type=MOV&id=%s" % tmdbid,
+            "detail_route": "/discover?kind=MOV&film=%s" % tmdbid,
             "tmdb_url": tmdb_url
         }
-        self._cache.set_detail(cache_namespace, item.get("id"), detail)
+        if jellyfin:
+            if etag:
+                detail["etag"] = etag
+            for field in ("title", "original_title", "overview", "genres"):
+                if item.get(field):
+                    detail[field] = item[field]
+            if not runtime_minutes:
+                detail["runtime_minutes"] = tmdb_info.get("runtime") or 0
+        if cacheable:
+            self._cache.set_detail(cache_namespace, item.get("id"), detail)
         return detail
 
     def __server_type(self):

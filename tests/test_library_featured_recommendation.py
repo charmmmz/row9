@@ -384,6 +384,28 @@ class LibraryRecommendationServiceTest(TestCase):
         self.assertEqual(translated["genres"], ["剧情"])
         self.assertEqual(media.calls, [(None, True), (None, True)])
 
+    def test_jellyfin_uses_library_fields_and_rechecks_a_changed_etag(self):
+        server = FakeMediaServer([movie("1", title="自定片名", overview="本地简介", etag="v1")])
+        server.get_type = lambda: MediaServerType.JELLYFIN
+        media = FakeMedia()
+        cache = FakeCache()
+        service = LibraryRecommendationService(media_server=server, media=media, cache=cache,
+                                               now=lambda: FIXED_NOW, ratings_provider=lambda *_: [])
+        online = {**media.get_tmdb_info(None, 1), "title": "Online", "overview": "External",
+                  "original_title": "Original", "genres": [{"name": "Drama"}]}
+        with patch.object(media, "get_tmdb_info", return_value=online) as fetch:
+            result = service.get_featured_movie()["data"]
+            self.assertEqual(result["title"], "自定片名")
+            self.assertEqual(result["overview"], "本地简介")
+            self.assertEqual(result["genres"], ["科幻"])
+            self.assertEqual(result["original_title"], "Original")
+            service.get_featured_movie()
+            fetch.assert_called_once()
+            server.candidates[0].update(etag="v2", overview="修订简介")
+            server.library_version = "2026-07-27 11:00:00"
+            self.assertEqual(service.get_featured_movie()["data"]["overview"], "修订简介")
+            self.assertEqual(fetch.call_count, 2)
+
     def test_detail_cache_is_shared_in_memory_without_database_writes(self):
         now = [FIXED_NOW]
         dict_helper = RecordingDictHelper()
@@ -408,8 +430,10 @@ class LibraryRecommendationServiceTest(TestCase):
         self.assertEqual(dict_helper.get_calls, [])
         self.assertEqual(dict_helper.set_calls, [])
 
+        first_cache.set_detail("Jellyfin", "movie-1", {"etag": "new", "title": "本地片名"})
         now[0] += LIBRARY_RECOMMENDATION_DETAIL_TTL + 1
         self.assertIsNone(second_cache.get_detail("Emby", "movie-1"))
+        self.assertEqual(second_cache.get_detail("Jellyfin", "movie-1")["title"], "本地片名")
 
     def test_mobile_featured_contract_flattens_item_for_api_envelope(self):
         featured = {
@@ -523,7 +547,7 @@ class JellyfinFamilyRecommendationAdapterTest(TestCase):
 
     def test_jellyfin_returns_global_candidates_without_history(self):
         request = FakeRequest([
-            FakeResponse({"Items": [self.item]})
+            FakeResponse({"Items": [dict(self.item, Etag="a1")]})
         ])
         client = Jellyfin.__new__(Jellyfin)
         client._host = "http://jellyfin/"
@@ -543,8 +567,9 @@ class JellyfinFamilyRecommendationAdapterTest(TestCase):
         self.assertFalse(request.calls[0][1]["EnableUserData"])
         self.assertEqual(
             set(request.calls[0][1]["Fields"].split(",")),
-            {"Overview", "DateCreated", "Genres", "ProviderIds", "OriginalTitle"}
+            {"Overview", "DateCreated", "Genres", "ProviderIds", "OriginalTitle", "Etag"}
         )
+        self.assertEqual(result["candidates"][0]["etag"], "a1")
         self.assertEqual(result["candidates"][0]["runtime_ticks"], 72000000000)
         self.assertEqual(result["candidates"][0]["community_rating"], 8.2)
 

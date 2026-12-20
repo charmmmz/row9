@@ -54,9 +54,20 @@ export function personInitials(name: string) {
 }
 
 export function lineupView(items: Film[], selection: string | undefined, full: boolean) {
-  const visible = full ? items : items.slice(0, 5)
-  const index = Math.max(0, visible.findIndex((film) => film.key === selection))
-  return { current: visible[index], index, visible }
+  const size = 5
+  const selected = Math.max(0, items.findIndex((film) => film.key === selection))
+  const offset = full ? 0 : selected - selected % size
+  const visible = full ? items : items.slice(offset, offset + size)
+  const index = selected - offset
+  const pages = Math.ceil(items.length / size)
+  function adjacent(step: number) {
+    if (full || pages < 2) return
+    const page = (offset / size + step + pages) % pages
+    return items[Math.min(page * size + index, items.length - 1)]
+  }
+  // Both layouts follow the same selection. Swiping crosses desktop page boundaries.
+  const carousel = { visible: items, index: selected, previous: items[selected - 1], next: items[selected + 1] }
+  return { current: visible[index], index, visible, offset, previous: adjacent(-1), next: adjacent(1), carousel }
 }
 
 export function moved(layout: Layout, index: number, step: number): Layout {

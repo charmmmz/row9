@@ -545,20 +545,12 @@ final class ForYouStore {
         return cards[currentIndex]
     }
 
-    var canAdvance: Bool {
-        cards.count > 1 && !isLoading
-    }
-
     var canUndoFeedback: Bool {
         hiddenCard != nil && !isSendingFeedback
     }
 
     func isInContinueWatching(_ item: ForYouItem) -> Bool {
         item.playbackPositionTicks > 0 || continueWatchingItemIDs.contains(item.itemID)
-    }
-
-    var isCurrentInContinueWatching: Bool {
-        currentCard.map { isInContinueWatching($0.item) } ?? false
     }
 
     func loadIfNeeded() async {
@@ -572,14 +564,6 @@ final class ForYouStore {
     func reload() async {
         didAttemptInitialLoad = true
         await load()
-    }
-
-    func advance() {
-        guard canAdvance else {
-            return
-        }
-        currentIndex = (currentIndex + 1) % cards.count
-        statusMessage = nil
     }
 
     func hideCurrent() async {
@@ -661,7 +645,7 @@ final class ForYouStore {
         guard let item = currentCard?.item,
               !item.itemID.isEmpty,
               !isAddingToContinue,
-              !isCurrentInContinueWatching else {
+              !isInContinueWatching(item) else {
             return
         }
         isAddingToContinue = true

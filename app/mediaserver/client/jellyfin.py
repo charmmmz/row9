@@ -614,7 +614,7 @@ class Jellyfin(_IMediaClient):
         params = {
             "Recursive": True,
             "IncludeItemTypes": "Movie",
-            "Fields": "Overview,DateCreated,Genres,ProviderIds,OriginalTitle",
+            "Fields": "Overview,DateCreated,Genres,ProviderIds,OriginalTitle,Etag" + (",Tags" if user_id else ""),
             "EnableImages": False,
             "EnableUserData": bool(user_id),
             "EnableTotalRecordCount": False
@@ -634,6 +634,7 @@ class Jellyfin(_IMediaClient):
                 "EnableTotalRecordCount": False,
                 "Limit": max(1, min(int(history_limit or 50), 100))
             }
+            history_params["Fields"] += ",Tags"
             history = self.__get_recommendation_items(base_path, history_params)
         return {
             "candidates": candidates,
@@ -662,7 +663,10 @@ class Jellyfin(_IMediaClient):
             "original_title": item.get("OriginalTitle") or "",
             "year": item.get("ProductionYear") or "",
             "overview": item.get("Overview") or "",
+            "etag": item.get("Etag") or "",
             "genres": item.get("Genres") or [],
+            "collection_id": provider_ids.get("TmdbCollection") or item.get("CollectionId"),
+            "tags": item.get("Tags") or [],
             "community_rating": item.get("CommunityRating"),
             "critic_rating": item.get("CriticRating"),
             "date_created": item.get("DateCreated") or "",

@@ -111,6 +111,11 @@ class MediaServer:
             history_limit=history_limit
         )
 
+    def get_lineup_credits(self, user_id, scope, item_ids):
+        from app.mediaserver.lineup import cached_credits
+
+        return cached_credits(self.server, user_id, scope, item_ids)
+
     def get_web_item_url(self, item_id):
         """
         获取当前媒体服务器中指定条目的用户可访问Web地址。

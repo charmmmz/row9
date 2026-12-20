@@ -729,7 +729,7 @@ class Emby(_IMediaClient):
             "Recursive": True,
             "IncludeItemTypes": "Movie",
             "Fields": "Overview,CommunityRating,CriticRating,DateCreated,Genres,"
-                      "ProviderIds,ProductionYear,OriginalTitle,RunTimeTicks",
+                      "ProviderIds,ProductionYear,OriginalTitle,RunTimeTicks" + (",Tags" if user_id else ""),
             "EnableImages": False,
             "EnableUserData": bool(user_id),
             "EnableTotalRecordCount": False
@@ -750,6 +750,7 @@ class Emby(_IMediaClient):
                 "EnableTotalRecordCount": False,
                 "Limit": max(1, min(int(history_limit or 50), 100))
             }
+            history_params["Fields"] += ",Tags"
             history = self.__get_recommendation_items(base_path, history_params)
         return {
             "candidates": candidates,
@@ -779,6 +780,8 @@ class Emby(_IMediaClient):
             "year": item.get("ProductionYear") or "",
             "overview": item.get("Overview") or "",
             "genres": item.get("Genres") or [],
+            "collection_id": provider_ids.get("TmdbCollection") or item.get("CollectionId"),
+            "tags": item.get("Tags") or [v.get("Name") for v in item.get("TagItems") or []],
             "community_rating": item.get("CommunityRating"),
             "critic_rating": item.get("CriticRating"),
             "date_created": item.get("DateCreated") or "",
