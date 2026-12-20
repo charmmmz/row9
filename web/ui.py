@@ -143,6 +143,7 @@ def index(resource_id=None):
             "csrf": session["_ui_csrf"],
             "source": source,
             "logoPreload": True,
+            "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
     )
 
@@ -579,6 +580,7 @@ def companion_capabilities():
     jellyfin = server == "jellyfin"
     return {"permissions": sorted(allowed), "resourceReview": True, "logoPreload": DISCOVER in allowed,
             "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
+            "subtitleCenter": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
@@ -903,6 +905,21 @@ def library_subtitle_automation():
         return {"msg": "未能确认校准状态，请刷新后再试"}, 503
 
 
+@ui.get("/api/web/library/subtitle-center")
+@access(LIBRARY, mobile="library/subtitle-center")
+def library_subtitle_center():
+    from web.backend import subtitle_center
+    if not account_key():
+        return {"msg": "请使用个人账号登录"}, 401
+    try:
+        return subtitle_center.read(request.args, LIBRARY_TYPES, DOWNLOAD in permissions(request_user()))
+    except SubtitleError as error:
+        return {"msg": str(error)}, error.status
+    except Exception as error:
+        log.warn(f"【字幕管理】读取失败：{type(error).__name__}")
+        return {"msg": "未能读取片库字幕，请刷新后重试"}, 503
+
+
 @ui.post("/api/web/library/subtitles/<operation>")
 @access(LIBRARY, mobile="library/subtitles/<operation>", mobile_methods=("POST",))
 def library_subtitles(operation):
@@ -916,8 +933,15 @@ def library_subtitles(operation):
     else:
         signer = URLSafeTimedSerializer(current_app.secret_key, salt=f"subtitle:{owner}:{session['_ui_csrf']}")
     try:
-        return subtitles.handle(operation, request.json, LIBRARY_TYPES, signer, DOWNLOAD in rights,
-                                ORGANIZE in rights, exact_item=native)
+        from web.backend import subtitle_center
+        if operation == "batch":
+            result = subtitle_center.batch(request.json, LIBRARY_TYPES, signer, DOWNLOAD in rights)
+        else:
+            result = subtitles.handle(operation, request.json, LIBRARY_TYPES, signer, DOWNLOAD in rights,
+                                      ORGANIZE in rights, exact_item=native or operation == "adjust")
+        if operation in ("batch", "save", "sync", "adjust"):
+            subtitle_center.changed(request.json["key"])
+        return result
     except SubtitleError as error:
         return {"msg": str(error)}, error.status
     except AssrtError:

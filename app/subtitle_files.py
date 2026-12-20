@@ -58,6 +58,13 @@ def fingerprint(file):
     return digest((str(file), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
 
+def check_sidecar_owner(video):
+    # Two containers with the same stem would both pick up the proposed subtitle.
+    if any(other != video and other.stem == video.stem and other.suffix.lower() in VIDEO_EXTENSIONS
+           for other in video.parent.iterdir()):
+        raise SubtitleError("同名视频无法唯一匹配外挂字幕，请先整理版本")
+
+
 def output_plan(video, tag, extension, source="assrt"):
     """The suggested names and conflict identity are both part of the confirmation."""
     if source not in ("assrt", "opensubtitles"):
@@ -82,6 +89,7 @@ _write_lock = threading.Lock()
 def publish(video, expected, tag, extension, plan, replace, content, source="assrt"):
     """Keep partial downloads invisible. Never truncate the original, including hard links."""
     with _write_lock:
+        check_sidecar_owner(video)
         if (fingerprint(video) != expected or output_plan(video, tag, extension, source) != plan
                 or (replace and not plan["replace"])):
             raise SubtitleError("视频或同名字幕已变更，请重新确认")
@@ -94,6 +102,7 @@ def publish(video, expected, tag, extension, plan, replace, content, source="ass
                 tmp.write(content)
                 tmp.flush()
                 os.fsync(tmp.fileno())
+            check_sidecar_owner(video)
             if fingerprint(video) != expected:
                 raise SubtitleError("视频文件已变更，请重新确认")
             os.chmod(path, stat.S_IMODE(destination.stat().st_mode) & 0o777 if replace else 0o644)

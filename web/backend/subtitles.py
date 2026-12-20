@@ -18,6 +18,7 @@ from web.backend.film_detail import _episode_items, _local_path, subtitle_track,
 
 _TARGET = {"kind", "mid", "item", "season", "episode", "key"}
 _EXTRA = {"list": set(), "sync": {"ticket"}, "search": set(), "preview": {"candidate"},
+          "adjust": {"ticket", "offset_ms", "confirmed"},
           "save": {"ticket", "mode", "confirmed"}}
 
 
@@ -124,7 +125,8 @@ def _open(signer, token, scope, action):
     raise SubtitleError("选择已过期或文件已变更，请重新搜索字幕")
 
 
-def handle(operation, data, types, signer, download, organize, *, exact_item=False):
+def handle(operation, data, types, signer, download, organize, *, exact_item=False,
+           provider_filter="", missing_only=None):
     if not isinstance(data, dict):
         raise SubtitleError("字幕操作参数无效", 400)
     fields = set(data)
@@ -142,14 +144,18 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
     row, streams, remote, item_id, primary = _resolve(data, types, exact_item=exact_item)
     video = local_video(remote, data["kind"])
     backend = None
-    needs_timing = operation in ("list", "sync", "preview") or data.get("sync")
+    needs_timing = operation in ("list", "sync", "adjust", "preview") or data.get("sync")
     if video and needs_timing and re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
         backend = timing.engine()
     identity = fingerprint(video) if video else None
     scope = digest((row.SERVER, row.ITEM_ID, identity, sorted((k, data[k]) for k in _TARGET)))
-    providers = _providers(row.SERVER, item_id, primary) if video and download and operation != "sync" else {}
-    if operation in ("list", "sync"):
-        token = _open(signer, data["ticket"], scope, "sync") if operation == "sync" else None
+    if missing_only and (identity != missing_only or _tracks(streams, _sidecars(video))["chinese"] is not False):
+        raise SubtitleError("文件已变更或无法确认缺少中文字幕，已跳过")
+    providers = _providers(row.SERVER, item_id, primary) if video and download and operation not in ("sync", "adjust") else {}
+    if provider_filter:
+        providers = {k: v for k, v in providers.items() if k == provider_filter}
+    if operation in ("list", "sync", "adjust"):
+        token = _open(signer, data["ticket"], scope, "sync") if operation != "list" else None
         disk = _sidecars(video)
         listing = _tracks(streams, disk)
         sources = timing.describe(backend, video, listing["tracks"], disk, scope,
@@ -160,7 +166,13 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             if token["source"] not in sources:
                 raise SubtitleError("字幕文件已变化，请刷新字幕列表")
             subtitle, current = sources[token["source"]]
-            if current and current["state"] not in ("failed", "review"):
+            if operation == "adjust":
+                if data["confirmed"] is not True or not current or current["state"] != "review":
+                    raise SubtitleError("请先核对待调整的字幕并确认另存", 400)
+                expected = digest((identity, token["source"]))
+                return {"sync": backend.adjust(video, subtitle, item_id=item_id, server=row.SERVER,
+                                               expected=expected, offset_ms=data["offset_ms"])}
+            if current and current["state"] not in ("failed", "review", "stopped"):
                 return {"sync": current}
             return {"sync": timing.enqueue(backend, video, subtitle, item_id, row.SERVER)}
         reason = ""
@@ -217,7 +229,11 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
     content = next(provider.options(selected["sid"], code, selected["name"], selected["key"]), None)
     if not content:
         raise SubtitleError("字幕候选已更新，请重新搜索")
+    if missing_only and _tracks(streams, _sidecars(video))["chinese"] is not False:
+        raise SubtitleError("已有中文字幕，已跳过")
     name = publish(video, identity, selected["tag"], selected["ext"], plan, replace, content, source)
+    from app.subtitle_sync import record_download
+    record_download(video, video.with_name(name))
     saved = {"file": name, "replaced": replace}
     if data.get("sync"):
         saved["sync"] = timing.enqueue(backend, video, video.with_name(name), item_id, row.SERVER)

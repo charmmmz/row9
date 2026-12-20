@@ -73,6 +73,174 @@ class WebSubtitles(TestCase):
             sess["account_key"] = self.user.account_key
             sess["_ui_csrf"] = "csrf"
 
+    def center_setup(self):
+        from web.backend import subtitle_center
+        current = patch.object(subtitle_center, "_current", None)
+        current.start()
+        self.addCleanup(current.stop)
+        self.mock("web.backend.subtitle_center.subtitle_automation._scope").return_value = "scope"
+        self.mock("web.backend.subtitle_center.MediaServer").return_value = self.media
+        self.mock("app.subtitle_sync.Config").return_value.get_config_path.return_value = str(self.root.parent)
+        self.row.ID, self.row.ITEM_TYPE, self.row.TMDBID = 5, "Movie", "12"
+        self.mock("web.backend.subtitle_center.MediaDb").return_value.shelf_rows.return_value = [self.row]
+        self.info["Type"] = "Movie"
+        self.media.server.library_tracks.return_value = {"Items": [self.info], "TotalRecordCount": 1}
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        self.user.mobile_session_id = "phone-session"
+
+    def center(self, native=False, **query):
+        path = "/api/v1/mobile/companion" if native else "/api/web"
+        for _ in range(100):
+            response = self.client.get(path + "/library/subtitle-center", query_string=query,
+                                       headers={"Authorization": "phone"} if native else {})
+            self.assertEqual(response.status_code, 200, response.text[:250])
+            self.assertNotIn(str(self.root), response.text)
+            self.assertNotIn("ticket", response.text)
+            if not response.json["scanning"]:
+                self.assertFalse(response.json["warning"])
+                return response.json
+            time.sleep(.01)
+        self.fail("inventory was not published")
+
+    def test_center_exact_episode_movie_versions_access_and_unknown_languages(self):
+        self.center_setup()
+        self.info["MediaSources"][1]["MediaStreams"] = [dict(Type="Subtitle", Language="und")]
+        self.assertEqual(self.center()["counts"]["missing"], 1)
+        self.assertEqual(self.center(tab="all", source="internal")["total"], 2)
+        self.assertEqual(self.center(native=True, q="demo")["items"][0]["others"][0]["state"], "internal")
+        self.assertEqual(self.center(format="SRT")["items"][0]["entries"][0]["version"]["file_key"],
+                         self.a["file_key"])
+        self.assertEqual(self.center(language="und")["total"], 0)
+        self.user.pris = "我的媒体库"
+        self.assertFalse(self.center(native=True)["items"][0]["entries"][0]["writable"])
+        self.native("batch", 403)
+        self.user.pris = "下载管理"
+        self.assertEqual(self.client.get("/api/web/library/subtitle-center").status_code, 403)
+        self.assertEqual(self.media.server.library_tracks.call_count, 1)
+        self.search.assert_not_called()
+        self.media.server.has_open_subtitles.assert_not_called()
+
+    def test_center_uses_series_parent_and_episode_owner_and_groups_by_season(self):
+        self.center_setup()
+        self.row.ITEM_TYPE = "Series"
+        episodes = [dict(self.info, Type="Episode", Id=f"episode-{n}", SeriesId="item",
+                         ParentIndexNumber=season, IndexNumber=n) for n, season in [(3, 2), (2, 2), (1, 1)]]
+        self.media.server.library_tracks.return_value = {"Items": episodes, "TotalRecordCount": 3}
+        page = self.center(native=True, type="TV")
+        self.assertEqual((page["total"], page["issues"]), (2, 3))
+        entries = page["items"][0]["entries"]
+        self.assertEqual([e["episode"] for e in entries], [2, 3])
+        self.assertEqual(entries[0]["version"]["item_id"], "item")
+        self.media.server.film_episodes.return_value = {"Items": episodes[:2]}
+        self.target.update(kind="TV", season=2, episode=2, key=entries[0]["version"]["file_key"])
+        self.assertFalse(self.native("list")["chinese"])
+
+    def test_center_missing_batch_is_explicit_scoped_and_rechecks_disk(self):
+        self.center_setup()
+        selected = self.center()["items"][0]["entries"][0]
+        params = dict(selection=selected["id"], task="fill", source="assrt", auto=False, confirmed=True)
+        self.call("batch", 400, **params, path="/tmp/no")
+        self.call("batch", 409, **params, key=self.b["file_key"])
+        self.call("batch", 403, **params, csrf="incorrect")
+        with patch("web.backend.subtitles.original_filename", return_value=self.video.name):
+            self.assertEqual(self.native("batch", **params)["file"], self.old.name)
+        self.assertEqual(self.old.read_bytes(), self.content)
+        self.assertEqual(self.center()["issues"], 0)
+        self.assertEqual(self.center(tab="tasks")["items"][0]["entries"][0]["state"], "saved")
+        self.call("batch", 409, **params)
+        self.fetch.assert_called_once()
+
+    def test_center_ambiguous_search_does_not_download(self):
+        self.center_setup()
+        selected = self.center()["items"][0]["entries"][0]
+        self.search.return_value[0]["video_name"] = "Demo 2024 1080p Blu-ray"
+        result = self.call("batch", selection=selected["id"], task="fill", source="assrt", auto=True,
+                           confirmed=True)
+        self.assertIn("skipped", result)
+        self.fetch.assert_not_called()
+        self.assertFalse(self.old.exists())
+
+    def test_center_batch_will_not_guess_between_two_matching_releases(self):
+        self.center_setup()
+        selected = self.center()["items"][0]["entries"][0]
+        self.search.return_value.append(dict(self.search.return_value[0], id=43))
+        with patch("web.backend.subtitles.original_filename", return_value=self.video.name):
+            result = self.call("batch", selection=selected["id"], task="fill", source="assrt", auto=True,
+                               confirmed=True)
+        self.assertIn("skipped", result)
+        self.fetch.assert_not_called()
+        self.downloads.assert_not_called()
+
+    def test_center_copy_avoids_ambiguous_video_and_skips_unavailable_files(self):
+        self.center_setup()
+        self.video.with_suffix(".mp4").write_bytes(b"another version")
+        self.old.write_bytes(self.content)
+        result = self.center(tab="all")
+        self.assertEqual(result["skipped"], 1)
+        self.assertEqual(result["items"][0]["entries"][0]["state"], "unknown")
+        self.assertEqual(result["issues"], 0)
+
+    def test_center_stop_requires_the_active_job_and_download_rights(self):
+        from app import subtitle_sync
+        self.center_setup()
+        self.old.write_bytes(self.content)
+        key = subtitle_sync.pair_key(self.video, self.old)
+        token = "job-1"
+        with patch.dict(subtitle_sync._active, {key: "running"}), patch.dict(subtitle_sync._stoppable, {key: token}):
+            entry = self.center(tab="tasks")["items"][0]["entries"][0]
+            self.assertNotEqual(entry["stop"], token)
+            self.assertEqual(entry["state"], "running")
+            args = dict(task="stop", source="", auto=False, confirmed=True)
+            self.call("batch", 409, selection=entry["id"], **args)
+            self.user.pris = "我的媒体库"
+            self.assertNotIn("stop", self.center(tab="tasks")["items"][0]["entries"][0])
+            self.call("batch", 403, selection=entry["stop"], **args)
+            self.user.pris += ",下载管理"
+            self.native("batch", selection=entry["stop"], **args)
+            self.assertEqual(subtitle_sync._active[key], "stopping")
+            self.native("batch", 409, selection=entry["stop"], **args)
+
+    def test_center_duplicate_check_never_deletes_or_processes_a_replaced_file(self):
+        self.center_setup()
+        other = self.video.with_suffix(".chs.srt")
+        for sub in [self.old, other]:
+            sub.write_bytes(self.content)
+        rows = self.center(tab="all", source="assrt")
+        self.assertEqual(rows["total"], 1)
+        selected = rows["items"][0]["entries"][0]
+        params = dict(selection=selected["id"], task="duplicates", source="", auto=False, confirmed=True)
+        self.assertEqual(set(self.call("batch", **params)["duplicates"][0]), {self.old.name, other.name})
+        self.assertTrue(other.is_file())
+        self.old.write_bytes(b"replaced")
+        self.native("batch", 409, **params)
+
+    def test_center_review_requires_live_signed_ticket_and_explicit_confirmation(self):
+        from app import subtitle_sync
+        self.center_setup()
+        self.old.write_bytes(self.content)
+        self.mock("app.subtitle_sync.available").return_value = True
+        refresh = self.mock("app.subtitle_sync._refresh")
+        pair = subtitle_sync.pair_key(self.video, self.old)
+        subtitle_sync._history(pair, ({"state": "review", "offset_ms": 1200}, None))
+        self.assertEqual(self.center(filter="review")["issues"], 1)
+        track = self.native("list")["tracks"][0]
+        self.assertEqual(track["cue_ms"], [2000])
+        ticket = track["sync_ticket"]
+        self.native("adjust", 400, ticket=ticket, offset_ms=1200, confirmed=False)
+        self.native("adjust", 400, ticket=ticket, offset_ms=True, confirmed=True)
+        self.call("adjust", 409, ticket=ticket, offset_ms=1200, confirmed=True)
+        result = self.native("adjust", ticket=ticket, offset_ms=1200, confirmed=True)
+        self.assertEqual(result["sync"]["state"], "queued")
+        with subtitle_sync._idle:
+            self.assertTrue(subtitle_sync._idle.wait_for(lambda: pair not in subtitle_sync._active, 5))
+        self.assertEqual(self.old.read_bytes(), self.content)
+        corrected = self.center(tab="all", filter="copy")["items"][0]["entries"][0]["track"]["file"]
+        self.assertIn(b"00:00:03,200", (self.root / corrected).read_bytes())
+        self.assertEqual(self.center(tab="tasks", filter="done")["total"], 1)
+        self.native("adjust", 400, ticket=ticket, offset_ms=1200, confirmed=True)
+        refresh.assert_called_once()
+
     def call(self, operation, expected=200, csrf="csrf", **args):
         result = self.client.post("/api/web/library/subtitles/" + operation, json={**self.target, **args},
                                   headers={"X-UI-CSRF": csrf})

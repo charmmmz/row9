@@ -30,7 +30,7 @@ class WebBookmarks(TestCase):
         with (patch("web.ui.ui_assets", return_value={"file": "main.js", "css": ["main.css"]}),
               patch("web.ui.ViewingProfiles.revision", return_value="same-account")):
             self.assertEqual(self.client.get("/").status_code, 200)
-            for path in ("/discover", "/following", "/library", "/activity", "/activity/issues",
+            for path in ("/discover", "/following", "/library", "/library/subtitles", "/activity", "/activity/issues",
                          "/downloads", "/settings", "/search", "/resources", "/resources/abc-123",
                          "/subscriptions", "/operations", "/manage", "/files", "/upgrade"):
                 with self.subTest(path=path):

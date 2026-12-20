@@ -28,7 +28,7 @@ def supported(language, extension):
 def _public(result, video):
     """Never forward engine paths, command lines or diagnostics."""
     if not isinstance(result, dict) or result.get("state") not in (
-            "queued", "running", "aligned", "synced", "review", "failed"):
+            "queued", "running", "aligned", "synced", "review", "failed", "stopping", "stopped"):
         return None
     data = {"state": result["state"]}
     offset = result.get("offset_ms")
@@ -69,8 +69,15 @@ def describe(backend, video, tracks, disk, scope, signer):
         sources[key] = (subtitle, current)
         if current:
             track["sync"] = current
-        if signer and (not current or current["state"] in ("failed", "review")):
+        if signer and (not current or current["state"] in ("failed", "review", "stopped")):
             track["sync_ticket"] = signer.dumps({"scope": scope, "action": "sync", "source": key})
+            if current and current["state"] == "review":
+                from app.subtitle_sync import _read
+                from app.subtitle_offset import sample_times
+                try:
+                    track["cue_ms"] = sample_times(_read(subtitle), subtitle.suffix.lower())
+                except (OSError, ValueError, SubtitleError):
+                    pass
     return sources
 
 

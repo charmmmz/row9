@@ -131,7 +131,7 @@ def _new_item(row):
         return False
 
 
-def _pages(client, kinds, *, ids=None, recent=False):
+def _pages(client, kinds, *, ids=None, recent=False, streams=False):
     offset = 0
     total = None
     seen = set()
@@ -140,6 +140,8 @@ def _pages(client, kinds, *, ids=None, recent=False):
                   "Fields": "Path,MediaSources,DateCreated", "EnableImages": False, "EnableUserData": False,
                   "EnableTotalRecordCount": True, "SortBy": "DateCreated,SortName", "SortOrder": "Descending",
                   "Limit": 100, "StartIndex": offset}
+        if streams:
+            params["Fields"] += ",MediaStreams"
         if ids:
             params["Ids"] = ",".join(ids)
         page = client.library_tracks(params)

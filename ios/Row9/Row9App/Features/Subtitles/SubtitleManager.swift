@@ -5,6 +5,10 @@ struct SubtitleManager: View {
 
     let title: String
     let file: FilmHoldings.Version
+    let startSearch: Bool
+    let initialFile: String?
+    let close: (() -> Void)?
+    let writing: (Bool) -> Void
     let update: (SubtitleListing) -> Void
     @State private var store: SubtitleStore
     @State private var filter = Filter.all
@@ -12,9 +16,15 @@ struct SubtitleManager: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(session: CompanionSession, target: SubtitleTarget, title: String, file: FilmHoldings.Version,
+         startSearch: Bool = false, initialFile: String? = nil, close: (() -> Void)? = nil,
+         writing: @escaping (Bool) -> Void = { _ in },
          update: @escaping (SubtitleListing) -> Void) {
         self.title = title
         self.file = file
+        self.startSearch = startSearch
+        self.initialFile = initialFile
+        self.close = close
+        self.writing = writing
         self.update = update
         // The presenting sheet is keyed by this immutable file and episode.
         _store = State(initialValue: SubtitleStore(session: session, target: target))
@@ -56,13 +66,19 @@ struct SubtitleManager: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.disabled(store.busy == .save)
+                        Button("完成") {
+                            if let close { close() } else { dismiss() }
+                        }.disabled(committing)
                 }
             }
         }
         .tint(Cinema.accent)
-        .interactiveDismissDisabled(store.busy == .save)
-        .task { await store.refresh() }
+        .interactiveDismissDisabled(committing)
+        .onChange(of: committing) { writing(committing) }
+        .task {
+            await store.refresh()
+            if !Task.isCancelled, startSearch, store.listing?.chinese == false { await store.search() }
+        }
         .task(id: scenePhase == .active && store.followingSync) {
             var seconds = 4
             while scenePhase == .active && store.followingSync {
@@ -76,6 +92,13 @@ struct SubtitleManager: View {
             if let listing = store.listing { update(listing) }
         }
         .onChange(of: store.notice) { if store.notice != nil { filter = .external } }
+    }
+
+    private var committing: Bool {
+        switch store.busy {
+        case .save, .sync: true
+        default: false
+        }
     }
 
     @ViewBuilder private var library: some View {
@@ -119,8 +142,11 @@ struct SubtitleManager: View {
     }
 
     private func existing(_ listing: SubtitleListing) -> some View {
-        let rows = listing.tracks.filter {
+        var rows = listing.tracks.filter {
             filter == .all || $0.track.external == (filter == .external)
+        }
+        if let initialFile, let i = rows.firstIndex(where: { $0.track.file == initialFile }), i > 0 {
+            rows.insert(rows.remove(at: i), at: 0)
         }
         return Section {
             if !listing.tracks.isEmpty {
@@ -146,6 +172,9 @@ struct SubtitleManager: View {
                         }
                     }
                     if store.canSync(row) {
+                        if close != nil, row.sync?.state == "review" {
+                            SubtitleAdjustment(store: store, row: row).id(row.track.file)
+                        }
                         Button {
                             Task { await store.sync(row) }
                         } label: {

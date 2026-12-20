@@ -41,10 +41,12 @@ struct SubtitleSync: Decodable, Sendable {
     let confidence: Double?
     let output: String?
 
-    var active: Bool { state == "queued" || state == "running" }
+    var active: Bool { state == "queued" || state == "running" || state == "stopping" }
     var summary: String {
         switch state {
         case "queued": return "等待校准"
+        case "stopping": return "正在停止校准"
+        case "stopped": return "已停止，原字幕已保留"
         case "running": return "正在校准时间轴"
         case "aligned": return "时间轴已匹配"
         case "synced":
@@ -65,7 +67,8 @@ final class SubtitleListing: Decodable, Identifiable, Sendable {
         let sync: SubtitleSync?
         let sync_ticket: String?
         let synced_copy: Bool?
-        private enum Keys: CodingKey { case sync, sync_ticket, synced_copy }
+        let cue_ms: [Int]?
+        private enum Keys: CodingKey { case sync, sync_ticket, synced_copy, cue_ms }
         init(from decoder: Decoder) throws {
             id = decoder.codingPath.last?.intValue ?? 0
             track = try .init(from: decoder)
@@ -73,6 +76,7 @@ final class SubtitleListing: Decodable, Identifiable, Sendable {
             sync = try fields.decodeIfPresent(SubtitleSync.self, forKey: .sync)
             sync_ticket = try fields.decodeIfPresent(String.self, forKey: .sync_ticket)
             synced_copy = try fields.decodeIfPresent(Bool.self, forKey: .synced_copy)
+            cue_ms = try fields.decodeIfPresent([Int].self, forKey: .cue_ms)
         }
     }
     let known: Bool
@@ -286,16 +290,25 @@ final class SubtitleStore {
             && entry.synced_copy != true && entry.sync?.active != true && entry.sync_ticket?.filmText != nil
     }
 
-    func sync(_ entry: SubtitleListing.Entry) async {
+    func sync(_ entry: SubtitleListing.Entry, adjusting offset: Int? = nil) async {
         guard busy == nil, error == nil, page == .library, canSync(entry), let ticket = entry.sync_ticket,
               listing?.tracks.contains(where: { $0.sync_ticket == ticket }) == true else { return }
         struct Submitted: Decodable { let sync: SubtitleSync }
+        if let offset {
+            guard session.subtitleCenter, entry.sync?.state == "review",
+                  offset != 0, (-600000...600000).contains(offset) else { return }
+        }
         busy = .sync(entry.id)
         saved = nil
         saveIssue = nil
         error = nil
         do {
-            let response: Submitted = try await request("sync", ["ticket": ticket])
+            let response: Submitted
+            if let offset {
+                response = try await request("adjust", ["ticket": ticket, "confirmed": true, "offset_ms": offset])
+            } else {
+                response = try await request("sync", ["ticket": ticket])
+            }
             if response.sync.state == "failed" { error = response.sync.summary }
         } catch {
             self.error = error.localizedDescription

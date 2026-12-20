@@ -576,6 +576,7 @@ final class CompanionSession {
     private(set) var libraryMetadata = false
     private(set) var logoPreload = false
     private(set) var subtitleManagement = false
+    private(set) var subtitleCenter = false
     private(set) var connectionError: String?
     private(set) var unread = 0
     private(set) var revision = 0
@@ -604,6 +605,7 @@ final class CompanionSession {
             let libraryMetadata: Bool?
             let logoPreload: Bool?
             let subtitleManagement: Bool?
+            let subtitleCenter: Bool?
         }
         do {
             let access: Access = try await api.companion("capabilities")
@@ -614,6 +616,7 @@ final class CompanionSession {
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
             subtitleManagement = access.subtitleManagement == true && can("我的媒体库")
+            subtitleCenter = subtitleManagement && access.subtitleCenter == true
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
             watchLater.setAccess(canWatchLater)
             supportsFavorites = access.favorites == true
@@ -634,6 +637,7 @@ final class CompanionSession {
             libraryMetadata = false
             logoPreload = false
             subtitleManagement = false
+            subtitleCenter = false
             canWatchLater = false
             watchLater.setAccess(false)
             supportsFavorites = false
@@ -651,6 +655,7 @@ final class CompanionSession {
             guard !Task.isCancelled else { return }
             canWatchLater = false
             subtitleManagement = false
+            subtitleCenter = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionError = error.localizedDescription

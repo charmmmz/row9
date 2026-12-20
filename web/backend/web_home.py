@@ -28,7 +28,7 @@ DESTINATIONS = {
 PAGES = (
     "/", "/discover", "/following", "/library", "/activity", "/activity/issues",
     "/downloads", "/search", "/resources", "/settings", "/manage", "/operations",
-    "/files", "/subscriptions", "/upgrade",
+    "/files", "/subscriptions", "/upgrade", "/library/subtitles",
 )
 RESOURCE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 # Carry navigation state, never credentials or operation tickets, through the login form.

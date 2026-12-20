@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  Captions,
   Compass,
   History,
   Inbox,
@@ -73,6 +74,13 @@ export const filmSearch = {
 export const canManage =
   session.admin || ['站点管理', '系统设置', '服务', '下载管理', '媒体整理'].some(allowed)
 export const additional: Page[] = [
+  {
+    path: '/library/subtitles',
+    name: '字幕管理',
+    icon: Captions,
+    visible: allowed('我的媒体库') && !!session.subtitleCenter,
+    component: () => import('./SubtitleCenter.vue'),
+  },
   { path: '/settings', name: '设置', icon: User, visible: true, component: () => import('./Profile.vue') },
   {
     path: '/manage',

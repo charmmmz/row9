@@ -4,14 +4,16 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 from collections import OrderedDict, deque
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -60,13 +62,15 @@ class _Job:
     key: str
     item_id: str
     server: str
+    adjustment: int = 0
 
     def check(self):
         if pair_key(self.video, self.subtitle) != self.key:
             raise SubtitleError("视频或字幕已变化")
         # A longer video name may now own this sidecar (Movie vs Movie.4K).
         for sibling in self.video.parent.iterdir():
-            if (sibling.suffix.lower() in VIDEO_EXTENSIONS and sibling.stem.startswith(self.video.stem + ".")
+            if (sibling != self.video and sibling.suffix.lower() in VIDEO_EXTENSIONS
+                    and (sibling.stem == self.video.stem or sibling.stem.startswith(self.video.stem + "."))
                     and self.subtitle.name.startswith(sibling.stem + ".")):
                 raise SubtitleError("字幕所属版本已变化")
 
@@ -102,6 +106,12 @@ def _publish(job, content):
         os.fsync(tmp.fileno())
         os.fchmod(tmp.fileno(), 0o644)
         job.check()
+        # Close the cancellation window before the first atomic link. A late stop
+        # must never tell the caller that an already published file was cancelled.
+        with _lock:
+            if _active.get(job.key) == "stopping":
+                raise _Stopped
+            _stoppable.pop(job.key, None)
         for number in range(1, 1001):
             extra = "" if number == 1 else f".{number}"
             dest = parent / f"{job.video.stem}.{_MARK}{extra}{suffix}"
@@ -121,6 +131,11 @@ def _run(job):
     job.check()
     original = _read(job.subtitle)
     ext = job.subtitle.suffix.lower()
+    if job.adjustment:
+        from app.subtitle_offset import shifted
+        result = shifted(original, ext, job.adjustment)
+        dest = _publish(job, result)
+        return dict(state="synced", output=dest.name, offset_ms=job.adjustment)
     # Never give the engine a writable original or let guesses enter the library.
     with tempfile.TemporaryDirectory(prefix="row9-timing-") as folder:
         source = Path(folder) / ("source" + ext)
@@ -140,12 +155,12 @@ def _run(job):
         confidence = report.get("confidence")
         if type(confidence) in (int, float) and math.isfinite(confidence) and 0 <= confidence <= 1:
             result["confidence"] = confidence
-        if proc.returncode in (2, 3) or report.get("verdict") != "solid":
-            return dict(result, state="review")
         # A single offset cannot describe a different cut or a changing frame rate.
         shift = report.get("offset_ms")
         if report.get("mode") == "auto/shifted" and type(shift) is int:
             result["offset_ms"] = shift
+        if proc.returncode in (2, 3) or report.get("verdict") != "solid":
+            return dict(result, state="review")
         if report.get("unchanged") is True or ("offset_ms" in result and abs(shift) < _MIN_SHIFT):
             return dict(result, state="aligned")
         if report.get("written") is not True:
@@ -178,12 +193,36 @@ def _history(key, record=None):
         if record is None:
             row = db.execute("SELECT result, stamp FROM history WHERE key = ?", (key,)).fetchone()
             if row:
-                return json.loads(row[0]), row[1]
+                result = json.loads(row[0])
+                result.pop("completed", None)
+                return result, row[1]
         else:
             result, stamp = record
             db.execute("CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, result TEXT, stamp TEXT)")
-            db.execute("INSERT OR REPLACE INTO history VALUES (?, ?, ?)", (key, json.dumps(result), stamp))
+            db.execute("INSERT OR REPLACE INTO history VALUES (?, ?, ?)",
+                       (key, json.dumps(dict(result, completed=int(time.time()))), stamp))
             db.execute("DELETE FROM history WHERE rowid <= (SELECT MAX(rowid) FROM history) - 100000")
+
+
+def record_download(video, subtitle):
+    """The inventory joins the event only while this exact file still exists."""
+    try:
+        _history("download:" + digest((fingerprint(video), fingerprint(subtitle))), ({"state": "saved"}, None))
+    except Exception as exc:
+        log.warn(f"【字幕管理】下载记录未保存：{type(exc).__name__}")
+
+
+def event_times():
+    path = Path(Config().get_config_path()) / "cache" / "subtitle-sync.sqlite3"
+    if not path.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(path, timeout=0.25)) as db:
+            return {k: t for k, t in db.execute(
+                "SELECT key, json_extract(result, '$.completed') FROM history ORDER BY rowid DESC LIMIT 10000"
+            ) if type(t) is int}
+    except sqlite3.Error:
+        return {}
 
 
 _lock = threading.Lock()
@@ -191,6 +230,24 @@ _idle = threading.Condition(_lock)
 _pending = deque()
 _active = {}
 _recent = OrderedDict()
+_stoppable = {}
+
+
+class _Stopped(Exception):
+    pass
+
+
+def stop_token(key):
+    with _lock:
+        return _stoppable.get(key)
+
+
+def stop(key, token):
+    with _lock:
+        if not token or _stoppable.get(key) != token:
+            raise SubtitleError("校准任务已变化或正在保存，请刷新")
+        del _stoppable[key]
+        _active[key] = "stopping"
 
 
 def _lookup(key, video):
@@ -216,36 +273,60 @@ def status(video: Path, subtitle: Path) -> dict | None:
         return _lookup(key, video)
 
 
+def recent_states():
+    """Only fingerprints cross the worker boundary. No library I/O when polling."""
+    with _lock:
+        return {**{k: v[0]["state"] for k, v in _recent.items()}, **_active}
+
+
+def adjust(video, subtitle, *, item_id, server, expected, offset_ms):
+    job = _job(video, subtitle, item_id, server)
+    if job.key != expected:
+        raise SubtitleError("视频或字幕已变化，请刷新")
+    from app.subtitle_offset import shifted
+    shifted(_read(subtitle), subtitle.suffix.lower(), offset_ms)
+    with _lock:
+        current = _lookup(job.key, video)
+        if not current or current["state"] != "review":
+            raise SubtitleError("校准状态已变化，请重新核对")
+        return _enqueue(replace(job, adjustment=offset_ms))
+
+
 def _job(video, subtitle, item_id, server):
     if server not in ("Jellyfin", "Emby") or not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
         raise SubtitleError("无法定位媒体服务器条目")
     return _Job(video, subtitle, pair_key(video, subtitle), item_id, server)
 
 
-def _enqueue(job):
+def _enqueue(job, *, interactive=False):
     if len(_active) >= _MAX_JOBS:
         return {"state": "failed"}
     _pending.append(job)
     _active[job.key] = "queued"
+    if interactive:
+        _stoppable[job.key] = secrets.token_hex(16)
     if len(_active) == 1:
         try:
             threading.Thread(target=_work, name="subtitle-sync", daemon=True).start()
         except RuntimeError:
             del _active[job.key]
+            _stoppable.pop(job.key, None)
             _pending.pop()
             return {"state": "failed"}
     return {"state": "queued"}
 
 
-def submit(video: Path, subtitle: Path, *, item_id: str, server: str) -> dict:
+def submit(video: Path, subtitle: Path, *, item_id: str, server: str, expected=None) -> dict:
     job = _job(video, subtitle, item_id, server)
+    if expected is not None and job.key != expected:
+        raise SubtitleError("视频或字幕已变更，请刷新")
     if not available():
         return {"state": "failed"}
     with _lock:
         previous = _lookup(job.key, video)
-        if previous and previous["state"] not in ("failed", "review"):
+        if previous and previous["state"] not in ("failed", "review", "stopped"):
             return previous
-        return _enqueue(job)
+        return _enqueue(job, interactive=True)
 
 
 def run_background(video, subtitle, *, item_id, server, expected, stopped):
@@ -274,13 +355,23 @@ def _work():
     while True:
         with _lock:
             job = _pending.popleft()
-            _active[job.key] = "running"
+            stopped = _active[job.key] == "stopping"
+            if not stopped:
+                _active[job.key] = "running"
         try:
+            if stopped:
+                raise _Stopped
             result = _run(job)
             stamp = fingerprint(job.video.parent / result["output"]) if "output" in result else None
+        except _Stopped:
+            result, stamp = {"state": "stopped"}, None
         except Exception as error:
             log.warn(f"【字幕校准】校准失败：{type(error).__name__}")
             result, stamp = {"state": "failed"}, None
+        with _lock:
+            _stoppable.pop(job.key, None)
+            if _active[job.key] == "stopping":
+                result, stamp = {"state": "stopped"}, None
         if result["state"] == "synced":
             try:
                 _refresh(job)

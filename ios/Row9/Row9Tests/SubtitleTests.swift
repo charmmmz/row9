@@ -31,10 +31,22 @@ private final class SubtitleProtocol: URLProtocol {
             throw URLError(.userAuthenticationRequired)
         }
         if url.lastPathComponent == "capabilities" {
+            if host == "center.invalid" {
+                return (200, #"{"permissions":["我的媒体库","下载管理"],"subtitleManagement":true,"subtitleCenter":true}"#)
+            }
             if host == "legacy.invalid" { return (200, #"{"permissions":["我的媒体库","下载管理"]}"#) }
             if host == "denied.invalid" { return (200, #"{"permissions":["下载管理"],"subtitleManagement":true}"#) }
             if host == "readonly.invalid" { return (200, #"{"permissions":["我的媒体库"],"subtitleManagement":true}"#) }
             return (200, #"{"permissions":["我的媒体库","下载管理","媒体整理"],"subtitleManagement":true}"#)
+        }
+        if host == "center.invalid", url.lastPathComponent == "subtitle-center" {
+            return (200, #"""
+            {"items":[{"id":"series","film":{"key":"TV:42","type":"TV","title":"Demo","tmdbid":"42","item_id":"parent"},
+              "entries":[{"id":"episode-a","season":2,"episode":4,"writable":true,"state":"missing","track":null,
+                "version":{"item_id":"series","file_key":"\#(versionKey)","file":"S02E04.mkv"}}],"others":[]}],
+              "issues":1,"scanning":false,"active":false,"engine":true,"counts":{"missing":1},"formats":["SRT"],
+              "sources":[],"languages":[],"page":1,"pages":1,"total":1,"skipped":0,"warning":"","checked":1,"expected":1}
+            """#)
         }
         if url.lastPathComponent == "subtitle-preferences" {
             let mode = host == "skip.invalid" ? "skip" : "ask"
@@ -147,6 +159,50 @@ private final class SubtitleProtocol: URLProtocol {
 
 @MainActor
 struct SubtitleTests {
+    @Test func centerUsesPersonalAccessAndExactVersionAcrossPages() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubtitleProtocol.self]
+        let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://center.invalid")),
+                                   session: URLSession(configuration: config), token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        await session.connect()
+        #expect(session.subtitleCenter)
+        let store = SubtitleCenterStore(session: session)
+        await store.load()
+        let first = try #require(store.visible.first)
+        #expect(first.target.item == "series")
+        #expect(first.target.episodeLabel == "S02E04")
+        #expect(first.target.key == versionKey)
+        #expect(first.target.mid == "42")
+        store.changeBatch()
+        store.toggle(store.visible)
+        #expect(store.chosen(.fill).count == 1)
+        #expect(store.chosen(.sync).isEmpty)
+        let fields = first.fields(.fill, source: "assrt", auto: true)
+        #expect(fields["selection"] as? String == "episode-a")
+        #expect(fields["source"] as? String == "assrt")
+        #expect(fields["episode"] as? Int == 4)
+        #expect(fields["file"] == nil)
+        let previous = store.query
+        store.query.page = 2
+        store.change(previous)
+        #expect(store.picks.count == 1)
+        store.query.language = "eng"
+        store.change(previous)
+        #expect(store.picks.isEmpty)
+        #expect(store.query.page == 1)
+    }
+
+    @Test func earlierServersKeepSingleFileManagementWithoutCenter() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubtitleProtocol.self]
+        let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://readonly.invalid")),
+                                   session: URLSession(configuration: config), token: "personal")
+        let session = CompanionSession(api: api)
+        await session.connect()
+        #expect(session.subtitleManagement)
+        #expect(!session.subtitleCenter)
+    }
     private func decode<T: Decodable>(_ body: String) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(body.utf8))
     }

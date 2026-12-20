@@ -19,6 +19,23 @@ from app.subtitle_files import SubtitleError
 
 
 class SubtitleSync(TestCase):
+    def test_manual_adjustment_preserves_encoding_text_and_cue_duration(self):
+        from app.subtitle_offset import shifted
+        srt = "1\r\n00:00:59,500 --> 00:01:01,021\r\n原文 00:00:01,000\r\n"
+        for codec in ["utf-16", "utf-8-sig", "gb18030"]:
+            self.assertEqual(shifted(srt.encode(codec), ".srt", 1240).decode(codec),
+                             srt.replace("00:00:59,500", "00:01:00,740")
+                             .replace("00:01:01,021", "00:01:02,261"))
+        ass = b"Dialogue: 0,0:01:02.50,0:01:04.70,Default,,0,0,0,,sample"
+        for ext in (".ass", ".ssa"):
+            self.assertIn(b"0:01:01.64,0:01:03.84", shifted(ass, ext, -860))
+            with self.assertRaises(SubtitleError):
+                shifted(ass, ext, 19)
+        with self.assertRaises(SubtitleError):
+            shifted(srt.encode(), ".srt", -60000)
+        with self.assertRaises(SubtitleError):
+            shifted(srt.encode() + b"\n00:bad --> 0", ".srt", 150)
+
     original = "1\n00:00:01,000 --> 00:00:02,000\n简体中文\n".encode()
     corrected = original.replace(b"00:00:0", b"00:00:1")
 
@@ -106,6 +123,37 @@ class SubtitleSync(TestCase):
         result = sync.status(self.video, self.sub)
         self.assertEqual((self.folder / result["output"]).read_bytes(), self.corrected)
         self.assertEqual(self.output.read_bytes(), b"changed outside Row 9")
+
+    def test_stopping_running_and_queued_work_never_publishes_or_cancels_a_retry(self):
+        started, release = threading.Event(), threading.Event()
+        proc = self.fake(hook=lambda: (started.set(), release.wait(4)))
+        second = self.video.with_suffix(".zh-TW.srt")
+        second.write_bytes(self.original)
+        first_key = sync.pair_key(self.video, self.sub)
+        self.enqueue()
+        try:
+            self.assertTrue(started.wait(2))
+            self.enqueue(second)
+            second_key = sync.pair_key(self.video, second)
+            old = sync.stop_token(first_key)
+            with self.assertRaises(SubtitleError):
+                sync.stop(first_key, sync.stop_token(second_key))
+            sync.stop(first_key, old)
+            sync.stop(second_key, sync.stop_token(second_key))
+            self.assertEqual(sync.status(self.video, self.sub)["state"], "stopping")
+        finally:
+            release.set()
+        self.wait()
+        self.assertEqual(proc.call_count, 1)
+        self.assertEqual(sync.status(self.video, self.sub)["state"], "stopped")
+        self.assertEqual(sync.status(self.video, second)["state"], "stopped")
+        self.assertFalse(self.output.exists())
+        self.refresh.assert_not_called()
+        self.enqueue()
+        with self.assertRaises(SubtitleError):
+            sync.stop(first_key, old)
+        self.wait()
+        self.assertTrue(self.output.exists())
 
     def test_review_timeout_and_noop_never_publish_even_if_cli_writes(self):
         for i, (fields, state) in enumerate([

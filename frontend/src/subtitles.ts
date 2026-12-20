@@ -1,5 +1,5 @@
 export type SubtitleSync = {
-  state: 'queued' | 'running' | 'aligned' | 'synced' | 'review' | 'failed'
+  state: 'queued' | 'running' | 'aligned' | 'synced' | 'review' | 'failed' | 'stopping' | 'stopped'
   offset_ms?: number
   confidence?: number
   output?: string
@@ -19,6 +19,7 @@ export type Track = {
   sync?: SubtitleSync
   sync_ticket?: string
   synced_copy?: boolean
+  cue_ms?: number[]
 }
 export type SubtitleListing = {
   known: boolean
@@ -71,7 +72,7 @@ export type Output = {
 }
 
 export function syncing(track: Track) {
-  return track.sync?.state === 'queued' || track.sync?.state === 'running'
+  return track.sync?.state === 'queued' || track.sync?.state === 'running' || track.sync?.state === 'stopping'
 }
 
 export function canSync(track: Track) {
@@ -84,6 +85,8 @@ export function syncLabel(track: Track) {
   const { state, offset_ms: offset } = track.sync
   switch (state) {
     case 'queued': return '等待校准'
+    case 'stopping': return '正在停止校准'
+    case 'stopped': return '已停止，原字幕已保留'
     case 'running': return '正在校准时间轴'
     case 'aligned': return '时间轴已匹配'
     case 'synced':

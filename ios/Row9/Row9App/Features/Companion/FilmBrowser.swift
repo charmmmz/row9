@@ -64,6 +64,7 @@ struct FilmBrowser: View {
     @State private var text = ""
     @State private var filter = "all"
     @State private var shelf = ShelfFilters()
+    @State private var managingSubtitles = false
     @State private var find = false
     @State private var reload = 0
 
@@ -127,6 +128,10 @@ struct FilmBrowser: View {
             await refresh()
         }
         .onChange(of: filter) { selected = nil }
+        .fullScreenCover(isPresented: $managingSubtitles) {
+            SubtitleCenter(session: session)
+        }
+        .onChange(of: session.subtitleCenter) { if !session.subtitleCenter { managingSubtitles = false } }
         .onChange(of: session.changes) {
             Task { await refresh(preservingPages: true) }
         }
@@ -139,6 +144,12 @@ struct FilmBrowser: View {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                 }.accessibilityLabel("关闭添加订阅")
             } else if library {
+                if session.subtitleCenter {
+                    Button { managingSubtitles = true } label: {
+                        Image(systemName: "captions.bubble").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("字幕管理").accessibilityIdentifier("library.subtitleCenter")
+                }
                 if canFilter {
                     Menu {
                         Toggle("4K", isOn: $shelf.uhd)

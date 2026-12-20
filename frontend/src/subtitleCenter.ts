@@ -1,0 +1,80 @@
+import type { Edition, ShelfItem } from './library'
+import type { Track } from './subtitles'
+
+export const sections = { issues: '待处理', all: '全部字幕', tasks: '任务记录' }
+export const filters = {
+  issues: { missing: '缺少中文', review: '待核对', failed: '校准失败' },
+  all: { external: '外挂', internal: '内嵌', copy: '校时版' },
+  tasks: { active: '进行中', review: '待核对', failed: '失败', done: '已完成' },
+}
+export const states = {
+  missing: '缺少中文', review: '待核对', failed: '校准失败', ready: '未校准', external: '外挂字幕',
+  unknown: '尚未探测', internal: '内嵌字幕', copy: '校时版', queued: '排队中', running: '校准中',
+  aligned: '已对齐', synced: '已校准', saved: '已下载',
+  stopping: '停止中', stopped: '已停止',
+}
+export type CenterTab = keyof typeof sections
+export type FileEntry = {
+  id: string
+  version: Pick<Edition, 'file_key' | 'item_id' | 'file' | 'resolution' | 'size' | 'source' | 'sound' | 'carrier' | 'enhanced' | 'effect'>
+  season: number
+  episode: number
+  state: keyof typeof states
+  track: Track | null
+  writable: boolean
+  time?: number
+  stop?: string
+}
+export type CenterRow = {
+  id: string
+  film: Pick<ShelfItem, 'key' | 'type' | 'title' | 'original_title' | 'tmdbid' | 'year' | 'item_id' | 'image' | 'media_server'>
+  entries: FileEntry[]
+  others: FileEntry[]
+}
+export type CenterPage = {
+  items: CenterRow[]
+  issues: number
+  counts: Record<string, number>
+  formats: string[]
+  languages: string[]
+  sources: string[]
+  total: number
+  pages: number
+  page: number
+  scanning: boolean
+  checked: number
+  expected: number
+  skipped: number
+  warning: string
+  active: boolean
+  engine: boolean
+}
+export type Selected = { film: CenterRow['film']; entry: FileEntry }
+export const operations = { fill: '补全中文', sync: '校准', retry: '重试', duplicates: '检查重复', stop: '停止' }
+export type Operation = keyof typeof operations
+export function episodeName(e: FileEntry) {
+  return e.episode ? 'S' + String(e.season).padStart(2, '0') + 'E' + String(e.episode).padStart(2, '0') : ''
+}
+export function actionable(e: FileEntry, op: Operation, engine: boolean) {
+  if (!e.writable || e.state === 'saved') return false
+  if (op === 'stop') return !!e.stop && ['queued', 'running'].includes(e.state)
+  if (op === 'fill') return e.state === 'missing'
+  if (!e.track?.external || e.state === 'missing') return false
+  if (op === 'duplicates') return true
+  return engine && (op === 'retry' ? e.state === 'failed' : ['failed', 'review', 'ready', 'stopped'].includes(e.state))
+}
+export function targets(rows: Selected[], op: Operation, engine: boolean) {
+  const unique = new Map<string, Selected>()
+  for (const item of rows) {
+    if (!actionable(item.entry, op, engine)) continue
+    const id = op === 'duplicates' ? item.entry.version.file_key : item.entry.id
+    if (id) unique.set(id, item)
+  }
+  return [...unique.values()]
+}
+export function batchRequest({ film, entry }: Selected, task: Operation, source: string, auto: boolean) {
+  return {
+    kind: film.type, item: entry.version.item_id, mid: String(film.tmdbid || 'local'), key: entry.version.file_key,
+    season: entry.season, episode: entry.episode, selection: task === 'stop' ? entry.stop : entry.id, task, source, auto, confirmed: true,
+  }
+}

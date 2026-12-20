@@ -48,6 +48,7 @@ export type Feed = { cursor: string; reset: boolean; changed: Download[]; remove
 
 export const session: {
   logoPreload?: boolean
+  subtitleCenter?: boolean
   permissions: string[]
   csrf: string
   source: string
