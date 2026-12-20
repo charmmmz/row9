@@ -566,6 +566,7 @@ def companion_capabilities():
     server = ViewingProfiles().kind
     jellyfin = server == "jellyfin"
     return {"permissions": sorted(allowed), "resourceReview": True,
+            "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
@@ -864,16 +865,20 @@ def film_subscription():
 
 
 @ui.post("/api/web/library/subtitles/<operation>")
-@access(LIBRARY)
+@access(LIBRARY, mobile="library/subtitles/<operation>", mobile_methods=("POST",))
 def library_subtitles(operation):
     owner = account_key()
     if not owner:
         return {"msg": "请使用个人账号登录"}, 401
-    rights = permissions(current_user)
-    signer = URLSafeTimedSerializer(current_app.secret_key, salt=f"subtitle:{owner}:{session['_ui_csrf']}")
+    rights = permissions(request_user())
+    native = request.endpoint == "ui.companion_library_subtitles"
+    if native:
+        signer = _personal_signer("subtitle", owner)
+    else:
+        signer = URLSafeTimedSerializer(current_app.secret_key, salt=f"subtitle:{owner}:{session['_ui_csrf']}")
     try:
         return subtitles.handle(operation, request.json, LIBRARY_TYPES, signer, DOWNLOAD in rights,
-                                ORGANIZE in rights)
+                                ORGANIZE in rights, exact_item=native)
     except SubtitleError as error:
         return {"msg": str(error)}, error.status
     except AssrtError:

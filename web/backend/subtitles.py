@@ -1,4 +1,4 @@
-"""Version-scoped subtitle browser and two-step subtitle delivery for the Web library."""
+"""Version-scoped subtitle management for the Web and native clients."""
 
 import os
 import re
@@ -18,7 +18,7 @@ _EXTRA = {"list": set(), "search": set(), "preview": {"candidate"},
           "save": {"ticket", "mode", "confirmed"}}
 
 
-def _resolve(data, types):
+def _resolve(data, types, *, exact_item):
     kind, mid, item = data["kind"], data["mid"], data["item"]
     season, episode = data["season"], data["episode"]
     if (kind not in ("MOV", "TV") or not all(isinstance(data[k], str) for k in ("mid", "item", "key"))
@@ -37,7 +37,11 @@ def _resolve(data, types):
                                tmdbid=None if mid == "local" else mid, item_id=item)
     if not any(r.ITEM_ID == item for r in rows):
         raise SubtitleError("馆藏记录已变更，请重新打开片库")
+    # The app sends the owner of the selected file. Older Web clients send
+    # the shelf item even when another copy of the title owns that file.
     for row in rows:
+        if exact_item and row.ITEM_ID != item:
+            continue
         if not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", row.ITEM_ID or ""):
             continue
         if kind == "TV":
@@ -91,7 +95,7 @@ def _open(signer, token, scope, action):
     raise SubtitleError("选择已过期或文件已变更，请重新搜索字幕")
 
 
-def handle(operation, data, types, signer, download, organize):
+def handle(operation, data, types, signer, download, organize, *, exact_item=False):
     if operation not in _EXTRA or set(data) != _TARGET | _EXTRA[operation]:
         raise SubtitleError("字幕操作参数无效", 400)
     if operation != "list" and not download:
@@ -101,7 +105,7 @@ def handle(operation, data, types, signer, download, organize):
             raise SubtitleError("请明确确认是否替换同名外挂字幕", 400)
         if data["mode"] == "replace" and not organize:
             raise SubtitleError("替换外挂字幕需要媒体整理权限", 403)
-    row, streams, remote = _resolve(data, types)
+    row, streams, remote = _resolve(data, types, exact_item=exact_item)
     video = local_video(remote, data["kind"])
     provider = CandidateSource()
     if operation == "list":

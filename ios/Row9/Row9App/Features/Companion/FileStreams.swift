@@ -2,8 +2,11 @@ import SwiftUI
 
 struct FileStreams: View {
     let file: FilmHoldings.Version
-    let showFolder: Bool
-    let api: NastoolAPIClient
+    let session: CompanionSession
+    let title: String
+    let target: SubtitleTarget?
+    let update: (SubtitleTarget, SubtitleListing) -> Void
+    @State private var managing: SubtitleTarget?
     @State private var inspection: FilmHoldings.Version.Inspection?
     @AppStorage("row9.streams.video") private var videoOpen = false
     @AppStorage("row9.streams.audio") private var audioOpen = true
@@ -41,7 +44,7 @@ struct FileStreams: View {
                         .foregroundStyle(Cinema.quiet)
                 }
                 Text(file.file?.filmText ?? "未提供文件名")
-                if showFolder, let folder = file.folder?.filmText {
+                if session.can("媒体整理"), let folder = file.folder?.filmText {
                     Text(folder).foregroundStyle(Cinema.quiet)
                 }
             }
@@ -50,10 +53,16 @@ struct FileStreams: View {
         }
         .task(id: file.stream_probe) {
             guard let target = file.stream_probe else { return }
-            let result = try? await api.streamDetails(target)
+            let result = try? await session.api.streamDetails(target)
             guard !Task.isCancelled, result?.key == target.key else { return }
             inspection = result
         }
+        .sheet(item: $managing) { selected in
+            SubtitleManager(session: session, target: selected, title: title, file: file) { listing in
+                update(selected, listing)
+            }
+        }
+        .onChange(of: session.subtitleManagement) { if !session.subtitleManagement { managing = nil } }
     }
 
     @ViewBuilder private var audio: some View {
@@ -125,6 +134,22 @@ struct FileStreams: View {
         } else {
             StreamHeader(title: "字幕", icon: "captions.bubble",
                          summary: file.subtitles == nil ? "暂无信息" : "未发现字幕", expanded: nil)
+        }
+        if session.subtitleManagement, let target {
+            Button {
+                managing = target
+            } label: {
+                HStack {
+                    Label("字幕管理", systemImage: "captions.bubble")
+                    Spacer()
+                    if session.can("下载管理") {
+                        Text("搜索与下载").font(.footnote).foregroundStyle(Cinema.quiet)
+                    }
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                }
+                .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .tint(Cinema.accent).accessibilityIdentifier("subtitles.manage")
         }
     }
 }

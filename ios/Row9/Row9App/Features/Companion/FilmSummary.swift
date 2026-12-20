@@ -438,9 +438,12 @@ struct FilmSummary: View {
             }
             if let holdings, let file = currentFile {
                 FilmEditions(holdings: holdings, episode: currentEpisode, selection: $version)
-                FileStreams(file: file, showFolder: session.can("媒体整理"), api: session.api)
-                    .id(file.file_key?.filmText ?? "\(currentEpisode ?? 0):\(version)")
-                    .padding(.top, 6)
+                let target = SubtitleTarget(film: film, file: file, season: number, episode: currentEpisode)
+                FileStreams(file: file, session: session, title: film.title, target: target) { target, listing in
+                    self.holdings?.updateSubtitles(listing, for: target, season: number)
+                }
+                .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(version))")
+                .padding(.top, 6)
             } else if !film.isTV, !description.isEmpty {
                 Text(description).font(.caption).foregroundStyle(Cinema.quiet)
             }

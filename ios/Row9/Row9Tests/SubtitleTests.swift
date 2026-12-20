@@ -1,0 +1,245 @@
+import Foundation
+import Testing
+
+@testable import Row9
+
+private let versionKey = String(repeating: "a", count: 64)
+
+/// Each session has its own host so these fixtures can run concurrently.
+private final class SubtitleProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        do {
+            let url = try #require(request.url)
+            let (status, body) = try reply(url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    private func reply(_ url: URL) throws -> (Int, String) {
+        let host = url.host ?? ""
+        guard request.value(forHTTPHeaderField: "Authorization") == "personal",
+              !request.httpShouldHandleCookies, url.path.hasPrefix("/api/v1/mobile/companion/") else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        if url.lastPathComponent == "capabilities" {
+            if host == "legacy.invalid" { return (200, #"{"permissions":["我的媒体库","下载管理"]}"#) }
+            if host == "denied.invalid" { return (200, #"{"permissions":["下载管理"],"subtitleManagement":true}"#) }
+            if host == "readonly.invalid" { return (200, #"{"permissions":["我的媒体库"],"subtitleManagement":true}"#) }
+            return (200, #"{"permissions":["我的媒体库","下载管理","媒体整理"],"subtitleManagement":true}"#)
+        }
+        if url.lastPathComponent == "subtitle-preferences" {
+            let mode = host == "skip.invalid" ? "skip" : "ask"
+            return (200, #"{"language":"zh-CN","duplicate":"\#(mode)"}"#)
+        }
+        guard request.httpMethod == "POST", url.path.hasPrefix("/api/v1/mobile/companion/library/subtitles/") else {
+            throw URLError(.badURL)
+        }
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                body.append(contentsOf: buffer.prefix(count))
+            }
+        }
+        let args = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        guard args["item"] as? String == "series", args["mid"] as? String == "local",
+              args["kind"] as? String == "TV", args["season"] as? Int == 2, args["episode"] as? Int == 3,
+              args["key"] as? String == versionKey, args["path"] == nil else { throw URLError(.badURL) }
+        switch url.lastPathComponent {
+        case "list":
+            let reason = host == "unconfigured.invalid" ? "请配置 Assrt" : ""
+            return (200, #"{"tracks":[{"label":"English","external":false,"format":"SRT"}],"known":true,"reason":"\#(reason)"}"#)
+        case "search":
+            if host == "noresults.invalid" { return (200, #"{"results":[]}"#) }
+            return (200, """
+            {"results":[
+             {"candidate":"one","name":"Title.S02E03","language":"简英双语","format":"ASS","release":"2160p","rate":"","match":true},
+             {"candidate":"two","name":"Title.S02E03","language":"英语","format":"SRT","release":"","rate":"","match":false}
+            ]}
+            """)
+        case "preview":
+            guard args["candidate"] as? String == "one" else { throw URLError(.badURL) }
+            if host == "expired.invalid" { return (409, #"{"msg":"请重新搜索字幕"}"#) }
+            return (200, """
+            {"options":[{"ticket":"first","file":"a.ass","copy":"a.1.ass","replace":"a.ass","can_replace":true},
+                        {"ticket":"second","file":"b.ass","copy":"b.1.ass","replace":"b.ass","can_replace":false},
+                        {"ticket":"third","file":"c.ass","copy":"c.ass","replace":null,"can_replace":false}]}
+            """)
+        case "save":
+            if host == "changed.invalid" { return (409, #"{"msg":"文件已变化"}"#) }
+            if host == "timeout.invalid" { throw URLError(.timedOut) }
+            if args["ticket"] as? String == "first", args["mode"] as? String == "replace",
+               args["confirmed"] as? Bool == true {
+                return (200, #"{"file":"a.ass","replaced":true}"#)
+            }
+            if args["ticket"] as? String == "third", args["mode"] as? String == "copy",
+               args["confirmed"] as? Bool == false {
+                return (200, #"{"file":"c.ass","replaced":false}"#)
+            }
+            throw URLError(.badURL)
+        default: throw URLError(.unsupportedURL)
+        }
+    }
+}
+
+@MainActor
+struct SubtitleTests {
+    private func decode<T: Decodable>(_ body: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(body.utf8))
+    }
+
+    private func target() throws -> SubtitleTarget {
+        let series: CompanionFilm = try decode(#"{"key":"local:A","type":"TV","title":"Film","item_id":"other"}"#)
+        let file: FilmHoldings.Version = try decode(#"{"item_id":"series","file_key":"\#(versionKey)"}"#)
+        return try #require(SubtitleTarget(film: series, file: file, season: 2, episode: 3))
+    }
+
+    private func manager(_ host: String) async throws -> SubtitleStore {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SubtitleProtocol.self]
+        let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://\(host).invalid")),
+                                   session: URLSession(configuration: config), token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        await session.connect()
+        return SubtitleStore(session: session, target: try target())
+    }
+
+    @Test(arguments: ["legacy", "denied", "readonly", "unconfigured"])
+    func readAccessAndServerCapabilityGateWrites(host: String) async throws {
+        let store = try await manager(host)
+        await store.refresh()
+        #expect((store.listing != nil) == ["readonly", "unconfigured"].contains(host))
+        #expect(!store.canSearch)
+        await store.search()
+        #expect(store.page == .library)
+        #expect(store.results.isEmpty)
+    }
+
+    @Test func movieUsesTheFileOwnerRegardlessOfEntryPoint() throws {
+        let copy: FilmHoldings.Version = try decode(#"{"item_id":"copy-b","file_key":"\#(versionKey)"}"#)
+        for source in [#"{"type":"MOV","key":"MOV:12","tmdbid":12,"title":"Film"}"#,
+                       #"{"type":"MOV","key":"m","tmdbid":"12","item_id":"copy-a","title":"Film"}"#] {
+            let film: CompanionFilm = try decode(source)
+            let t = try #require(SubtitleTarget(film: film, file: copy, season: 1, episode: nil))
+            #expect(t.item == "copy-b")
+            #expect(t.mid == "12" && t.season == 0 && t.episode == 0)
+            let unknown: FilmHoldings.Version = try decode(#"{"file_key":"\#(versionKey)"}"#)
+            #expect(SubtitleTarget(film: film, file: unknown, season: 1, episode: nil) == nil)
+        }
+    }
+
+    @Test func refreshChangesOnlyThisSeasonEpisodeAndFile() throws {
+        let file = #"{"item_id":"series","file_key":"\#(versionKey)"}"#
+        var holdings: FilmHoldings = try decode("""
+            {"local":true,"complete":true,"versions":[],"episodes":{
+                "2":[\(file)],"3":[{"item_id":"series","file_key":"other","subtitles":[]},\(file)]
+            }}
+            """)
+        let target = try target()
+        let incoming: SubtitleListing = try decode("""
+            {"known":false,"reason":"","tracks":[{"label":"Film.zh-CN.assrt.srt","external":true,
+              "language":"zh-CN","format":"SRT","file":"Film.zh-CN.assrt.srt","source":"assrt"}]}
+            """)
+        holdings.updateSubtitles(incoming, for: target, season: 3)
+        #expect(holdings.episodes["3"]?[1].subtitles == nil)
+        holdings.updateSubtitles(incoming, for: target, season: 2)
+        let pending: SubtitleListing = try decode(#"{"known":false,"reason":"","tracks":[]}"#)
+        holdings.updateSubtitles(pending, for: target, season: 2)
+        #expect(holdings.episodes["3"]?[1].subtitles?.first?.name == "简中")
+        #expect(holdings.episodes["3"]?[0].subtitles?.isEmpty == true)
+        #expect(holdings.episodes["2"]?[0].subtitles == nil)
+    }
+
+    @Test(arguments: ["ask", "skip"])
+    func replacementRequiresTheSameTicketAndASecondConfirmation(host: String) async throws {
+        let store = try await manager(host)
+        await store.refresh()
+        #expect(store.canSearch)
+        await store.search()
+        #expect(store.visibleResults.map(\.id) == ["one"])
+        store.language = .english
+        #expect(store.visibleResults.count == 2)
+        store.format = "ASS"
+        let result = try #require(store.visibleResults.first)
+        await store.preview(result)
+        #expect(store.choice == (host == "skip" ? .skip : .ask))
+        await store.save()
+        #expect(store.page == .review)
+        store.choose(.replace)
+        await store.save()
+        await store.save(replacing: "wrong")
+        #expect(store.page == .review)
+        store.select("second")
+        store.choose(.replace)
+        #expect(store.choice != .replace)
+        await store.save(replacing: "first")
+        #expect(store.page == .review)
+        store.select("first")
+        store.choose(.replace)
+        await store.save(replacing: "first")
+        #expect(store.notice?.contains("已替换") == true)
+        #expect(store.page == .library)
+        #expect(store.selected == nil && store.options.isEmpty && store.busy == nil)
+    }
+
+    @Test(arguments: ["copy", "changed", "timeout"])
+    func noAutomaticReplayAfterSave(host: String) async throws {
+        let store = try await manager(host)
+        await store.refresh()
+        await store.search()
+        let result = try #require(store.visibleResults.first)
+        await store.preview(result)
+        store.select("third")
+        #expect(store.choice == .copy)
+        await store.save()
+        #expect(store.page == .library && store.selected == nil)
+        #expect(store.results.isEmpty && store.options.isEmpty && store.candidate == nil)
+        if host == "copy" {
+            #expect(store.notice?.contains("c.ass") == true)
+            #expect(store.saveIssue == nil)
+        } else if host == "changed" {
+            #expect(store.saveIssue == "文件已变化")
+            #expect(store.notice == nil)
+        } else {
+            #expect(store.saveIssue?.contains("请核对字幕列表") == true)
+            #expect(store.notice == nil)
+        }
+    }
+
+    @Test func expiredPreviewCanBeRefreshedWithoutChangingFileOrFilters() async throws {
+        let store = try await manager("expired")
+        await store.refresh()
+        await store.search()
+        let result = try #require(store.visibleResults.first)
+        store.format = "ASS"
+        await store.preview(result)
+        #expect(store.page == .results && store.candidate?.id == result.id)
+        #expect(store.error == "请重新搜索字幕" && store.selected == nil)
+        await store.search()
+        #expect(store.candidate == nil && store.error == nil)
+        #expect(store.format == "ASS" && store.visibleResults.count == 1)
+    }
+
+    @Test func emptySearchCanBeDismissed() async throws {
+        let store = try await manager("noresults")
+        await store.refresh()
+        await store.search()
+        #expect(store.page == .results && store.results.isEmpty && store.error == nil && store.busy == nil)
+        store.back()
+        #expect(store.page == .library)
+        #expect(store.listing?.tracks.count == 1)
+    }
+}

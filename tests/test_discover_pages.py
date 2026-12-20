@@ -82,6 +82,12 @@ class DiscoveryPagesTest(TestCase):
             self.assertEqual(self.web.post(path, values).status_code, 400)
         self.assertEqual(self.web.post(path, wanted).get_json(), wanted)
         self.assertEqual(read().get_json(), wanted)
+        with patch("web.security.is_api_key_authorized", return_value=False), \
+                patch("web.security.token_user", return_value=self.web.user):
+            api = "/api/v1/mobile/companion/" + path
+            headers = {"Authorization": "phone"}
+            self.assertEqual(self.web.client.get(api, headers=headers).json, wanted)
+            self.assertEqual(self.web.client.post(api, headers=headers, json=wanted).status_code, 405)
         self.web.user.account_key = "other-viewer"
         self.web.login()
         self.assertEqual(read().get_json(), {"language": "all", "duplicate": "copy"})

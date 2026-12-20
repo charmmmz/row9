@@ -1,0 +1,304 @@
+import SwiftUI
+
+struct SubtitleManager: View {
+    private enum Filter: String, CaseIterable { case all = "全部", external = "外挂", embedded = "内嵌" }
+
+    let title: String
+    let file: FilmHoldings.Version
+    let update: (SubtitleListing) -> Void
+    @State private var store: SubtitleStore
+    @State private var filter = Filter.all
+    @Environment(\.dismiss) private var dismiss
+
+    init(session: CompanionSession, target: SubtitleTarget, title: String, file: FilmHoldings.Version,
+         update: @escaping (SubtitleListing) -> Void) {
+        self.title = title
+        self.file = file
+        self.update = update
+        // The presenting sheet is keyed by this immutable file and episode.
+        _store = State(initialValue: SubtitleStore(session: session, target: target))
+    }
+
+    private var heading: String {
+        switch store.page {
+        case .library: "字幕管理"
+        case .results: "搜索字幕"
+        case .review: "确认下载"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(filmLine(title, store.target.episodeLabel)).font(Cinema.heading(22))
+                        Text(file.file?.filmText ?? file.spec.filmText ?? "当前版本")
+                            .font(.footnote).foregroundStyle(Cinema.quiet).textSelection(.enabled)
+                    }.padding(.vertical, 4)
+                }.listRowBackground(Cinema.surface)
+                switch store.page {
+                case .library: library
+                case .results: SubtitleResults(store: store)
+                case .review: SubtitleReview(store: store)
+                }
+            }
+            .id(store.page)
+            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
+            .background(Cinema.paper).foregroundStyle(Cinema.ink)
+            .navigationTitle(heading).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if store.page != .library {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("返回", systemImage: "chevron.left") { store.back() }
+                            .disabled(store.busy != nil)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.disabled(store.busy == .save)
+                }
+            }
+        }
+        .tint(Cinema.accent)
+        .interactiveDismissDisabled(store.busy == .save)
+        .task { await store.refresh() }
+        .onChange(of: store.listing?.id) {
+            if let listing = store.listing { update(listing) }
+        }
+        .onChange(of: store.notice) { if store.notice != nil { filter = .external } }
+    }
+
+    @ViewBuilder private var library: some View {
+        if let notice = store.notice {
+            Label(notice, systemImage: "checkmark.circle").font(.subheadline)
+                .listRowBackground(Cinema.surface).accessibilityIdentifier("subtitles.saved")
+        } else if let issue = store.saveIssue {
+            Text(issue).font(.subheadline).foregroundStyle(Cinema.accent).listRowBackground(Cinema.surface)
+        }
+        Section {
+            if store.listing == nil && store.busy == .list {
+                CinemaLoading("正在核对字幕")
+            } else if let error = store.error {
+                Text(error).foregroundStyle(Cinema.accent)
+                Button("重新核对") { Task { await store.refresh() } }
+            } else if let listing = store.listing {
+                if store.canSearch {
+                    Button("搜索字幕", systemImage: "magnifyingglass") { Task { await store.search() } }
+                        .accessibilityIdentifier("subtitles.search")
+                        .disabled(store.busy != nil)
+                } else {
+                    Text(listing.reason.filmText ?? "当前账号只能查看字幕").foregroundStyle(Cinema.quiet)
+                }
+                Button {
+                    Task { await store.refresh() }
+                } label: {
+                    if store.busy == .list { CinemaLoading("正在核对字幕") }
+                    else { Label("刷新字幕列表", systemImage: "arrow.clockwise") }
+                }
+                .disabled(store.busy != nil)
+            }
+        } footer: {
+            if store.canSearch {
+                Text("搜索时，服务器会向 Assrt 提交视频文件名或片名、年份和季集信息。")
+            }
+        }
+        .listRowBackground(Cinema.surface)
+        if let listing = store.listing {
+            let rows = listing.tracks.filter {
+                filter == .all || $0.track.external == (filter == .external)
+            }
+            Section {
+                if !listing.tracks.isEmpty {
+                    Picker("字幕来源", selection: $filter) {
+                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                ForEach(rows) { row in
+                    TrackLine(track: row.track)
+                }
+                if rows.isEmpty, store.busy == nil, store.error == nil {
+                    Text(!listing.known && listing.tracks.isEmpty ? "暂无字幕信息" :
+                         filter == .all ? "未发现字幕" : "未发现\(filter.rawValue)字幕")
+                        .foregroundStyle(Cinema.quiet)
+                }
+            } header: {
+                Text("已有字幕")
+            } footer: {
+                if !listing.known && !listing.tracks.isEmpty {
+                    Text("媒体服务器尚未返回完整轨道信息。")
+                }
+            }
+            .listRowBackground(Cinema.surface)
+        }
+    }
+}
+
+private struct TrackLine: View {
+    let track: FilmHoldings.Version.Subtitle
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            let language = track.name == track.file ? "语言未知" : track.name
+            Text(filmLine(language, track.codec, track.kind, track.isCommentary ? "评论" : nil))
+                .font(.subheadline.weight(.semibold))
+            let source = track.source == "assrt" ? "Assrt" : track.source == "opensubtitles" ? "OpenSubtitles" : nil
+            Text(filmLine(track.external ? "外挂" : "内嵌 · 只读", source, track.file?.filmText ?? track.label))
+                .font(.footnote).foregroundStyle(Cinema.quiet).textSelection(.enabled)
+        }.padding(.vertical, 4)
+    }
+}
+
+private struct SubtitleResults: View {
+    @Bindable var store: SubtitleStore
+
+    var body: some View {
+        if !store.results.isEmpty {
+            Section {
+                Picker("语言", selection: $store.language) {
+                    ForEach(SubtitleLanguage.allCases, id: \.self) { Text($0.label) }
+                }
+                if store.formats.count > 1 {
+                    Picker("格式", selection: $store.format) {
+                        Text("全部格式").tag("")
+                        ForEach(store.formats, id: \.self) { Text($0) }
+                    }
+                }
+            }.listRowBackground(Cinema.surface).disabled(store.busy != nil)
+        }
+        let results = store.visibleResults
+        Section {
+            if store.busy == .search {
+                CinemaLoading("正在搜索 Assrt")
+            } else if let error = store.error, store.candidate == nil {
+                Text(error).foregroundStyle(Cinema.accent)
+                Button("重新搜索") { Task { await store.search() } }
+            } else if results.isEmpty {
+                if store.results.isEmpty {
+                    Text("Assrt 没有找到可用字幕").foregroundStyle(Cinema.quiet)
+                    Button("重新搜索") { Task { await store.search() } }
+                } else {
+                    Text("没有符合条件的字幕").foregroundStyle(Cinema.quiet)
+                    Button("清空筛选") {
+                        store.language = .all
+                        store.format = ""
+                    }
+                }
+            }
+            ForEach(results) { result in
+                let current = result.id == store.candidate?.id
+                Button {
+                    Task { await store.preview(result) }
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(filmLine(result.language, result.format)).font(.headline)
+                            Text(filmLine(result.match ? "片源相符" : "待核对", result.release, result.rate))
+                                .font(.subheadline).foregroundStyle(result.match ? Cinema.accent : Cinema.quiet)
+                            Text(result.name).font(.footnote).foregroundStyle(Cinema.quiet)
+                        }
+                        Spacer(minLength: 0)
+                        if current && store.busy == .preview {
+                            CinemaLoading("正在核对字幕文件", iconOnly: true)
+                        } else {
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Cinema.quiet)
+                                .accessibilityHidden(true)
+                        }
+                    }.contentShape(Rectangle()).padding(.vertical, 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("核对字幕文件与保存位置")
+                if current, let error = store.error {
+                    Text(error).font(.subheadline).foregroundStyle(Cinema.accent)
+                    Button("重新搜索") { Task { await store.search() } }
+                }
+            }
+        } header: {
+            Text("Assrt")
+        } footer: {
+            if !results.isEmpty { Text("片源根据发布名判断，字幕时间轴可能有偏差。") }
+        }
+        .listRowBackground(Cinema.surface)
+        .disabled(store.busy != nil)
+    }
+}
+
+private struct SubtitleReview: View {
+    let store: SubtitleStore
+    @State private var replacement: SubtitleOption?
+
+    var body: some View {
+        if let candidate = store.candidate {
+            Section("Assrt 发布信息") {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(filmLine(candidate.language, candidate.format, candidate.rate)).font(.subheadline.weight(.semibold))
+                    Text(candidate.name).font(.footnote).foregroundStyle(Cinema.quiet)
+                    if !candidate.match {
+                        Text("片源未能匹配，请核对字幕和视频的版本。").font(.footnote).foregroundStyle(Cinema.accent)
+                    }
+                }.padding(.vertical, 4)
+            }.listRowBackground(Cinema.surface)
+        }
+        Section("字幕文件") {
+            ForEach(store.options) { option in
+                Button {
+                    store.select(option.id)
+                } label: {
+                    HStack {
+                        Text(option.file).font(.subheadline)
+                        Spacer()
+                        if store.selected?.id == option.id {
+                            Image(systemName: "checkmark").foregroundStyle(Cinema.accent).accessibilityHidden(true)
+                        }
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(store.selected?.id == option.id ? .isSelected : [])
+            }
+        }.listRowBackground(Cinema.surface).disabled(store.busy != nil)
+        if let plan = store.selected {
+            if let old = plan.replace {
+                Section {
+                    Text(old).font(.footnote).foregroundStyle(Cinema.quiet)
+                    Picker("同名处理", selection: Binding(get: { store.choice }, set: store.choose)) {
+                        if store.choice == .ask { Text("请选择").tag(SubtitleStore.Choice.ask) }
+                        Text("跳过").tag(SubtitleStore.Choice.skip)
+                        Text("另存一份").tag(SubtitleStore.Choice.copy)
+                        if store.canReplace { Text("替换原字幕").tag(SubtitleStore.Choice.replace) }
+                    }
+                } header: {
+                    Text("已有同名外挂字幕")
+                }.listRowBackground(Cinema.surface).disabled(store.busy != nil)
+            }
+            Section {
+                switch store.choice {
+                case .ask: Text("请选择同名文件的处理方式").foregroundStyle(Cinema.quiet)
+                case .skip: Button("跳过，返回搜索结果") { store.back() }
+                case .copy, .replace:
+                    let replacing = store.choice == .replace
+                    Text(replacing ? (plan.replace ?? "") : plan.copy).font(.subheadline).textSelection(.enabled)
+                    Button(role: replacing ? .destructive : nil) {
+                        if replacing { replacement = plan }
+                        else { Task { await store.save() } }
+                    } label: {
+                        if store.busy == .save { CinemaLoading("保存中") }
+                        else { Label(replacing ? "替换原字幕" : "下载并保存", systemImage: "arrow.down.to.line") }
+                    }
+                    .accessibilityIdentifier("subtitles.save")
+                    .disabled(!store.canSearch || store.busy != nil || (replacing && !store.canReplace))
+                }
+            } header: {
+                Text("保存到视频所在目录")
+            }
+            .listRowBackground(Cinema.surface)
+            .alert("替换已有外挂字幕？", isPresented: Binding(
+                get: { replacement != nil }, set: { if !$0 { replacement = nil } }
+            ), presenting: replacement) { option in
+                Button("替换", role: .destructive) { Task { await store.save(replacing: option.ticket) } }
+                Button("取消", role: .cancel) {}
+            } message: { option in
+                Text("将覆盖 \(option.replace ?? "")。此操作无法撤销。")
+            }
+        }
+    }
+}

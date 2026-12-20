@@ -44,7 +44,7 @@ def _sample(data):
 
 def register(ui, access, put):
     @ui.route("/api/web/library/subtitle-preferences", methods=["GET", "POST"])
-    @access("我的媒体库")
+    @access("我的媒体库", mobile="library/subtitle-preferences")
     def personal_subtitles():
         owner = account_key()
         if not owner:

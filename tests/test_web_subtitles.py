@@ -90,6 +90,105 @@ class WebSubtitles(TestCase):
         return self.call("save", expected, ticket=plan["ticket"], mode="replace" if replace else "copy",
                          confirmed=replace, **args)
 
+    def native(self, operation, expected=200, token="phone", **args):
+        response = self.client.post("/api/v1/mobile/companion/library/subtitles/" + operation,
+                                    headers={"Authorization": token}, json={**self.target, **args})
+        self.assertEqual(response.status_code, expected, response.text[:120])
+        for secret in (str(self.root), "never-expose", "token=private"):
+            self.assertNotIn(secret, response.text)
+        return response.get_json()
+
+    def test_native_tickets_are_bound_to_file_and_login_and_survive_token_renewal(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        self.user.mobile_session_id = "phone-session"
+        candidate = self.native("search")["results"][0]["candidate"]
+        self.call("preview", 409, candidate=candidate)
+        self.native("preview", 409, candidate=self.candidate())
+        plan = self.native("preview", token="renewed", candidate=candidate)["options"][0]
+        fields = dict(ticket=plan["ticket"], mode="copy", confirmed=False)
+        self.native("save", 409, key=self.b["file_key"], **fields)
+        self.call("save", 409, **fields)
+        self.user.mobile_session_id = "tv-session"
+        self.native("save", 409, **fields)
+        self.fetch.assert_not_called()
+        self.user.mobile_session_id = "phone-session"
+        self.info["MediaSources"].reverse()
+        self.native("save", token="renewed", **fields)
+        self.assertEqual(self.native("list")["tracks"][0]["file"], self.old.name)
+        self.native("save", 409, **fields)
+        self.fetch.assert_called_once()
+
+    def test_native_capabilities_and_rights_ignore_browser_and_shared_key(self):
+        # The cookie has all rights. The app must use only its own account.
+        app_user = User({"id": 82, "name": "phone", "account_key": "phone", "pris": "我的媒体库"})
+        self.mock("web.security.is_api_key_authorized").side_effect = lambda t: t == "shared"
+        self.mock("web.security.token_user").side_effect = lambda t: app_user if t == "phone" else None
+        profiles = self.mock("web.ui.ViewingProfiles").return_value
+
+        def enabled():
+            return self.client.get("/api/v1/mobile/companion/capabilities",
+                                   headers={"Authorization": "phone"}).json["subtitleManagement"]
+
+        profiles.kind = "plex"
+        self.assertFalse(enabled())
+        profiles.kind = "emby"
+        self.assertTrue(enabled())
+        self.assertEqual(self.native("list", token="").get("error"), "invalid_session")
+        self.native("list", 401, token="shared")
+        self.assertIn("只能查看", self.native("list")["reason"])
+        self.native("search", 403)
+        app_user.pris = "下载管理"
+        self.assertFalse(enabled())
+        self.native("list", 403)
+        self.search.assert_not_called()
+        app_user.pris += ",我的媒体库"
+        self.old.write_bytes(b"old")
+        candidate = self.native("search")["results"][0]["candidate"]
+        plan = self.native("preview", candidate=candidate)["options"][0]
+        self.assertFalse(plan["can_replace"])
+        self.native("save", 403, ticket=plan["ticket"], mode="replace", confirmed=True)
+        self.fetch.assert_not_called()
+        self.assertEqual(self.old.read_bytes(), b"old")
+
+    def test_native_per_version_owner_with_no_requested_item_or_mediainfo(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        media = self.mock("web.backend.film_detail.MediaServer").return_value
+        media.get_type.return_value.value = "Jellyfin"
+        media.get_web_item_url.return_value = ""
+        db = self.mock("web.backend.film_detail.MediaDb").return_value
+        rows = [self.row, SimpleNamespace(ITEM_ID="second", PATH=str(self.other))]
+        db.film_rows.return_value = rows
+        self.mock("web.backend.film_detail.shutil.which").return_value = None
+        media.get_iteminfo.side_effect = lambda item: {"Id": item, "Path": str(self.other), "MediaStreams": []}
+        media.server.film_episodes.side_effect = lambda item, season: {"Items": [
+            {"Id": item + "-episode", "Path": str(self.other), "IndexNumber": 4, "ParentIndexNumber": season}
+        ]}
+        for kind in ("MOV", "TV"):
+            result = self.client.get(f"/api/v1/mobile/companion/films/{kind}/12/library?season=2",
+                                     headers={"Authorization": "phone"}).json
+            self.assertFalse(result["item_id"])
+            files = result["versions"] if kind == "MOV" else result["episodes"]["4"]
+            self.assertEqual([v["item_id"] for v in files], ["item", "second"])
+            self.assertNotIn("stream_probe", files[0])
+            self.assertNotEqual(files[0]["file_key"], files[1]["file_key"])
+
+    def test_mobile_requires_the_file_owner_even_for_identical_tmdb_ids(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        second = SimpleNamespace(**{**vars(self.row), "ITEM_ID": "second", "PATH": str(self.other)})
+        self.db.film_rows.return_value = [self.row, second]
+        info = {"Id": "second", "Path": str(self.other), "MediaStreams": self.streams}
+        self.media.get_iteminfo.side_effect = lambda item: info if item == "second" else self.info
+        key = next(_versions(info, "", "", False))["file_key"]
+        self.native("search", 409, key=key)
+        self.search.assert_not_called()
+        self.assertTrue(self.native("search", item="second", key=key)["results"])
+        self.assertEqual(self.search.call_args.args[0]["file"], self.other.name)
+        # The Web client can still specify the first shelf item and second file.
+        self.assertTrue(self.call("list", key=key)["tracks"])
+
     def test_merge_existing_sidecar_and_embedded_without_mutating_files(self):
         self.old.write_bytes(b"original")
         self.streams.append({"Type": "Subtitle", "Language": "zho", "IsExternal": True,

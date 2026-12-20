@@ -329,6 +329,7 @@ struct FilmHoldings: Decodable {
             let label: String
             let external: Bool
             let language, format: String?
+            let file, source: String?
             let commentary, sdh, forced: Bool?
         }
         struct AudioTrack: Decodable, Identifiable {
@@ -346,8 +347,8 @@ struct FilmHoldings: Decodable {
         let audio_tracks: [AudioTrack]?
         let default_audio, best_audio, video_detail, inference_note, source: String?
         let specs: ServerSpecs?
-        let subtitles: [Subtitle]?
-        let resolution, range, size, codec, file, folder, url, file_key: String?
+        var subtitles: [Subtitle]?
+        let resolution, range, size, codec, file, folder, url, file_key, item_id: String?
         var displayPath: String? {
             guard let file = file?.filmText else { return nil }
             guard let folder = folder?.filmText else { return file }
@@ -362,8 +363,8 @@ struct FilmHoldings: Decodable {
     let item_id, media_server: String?
     let server: String?
     let url: String?
-    let versions: [Version]
-    let episodes: [String: [Version]]
+    var versions: [Version]
+    var episodes: [String: [Version]]
     func label(tv: Bool, season: Int, total: Int?) -> String {
         guard local else { return "" }
         if !tv { return versions.first(where: { !$0.spec.isEmpty })?.spec ?? "" }
@@ -560,6 +561,7 @@ final class CompanionSession {
     private(set) var activityTools = false
     private(set) var watchableActivity = false
     private(set) var libraryMetadata = false
+    private(set) var subtitleManagement = false
     private(set) var connectionError: String?
     private(set) var unread = 0
     private(set) var revision = 0
@@ -586,6 +588,7 @@ final class CompanionSession {
             let activityTools: Bool?
             let watchableActivity: Bool?
             let libraryMetadata: Bool?
+            let subtitleManagement: Bool?
         }
         do {
             let access: Access = try await api.companion("capabilities")
@@ -594,6 +597,7 @@ final class CompanionSession {
             activityTools = access.activityTools == true
             watchableActivity = access.watchableActivity == true
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
+            subtitleManagement = access.subtitleManagement == true && can("我的媒体库")
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
             watchLater.setAccess(canWatchLater)
             supportsFavorites = access.favorites == true
@@ -612,6 +616,7 @@ final class CompanionSession {
             activityTools = false
             watchableActivity = false
             libraryMetadata = false
+            subtitleManagement = false
             canWatchLater = false
             watchLater.setAccess(false)
             supportsFavorites = false
@@ -628,6 +633,7 @@ final class CompanionSession {
         } catch {
             guard !Task.isCancelled else { return }
             canWatchLater = false
+            subtitleManagement = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionError = error.localizedDescription
