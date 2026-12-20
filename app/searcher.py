@@ -11,6 +11,27 @@ from app.utils.types import SearchType
 from app.search_result_scope import build_search_meta, build_search_result_key, new_search_id, should_record_query_history
 
 
+def media_search_filters(media):
+    seasons = None if media.begin_season is None else media.get_season_list()
+    episodes = media.get_episode_list()
+    if episodes and not seasons:
+        seasons = [1]
+    return {"season": seasons, "episode": episodes, "year": media.year, "type": media.type}
+
+
+def media_search_titles(media):
+    """Choose title order for an identified release. Callers decide when to retry."""
+    primary = media.cn_name or media.title
+    english = media.en_name
+    if not english:
+        english = media.original_title if media.original_language == "en" else Media().get_tmdb_en_title(media)
+    if not english or english == primary:
+        return primary, None
+    if Config().get_config("laboratory").get("search_en_title"):
+        return english, primary
+    return primary, english
+
+
 class Searcher:
     downloader = None
     media = None
@@ -78,57 +99,14 @@ class Searcher:
             return None, {}, 0, 0
         # 进度计数重置
         self.progress.start('search')
-        # 查找的季
-        if media_info.begin_season is None:
-            search_season = None
-        else:
-            search_season = media_info.get_season_list()
-        # 查找的集
-        search_episode = media_info.get_episode_list()
-        if search_episode and not search_season:
-            search_season = [1]
-        # 过滤条件
-        filter_args = {"season": search_season,
-                       "episode": search_episode,
-                       "year": media_info.year,
-                       "type": media_info.type,
-                       "site": sites,
-                       "seeders": True}
+        filter_args = media_search_filters(media_info)
+        filter_args.update(site=sites, seeders=True)
         if filters:
             filter_args.update(filters)
-        second_search_name = None
         if media_info.keyword:
-            # 直接使用搜索词搜索
-            first_search_name = media_info.keyword
-            second_search_name = None
+            first_search_name, second_search_name = media_info.keyword, None
         else:
-            # 中文名
-            if media_info.cn_name:
-                search_cn_name = media_info.cn_name
-            else:
-                search_cn_name = media_info.title
-            # 英文名
-            search_en_name = None
-            if media_info.en_name:
-                search_en_name = media_info.en_name
-            else:
-                if media_info.original_language == "en":
-                    search_en_name = media_info.original_title
-                else:
-                    en_title = Media().get_tmdb_en_title(media_info)
-                    if en_title:
-                        search_en_name = en_title
-            # 两次搜索名称
-            if Config().get_config("laboratory").get("search_en_title"):
-                if search_en_name:
-                    first_search_name = search_en_name
-                    second_search_name = search_cn_name
-                else:
-                    first_search_name = search_cn_name
-            else:
-                first_search_name = search_cn_name
-                if search_en_name:
-                    second_search_name = search_en_name
+            first_search_name, second_search_name = media_search_titles(media_info)
         rule = filter_args.pop("wish_rule", None)
         floor = filter_args.pop("wish_floor", 0)
 
@@ -142,12 +120,12 @@ class Searcher:
         log.info("【Searcher】开始检索 %s ..." % first_search_name)
         media_list = candidates(first_search_name)
         # Try the alternative title before settling for a lower resolution.
-        if second_search_name and second_search_name != first_search_name and (
+        if second_search_name and (
                 not media_list or (rule and not any(item._wish_rank[0] for item in media_list))):
             log.info("【Searcher】尝试通过 %s 重新检索 ..." % second_search_name)
             media_list = media_list + candidates(second_search_name)
         if len(media_list) == 0:
-            log.info("【Searcher】%s 未搜索到任何资源" % second_search_name)
+            log.info("【Searcher】%s 未搜索到任何资源" % (second_search_name or first_search_name))
             return None, no_exists, 0, 0
         else:
             interactive_search_types = self.message.get_search_types()

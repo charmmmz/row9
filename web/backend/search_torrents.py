@@ -9,7 +9,7 @@ from app.indexer import Indexer
 from app.media import Media, DouBan
 from app.media.meta import MetaInfo
 from app.message import Message
-from app.searcher import Searcher
+from app.searcher import Searcher, media_search_filters, media_search_titles
 from app.sites import Sites
 from app.subscribe import Subscribe
 from app.utils import StringUtils, Torrent
@@ -88,48 +88,8 @@ def _search_medias_for_web(content, ident_flag, filters, tmdbid, media_type, sea
         if media_info and media_info.tmdb_info:
             # 查询到TMDB信息
             log.info(f"【Web】从TMDB中匹配到{media_info.type.value}：{media_info.get_title_string()}")
-            # 查找的季
-            if media_info.begin_season is None:
-                search_season = None
-            else:
-                search_season = media_info.get_season_list()
-            # 查找的集
-            search_episode = media_info.get_episode_list()
-            if search_episode and not search_season:
-                search_season = [1]
-            # 中文名
-            if media_info.cn_name:
-                search_cn_name = media_info.cn_name
-            else:
-                search_cn_name = media_info.title
-            # 英文名
-            search_en_name = None
-            if media_info.en_name:
-                search_en_name = media_info.en_name
-            else:
-                if media_info.original_language == "en":
-                    search_en_name = media_info.original_title
-                else:
-                    en_title = Media().get_tmdb_en_title(media_info)
-                    if en_title:
-                        search_en_name = en_title
-            # 两次搜索名称
-            second_search_name = None
-            if Config().get_config("laboratory").get("search_en_title"):
-                if search_en_name:
-                    first_search_name = search_en_name
-                    second_search_name = search_cn_name
-                else:
-                    first_search_name = search_cn_name
-            else:
-                first_search_name = search_cn_name
-                if search_en_name:
-                    second_search_name = search_en_name
-
-            filter_args = {"season": search_season,
-                           "episode": search_episode,
-                           "year": media_info.year,
-                           "type": media_info.type}
+            filter_args = media_search_filters(media_info)
+            first_search_name, second_search_name = media_search_titles(media_info)
         else:
             # 查询不到数据，使用快速搜索
             log.info(f"【Web】{content} 未从TMDB匹配到媒体信息，将使用快速搜索...")
@@ -163,11 +123,7 @@ def _search_medias_for_web(content, ident_flag, filters, tmdbid, media_type, sea
                                           match_media=media_info,
                                           in_from=SearchType.WEB)
     # 使用第二名称重新搜索
-    if ident_flag \
-            and len(media_list) == 0 \
-            and second_search_name \
-            and not stopped(owner, search_id) \
-            and second_search_name != first_search_name:
+    if ident_flag and not media_list and second_search_name and not stopped(owner, search_id):
         search_process.start('search')
         search_process.update(ptype='search',
                               text="%s 未检索到资源,尝试通过 %s 重新检索 ..." % (first_search_name, second_search_name))
