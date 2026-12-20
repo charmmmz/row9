@@ -35,7 +35,7 @@ docker run -d --name row9 \
 ```
 
 1. 打开[登录页](http://127.0.0.1:3000/)，初始账号为 `admin`，密码为 `password`。开放局域网访问前请先改密码。
-2. 登录后点头像，进入「管理与设置」配置 TMDB 和媒体服务器。在[片库](http://127.0.0.1:3000/ui/#/library)点「同步片库」。
+2. 登录后点头像，进入「管理与设置」配置 TMDB 和媒体服务器。在[片库](http://127.0.0.1:3000/library)点「同步片库」。
 3. 在 NAS 上使用时，先[挂载下载目录和片库](docker/readme.md#创建容器)，再[配置下载器和订阅](docs/configuration.md)。
 
 从经典版升级前请备份整个 `/config`，再按[迁移说明](docker/readme.md#迁移已有部署)更换镜像。Row 9 使用新版 Web，经典界面保留在旧镜像 `ghcr.io/charmmmz/nas-tools:4.0.0`。

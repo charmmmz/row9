@@ -29,6 +29,9 @@
 | App Bundle ID | `com.charm.row9` |
 | SKU | `row9-ios` |
 | Widget Bundle ID | `com.charm.row9.widgets` |
+| 通知内容扩展 | `com.charm.row9.notification` |
+| 通知服务扩展 | `com.charm.row9.notification-service` |
+| App 和 Widget 的共享群组 | `group.com.charm.row9` |
 | App 版本 | `0.1.0` |
 | 首个构建号 | `1` |
 | 最低系统版本 | iOS 17.0 |
@@ -71,7 +74,9 @@ App 与 Widget 的签名来自同一 Team，并确认分发归档的 `aps-enviro
 ## 签名与测试分发
 
 1. 在 Apple Developer 中确认 App ID `com.charm.row9` 已启用 Push
-   Notifications，并为 Widget ID `com.charm.row9.widgets` 建立对应标识。
+   Notifications。为上表中的三个扩展建立对应标识。将 `group.com.charm.row9` 同时分配给主应用和 Widget，
+   用于读取锁屏缩略图。通知内容与通知服务扩展不需要访问该群组。重新生成受影响的签名配置文件，
+   或让 Xcode 自动管理签名。检查归档的 `PlugIns` 目录包含三个扩展。
 2. 在 App Store Connect 选择已有的 `Row 9` 记录，核对主 App 的
    Bundle ID。该记录于 2026-12-15 创建，主要语言为简体中文，采用受限访问。
 3. Xcode 根据分发描述文件写入生产环境的 `aps-environment`，无需手改工程。
@@ -153,7 +158,8 @@ Feedback Email、审核联系人电话和临时账号必须在 App Store Connect
 - [ ] 真机验证冷启动、登录、退出登录、前后台恢复和网络错误提示。
 - [ ] 在 iPhone 竖屏、iPhone 横屏和 iPad 分屏/旋转状态下检查主要页面布局。
 - [ ] 分别使用 HTTPS 外网地址和局域网地址验证登录。
-- [ ] 真机允许通知后，服务端记录生产 APNs token，并能收到下载完成通知。
+- [ ] 真机允许通知后，服务端记录生产 APNs token。跟踪入库任务，核对灵动岛暂停与继续、等待入库和可观看提醒。仅下载任务应只收到下载完成提醒。
+- [ ] 长按通知检查剧照和待播操作。无图时仍可查看文字，切换账号后旧通知不能操作新账号的任务。
 - [ ] 真机开始下载后可以启动、更新并结束 Live Activity。
 - [ ] App Store Connect 中已填写 Beta 描述、What to Test 和 Feedback Email。
 - [ ] 外部测试前已填写审核联系人、可访问的服务器地址和临时审核账号。

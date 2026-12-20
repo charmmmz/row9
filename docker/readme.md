@@ -13,6 +13,10 @@ GitHub Actions 发布 Linux amd64 和 arm64 两种架构。镜像已经包含代
 
 只有与 `version.py` 匹配的正式 `v*` 标签才会发布对应的版本镜像并更新 `latest`。
 
+从仓库根目录自行构建时，正式版和开发版使用 `docker build -f docker/Dockerfile .`，测试版使用 `docker build -f docker/Dockerfile --build-arg NASTOOL_VERSION=custom-beta .`。两个命令都只在本地构建，默认的 `NASTOOL_VERSION` 为 `custom`。
+
+GitHub Actions 在原生 amd64 和 arm64 环境中并行构建。MediaInfo 按架构和编译配方单独缓存，版本、校验值、编译参数或基础镜像声明改变，以及缓存失效时会重新编译。应用和依赖的 Docker 缓存按架构隔离。两种架构都构建成功后才发布合并镜像。手动运行工作流或提交拉取请求只验证镜像，不更新仓库标签。
+
 ## 迁移已有部署
 
 - 使用开发版时，将 `image` 从 `ghcr.io/charmmmz/nas-tools:edge` 改为 `ghcr.io/charmmmz/row9:edge`。先拉取新镜像，备份 `/config`，再[只重建这个服务](#更新与回退)。如果配置了 `pull_policy: never`，请先在部署主机运行 `docker pull ghcr.io/charmmmz/row9:edge`。
@@ -21,7 +25,7 @@ GitHub Actions 发布 Linux amd64 和 arm64 两种架构。镜像已经包含代
 
 ## Web 界面
 
-使用本文对应的 Row 9 镜像时，访问 `/` 登录后会直接打开 `/ui/`。Flask 提供完整 Web 界面、静态资源和 API，无需增加端口。旧页面地址和 `/?next=…` 书签仍由同一实例处理。
+访问 `/` 登录后打开账号设置的首页。也可以直接打开 `/library`、`/activity/issues` 或 `/downloads`，登录后会回到相应页面。Flask 提供 Web 界面、静态资源和 API，无需增加端口。升级后请重新收藏页面，旧的 `/ui/#/…` 和 `/?next=…` 链接不再支持。
 
 如果自行挂载整个 `web/` 或静态资源目录，请确保资源和后端来自同一版本，以免覆盖镜像里的新版页面。
 
@@ -44,9 +48,9 @@ Web 和 iOS 通过同一个 Row 9 实例复用公开图片。列表优先用 780
 
 ### 反向代理
 
-代理应将整个站点转发到同一实例，包括根路径的 GET 和 POST、`/logout`、`/ui/`、`/static/`、`/api/` 和旧书签路径。保留请求的查询参数和会话 Cookie。
+请从域名根路径将整个站点转发到同一实例，保留请求方法、查询参数、会话 Cookie 和上游状态码。登录使用 `/login` 的 GET 和 POST 请求。页面刷新由 Flask 处理，代理无需把请求改写到首页或 index.html。请让 `/api/`、`/static/` 及未知路径直接返回上游响应。
 
-若之前按旧说明配置过 Nginx Proxy Manager，请移除用 `$nastool_entry`、`$nastool_home` 和来源页切换界面的规则。已有 HTTPS 和端口映射可以保留。检查登录、退出及直接打开书签是否正常。若 `/ui/` 返回 503 且提示资源不完整，请检查是否挂载了过期的静态目录。
+使用 Nginx Proxy Manager 时，移除把 `/` 重定向至 `/ui/` 的规则，包括 `$nastool_entry`、`$nastool_home` 和来源页判断。保留 HTTPS 和端口映射。验证登录、退出以及直接刷新 `/library` 和 `/activity/issues`。若登录后页面返回 503 且提示资源不完整，请检查是否挂载了过期的静态目录。
 
 ## 创建容器
 
@@ -88,7 +92,7 @@ docker run -d --name row9 --restart unless-stopped \
 
 ## iPhone 与 iPad 局域网发现
 
-1. 在新版 Web「管理与设置 → 服务器访问」填写服务器名称。可选的「外网访问地址」与通知链接共用 `app.domain`，请填内外网都可访问的 HTTPS 服务根地址，例如 `https://row9.example.com:8443`，不加 `/ui/`。留空时仅广播局域网地址。
+1. 在新版 Web「管理与设置 → 服务器访问」填写服务器名称。可选的「外网访问地址」与通知链接共用 `app.domain`，请填内外网都可访问的 HTTPS 服务根地址，例如 `https://row9.example.com:8443`，不要附加页面路径。留空时仅广播局域网地址。
 2. 在可信网络中开启「允许局域网发现」并保存。默认关闭。开启后，同一网络可通过 Bonjour（`_row9._tcp`）看到服务器名、服务标识、局域网地址和有效的外网地址。反向代理需放行只返回服务标识的 `GET /api/web/discovery`，片库和设置仍需登录。
 3. iPhone 或 iPad 首次打开登录页时允许访问本地网络，选择「附近的 Row 9」中的服务器。App 会先核对 HTTPS 地址返回的服务标识。核对失败时可自行选择局域网地址。使用 HTTP 前请确认网络可信，密码会通过未加密的连接发送。
 
@@ -99,6 +103,12 @@ docker run -d --name row9 --restart unless-stopped \
 登录后可在设置中「断开连接」切换服务器。要删除本机记录，在登录页的「已保存的服务器」中进入管理，可单独清除凭证或忘记整台服务器。
 
 ## iOS Live Activity / APNs 推送配置
+
+服务端和 App 升级后，请打开 App 完成当前账号的设备注册。此前未绑定账号的旧记录不会收到影片详情。
+原 `completion_notifications_enabled` 开关对应「可观看与任务提醒」，`live_activity_updates_enabled` 控制锁屏远程更新。
+两项设置沿用原值。普通通知从当前账号有权查看的「动态」中读取，首次注册不补发历史记录。
+入库任务需下载完整且媒体库核对对应文件后才提醒，「仅下载」在下载完成时提醒。没有关联动态的下载不会广播给其他设备。
+长按通知可查看剧照，无法加载图片时保留文字。App 和扩展的签名要求见 [iOS 构建说明](../docs/ios-testflight.md#应用标识)。
 
 新版 App 使用 `com.charm.row9`。如果已为旧版显式配置推送，请同步更新 `MobilePush.bundle_id` 或 `NASTOOL_MOBILE_PUSH_BUNDLE_ID`，并确认 APNs 密钥允许新主题。TestFlight 使用 `production`。安装新 App 后重新登录并允许通知，新旧应用的设备令牌不可互换。
 
