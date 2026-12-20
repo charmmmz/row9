@@ -47,6 +47,7 @@ export type Download = {
 export type Feed = { cursor: string; reset: boolean; changed: Download[]; removed: string[] }
 
 export const session: {
+  logoPreload?: boolean
   permissions: string[]
   csrf: string
   source: string

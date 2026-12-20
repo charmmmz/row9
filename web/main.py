@@ -154,7 +154,7 @@ def tmdb_title_logo():
     if kind not in ("MOV", "TV") or not re.fullmatch(r"[1-9][0-9]{0,15}", mid):
         return make_response("", 400)
     try:
-        data = tmdb_logo(kind, mid, request.args.get("original"))
+        data = tmdb_logo(kind, mid, request.args.get("original"), cached_only=request.args.get("preload") == "1")
     except Exception as exc:
         log.warn(f"【影片详情】无法读取片名标志：{type(exc).__name__}")
         return make_response("", 204)
@@ -191,7 +191,8 @@ def mediaserver_image():
     if not host or not api_key:
         return make_response("", 404)
     if image_type == "Logo":
-        data = library_logo(server_type, host, api_key, item_id, request.args.get("tag"))
+        data = library_logo(server_type, host, api_key, item_id, request.args.get("tag"),
+                            cached_only=request.args.get("preload") == "1")
         if not data:
             return make_response("", 404 if data is None else 204)
         response = make_response(data)

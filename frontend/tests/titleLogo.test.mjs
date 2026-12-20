@@ -2,13 +2,70 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { effectScope, ref } from 'vue'
-import { createLogoCache, useTitleLogo } from '../src/titleLogo.ts'
+import { createLogoCache, logoKey, preloadLogos, useTitleLogo } from '../src/titleLogo.ts'
 
 const local = '/mediaserver/image?item_id=copy&image_type=Logo&tag=one'
 const online = '/tmdb/logo?kind=MOV&id=550&original=en&lang=zh'
 const film = 'scope:MOV:550:copy'
 const ready = { local, online, pending: false }
 const preload = async src => ({ src })
+
+test('recommended titles open with a decoded logo before any detail metadata', async t => {
+  const item = { type: 'MOV', tmdbid: 550, item_id: 'copy' }
+  const key = logoKey(item, 'viewer', true)
+  const calls = []
+  const store = createLogoCache(async (url, background) => {
+    calls.push([url, background])
+    return { src: url }
+  })
+  const lookup = async items => {
+    assert.deepEqual(items, [['MOV', '550', 'copy']])
+    return [local]
+  }
+  const signal = new AbortController().signal
+  await preloadLogos([item, item], 'viewer', true, lookup, signal, store)
+  const view = open(t, store, { pending: true }, key)
+  assert.equal(view.logo.value.src, local)
+  view.sources.value = ready
+  await flush()
+  await preloadLogos([item], 'viewer', true, assert.fail, signal, store)
+  assert.deepEqual(calls, [[local, true]])
+  assert.equal(store.read(logoKey(item, 'viewer', false)), undefined)
+  assert.equal(store.read(logoKey(item, 'other', true)), undefined)
+  assert.equal(store.read(logoKey({ ...item, item_id: 'another' }, 'viewer', true)), undefined)
+})
+
+test('unsafe, unmatched or missing offers never issue image requests', async () => {
+  const item = { tmdbid: 550, item_id: 'copy' }
+  const signal = new AbortController().signal
+  let calls = 0
+  const store = createLogoCache(async () => { calls++; return null })
+  for (const path of [null, 'https://other.invalid', local.replace('copy', 'other'), online.replace('MOV', 'TV')])
+    await preloadLogos([item], 'viewer', true, async () => [path], signal, store)
+  await preloadLogos([item], 'viewer', false, async () => [local], signal, store)
+  await preloadLogos([item], 'viewer', false, async () => [online], AbortSignal.abort(), store)
+  assert.equal(calls, 0)
+})
+
+test('the first page has a bounded queue and a detail opened mid-preload can use that image', async t => {
+  const films = Array.from({ length: 25 }, (_, i) => ({ tmdbid: 550 + i }))
+  let active = 0, peak = 0, count = 0
+  const store = createLogoCache(async url => {
+    count++
+    peak = Math.max(peak, ++active)
+    await flush()
+    active--
+    return { src: url }
+  })
+  const job = preloadLogos(films, 'scope', false, async items =>
+    items.map(([, id]) => online.replace('550', id)), new AbortController().signal, store)
+  await Promise.resolve()
+  const view = open(t, store, { pending: true }, logoKey(films[0], 'scope', false))
+  await job
+  assert.equal(view.logo.value.src, online)
+  assert.equal(count, 16)
+  assert.equal(peak, 2)
+})
 
 function open(t, store, initial = ready, key = film) {
   const scope = effectScope()

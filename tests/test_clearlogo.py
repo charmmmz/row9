@@ -34,6 +34,9 @@ class ClearLogoTest(TestCase):
         store = patch("web.backend.clearlogo.logo_cache", return_value=self.cache)
         store.start()
         self.addCleanup(store.stop)
+        hints = patch("web.backend.logo_warmup.logo_cache", return_value=self.cache)
+        hints.start()
+        self.addCleanup(hints.stop)
         self.web = webcase.WebUiTest()
         self.web.setUp()
         self.addCleanup(self.web.doCleanups)
@@ -231,6 +234,19 @@ class ClearLogoTest(TestCase):
                 patch.object(logo_warmup, "Media", media), patch("web.main.Config", config):
             config.return_value.get_config.side_effect = settings.get
             logo_warmup._warm(cards, ("zh-CN", "", True))
+            items = [list(card) for card in cards]
+            paths = ["/mediaserver/image?item_id=a&image_type=Logo&tag=v1",
+                     "/tmdb/logo?kind=TV&id=43&original=ja&lang=zh", None, None]
+            self.assertEqual(self.web.post("discover/logos", {"items": items}).json["logos"], paths)
+            self.web.user.pris = "探索"
+            self.assertEqual(self.web.post("discover/logos", {"items": items}).json["logos"], [None, *paths[1:]])
+            self.web.user.pris = "我的媒体库,探索"
+            with patch("web.security.token_user", return_value=self.web.user):
+                result = self.web.client.post("/api/v1/mobile/companion/discover/logos",
+                                              headers={"Authorization": "personal"}, json={"items": items})
+                self.assertEqual(result.json["logos"], paths)
+            for path in paths[:2]:
+                self.assertEqual(self.get(path + "&preload=1").status_code, 200)
             self.assertEqual(tags.return_value.get_res.call_args.kwargs["params"]["Ids"], "a,b,c,d")
             media.return_value.movie.details.assert_not_called()
             source.details.assert_called_once_with("43", logo_warmup.FILM_EXTRAS)
@@ -253,3 +269,40 @@ class ClearLogoTest(TestCase):
                 patch.object(logo_warmup, "_warm_online", side_effect=[SSLError(), True, False, True, False]) as work:
             logo_warmup._warm(cards, ("en-US", "", False))
         self.assertEqual([call.args[1] for call in work.call_args_list], cards + [cards[0], cards[2]])
+
+    def test_preload_never_falls_through_to_provider_or_bypasses_permissions(self):
+        self.web.login()
+        settings = {"media": {"media_server": "jellyfin"},
+                    "jellyfin": {"host": "jf.example", "api_key": "test"}}
+        payload = {"items": [["MOV", "550", "a"]]}
+        with patch("web.main.Config") as config, patch("web.backend.clearlogo.Media") as media, \
+                patch("web.backend.clearlogo.RequestUtils") as network:
+            config.return_value.get_config.side_effect = settings.get
+            media.return_value.movie.language = "en-US"
+            self.assertEqual(self.web.post("discover/logos", payload).json["logos"], [None])
+            self.assertEqual(self.get("/tmdb/logo?kind=MOV&id=550&original=en&preload=1").status_code, 204)
+            response = self.get("/mediaserver/image?item_id=a&image_type=Logo&tag=v2&preload=1")
+            self.assertEqual(response.status_code, 404)
+            network.assert_not_called()
+            media.return_value.movie.images.assert_not_called()
+        for invalid in ([], [["TV", "DB:12", ""]], [["MOV", "550", "../a"]], payload["items"] * 17):
+            self.assertEqual(self.web.post("discover/logos", {"items": invalid}).status_code, 400)
+        self.web.user.pris = "我的媒体库"
+        self.assertEqual(self.web.post("discover/logos", payload).status_code, 403)
+
+    def test_expired_missing_or_evicted_logos_are_not_offered_after_restart(self):
+        now = 1
+        cache = LogoCache(self.cache.path, limit=6, clock=lambda: now)
+        cache.resolve("one", lambda: b"png1")
+        cache.resolve("no", lambda: b"")
+        cache.offer("a", "one", "/logo1")
+        cache.offer("b", "no", "/missing")
+        self.assertEqual(LogoCache(cache.path, clock=lambda: now).available(["a", "b"]), {"a": "/logo1"})
+        cache.resolve("two", lambda: b"png2")
+        cache.offer("c", "two", "/logo2")
+        self.assertEqual(cache.available(["a", "b", "c"]), {"c": "/logo2"})
+        cache.withdraw(["c"])
+        self.assertEqual(cache.available(["c"]), {})
+        cache.offer("c", "two", "/logo2")
+        now += 7 * 86400
+        self.assertEqual(cache.available(["c"]), {})

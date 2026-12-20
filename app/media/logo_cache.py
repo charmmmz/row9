@@ -27,9 +27,56 @@ class LogoCache:
             key TEXT PRIMARY KEY, expires INTEGER NOT NULL, png BLOB NOT NULL)""")
         return db
 
-    def resolve(self, identity, load):
+    @staticmethod
+    def _key(identity):
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+    def offer(self, reference, identity, path):
+        """Only the trusted discovery worker may associate a card with a rendition."""
+        try:
+            with closing(self._open()) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS offers (
+                    ref TEXT PRIMARY KEY, key TEXT NOT NULL, path TEXT NOT NULL)""")
+                db.execute("INSERT OR REPLACE INTO offers VALUES (?,?,?)",
+                           (self._key(reference), self._key(identity), path))
+                db.execute("DELETE FROM offers WHERE rowid IN (SELECT rowid FROM offers ORDER BY rowid DESC LIMIT -1 OFFSET 4096)")
+        except (OSError, sqlite3.Error):
+            pass
+
+    def withdraw(self, references):
+        if not references or not self.path.is_file():
+            return
+        try:
+            with closing(sqlite3.connect(self.path, timeout=0.1)) as db, db:
+                db.executemany("DELETE FROM offers WHERE ref=?", [(self._key(ref),) for ref in references])
+        except (OSError, sqlite3.Error):
+            pass
+
+    def available(self, references):
+        """Read only the ready URLs, without loading any image data into the list response."""
+        keys = {self._key(ref): ref for ref in references}
+        if not keys or not self.path.is_file():
+            return {}
+        try:
+            with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
+                marks = ",".join("?" for _ in keys)
+                rows = db.execute(f"""SELECT ref,path FROM offers JOIN logos USING(key)
+                    WHERE ref IN ({marks}) AND expires>? AND length(png)>0""", (*keys, self.clock()))
+                return {keys[key]: path for key, path in rows}
+        except (OSError, sqlite3.Error):
+            return {}
+
+    def resolve(self, identity, load, *, cached_only=False):
         """None means a failed request. Only a confirmed miss (empty bytes) gets a short TTL."""
-        key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        key = self._key(identity)
+        if cached_only:
+            try:
+                with closing(sqlite3.connect(self.path, timeout=0.1)) as db:
+                    row = db.execute("SELECT png FROM logos WHERE key=? AND expires>?",
+                                     (key, self.clock())).fetchone()
+                    return row[0] if row else None
+            except (OSError, sqlite3.Error):
+                return None
         with self._guard:
             lock = self._locks.setdefault(key, Lock())
         with lock:

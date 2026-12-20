@@ -10,6 +10,7 @@ import Notice from './Notice.vue'
 import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
+import { useDiscoveryLogos } from './discoveryLogos'
 import DiscoveryEpisodes from './DiscoveryEpisodes.vue'
 
 const props = defineProps<{ tab: string }>()
@@ -71,6 +72,7 @@ const { data, error, isFetching, refetch } = useQuery({
   staleTime: 5 * 60 * 1000,
 })
 const list = useFilmLayout('browse')
+useDiscoveryLogos(() => ['week', 'tmdb', 'trakt'].includes(source.value) ? data.value?.items.slice(0, 12) ?? [] : [])
 const downloaded = ref(new Set<string>())
 watch(
   data,

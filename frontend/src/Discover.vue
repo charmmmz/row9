@@ -15,6 +15,7 @@ import {
 } from './api'
 import { homeRows, lineupView, progressItems, withEpisodes } from './discoverModel'
 import DiscoverLineup from './DiscoverLineup.vue'
+import { useDiscoveryLogos } from './discoveryLogos'
 import { useDiscoverySettings } from './discoverySettings'
 import { canUseWatchLater, useWatchLater } from './watchLater'
 import { asFilm, modes, type WatchEntry } from './watchLaterModel'
@@ -145,6 +146,19 @@ const lineup = computed(() => lineupView(
   fullLineup.value,
 ))
 const current = computed(() => lineup.value.current)
+useDiscoveryLogos(() => {
+  if (!home.value || props.preview || watchList.value) return []
+  if (mode.value && !fullLineup.value) return listItems.value.slice(0, 12)
+  const picks = main.value?.items ?? []
+  if (fullLineup.value) return picks
+  const visible = shelves.value
+  const first = ['continue', 'trending']
+  return [
+    ...picks.slice(0, 5),
+    ...visible.filter(row => first.includes(row.id)).flatMap(row => row.items.slice(0, row.id === 'trending' ? 5 : 3)),
+    ...visible.filter(row => !first.includes(row.id)).flatMap(row => row.items.slice(0, 3)),
+  ]
+})
 function selectPick(film: Film) {
   if (fullLineup.value) fullSelection.value = film.key
   else homeSelection.value = film.key

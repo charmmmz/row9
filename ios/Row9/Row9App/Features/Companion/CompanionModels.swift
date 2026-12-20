@@ -574,6 +574,7 @@ final class CompanionSession {
     private(set) var activityTools = false
     private(set) var watchableActivity = false
     private(set) var libraryMetadata = false
+    private(set) var logoPreload = false
     private(set) var subtitleManagement = false
     private(set) var connectionError: String?
     private(set) var unread = 0
@@ -601,6 +602,7 @@ final class CompanionSession {
             let activityTools: Bool?
             let watchableActivity: Bool?
             let libraryMetadata: Bool?
+            let logoPreload: Bool?
             let subtitleManagement: Bool?
         }
         do {
@@ -610,6 +612,7 @@ final class CompanionSession {
             activityTools = access.activityTools == true
             watchableActivity = access.watchableActivity == true
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
+            logoPreload = access.logoPreload == true && can("探索")
             subtitleManagement = access.subtitleManagement == true && can("我的媒体库")
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
             watchLater.setAccess(canWatchLater)
@@ -629,6 +632,7 @@ final class CompanionSession {
             activityTools = false
             watchableActivity = false
             libraryMetadata = false
+            logoPreload = false
             subtitleManagement = false
             canWatchLater = false
             watchLater.setAccess(false)

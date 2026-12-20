@@ -4,6 +4,53 @@ import XCTest
 
 final class NastoolAPIClientTests: XCTestCase {
     @MainActor
+    func testDiscoveryPreloadsTaggedArtworkIntoTheFirstDetailPresentation() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data(
+            #"{"key":"local:c","title":"Fight Club","tmdbid":550,"type":"MOV","item_id":"c"}"#.utf8))
+        let target = try XCTUnwrap(FilmLogoTarget(film, library: true))
+        let restricted = try XCTUnwrap(FilmLogoTarget(film, library: false))
+        let path = "/mediaserver/image?item_id=c&image_type=Logo&tag=v1"
+        XCTAssertNil(restricted.url(path, baseURL: api.baseURL))
+        XCTAssertNil(target.url(path.replacingOccurrences(of: "item_id=c", with: "item_id=d"), baseURL: api.baseURL))
+        XCTAssertNil(target.url("/tmdb/logo?kind=TV&id=550", baseURL: api.baseURL))
+        XCTAssertNil(target.url("https://other.example/image", baseURL: api.baseURL))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 40)).pngData { _ in }
+        var paths: [String] = []
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            XCTAssertEqual(url.host, "media.example")
+            paths.append(url.path)
+            let batch = request.httpMethod == "POST"
+            let body = batch ? try JSONSerialization.data(withJSONObject: ["logos": [path]]) : png
+            if !batch { XCTAssertTrue(url.query?.contains("preload=1") == true) }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                    headerFields: ["Content-Type": batch ? "application/json" : "image/png"])!, body)
+        }
+        let cache = FilmLogoCache()
+        await cache.preload([target, target], using: api)
+        let key = film.logoKey(library: true, legacy: false)
+        let first = FilmLogoChoice(key: key, cached: cache.cached(key))
+        XCTAssertTrue(first.ready)
+        XCTAssertNotNil(first.image)
+        XCTAssertNil(cache.cached(restricted.key))
+        await cache.preload([target], using: api)
+        let canonical = try XCTUnwrap(target.url(path, baseURL: api.baseURL))
+        let reused = await cache.load(canonical, for: key, using: api)
+        XCTAssertTrue(reused === first.image)
+        XCTAssertEqual(paths, ["/api/v1/mobile/companion/discover/logos", "/mediaserver/image"])
+    }
+
+    @MainActor
     func testFilmTasksRequestHistoryAndRenderWithoutPersonalActivity() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

@@ -40,6 +40,7 @@ from web.backend import subscription_settings
 from web.backend.library import search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
 from web.backend.film_detail import catalog, holdings, inspect_streams
+from web.backend.logo_warmup import ready_logos
 from web.backend.film_search import add_library, add_subscriptions, add_task_identity, search_films
 from app.viewing_profiles import ViewingProfiles
 from app.watch_later import REVOKE_PENDING, revoke_stale
@@ -141,6 +142,7 @@ def index(resource_id=None):
             "permissions": sorted(allowed),
             "csrf": session["_ui_csrf"],
             "source": source,
+            "logoPreload": True,
         },
     )
 
@@ -280,6 +282,16 @@ def discover():
     # Keep the ranking, feedback scope and hidden-item filtering of the existing page.
     data = WebAction.get_for_you({"limit": 10})
     return result(data, "sections", "personalized")
+
+
+@ui.post("/api/web/discover/logos")
+@access(DISCOVER, mobile="discover/logos", mobile_methods=("POST",))
+def discovery_logos():
+    try:
+        paths = ready_logos(request.json.get("items"), library=LIBRARY in permissions(request_user()))
+    except ValueError:
+        return {"msg": "影片列表格式无效"}, 400
+    return {"logos": paths}
 
 
 @ui.post("/api/web/discover/hide")
@@ -565,7 +577,7 @@ def companion_capabilities():
     allowed = permissions(request_user()) & PAGE_PERMISSIONS
     server = ViewingProfiles().kind
     jellyfin = server == "jellyfin"
-    return {"permissions": sorted(allowed), "resourceReview": True,
+    return {"permissions": sorted(allowed), "resourceReview": True, "logoPreload": DISCOVER in allowed,
             "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,

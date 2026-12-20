@@ -5,6 +5,7 @@ typealias HomeViewAPI = HomeAPI & HomeFeaturedAPI & HomeDetailAPI
     & PlaybackAPI & ForYouAPI & AuthenticatedImageAPI
 
 struct HomeView: View {
+    @Environment(CompanionSession.self) private var companion: CompanionSession?
     @Environment(\.openURL) private var openURL
     @State private var store: HomeStore
     @State private var featuredStore: HomeFeaturedStore
@@ -35,6 +36,15 @@ struct HomeView: View {
         self.detailAPI = api
         self.authenticatedImageAPI = api
         self.imageBaseURL = imageBaseURL
+    }
+
+    private var logoTargets: [FilmLogoTarget] {
+        guard let companion, companion.logoPreload, !companion.legacy else { return [] }
+        var items = forYouStore.lineup.prefix(5).compactMap(\.mediaDetailItem)
+        if items.isEmpty, let movie = featuredStore.movie { items.append(movie.mediaDetailItem) }
+        items += forYouStore.inProgress.prefix(3).map(\.resumeDetailItem)
+        items += store.items.prefix(8).map(\.mediaDetailItem)
+        return items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: companion.can("我的媒体库")) }
     }
 
     var body: some View {
@@ -120,6 +130,14 @@ struct HomeView: View {
             await playbackStore.load()
         }
         .task { await store.loadIfNeeded() }
+        .task(id: logoTargets, priority: .utility) {
+            let targets = logoTargets
+            guard !targets.isEmpty, let companion else { return }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            await companion.filmLogos.preload(targets, using: companion.api)
+            do { try await Task.sleep(for: .milliseconds(1800)) } catch { return }
+            await companion.filmLogos.preload(targets, using: companion.api)
+        }
         .task { await playbackStore.load() }
         .task {
             await forYouStore.loadIfNeeded()

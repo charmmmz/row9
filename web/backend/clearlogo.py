@@ -54,14 +54,18 @@ def prepare_logo(data):
         return None
 
 
-def tmdb_logo(kind, mid, original, *, media=None):
+def tmdb_logo(kind, mid, original, *, media=None, cached_only=False, offer=None):
     media = media or Media()
     client = media.movie if kind == "MOV" else media.tv
     if not client:
         return None
     languages = list(dict.fromkeys(filter(None, (_language(original), _language(client.language), "en", "null"))))
     key = ("tmdb", str(client.domain), kind, mid, client.language, _language(original))
-    return logo_cache().resolve(key, lambda: _download_tmdb(client, mid, languages))
+    cache = logo_cache()
+    data = cache.resolve(key, lambda: _download_tmdb(client, mid, languages), cached_only=cached_only)
+    if offer and data is not None:
+        cache.offer(offer, key, tmdb_logo_path(kind, mid, original, client.language))
+    return data
 
 
 def _download_tmdb(client, mid, languages):
@@ -97,7 +101,7 @@ def library_host(host):
     return host.rstrip("/") + "/"
 
 
-def library_logo(server, host, api_key, item_id, tag):
+def library_logo(server, host, api_key, item_id, tag, *, cached_only=False, offer=None):
     """The same versioned image for background preparation and authorized library reads."""
     def download():
         params = {"format": "Png", "maxWidth": 780, "quality": 88}
@@ -115,5 +119,10 @@ def library_logo(server, host, api_key, item_id, tag):
         return prepare_logo(response.content) or b""
 
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", tag or ""):
-        return download()
-    return logo_cache().resolve((server, host, api_key, item_id, tag), download)
+        return None if cached_only else download()
+    cache = logo_cache()
+    key = (server, host, api_key, item_id, tag)
+    data = cache.resolve(key, download, cached_only=cached_only)
+    if offer and data is not None:
+        cache.offer(offer, key, f"/mediaserver/image?item_id={item_id}&image_type=Logo&tag={tag}")
+    return data

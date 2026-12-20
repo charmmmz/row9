@@ -1,5 +1,43 @@
 import SwiftUI
 
+extension CompanionFilm {
+    func logoKey(library: Bool, legacy: Bool) -> String {
+        "\(type):\(catalogID ?? id):\(item_id ?? ""):\(library):\(legacy)"
+    }
+}
+
+struct FilmLogoTarget: Hashable, Sendable {
+    let key: String
+    let fields: [String]
+    let library: Bool
+
+    init?(_ film: CompanionFilm, library: Bool) {
+        let mid = film.mediaID ?? ""
+        let item = film.item_id ?? ""
+        guard !mid.isEmpty || !item.isEmpty,
+              mid.isEmpty || mid.wholeMatch(of: /[1-9][0-9]{0,15}/) != nil,
+              item.isEmpty || item.wholeMatch(of: /[A-Za-z0-9-]{1,128}/) != nil else { return nil }
+        self.library = library
+        key = film.logoKey(library: library, legacy: false)
+        fields = [film.type, mid, item]
+    }
+
+    func url(_ path: String, baseURL: URL) -> URL? {
+        guard let url = FilmCatalog.titleLogo(local: library ? path : nil, online: path,
+                                              baseURL: baseURL, failed: []),
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        if path.hasPrefix("/mediaserver/") {
+            guard query.contains(where: { $0.name == "tag" && $0.value?.isEmpty == false }),
+                  fields[2].isEmpty || query.contains(URLQueryItem(name: "item_id", value: fields[2]))
+            else { return nil }
+        } else {
+            guard query.contains(URLQueryItem(name: "kind", value: fields[0])),
+                  query.contains(URLQueryItem(name: "id", value: fields[1])) else { return nil }
+        }
+        return url
+    }
+}
+
 // One cache per signed-in CompanionSession. Hold decoded images by work and
 // selected library copy, and coalesce concurrent reads of the same artwork.
 @MainActor
@@ -29,11 +67,45 @@ final class FilmLogoCache {
         pending[key] = nil
     }
 
-    func load(_ url: URL, for key: String, using api: NastoolAPIClient) async -> UIImage? {
+    func preload(_ targets: [FilmLogoTarget], using api: NastoolAPIClient) async {
+        struct Batch: Decodable { let logos: [String?] }
+        var seen = Set<String>()
+        let items = targets.prefix(16).filter {
+            seen.insert($0.key).inserted && cached($0.key) == nil && pending[$0.key] == nil
+        }
+        guard !items.isEmpty, !Task.isCancelled,
+              let batch: Batch = try? await api.companion("discover/logos", body: ["items": items.map(\.fields)]),
+              batch.logos.count == items.count else { return }
+        let jobs = zip(items, batch.logos).compactMap { item, path -> (String, URL)? in
+            guard let path, let url = item.url(path, baseURL: api.baseURL) else { return nil }
+            return (item.key, url)
+        }
+        for index in stride(from: 0, to: jobs.count, by: 2) {
+            guard !Task.isCancelled else { return }
+            let first = jobs[index]
+            async let left = load(first.1, for: first.0, using: api, background: true)
+            if index + 1 < jobs.count {
+                let second = jobs[index + 1]
+                _ = await load(second.1, for: second.0, using: api, background: true)
+            }
+            _ = await left
+        }
+    }
+
+    func pendingImage(_ key: String) async -> UIImage? {
+        if let image = cached(key) { return image }
+        guard let active = pending[key] else { return nil }
+        let image = await active.task.value
+        return pending[key]?.task == active.task ? image : cached(key)
+    }
+
+    func load(_ url: URL, for key: String, using api: NastoolAPIClient, background: Bool = false) async -> UIImage? {
+        if background && (Task.isCancelled || cached(key) != nil || pending[key] != nil) { return nil }
         if let image = cached(key, url: url) { return image }
         if let active = pending[key], active.url == url { return await active.task.value }
-        let task = Task<UIImage?, Never> {
-            guard let data = try? await api.fetchAuthenticatedImage(from: url),
+        let request = background ? url.appending(queryItems: [URLQueryItem(name: "preload", value: "1")]) : url
+        let task = Task<UIImage?, Never>(priority: background ? .utility : .userInitiated) {
+            guard let data = try? await api.fetchAuthenticatedImage(from: request),
                   let image = UIImage(data: data), image.size.width > image.size.height else { return nil }
             return await image.byPreparingForDisplay() ?? image
         }
@@ -158,7 +230,11 @@ struct FilmSummary: View {
     }
 
     private var logoKey: String {
-        "\(film.type):\(film.catalogID ?? film.id):\(film.item_id ?? ""):\(session.can("我的媒体库")):\(session.legacy)"
+        film.logoKey(library: session.can("我的媒体库"), legacy: session.legacy)
+    }
+
+    private var displayedLogo: UIImage? {
+        logo?.key == logoKey ? logo?.image : session.filmLogos.cached(logoKey)
     }
 
     private var checkingLibraryLogo: Bool {
@@ -195,7 +271,12 @@ struct FilmSummary: View {
     private func loadLogo() async {
         guard let current = logo, current.key == logoKey else { return }
         guard let url = logoURL else {
-            if !logoPending {
+            if logoPending {
+                if !current.ready, let image = await session.filmLogos.pendingImage(current.key),
+                   !Task.isCancelled, current.key == logoKey {
+                    logo?.finish(image)
+                }
+            } else {
                 session.filmLogos.forget(current.key)
                 logo?.finish(nil)
             }
@@ -412,8 +493,8 @@ struct FilmSummary: View {
             title: libraryInfo == nil ? home?.title ?? film.title : info?.title ?? film.title,
             kind: film.kind, year: info?.year?.filmText ?? film.released ?? home?.year,
             genres: genres.joined(separator: " / "), runtime: runtime,
-            titleLogo: logo?.key == logoKey ? logo?.image : nil,
-            waitingForLogo: !session.legacy && (logo?.key != logoKey || logo?.ready != true),
+            titleLogo: displayedLogo,
+            waitingForLogo: !session.legacy && displayedLogo == nil && (logo?.key != logoKey || logo?.ready != true),
             fallbackPoster: online?.image, onBackdropFailure: { if let art { failedBackdrops.insert(art) } })
             .overlay(alignment: .bottom) {
                 if !typeSize.isAccessibilitySize {
