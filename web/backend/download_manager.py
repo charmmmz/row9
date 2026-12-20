@@ -19,6 +19,7 @@ from app.activity import ACTIVE, ISSUES, ActivityLog, Task, delivery_plan, apply
 from app.confirmed_download import managed_path
 from app.db.models import DownloadOrder, DOWNLOADMEDIAIDENTITY
 from app.download_media_identity import tmdb_key
+from app.download_state import torrent_state
 from app.search_audio import get_search_audio_tags
 from app.utils.types import DownloaderType, MediaType
 from app.version_specs import release_specs
@@ -98,26 +99,11 @@ def normalize(kind, t):
     digest = str(t.get("hash" if qb else "hashString") or "").lower()
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", digest):
         return None
-    code = t.get("state" if qb else "status")
-    fraction = float(t.get("progress" if qb else "percentDone") or 0)
-    metadata = code in ("metaDL", "forcedMetaDL") or (
-        not qb and float(t.get("metadataPercentComplete", 1) or 0) < 1
-    )
-    complete = fraction >= 1 and not metadata
+    status = torrent_state(t, qb=qb)
+    state, complete = status.state, status.complete
     failure, retry = "", False
-    if code in ("error", "missingFiles") or (not qb and t.get("error") == 3):
-        state = "Error"
-        failure, retry = _failure(code, t)
-    elif code in ("pausedDL", "stoppedDL", "pausedUP", "stoppedUP", 0):
-        state = "Stoped"
-    elif code in ("queuedDL", "queuedUP", 3, 5):
-        state = "Queued"
-    elif code in ("checkingDL", "checkingUP", "checkingResumeData", "moving", 1, 2):
-        state = "Checking"
-    elif metadata:
-        state = "Metadata"
-    else:
-        state = "Seeding" if complete else "Downloading"
+    if state == "Error":
+        failure, retry = _failure(t.get("state" if qb else "status"), t)
     directory = t.get("save_path" if qb else "downloadDir") or ""
     added = int(t.get("added_on" if qb else "addedDate") or 0)
     return dict(
@@ -126,10 +112,10 @@ def normalize(kind, t):
         state=state,
         failure=failure,
         retry=retry and not complete,
-        noprogress=metadata or (not complete and not fraction and not t.get("size" if qb else "totalSize")),
+        noprogress=status.metadata or (not complete and not status.fraction and not t.get("size" if qb else "totalSize")),
         complete=complete,
         client=kind.value,
-        progress=round(max(0.0, min(fraction, 1.0)) * 100, 1),
+        progress=status.percent,
         added=added,
         size=int(t.get("size" if qb else "totalSize") or 0),
         down=int(t.get("dlspeed" if qb else "rateDownload") or 0),

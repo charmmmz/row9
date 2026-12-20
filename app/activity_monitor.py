@@ -13,6 +13,7 @@ from app.activity import ACTIVE, ActivityLog, Event, Task, hash_media, media_fie
 from app.activity_episodes import is_pack, split_episodes
 from app.db.models import DownloadFileIdentity, DownloadOrder, TRANSFERHISTORY
 from app.download_media_identity import info_hash, tmdb_key
+from app.download_state import torrent_state
 from app.utils.types import DownloaderType
 
 
@@ -29,48 +30,23 @@ def _snapshot(client, kind, ids):
         raise ConnectionError("下载器不可用")
     result = {}
     for row in rows:
+        digest = (row.get("hash", "") if qt else row.hashString).lower()
+        if digest not in ids:
+            continue
+        status = torrent_state(row, qb=qt)
+        if status.activity is None:
+            result[digest] = None
+            continue
         if qt:
-            digest = row.get("hash", "").lower()
-            if digest not in ids:
-                continue
-            code = row.get("state", "")
-            added = row.get("added_on")
-            value = float(row.get("progress") or 0)
-            speed = row.get("dlspeed")
             path = row.get("content_path")
             if not path and row.get("save_path") and row.get("name"):
                 path = os.path.join(row["save_path"], row["name"])
-            if code in ("error", "missingFiles"):
-                state = "download_error"
-            elif value >= 1 and code in ("uploading", "stalledUP", "forcedUP", "pausedUP", "stoppedUP", "queuedUP"):
-                state = "complete"
-            elif code in ("pausedDL", "stoppedDL"):
-                state = "paused"
-            elif code == "queuedDL":
-                state = "queued"
-            elif code in ("downloading", "forcedDL", "metaDL", "forcedMetaDL", "stalledDL"):
-                state = "running"
-            else:
-                result[digest] = None
-                continue  # Checking or moving: present, but no definitive state yet.
         else:
-            digest = row.hashString.lower()
-            if digest not in ids:
-                continue
-            value, added, speed = row.get("percentDone", 0), row.get("addedDate"), row.get("rateDownload", 0)
             path = os.path.join(row.download_dir, row.name)
-            if row.get("status") in (1, 2):
-                result[digest] = None
-                continue
-            if row.get("error") == 3:
-                state = "download_error"
-            elif value >= 1:
-                state = "complete"
-            else:
-                state = {0: "paused", 3: "queued"}.get(row.get("status"), "running")
-        live = {"progress": min(100, max(0, round(value * 100, 1))),
-                "speed": int(speed or 0), "at": int(time.time())}
-        result[digest] = (state, added, client.get_replace_path(path) if path else None, live)
+        added = row.get("added_on" if qt else "addedDate")
+        speed = row.get("dlspeed" if qt else "rateDownload")
+        live = {"progress": status.percent, "speed": int(speed or 0), "at": int(time.time())}
+        result[digest] = (status.activity, added, client.get_replace_path(path) if path else None, live)
     return result
 
 
