@@ -10,14 +10,20 @@ WORKDIR /build
 COPY docker/build-mediainfo.sh ./
 RUN sh build-mediainfo.sh
 
+# The CI build supplies this stage as a named context from the native binary cache.
+# A normal docker build compiles the same target locally.
+FROM scratch AS mediainfo
+COPY --from=streams /usr/local/bin/mediainfo /usr/local/bin/mediainfo
+
 FROM python:3.10-alpine3.17
 
+ARG NASTOOL_VERSION=custom
 ENV LANG="C.UTF-8" \
     TZ="Asia/Shanghai" \
     NASTOOL_CONFIG="/config/config.yaml" \
     NASTOOL_AUTO_UPDATE=false \
     NASTOOL_CN_UPDATE=true \
-    NASTOOL_VERSION=custom \
+    NASTOOL_VERSION=${NASTOOL_VERSION} \
     PS1="\u@\h:\w \$ " \
     REPO_URL="https://github.com/charmmmz/row9.git" \
     PYPI_MIRROR="https://pypi.tuna.tsinghua.edu.cn/simple" \
@@ -42,7 +48,7 @@ RUN apk add --no-cache libffi-dev $(grep -Ev '^(python3-dev|py3-pip)$' package_l
     && npm install pm2 -g \
     && rm -rf /tmp/* /root/.cache /var/cache/apk/*
 
-COPY --from=streams /usr/local/bin/mediainfo /usr/local/bin/mediainfo
+COPY --from=mediainfo /usr/local/bin/mediainfo /usr/local/bin/mediainfo
 RUN mediainfo --Version
 COPY . ${WORKDIR}
 COPY --from=ui /web/static/ui/ ${WORKDIR}/web/static/ui/

@@ -2,6 +2,7 @@ name: Build Row 9 Image
 
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
     branches:
       - main
@@ -60,69 +61,150 @@ permissions:
   packages: write
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
-  PUBLISH_IMAGE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+  IMAGE: ghcr.io/${{ github.repository }}
+  PUBLISH_IMAGE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v')) }}
 
 jobs:
   build:
     if: github.event_name != 'push' || github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v')
-    runs-on: ubuntu-latest
-    name: Build Docker Image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    name: Build linux/${{ matrix.arch }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Verify release version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          app_version=$(sed -ne "s/^APP_VERSION[[:space:]]*=[[:space:]]*'v\([^']*\)'.*/\1/p" version.py)
-          tag_version="${GITHUB_REF_NAME#v}"
-          if [ -z "$app_version" ] || [ "$app_version" != "$tag_version" ]; then
-            echo "::error::Git tag v${tag_version} does not match version.py v${app_version:-missing}."
+          app_version=$(sed -ne "s/^APP_VERSION[[:space:]]*=[[:space:]]*'v\\([^']*\\)'.*/\\1/p" version.py)
+          if [ -z "$app_version" ] || [ "$app_version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::Git tag $GITHUB_REF_NAME does not match version.py"
             exit 1
           fi
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Identify MediaInfo inputs
+        id: media
+        run: |
+          test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
+          # Hash only the stages that produce the binary, independent of the app.
+          recipe=$(sed -n '/^FROM .* AS streams$/,/^COPY --from=streams /p' docker/Dockerfile)
+          test -n "$recipe"
+          key=$(printf '%s\n' "$recipe" | cat - docker/build-mediainfo.sh | sha256sum | cut -d' ' -f1)
+          echo "key=mediainfo-${{ matrix.arch }}-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore MediaInfo
+        uses: actions/cache@v5
+        id: binary
+        with:
+          path: ${{ runner.temp }}/mediainfo
+          key: ${{ steps.media.outputs.key }}
+
+      - name: Compile MediaInfo natively
+        if: steps.binary.outputs.cache-hit != 'true'
+        run: |
+          docker buildx build -f docker/Dockerfile --target mediainfo \
+            --output "type=local,dest=$RUNNER_TEMP/mediainfo" .
 
       - name: Login to GHCR
         if: env.PUBLISH_IMAGE == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker metadata
-        id: meta
-        env:
-          DOCKER_METADATA_SHORT_SHA_LENGTH: 12
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          labels: |
-            org.opencontainers.image.title=Row 9
-          flavor: latest=false
-          tags: |
-            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
-            type=sha,prefix=sha-,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
-
-      - name: Build and optionally publish image
-        uses: docker/build-push-action@v6
+      - name: Build Row 9
+        id: image
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
-          platforms: |
-            linux/amd64
-            linux/arm64
-          push: ${{ env.PUBLISH_IMAGE == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            NASTOOL_VERSION=${{ github.ref == 'refs/heads/dev' && 'custom-beta' || 'custom' }}
+          build-contexts: |
+            mediainfo=${{ runner.temp }}/mediainfo
+          cache-from: type=gha,scope=row9-${{ matrix.arch }}
+          cache-to: type=gha,scope=row9-${{ matrix.arch }},mode=max,ignore-error=true
+          # Publish individual digests only. Tags belong to the combined index.
+          outputs: ${{ env.PUBLISH_IMAGE == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker' }}
+          labels: |
+            org.opencontainers.image.title=Row 9
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Verify local image
+        if: env.PUBLISH_IMAGE != 'true'
+        env:
+          IMAGE_ID: ${{ steps.image.outputs.imageid }}
+        run: |
+          test "$(docker image inspect --format '{{.Architecture}}' "$IMAGE_ID")" = "${{ matrix.arch }}"
+          version=$(sed -n 's/^version=//p' docker/build-mediainfo.sh)
+          docker run --rm --network none --entrypoint mediainfo "$IMAGE_ID" --Version | grep -F "MediaInfoLib - v$version"
+
+      - name: Record image digest
+        if: env.PUBLISH_IMAGE == 'true'
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+          echo "$DIGEST" > "$RUNNER_TEMP/${{ matrix.arch }}"
+
+      - name: Upload digest
+        if: env.PUBLISH_IMAGE == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    name: Publish multi-platform image
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Assemble and verify the image index
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main) channel=edge; fixed="sha-${GITHUB_SHA:0:12}" ;;
+            refs/heads/dev) channel=beta; fixed="sha-${GITHUB_SHA:0:12}-beta" ;;
+            refs/tags/v*) channel=latest; fixed="${GITHUB_REF_NAME#v}" ;;
+            *) exit 1 ;;
+          esac
+          sources=()
+          for arch in amd64 arm64; do
+            digest=$(cat "digests/$arch")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            sources+=("$IMAGE@$digest")
+          done
+          docker buildx imagetools create --dry-run "${sources[@]}" | jq -e '
+            [.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]'
+          docker buildx imagetools create -t "$IMAGE:$fixed" -t "$IMAGE:$channel" "${sources[@]}"
+          docker buildx imagetools inspect "$IMAGE:$fixed"
