@@ -1515,7 +1515,7 @@ class MobileSettingsDefaultDownload(ClientResource):
 @mobile.route('/settings/push')
 class MobileSettingsPush(ClientResource):
     parser = reqparse.RequestParser()
-    parser.add_argument('completion_notifications_enabled', type=str, help='下载完成通知开关', location='form')
+    parser.add_argument('completion_notifications_enabled', type=str, help='可观看与任务提醒开关', location='form')
     parser.add_argument('live_activity_updates_enabled', type=str, help='Live Activity更新开关', location='form')
 
     @mobile.doc(parser=parser)
@@ -1525,13 +1525,16 @@ class MobileSettingsPush(ClientResource):
         """
         args = self.parser.parse_args()
         system_config = SystemConfig()
+        current = system_config.get_raw_system_config("MobilePush") or {}
         updated = update_mobile_push_preferences(
-            system_config.get_raw_system_config("MobilePush") or {},
+            current,
             {
                 "completion_notifications_enabled": args.get("completion_notifications_enabled"),
                 "live_activity_updates_enabled": args.get("live_activity_updates_enabled"),
             }
         )
+        if updated["completion_notifications_enabled"] and not current.get("completion_notifications_enabled"):
+            MobilePushStore().skip_muted_notifications()
         system_config.set_system_config(key="MobilePush", value=updated)
         return {
             "code": 0,
@@ -1548,6 +1551,7 @@ class MobileDeviceRegister(ClientResource):
     parser.add_argument('bundle_id', type=str, help='Bundle ID', location='form')
     parser.add_argument('environment', type=str, help='APNs环境', location='form')
     parser.add_argument('app_version', type=str, help='App版本', location='form')
+    parser.add_argument('scope', type=str, location='form')
 
     @mobile.doc(parser=parser)
     def post(self):
@@ -1568,7 +1572,9 @@ class MobileDeviceRegister(ClientResource):
             device_token=args.get("device_token"),
             bundle_id=args.get("bundle_id") or config.get("bundle_id") or DEFAULT_MOBILE_PUSH_CONFIG["bundle_id"],
             environment=args.get("environment") or config.get("environment") or "development",
-            app_version=args.get("app_version") or ""
+            app_version=args.get("app_version") or "",
+            account=account_key(),
+            scope=(args.get("scope") or "")[:64]
         )
         return build_device_registration_response(registered=registered, config=config)
 
@@ -1585,6 +1591,7 @@ class MobileLiveActivityRegister(ClientResource):
     parser.add_argument('state', type=str, help='任务状态', location='form')
     parser.add_argument('progress', type=float, help='任务进度', location='form')
     parser.add_argument('speed', type=str, help='任务速度', location='form')
+    parser.add_argument('task_id', type=int, location='form')
 
     @mobile.doc(parser=parser)
     def post(self):
@@ -1601,6 +1608,12 @@ class MobileLiveActivityRegister(ClientResource):
             and store.device_push_allowed(args.get("device_id"), _mobile_username())
         ):
             return build_live_activity_registration_response(registered=False, config=config)
+        binding = None
+        if args.get("task_id"):
+            from app.mobile_activity import MobileActivityFeed
+            binding = MobileActivityFeed().bind(request_user(), args["task_id"])
+            if not binding:
+                return build_live_activity_registration_response(registered=False, config=config)
         registered = store.register_live_activity(
             device_id=args.get("device_id"),
             activity_id=args.get("activity_id"),
@@ -1610,7 +1623,8 @@ class MobileLiveActivityRegister(ClientResource):
             title=args.get("title") or "",
             state=args.get("state") or "",
             progress=args.get("progress") or 0,
-            speed=args.get("speed") or ""
+            speed=args.get("speed") or "",
+            binding=binding
         )
         return build_live_activity_registration_response(registered=registered, config=config)
 

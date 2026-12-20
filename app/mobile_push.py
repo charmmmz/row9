@@ -128,7 +128,9 @@ def matches_push_app(record, config):
     """Keep registrations for a previous app usable if the server rolls back."""
     registered = record.get("bundle_id") or record.get("BUNDLE_ID")
     topic = config.get("bundle_id") or DEFAULT_MOBILE_PUSH_CONFIG["bundle_id"]
-    return not registered or registered == topic
+    environment = record.get("environment") or record.get("ENVIRONMENT")
+    return ((not registered or registered == topic)
+            and (not environment or environment == config.get("environment", "development")))
 
 
 def normalize_apns_token(token):
@@ -228,7 +230,8 @@ def build_content_state(title, speed, state, progress, media_info_text="", poste
         "progress": clamp_progress(progress),
         "mediaInfoText": media_info_text or "",
         "posterURLString": poster_url or "",
-        "updatedAt": time.time()
+        # Swift's default Codable Date is measured from 2001-01-01.
+        "updatedAt": time.time() - 978307200
     }
 
 
@@ -251,19 +254,9 @@ def build_live_activity_payload(event, title, speed, state, progress, timestamp=
         }
     }
     if event == "end":
-        payload["aps"]["dismissal-date"] = int(timestamp or time.time()) + 60
+        payload["aps"]["dismissal-date"] = payload["aps"]["timestamp"] + (0 if state in {
+            "Ready", "Saved", "Review", "Failed", "Removed", "Handled"
+        } else 60)
+    else:
+        payload["aps"]["stale-date"] = payload["aps"]["timestamp"] + 600
     return payload
-
-
-def build_download_completion_notification(title):
-    display_title = title or "下载任务"
-    return {
-        "aps": {
-            "alert": {
-                "title": "下载完成",
-                "body": "%s 已完成下载" % display_title
-            },
-            "sound": "default"
-        },
-        "target": "downloads"
-    }

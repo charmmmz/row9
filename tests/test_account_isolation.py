@@ -102,6 +102,35 @@ class AccountIsolation(TestCase):
         return App.test_client().get("/api/v1/mobile/companion/capabilities",
                                      headers={"Authorization": token})
 
+    def test_mobile_activity_registration_only_binds_a_visible_task(self):
+        from app.activity import ActivityLog
+        from app.utils.types import DownloaderType
+
+        self.replace(patch("app.activity._Engine", self.engine))
+        config = dict(enabled=True, team_id="team", key_id="key", private_key="demo",
+                      bundle_id="com.charm.row9", completion_notifications_enabled=True,
+                      live_activity_updates_enabled=True, environment="development")
+        self.replace(patch("web.apiv1._mobile_push_config", return_value=config))
+        log = ActivityLog(self.engine)
+        item = log.create(self.a.account_key, dict(title="Film", subscription=False))
+        log.bind(item, DownloaderType.QB.value, "f" * 40)
+        admin = self.token("admin")
+        guest = self.token("guest")
+        registration = self.mobile("mobile/device/register", admin, device_id="test", device_token="abc",
+                                   scope="workspace")
+        self.assertTrue(registration["data"]["device_registered"])
+        store = MobilePushStore()
+        device, = store.list_enabled_devices()
+        self.assertEqual(device["binding"]["account"], self.a.account_key)
+        self.assertEqual(device["binding"]["scope"], "workspace")
+        fields = dict(activity_id="activity", download_id="f" * 40, task_id=str(item), push_token="abc")
+        blocked = self.mobile("mobile/live-activity/register", guest, device_id="other", **fields)
+        self.assertFalse(blocked["data"]["activity_registered"])
+        allowed = self.mobile("mobile/live-activity/register", admin, device_id="test", **fields)
+        self.assertTrue(allowed["data"]["activity_registered"])
+        active, = store.list_active_activities()
+        self.assertEqual(active["binding"]["task"], item)
+
     def test_device_push_pause_survives_registration_and_only_affects_its_owner(self):
         token = self.token("viewer")
         other = self.token("guest")

@@ -16,7 +16,6 @@ from app.downloader import Downloader
 from app.helper import MetaHelper
 from app.mediaserver import MediaServer
 from app.media.discovery_artwork import refresh_discovery_artwork
-from app.mobile_download_completion_monitor import run_mobile_download_completion_monitor
 from app.mobile_download_monitor import run_mobile_download_monitor
 from app.rss import Rss
 from app.sites import Sites
@@ -239,12 +238,8 @@ class Scheduler:
             except Exception:
                 interval = 15
             interval = min(max(interval, 5), 300)
-            self.SCHEDULER.add_job(run_mobile_download_monitor,
-                                   'interval',
-                                   seconds=interval)
-            self.SCHEDULER.add_job(run_mobile_download_completion_monitor,
-                                   'interval',
-                                   seconds=interval)
+            self.SCHEDULER.add_job(run_mobile_download_monitor, 'interval', seconds=interval,
+                                   max_instances=1, coalesce=True)
             log.info("移动端下载推送服务启动")
 
         self.SCHEDULER.print_jobs()

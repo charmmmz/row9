@@ -9,77 +9,12 @@ from app.mobile_push import normalize_apns_token, now_text
 PUSH_PAUSED = -1
 
 
-class MemoryMobilePushStore:
-    """
-    Lightweight store used by tests and monitor fakes.
-    """
-    def __init__(self):
-        self.devices = {}
-        self.activities = {}
-        self.ended_download_ids = []
-        self.notification_events = set()
-
-    def register_device(self, device_id, user_name, device_token, bundle_id, environment, app_version):
-        token = normalize_apns_token(device_token)
-        self.devices[device_id] = {
-            "device_id": device_id,
-            "user_name": user_name,
-            "device_token": token,
-            "bundle_id": bundle_id,
-            "environment": environment,
-            "app_version": app_version,
-            "enabled": True,
-            "update_time": now_text()
-        }
-        return self.devices[device_id]
-
-    def register_live_activity(self, device_id, activity_id, download_id, push_token,
-                               environment, title, state, progress, speed):
-        token = normalize_apns_token(push_token)
-        key = (device_id, activity_id)
-        self.activities[key] = {
-            "device_id": device_id,
-            "activity_id": activity_id,
-            "download_id": download_id,
-            "push_token": token,
-            "environment": environment,
-            "title": title,
-            "state": state,
-            "progress": progress,
-            "speed": speed,
-            "last_payload": "",
-            "last_push_time": "",
-            "ended": False,
-            "end_reason": "",
-            "update_time": now_text()
-        }
-        return self.activities[key]
-
-    def list_active_activities(self):
-        return [{**activity, "bundle_id": self.devices.get(activity["device_id"], {}).get("bundle_id")}
-                for activity in self.activities.values() if not activity.get("ended")]
-
-    def list_enabled_devices(self):
-        return [device for device in self.devices.values() if device.get("enabled") and device.get("device_token")]
-
-    def notification_event_exists(self, event_type, event_key):
-        return (event_type, event_key) in self.notification_events
-
-    def mark_notification_event_sent(self, event_type, event_key, title, note=""):
-        if self.notification_event_exists(event_type, event_key):
-            return False
-        self.notification_events.add((event_type, event_key))
-        return True
-
-    def mark_activity_ended(self, device_id, activity_id, reason="finished"):
-        activity = self.activities.get((device_id, activity_id))
-        if not activity:
-            return False
-        activity["ended"] = True
-        activity["end_reason"] = reason
-        activity["update_time"] = now_text()
-        self.ended_download_ids.append(activity.get("download_id"))
-        return True
+def _note(raw):
+    try:
+        value = json.loads(raw or "{}")
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
 
 
 class MobilePushStore:
@@ -109,6 +44,7 @@ class MobilePushStore:
             self._db.insert(device)
         if not allowed:
             device.ENABLED = PUSH_PAUSED
+            device.NOTE = None
         elif device.ENABLED != 1:
             # Wait for a fresh registration rather than reviving an invalid token.
             device.ENABLED = 0
@@ -116,18 +52,32 @@ class MobilePushStore:
         self._db.commit()
         return True
 
-    def register_device(self, device_id, user_name, device_token, bundle_id, environment, app_version):
-        from app.db.models import MOBILEDEVICE
+    def register_device(self, device_id, user_name, device_token, bundle_id, environment, app_version,
+                        *, account=None, scope=None):
+        from app.db.models import MOBILEDEVICE, MOBILELIVEACTIVITY, ActivityEvent
+        from sqlalchemy import func
 
         token = normalize_apns_token(device_token)
         update_time = now_text()
         record = self._db.query(MOBILEDEVICE).filter(MOBILEDEVICE.DEVICE_ID == device_id).first()
+        # Only deliver events created after the installation was bound to this account.
+        # Token rotation must not lose events that arrived while the app was asleep.
+        binding = _note(record.NOTE if record else None)
+        previous_account = binding.get("account")
+        if account and (binding.get("account") != account or not record or record.ENABLED != 1):
+            binding = {"account": account, "after": self._db.query(func.max(ActivityEvent.id)).scalar() or 0}
+        note = json.dumps(dict(binding, scope=scope)) if account else None
         if record:
             if record.USER_NAME != user_name and (not token or token != record.DEVICE_TOKEN):
                 return False
             if record.ENABLED == PUSH_PAUSED:
                 return False
+            if record.USER_NAME != user_name or (previous_account and account and previous_account != account):
+                self._db.query(MOBILELIVEACTIVITY).filter_by(DEVICE_ID=device_id, ENDED=0).update({
+                    "ENDED": 1, "END_REASON": "account-changed", "UPDATE_TIME": update_time
+                })
             record.USER_NAME = user_name
+            record.NOTE = note
             record.DEVICE_TOKEN = token
             record.BUNDLE_ID = bundle_id
             record.ENVIRONMENT = environment
@@ -138,6 +88,7 @@ class MobilePushStore:
             self._db.insert(MOBILEDEVICE(
                 DEVICE_ID=device_id,
                 USER_NAME=user_name,
+                NOTE=note,
                 DEVICE_TOKEN=token,
                 BUNDLE_ID=bundle_id,
                 ENVIRONMENT=environment,
@@ -149,16 +100,20 @@ class MobilePushStore:
         return True
 
     def register_live_activity(self, device_id, activity_id, download_id, push_token,
-                               environment, title, state, progress, speed):
+                               environment, title, state, progress, speed, *, binding=None):
         from app.db.models import MOBILELIVEACTIVITY
 
         token = normalize_apns_token(push_token)
+        note = json.dumps(binding) if binding else None
         update_time = now_text()
         record = self._db.query(MOBILELIVEACTIVITY).filter(
             MOBILELIVEACTIVITY.DEVICE_ID == device_id,
             MOBILELIVEACTIVITY.ACTIVITY_ID == activity_id
         ).first()
         if record:
+            if record.ENDED or (record.NOTE and _note(record.NOTE) != binding):
+                return False
+            record.NOTE = note
             record.DOWNLOAD_ID = download_id
             record.PUSH_TOKEN = token
             record.ENVIRONMENT = environment
@@ -173,6 +128,7 @@ class MobilePushStore:
             self._db.insert(MOBILELIVEACTIVITY(
                 DEVICE_ID=device_id,
                 ACTIVITY_ID=activity_id,
+                NOTE=note,
                 DOWNLOAD_ID=download_id,
                 PUSH_TOKEN=token,
                 ENVIRONMENT=environment,
@@ -199,10 +155,16 @@ class MobilePushStore:
         for activity, device in rows:
             if device and device.ENABLED == PUSH_PAUSED:
                 continue
+            binding = _note(activity.NOTE)
+            if device and binding:
+                account = _note(device.NOTE).get("account")
+                if binding.get("user") != device.USER_NAME or (account and binding.get("account") != account):
+                    continue
             activities.append({
                 "device_id": activity.DEVICE_ID,
                 "activity_id": activity.ACTIVITY_ID,
                 "download_id": activity.DOWNLOAD_ID,
+                "binding": binding,
                 "push_token": activity.PUSH_TOKEN,
                 "device_token": device.DEVICE_TOKEN if device else "",
                 "bundle_id": device.BUNDLE_ID if device else "",
@@ -242,6 +204,7 @@ class MobilePushStore:
         return [{
             "device_id": row.DEVICE_ID,
             "user_name": row.USER_NAME,
+            "binding": _note(row.NOTE),
             "device_token": row.DEVICE_TOKEN,
             "bundle_id": row.BUNDLE_ID,
             "environment": row.ENVIRONMENT,
@@ -249,6 +212,31 @@ class MobilePushStore:
             "enabled": bool(row.ENABLED),
             "update_time": row.UPDATE_TIME
         } for row in rows if row.DEVICE_TOKEN]
+
+    def advance_device(self, device, revision):
+        from app.db.models import MOBILEDEVICE
+        previous = device["binding"]
+        if revision <= previous["after"]:
+            return
+        updated = dict(previous, after=revision)
+        self._db.query(MOBILEDEVICE).filter_by(
+            DEVICE_ID=device["device_id"], NOTE=json.dumps(previous), ENABLED=1
+        ).update({"NOTE": json.dumps(updated)})
+        self._db.commit()
+
+    def skip_muted_notifications(self):
+        """A shared preference can be turned back on before sleeping phones re-register."""
+        from app.db.models import ActivityEvent
+        from sqlalchemy import func
+        high = self._db.query(func.max(ActivityEvent.id)).scalar() or 0
+        for device in self.list_enabled_devices():
+            if "after" in device["binding"]:
+                self.advance_device(device, high)
+
+    def retry_notification(self, event_type, event_key):
+        from app.db.models import MOBILENOTIFICATIONEVENT
+        self._db.query(MOBILENOTIFICATIONEVENT).filter_by(EVENT_TYPE=event_type, EVENT_KEY=event_key).delete()
+        self._db.commit()
 
     def notification_event_exists(self, event_type, event_key):
         from app.db.models import MOBILENOTIFICATIONEVENT

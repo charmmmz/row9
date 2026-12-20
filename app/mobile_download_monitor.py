@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
 
 import json
+import time
 
 from app.download_media_identity import build_download_identity_index, download_lookup_id, find_download_identity_for_torrent, \
     merge_download_identity, tmdb_key
+from app.download_state import DownloadState
 from app.mobile_push import build_live_activity_media_info_text, build_live_activity_payload, \
     live_activity_display_title, matches_push_app, now_text
 from app.search_result_scope import normalize_media_type
 from app.utils import ExceptionUtils
-
-
-FINISHED_STATES = {"finished", "complete", "completed", "seeding", "seed_pending"}
 
 
 class MobileDownloadMonitor:
@@ -21,6 +20,7 @@ class MobileDownloadMonitor:
             sender=None,
             config=None,
             event_notifier=None,
+            activity_feed=None,
             dbhelper=None,
             media_handler=None
     ):
@@ -28,7 +28,8 @@ class MobileDownloadMonitor:
         self.downloader = downloader or self._default_downloader()
         self.config = config if config is not None else ({} if sender else self._default_config())
         self.sender = sender or self._default_sender(self.config)
-        self.event_notifier = event_notifier or self._default_event_notifier(self.store, self.sender, self.config)
+        self.event_notifier = event_notifier or self._default_event_notifier(self.store, self.config)
+        self.activity_feed = activity_feed
         self.dbhelper = dbhelper
         self.media_handler = media_handler
         self._load_default_dbhelper = dbhelper is None and sender is None
@@ -36,38 +37,109 @@ class MobileDownloadMonitor:
         self._respect_config = config is not None or sender is None
 
     def run_once(self):
-        if self._respect_config:
-            if not self.config.get("enabled"):
-                return
-            if not self.config.get("live_activity_updates_enabled", False):
-                return
-        activities = [item for item in self.store.list_active_activities() if matches_push_app(item, self.config)]
-        if not activities:
+        if self._respect_config and not self.config.get("enabled"):
             return
-        tasks = self._tasks_by_id()
-        for activity in activities:
-            task = tasks.get(str(activity.get("download_id")))
-            if not task:
-                self._end_missing(activity)
-                continue
-            payload = self._payload_for_task(task)
-            if self._is_finished(task):
-                self._end_finished(activity, payload, task)
-                continue
-            if self._payload_changed(activity, payload):
-                result = self.sender.send_live_activity(activity.get("push_token"), payload)
-                if result.ok:
-                    self.store.update_activity_push_state(
-                        activity.get("device_id"),
-                        activity.get("activity_id"),
-                        payload,
-                        now_text()
-                    )
+        notify = self.config.get("completion_notifications_enabled", False)
+        activities = []
+        if not self._respect_config or self.config.get("live_activity_updates_enabled"):
+            try:
+                activities = [row for row in self.store.list_active_activities()
+                              if matches_push_app(row, self.config)]
+            except Exception as err:
+                ExceptionUtils.exception_traceback(err)
+        if notify or any(a.get("binding") for a in activities):
+            if self.activity_feed is None:
+                from app.mobile_activity import MobileActivityFeed
+                self.activity_feed = MobileActivityFeed()
+        if activities:
+            try:
+                self._refresh(activities)
+            except Exception as err:
+                ExceptionUtils.exception_traceback(err)
+        if notify:
+            # Inbox milestones can arrive after the torrent has left the queue,
+            # even if the downloader or the ActivityKit connection is offline.
+            self.event_notifier.dispatch(self.activity_feed)
 
-    def _tasks_by_id(self):
-        tasks = self.downloader.get_downloading_progress() or []
-        self._merge_saved_media_identities(tasks)
-        return {str(task.get("id")): task for task in tasks if task and task.get("id") is not None}
+    def _refresh(self, activities):
+        ids = {str(row["download_id"]) for row in activities}
+        tracked = {}
+        try:
+            tasks = self.downloader.get_downloading_progress() or []
+            tracked = {str(t["id"]): dict(t) for t in tasks if t and str(t.get("id")) in ids}
+            self._merge_saved_media_identities(list(tracked.values()))
+        except Exception as err:
+            ExceptionUtils.exception_traceback(err)
+            if not tracked:
+                # An unavailable downloader is not evidence of removal.
+                activities = [a for a in activities if a.get("binding")]
+        for activity in activities:
+            try:
+                task = tracked.get(str(activity["download_id"]))
+                if activity.get("binding"):
+                    self._update_bound(activity, task)
+                elif task:
+                    complete = DownloadState.from_mobile(task).complete
+                    self._send(activity, task, "finished" if complete else None)
+                else:
+                    self._send(activity, {"state": "Removed", "progress": activity.get("progress")}, "removed")
+            except Exception as err:
+                ExceptionUtils.exception_traceback(err)
+
+    def _update_bound(self, activity, task):
+        binding = activity["binding"]
+        entry = self.activity_feed.tracked(binding)
+        # Transmission may reuse a numeric ID. Never take presentation data
+        # from a different release or a different downloader.
+        if not task or str(task.get("_digest") or task.get("id")).lower() != binding["digest"]:
+            task = {}
+        state = entry["state"]
+        if state == "Removed":
+            self._send(activity, {"state": state, "progress": activity.get("progress")}, "removed")
+            return
+        if state in ("Ready", "Saved", "Importing", "Handled", "Review"):
+            entry["progress"] = 100
+        elif state in ("Failed", "Paused", "Queued"):
+            entry["progress"] = entry.get("progress") or activity.get("progress")
+        elif task:
+            entry["progress"] = task.get("progress")
+            if not DownloadState.from_mobile(task).complete:
+                entry["state"] = task.get("state") or state
+                entry["speed"] = task.get("speed")
+        elif entry.get("progress") is None:
+            return
+        elif entry.get("rate"):
+            entry["speed"] = f'↓{entry["rate"] / 1048576:.1f}MB/s'
+        reason = {"Ready": "ready", "Saved": "finished", "Review": "review",
+                  "Failed": "failed", "Handled": "handled"}.get(state)
+        merged = {**task, **{k: v for k, v in entry.items() if v is not None and v != ""}}
+        if state != "Downloading":
+            merged["speed"] = ""
+        self._send(activity, merged, reason)
+
+    def _send(self, activity, task, reason):
+        poster = task.get("image") or ""
+        if activity.get("binding"):
+            from app.activity import _image
+            poster = _image(poster)
+        payload = build_live_activity_payload(
+            event="end" if reason else "update",
+            title=live_activity_display_title(task),
+            speed=task.get("speed") or "",
+            state=task.get("state") or "",
+            progress=100 if reason == "finished" else task.get("progress") or 0,
+            media_info_text=build_live_activity_media_info_text(task),
+            poster_url=poster
+        )
+        if not reason and not self._payload_changed(activity, payload):
+            return
+        result = self.sender.send_live_activity(activity.get("push_token"), payload)
+        if result.permanent_token_error:
+            self.store.mark_activity_ended(activity["device_id"], activity["activity_id"], "expired")
+        elif result.ok and reason:
+            self.store.mark_activity_ended(activity["device_id"], activity["activity_id"], reason)
+        elif result.ok:
+            self.store.update_activity_push_state(activity["device_id"], activity["activity_id"], payload, now_text())
 
     def _merge_saved_media_identities(self, tasks):
         if not tasks:
@@ -184,84 +256,19 @@ class MobileDownloadMonitor:
         self.media_handler = self._default_media_handler()
         return self.media_handler
 
-    def _payload_for_task(self, task, event="update"):
-        return build_live_activity_payload(
-            event=event,
-            title=live_activity_display_title(task),
-            speed=task.get("speed") or "",
-            state=task.get("state") or "",
-            progress=task.get("progress") or 0,
-            media_info_text=build_live_activity_media_info_text(task),
-            poster_url=task.get("image") or ""
-        )
-
     @staticmethod
     def _payload_changed(activity, payload):
-        current = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        return current != (activity.get("last_payload") or "")
-
-    @staticmethod
-    def _is_finished(task):
         try:
-            progress = float(task.get("progress") or 0)
-        except (TypeError, ValueError):
-            progress = 0
-        state = str(task.get("state") or "").lower()
-        return progress >= 100 or state in FINISHED_STATES
-
-    def _end_finished(self, activity, update_payload, task):
-        end_payload = build_live_activity_payload(
-            event="end",
-            title=live_activity_display_title(task),
-            speed=task.get("speed") or "",
-            state=task.get("state") or "Finished",
-            progress=100,
-            media_info_text=build_live_activity_media_info_text(task),
-            poster_url=task.get("image") or ""
-        )
-        result = self.sender.send_live_activity(activity.get("push_token"), end_payload)
-        if result.ok:
-            self._notify_completion(
-                download_id=activity.get("download_id"),
-                title=live_activity_display_title(task)
-            )
-            self.store.mark_activity_ended(activity.get("device_id"), activity.get("activity_id"), "finished")
-
-    def _end_missing(self, activity):
-        try:
-            progress = float(activity.get("progress") or 0)
-        except (TypeError, ValueError):
-            progress = 0
-        if progress < 95:
-            self.store.mark_activity_ended(activity.get("device_id"), activity.get("activity_id"), "removed")
-            return
-
-        title = activity.get("title") or "Row 9 下载"
-        end_payload = build_live_activity_payload(
-            event="end",
-            title=title,
-            speed=activity.get("speed") or "",
-            state="Finished",
-            progress=100
-        )
-        result = self.sender.send_live_activity(activity.get("push_token"), end_payload)
-        if result.ok:
-            self._notify_completion(
-                download_id=activity.get("download_id"),
-                title=title
-            )
-            self.store.mark_activity_ended(activity.get("device_id"), activity.get("activity_id"), "finished")
-
-    def _notify_completion(self, download_id, title):
-        if not self.config.get("completion_notifications_enabled", False):
-            return
-        self.event_notifier.notify(
-            event_type="download_completed",
-            event_key=str(download_id or title or ""),
-            title="下载完成",
-            body="%s 已完成下载" % (title or "下载任务"),
-            target="downloads"
-        )
+            prior = json.loads(activity.get("last_payload") or "{}")["aps"]
+            current = payload["aps"]
+            # Refresh the stale date, but don't spend the update budget on timestamps.
+            if time.time() - prior["timestamp"] >= 300:
+                return True
+            def visible(aps):
+                return {k: v for k, v in aps["content-state"].items() if k != "updatedAt"}
+            return visible(prior) != visible(current)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return True
 
     @staticmethod
     def _default_store():
@@ -294,7 +301,7 @@ class MobileDownloadMonitor:
         return APNsClient(config)
 
     @staticmethod
-    def _default_event_notifier(store, sender, config):
+    def _default_event_notifier(store, config):
         from app.mobile_event_notifier import MobileEventNotifier
         return MobileEventNotifier(store=store, config=config)
 

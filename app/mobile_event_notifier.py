@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 from app.mobile_push import build_push_availability, matches_push_app
+from app.utils import ExceptionUtils
 
 
 class MobileEventNotifier:
@@ -12,6 +13,50 @@ class MobileEventNotifier:
         self.store = store or self._default_store()
         self.sender = sender or self._default_sender(self.config)
         self._sender_injected = sender is not None
+
+    def dispatch(self, feed):
+        if not self.config.get("enabled") or not self.config.get("completion_notifications_enabled"):
+            return
+        if not self._sender_injected and not build_push_availability(self.config)["push_available"]:
+            return
+        for device in self.store.list_enabled_devices():
+            binding = device.get("binding") or {}
+            if not binding.get("account") or not matches_push_app(device, self.config):
+                continue
+            try:
+                notices, revision = feed.pending(device)
+                for category, fields in notices:
+                    if not self._deliver(device, category, fields):
+                        break
+                else:
+                    self.store.advance_device(device, revision)
+            except Exception as err:
+                ExceptionUtils.exception_traceback(err)
+
+    def _deliver(self, device, category, fields):
+        # One receipt per installation, so a transient error does not replay the
+        # same notification on every other phone on the account.
+        key = f'{device["device_id"]}:{fields["revision"]}'
+        kind = "activity"
+        payload = self._build_payload(fields["title"], fields["body"], "activity")
+        scope = device["binding"].get("scope")
+        if scope:
+            payload["row9"] = dict(fields, scope=scope)
+            payload["aps"].update(category=category, **{"thread-id": f'row9-{fields["task"]}'})
+            if fields.get("art"):
+                payload["aps"]["mutable-content"] = 1
+        if not self.store.mark_notification_event_sent(kind, key, fields["title"]):
+            return True
+        try:
+            result = self.sender.send_alert(device["device_token"], payload)
+        except Exception:
+            self.store.retry_notification(kind, key)
+            raise
+        if result.permanent_token_error:
+            self.store.disable_device(device["device_id"])
+        elif not result.ok:
+            self.store.retry_notification(kind, key)
+        return result.ok
 
     def notify(self, event_type, event_key, title, body="", target=""):
         event_type = str(event_type or "").strip()
