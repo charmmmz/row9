@@ -60,6 +60,9 @@ private final class SubtitleProtocol: URLProtocol {
               args["key"] as? String == versionKey, args["path"] == nil else { throw URLError(.badURL) }
         switch url.lastPathComponent {
         case "list":
+            if host == "pending.invalid" {
+                return (200, #"{"tracks":[{"file":"c.ass","label":"Chinese","external":true,"indexed":false}],"chinese":true,"known":true,"reason":""}"#)
+            }
             let reason = host == "unconfigured.invalid" ? "请配置 Assrt" : ""
             return (200, #"{"tracks":[{"label":"English","external":false,"format":"SRT"}],"known":true,"reason":"\#(reason)"}"#)
         case "search":
@@ -139,6 +142,93 @@ struct SubtitleTests {
             let unknown: FilmHoldings.Version = try decode(#"{"file_key":"\#(versionKey)"}"#)
             #expect(SubtitleTarget(film: film, file: unknown, season: 1, episode: nil) == nil)
         }
+    }
+
+    @Test func libraryFiltersApplyToOneFileAndNeverTreatUnknownAsMissing() throws {
+        let film: CompanionFilm = try decode(#"{"key":"MOV:12","type":"MOV","tmdbid":12,"title":"Film","item_id":"uhd"}"#)
+        let otherKey = String(repeating: "b", count: 64)
+        var holdings: FilmHoldings = try decode("""
+            {"local":true,"complete":true,"episodes":{},"versions":[
+              {"item_id":"uhd","file_key":"\(versionKey)","resolution":"4K","effect":"vision","lossless_surround":true,"chinese":true},
+              {"item_id":"hd","file_key":"\(otherKey)","resolution":"1080p","effect":"hdr","lossless_surround":false,"chinese":false},
+              {"resolution":"4K","chinese":null},{}]}
+            """)
+        var filters = ShelfFilters()
+        #expect(filters.parameters["subtitles"] == nil)
+        filters.chinese = .present
+        #expect(filters.parameters["subtitles"] == "yes")
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: nil) == 0)
+        filters.chinese = .missing
+        #expect(filters.parameters["subtitles"] == "no")
+        #expect(holdings.versions.filter(filters.matches).count == 1)
+        let selected = try #require(filters.selection(in: holdings, film: film, season: 1, episode: nil))
+        let target = try #require(SubtitleTarget(film: film, file: holdings.versions[selected], season: 1, episode: nil))
+        #expect(target.item == "hd" && target.key == otherKey)
+        for incompatible in [ShelfFilters(lossless: true, chinese: .missing),
+                             ShelfFilters(uhd: true, chinese: .missing),
+                             ShelfFilters(chinese: .missing, effect: "vision")] {
+            #expect(incompatible.selection(in: holdings, film: film, season: 1, episode: nil) == nil)
+        }
+        holdings.versions.swapAt(0, 1)
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: nil, keeping: target) == 0)
+        let incoming: SubtitleListing = try decode("""
+            {"chinese":true,"known":true,"reason":"","tracks":[
+              {"file":"Film.zh.ass","label":"简体中文","external":true,"indexed":false}]}
+            """)
+        holdings.updateSubtitles(incoming, for: target, season: 1)
+        #expect(holdings.versions[0].chinese == true && holdings.versions[1].subtitles == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: nil) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: nil, keeping: target) == 0)
+    }
+
+    @Test func ambiguousOrStaleEpisodeNeedsAnExplicitSelection() throws {
+        let film: CompanionFilm = try decode(#"{"key":"TV:9","type":"TV","title":"Film","season":2,"spec_episode":3}"#)
+        let copy = #"{"item_id":"series","file_key":"\#(versionKey)","resolution":"4K","chinese":false}"#
+        let other = #"{"item_id":"other","file_key":"\#(versionKey)","resolution":"4K","chinese":false}"#
+        var holdings: FilmHoldings = try decode("""
+            {"local":true,"complete":true,"versions":[],"episodes":{
+              "2":[\(other)],"3":[\(copy),\(other)],"4":[{"resolution":"4K","chinese":false}]}}
+            """)
+        let filters = ShelfFilters(uhd: true, chinese: .missing)
+        #expect(filters.initialEpisode(for: film, season: 2, in: holdings) == 3)
+        #expect(filters.initialEpisode(for: film, season: 1, in: holdings) == nil)
+        #expect(filters.listFormats(for: film, in: holdings) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: nil) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 3) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 4) == nil)
+        let target = try target()
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 2, keeping: target) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 2) == 0)
+        holdings.episodes["3"]?.reverse()
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 3, keeping: target) == 1)
+        holdings.episodes["3"]?.removeLast()
+        #expect(filters.selection(in: holdings, film: film, season: 2, episode: 3, keeping: target) == nil)
+        #expect(filters.listFormats(for: film, in: holdings)?.episode == "E03")
+        holdings.episodes.removeValue(forKey: "3")
+        #expect(filters.initialEpisode(for: film, season: 2, in: holdings) == nil)
+        #expect(filters.listFormats(for: film, in: holdings) == nil)
+        let noSeason: CompanionFilm = try decode(#"{"key":"TV:9","type":"TV","title":"Film","spec_episode":2}"#)
+        #expect(filters.initialEpisode(for: noSeason, season: 1, in: holdings) == nil)
+    }
+
+    @Test func savedOnDiskIsNotYetAnIndexedTrack() async throws {
+        let store = try await manager("pending")
+        await store.refresh()
+        let previous = try #require(store.listing)
+        await store.search()
+        let result = try #require(store.visibleResults.first)
+        await store.preview(result)
+        store.select("third")
+        await store.save()
+        #expect(store.listing !== previous)
+        #expect(store.notice?.contains("已保存，等待媒体库更新") == true)
+        #expect(store.listing?.waitingForIndex("c.ass") == true)
+        #expect(store.listing?.waitingForIndex("other.ass") == false)
+        let indexed: SubtitleListing = try decode("""
+            {"known":true,"reason":"","chinese":true,"tracks":[
+              {"file":"c.ass","label":"Chinese","external":true,"indexed":true}]}
+            """)
+        #expect(!indexed.waitingForIndex("c.ass"))
     }
 
     @Test func refreshChangesOnlyThisSeasonEpisodeAndFile() throws {

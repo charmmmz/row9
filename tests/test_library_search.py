@@ -140,6 +140,31 @@ class LibrarySearchTest(TestCase):
         self.assertEqual(self.shelf(resolution="4K", effect="vision")["total"], 0)
         self.assertEqual(self.shelf(resolution="4K", effect="hdr")["total"], 1)
 
+    def test_missing_chinese_matches_a_specific_copy_and_excludes_unknown_tracks(self):
+        self.rows = [row(1, specs=[dict(resolution="4K", chinese=True, lossless_surround=True)]),
+                     row(2, specs=[dict(resolution="1080p", chinese=False, lossless_surround=False)]),
+                     row(3, mid="672", specs=[dict(resolution="4K", chinese=None)]),
+                     row(4, mid="673")]
+        self.post.return_value = reply(hit(1), hit(2), hit(3), hit(4))
+        self.assertEqual(self.shelf()["total"], 3)
+        for flag, resolution in [("yes", "4K"), ("no", "1080p")]:
+            items = self.shelf(subtitles=flag)["items"]
+            self.assertEqual([(item["key"], item["resolution"]) for item in items], [("MOV:671", resolution)])
+        self.assertEqual(self.shelf(subtitles="no", resolution="4K")["total"], 0)
+        self.assertEqual(self.shelf(subtitles="no", lossless_surround="true")["total"], 0)
+
+    def test_missing_chinese_returns_the_season_and_episode_of_the_matching_file(self):
+        self.rows = [row(1, kind="Series", specs=[
+            dict(season=2, episode=1, chinese=True),
+            dict(season=2, episode=2, chinese=None),
+            dict(season=2, episode=3, chinese=False, effect="vision"),
+            dict(season=1, episode=3, chinese=False, effect="hdr"),
+        ])]
+        self.post.return_value = reply(hit(1))
+        item, = self.shelf(subtitles="no", effect="vision")["items"]
+        self.assertEqual((item["season"], item["spec_episode"]), (2, 3))
+        self.assertEqual(self.shelf(subtitles="yes", effect="vision")["total"], 0)
+
     def test_list_badges_follow_the_filtered_file(self):
         self.rows = [row(1, specs=[
             {"resolution": "4K", "effect": "vision", "sound": "atmos", "carrier": "thd", "enhanced": True},

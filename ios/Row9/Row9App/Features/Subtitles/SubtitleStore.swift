@@ -42,8 +42,13 @@ final class SubtitleListing: Decodable, Identifiable, Sendable {
         init(from decoder: Decoder) throws { track = try .init(from: decoder) }
     }
     let known: Bool
+    let chinese: Bool?
     let tracks: [Entry]
     let reason: String
+
+    func waitingForIndex(_ filename: String) -> Bool {
+        tracks.contains { $0.track.external && $0.track.file == filename && $0.track.indexed == false }
+    }
 }
 
 extension FilmHoldings {
@@ -53,12 +58,22 @@ extension FilmHoldings {
         func matches(_ file: Version) -> Bool {
             file.file_key == target.key && file.item_id == target.item
         }
+        func update(_ files: inout [Version]) {
+            guard let index = files.firstIndex(where: matches) else { return }
+            var file = files[index]
+            file.subtitles = listing.tracks.map(\.track)
+            // Older servers omit both fields. Do not interpret an omitted flag as "no".
+            if listing.chinese != nil || listing.tracks.contains(where: { $0.track.indexed != nil }) {
+                file.chinese = listing.chinese
+            }
+            files[index] = file
+        }
         if target.kind == "TV" {
             let episode = String(target.episode)
-            guard target.season == season, let index = episodes[episode]?.firstIndex(where: matches) else { return }
-            episodes[episode]?[index].subtitles = listing.tracks.map(\.track)
-        } else if let index = versions.firstIndex(where: matches) {
-            versions[index].subtitles = listing.tracks.map(\.track)
+            guard target.season == season, episodes[episode] != nil else { return }
+            update(&episodes[episode, default: []])
+        } else {
+            update(&versions)
         }
     }
 }
@@ -116,7 +131,18 @@ final class SubtitleStore {
     private(set) var page = Page.library
     private(set) var busy: Operation?
     private(set) var error: String?
-    private(set) var notice: String?
+    private struct Saved: Decodable {
+        let file: String
+        let replaced: Bool
+    }
+    private var saved: Saved?
+    var notice: String? {
+        guard let saved else { return nil }
+        if listing?.waitingForIndex(saved.file) == true {
+            return filmLine("已保存，等待媒体库更新", saved.file)
+        }
+        return filmLine(saved.replaced ? "已替换外挂字幕" : "已添加外挂字幕", saved.file)
+    }
     private(set) var saveIssue: String?
     private(set) var listing: SubtitleListing?
     private(set) var results: [SubtitleCandidate] = []
@@ -173,7 +199,7 @@ final class SubtitleStore {
         busy = .search
         error = nil
         candidate = nil
-        notice = nil
+        saved = nil
         saveIssue = nil
         defer { busy = nil }
         do {
@@ -244,18 +270,14 @@ final class SubtitleStore {
         guard busy == nil, canSearch, page == .review, let selected,
               (choice == .copy && confirmedTicket == nil) ||
                 (choice == .replace && canReplace && confirmedTicket == selected.ticket) else { return }
-        struct Saved: Decodable {
-            let file: String
-            let replaced: Bool
-        }
         busy = .save
         error = nil
         do {
-            let result: Saved = try await request("save", [
+            let fields: [String: any Sendable] = [
                 "ticket": selected.ticket, "mode": choice == .replace ? "replace" : "copy",
                 "confirmed": choice == .replace
-            ])
-            notice = filmLine(result.replaced ? "已替换外挂字幕" : "已添加外挂字幕", result.file)
+            ]
+            saved = try await request("save", fields)
         } catch NastoolAPIError.serverMessage(let message) {
             saveIssue = message
         } catch {

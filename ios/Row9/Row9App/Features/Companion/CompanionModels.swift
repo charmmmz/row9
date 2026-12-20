@@ -57,6 +57,10 @@ struct CompanionFilm: Decodable, Identifiable {
         let value = season.flatMap { Int($0.value) } ?? subscriptions?.first?.number ?? 1
         return (1...999).contains(value) ? value : 1
     }
+    var specSeason: Int? {
+        guard let season, let value = Int(season.value), (1...999).contains(value) else { return nil }
+        return value
+    }
     var art: String? {
         if media_server?.lowercased() == "jellyfin", let item_id,
            item_id.wholeMatch(of: /[a-zA-Z0-9-]{1,128}/) != nil {
@@ -328,6 +332,7 @@ struct FilmHoldings: Decodable {
         struct Subtitle: Decodable {
             let label: String
             let external: Bool
+            let indexed: Bool?
             let language, format: String?
             let file, source: String?
             let commentary, sdh, forced: Bool?
@@ -347,6 +352,8 @@ struct FilmHoldings: Decodable {
         let audio_tracks: [AudioTrack]?
         let default_audio, best_audio, video_detail, inference_note, source: String?
         let specs: ServerSpecs?
+        let lossless_surround: Bool?
+        var chinese: Bool?
         var subtitles: [Subtitle]?
         let resolution, range, size, codec, file, folder, url, file_key, item_id: String?
         var displayPath: String? {
@@ -365,6 +372,11 @@ struct FilmHoldings: Decodable {
     let url: String?
     var versions: [Version]
     var episodes: [String: [Version]]
+    func files(episode: Int?) -> [Version] {
+        guard let episode else { return versions }
+        return episodes[String(episode)] ?? []
+    }
+
     func label(tv: Bool, season: Int, total: Int?) -> String {
         guard local else { return "" }
         if !tv { return versions.first(where: { !$0.spec.isEmpty })?.spec ?? "" }

@@ -118,13 +118,15 @@ def _words(stream):
     return " ".join(str(stream.get(k) or "") for k in ("Codec", "Profile", "Title", "DisplayTitle", "Language"))
 
 
-def _chinese(subtitles):
+def chinese_subtitles(subtitles):
+    """True for a Chinese track, False for known absence, None for uncertain language."""
     unknown = False
     for track in subtitles:
-        lang = str(track.get("Language") or "").lower()
-        if lang.split("-")[0] in ("zh", "zho", "chi", "chs", "cht", "cmn", "yue"):
+        lang = str(track.get("Language") or "").strip().lower().replace("_", "-")
+        primary = lang.split("-")[0]
+        if primary in ("zh", "zho", "chi", "chs", "cht", "cmn", "yue"):
             return True
-        if re.fullmatch(r"[a-z]{2,3}([-_][a-z0-9]+)*", lang) and lang not in ("und", "mul", "mis"):
+        if re.fullmatch(r"[a-z]{2,3}(-[a-z0-9]+)*", lang) and primary not in ("und", "mul", "mis"):
             continue
         if re.search(r"(?i)中文|中字|简中|繁中|簡中|简体|繁体|簡體|繁體|汉语|漢語|"
                      r"(?<![a-z])(zh|zho|chi|chs|cht|hans|hant|chinese|cmn|yue)(?![a-z])", _words(track)):
@@ -165,7 +167,7 @@ def source_specs(source, streams, path):
         "basis": "server" if streams else "filename" if video["inferred"] else "unknown",
         "effect": "vision" if effect.startswith("DV") else
                   {"HDR10+": "plus", "HDR10": "hdr", "SDR": "sdr"}.get(effect, ""),
-        "chinese": _chinese(subtitles) if streams else None, "enhanced": enhanced,
+        "chinese": chinese_subtitles(subtitles) if streams else None, "enhanced": enhanced,
         "medium": source_type,
         "source": {"UHD Remux": "原盘封装", "Remux": "原盘封装", "UHD Blu-ray": "蓝光",
                    "Blu-ray": "蓝光", "BDRip": "蓝光"}.get(source_type, source_type),

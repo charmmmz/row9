@@ -7,6 +7,7 @@ from pathlib import Path
 from itsdangerous import BadData
 
 from app.db.media_db import MediaDb
+from app.library_specs import chinese_subtitles
 from app.library_subtitle import LibrarySubtitleService
 from app.mediaserver import MediaServer
 from app.subtitle_candidates import CandidateSource
@@ -64,6 +65,7 @@ def _tracks(streams, video):
             if not os.path.islink(f["path"]):
                 disk[f["filename"]] = f
     tracks = []
+    languages = []
     for s in streams or []:
         if s.get("Type") != "Subtitle":
             continue
@@ -71,17 +73,21 @@ def _tracks(streams, video):
         name = Path(_local_path(s.get("Path"))).name if external else ""
         record = disk.pop(name, {})
         track = subtitle_track(s)
+        language = track.get("language") or record.get("language") or ""
+        languages.append({**s, "Language": language or s.get("Language")})
         tracks.append({
-            **track, "file": name,
-            "language": track.get("language") or record.get("language") or "",
+            **track, "file": name, "indexed": True, "language": language,
             "format": track.get("format", ""),
             "source": record.get("source", ""), "default": bool(s.get("IsDefault")),
             "sdh": bool(track.get("sdh")), "forced": bool(track.get("forced")),
         })
     for name, f in disk.items():
-        tracks.append({"external": True, "file": name, "label": name, "language": f["language"],
+        languages.append({"Language": f["language"]})
+        tracks.append({"external": True, "indexed": False, "file": name, "label": name, "language": f["language"],
                        "format": f["extension"].upper(), "source": f["source"]})
-    return sorted(tracks, key=lambda t: not t["external"])
+    chinese = chinese_subtitles(languages)
+    return {"tracks": sorted(tracks, key=lambda t: not t["external"]), "known": bool(streams),
+            "chinese": chinese if streams or chinese else None}
 
 
 def _open(signer, token, scope, action):
@@ -116,7 +122,7 @@ def handle(operation, data, types, signer, download, organize, *, exact_item=Fal
             reason = "无法定位唯一的视频文件，请核对媒体库目录映射"
         elif not provider.enabled:
             reason = "请在字幕设置中启用并配置 Assrt"
-        return {"tracks": _tracks(streams, video), "known": bool(streams), "reason": reason}
+        return {**_tracks(streams, video), "reason": reason}
     if not video or not provider.enabled:
         raise SubtitleError("视频文件或字幕服务不可用，请重新核对")
     identity = fingerprint(video)

@@ -147,11 +147,13 @@ struct MovieSheet: View {
     let session: CompanionSession
     let film: CompanionFilm
     var originTaskID: Int?
+    var shelfFilters: ShelfFilters?
     @State private var size = PresentationDetent.large
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        FilmSummary(session: session, film: film, originTaskID: originTaskID, detent: $size) {
+        FilmSummary(session: session, film: film, originTaskID: originTaskID, detent: $size,
+                    shelfFilters: shelfFilters) {
             dismiss()
         }
         .detailSheet(detent: $size)

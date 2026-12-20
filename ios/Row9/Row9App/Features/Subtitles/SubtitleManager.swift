@@ -75,6 +75,8 @@ struct SubtitleManager: View {
         } else if let issue = store.saveIssue {
             Text(issue).font(.subheadline).foregroundStyle(Cinema.accent).listRowBackground(Cinema.surface)
         }
+        let showTracksFirst = store.listing.map { $0.chinese != false && !$0.tracks.isEmpty } ?? false
+        if showTracksFirst, let listing = store.listing { existing(listing) }
         Section {
             if store.listing == nil && store.busy == .list {
                 CinemaLoading("正在核对字幕")
@@ -103,39 +105,40 @@ struct SubtitleManager: View {
             }
         }
         .listRowBackground(Cinema.surface)
-        if let listing = store.listing {
-            let rows = listing.tracks.filter {
-                filter == .all || $0.track.external == (filter == .external)
-            }
-            Section {
-                if !listing.tracks.isEmpty {
-                    Picker("字幕来源", selection: $filter) {
-                        ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                ForEach(rows) { row in
-                    TrackLine(track: row.track)
-                }
-                if rows.isEmpty, store.busy == nil, store.error == nil {
-                    Text(!listing.known && listing.tracks.isEmpty ? "暂无字幕信息" :
-                         filter == .all ? "未发现字幕" : "未发现\(filter.rawValue)字幕")
-                        .foregroundStyle(Cinema.quiet)
-                }
-            } header: {
-                Text("已有字幕")
-            } footer: {
-                if !listing.known && !listing.tracks.isEmpty {
-                    Text("媒体服务器尚未返回完整轨道信息。")
-                }
-            }
-            .listRowBackground(Cinema.surface)
+        if !showTracksFirst, let listing = store.listing { existing(listing) }
+    }
+
+    private func existing(_ listing: SubtitleListing) -> some View {
+        let rows = listing.tracks.filter {
+            filter == .all || $0.track.external == (filter == .external)
         }
+        return Section {
+            if !listing.tracks.isEmpty {
+                Picker("字幕来源", selection: $filter) {
+                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            }
+            ForEach(rows) { row in TrackLine(track: row.track, showPending: store.notice == nil) }
+            if rows.isEmpty, store.busy == nil, store.error == nil {
+                Text(!listing.known && listing.tracks.isEmpty ? "暂无字幕信息" :
+                     filter == .all ? "未发现字幕" : "未发现\(filter.rawValue)字幕")
+                    .foregroundStyle(Cinema.quiet)
+            }
+        } header: {
+            Text("已有字幕")
+        } footer: {
+            if !listing.known && !listing.tracks.isEmpty {
+                Text("媒体服务器尚未返回完整轨道信息。")
+            }
+        }
+        .listRowBackground(Cinema.surface)
     }
 }
 
 private struct TrackLine: View {
     let track: FilmHoldings.Version.Subtitle
+    let showPending: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -145,6 +148,10 @@ private struct TrackLine: View {
             let source = track.source == "assrt" ? "Assrt" : track.source == "opensubtitles" ? "OpenSubtitles" : nil
             Text(filmLine(track.external ? "外挂" : "内嵌 · 只读", source, track.file?.filmText ?? track.label))
                 .font(.footnote).foregroundStyle(Cinema.quiet).textSelection(.enabled)
+            if showPending && track.external && track.indexed == false {
+                Label("已保存，等待媒体库更新", systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Cinema.quiet)
+            }
         }.padding(.vertical, 4)
     }
 }

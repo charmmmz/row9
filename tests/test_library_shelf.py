@@ -44,6 +44,13 @@ class SpecTest(TestCase):
         self.assertEqual(scanned["subtitles"], [])
         self.assertFalse(scanned["chinese"])
 
+    def test_subtitle_language_variants_preserve_unknown_and_chinese(self):
+        for language, expected in [("zh_CN", True), ("ZH_Hant", True), ("en-US", False),
+                                   ("und-Latn", None), ("mul", None), ("", None)]:
+            with self.subTest(language=language):
+                streams = [{"Type": "Subtitle", "Language": language}]
+                self.assertIs(source_specs({}, streams, "")["chinese"], expected)
+
     def test_marks_use_the_actual_stream_and_keep_atmos_carrier(self):
         audio = {"Type": "Audio", "Codec": "truehd", "DisplayTitle": "English Dolby Atmos"}
         streams = [{"Type": "Video", "Width": 3840, "VideoRangeType": "DOVIWithHDR10"}, audio,

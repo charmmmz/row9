@@ -548,6 +548,7 @@ struct FilmListRow: View {
     let library: Bool
     let selected: Bool
     let reload: Int
+    var shelfFilters: ShelfFilters?
     @State private var verifiedSeason = ""
     @State private var verifiedFormats: FilmFormats?
     @Environment(\.dynamicTypeSize) private var size
@@ -562,7 +563,8 @@ struct FilmListRow: View {
                     size.isAccessibilitySize ? nil : 2)
                 HStack(spacing: 6) {
                     Image(systemName: film.isTV ? "tv" : "movieclapper").accessibilityLabel(film.kind)
-                    let subtitle = filmLine(film.released, seasonLabel, formats?.episode)
+                    let episode = film.isTV ? film.spec_episode.map { String(format: "E%02d", $0) } : nil
+                    let subtitle = filmLine(film.released, seasonLabel, episode ?? formats?.episode)
                     if !subtitle.isEmpty { Text(subtitle).monospacedDigit() }
                     if !library, film.subscriptions?.isEmpty == false {
                         Image(systemName: "bookmark.fill").foregroundStyle(Cinema.accent)
@@ -627,7 +629,11 @@ struct FilmListRow: View {
                 verifiedSeason = holdings.label(tv: true, season: season, total: total)
             }
             if needsFormats {
-                verifiedFormats = holdings.listFormats(tv: film.isTV)
+                if let shelfFilters {
+                    verifiedFormats = shelfFilters.listFormats(for: film, in: holdings)
+                } else {
+                    verifiedFormats = holdings.listFormats(tv: film.isTV)
+                }
             }
         } catch { /* Keep only confirmed, locally available metadata. */  }
     }

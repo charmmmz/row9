@@ -196,9 +196,33 @@ class WebSubtitles(TestCase):
         listing = self.call("list")
         self.assertEqual(len(listing["tracks"]), 2)
         self.assertEqual(listing["tracks"][0]["file"], self.old.name)
+        self.assertTrue(listing["tracks"][0]["indexed"])
+        self.assertTrue(listing["chinese"])
         self.assertTrue(listing["tracks"][1]["default"])
         self.assertFalse(self.call("list", key=self.b["file_key"])["known"])
         self.assertEqual(self.call("list", key=self.b["file_key"])["tracks"], [])
+        self.fetch.assert_not_called()
+
+    def test_mobile_reopen_distinguishes_disk_from_index_and_only_refreshes_one_copy(self):
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        self.assertIs(self.native("list")["chinese"], False)
+        self.old.write_bytes(self.content)
+        pending = self.native("list")
+        self.assertTrue(pending["chinese"])
+        self.assertIs(pending["tracks"][0]["indexed"], False)
+        self.assertEqual([t["file"] for t in self.native("list")["tracks"]],
+                         [t["file"] for t in pending["tracks"]])
+        other = self.native("list", key=self.b["file_key"])
+        self.assertIsNone(other["chinese"])
+        self.assertEqual(other["tracks"], [])
+        self.streams.append({"Type": "Subtitle", "Language": "zho", "IsExternal": True,
+                             "Path": str(self.old), "Codec": "subrip"})
+        updated = self.native("list")
+        self.assertTrue(updated["chinese"])
+        self.assertEqual(len(updated["tracks"]), 2)
+        self.assertIs(updated["tracks"][0]["indexed"], True)
+        self.search.assert_not_called()
         self.fetch.assert_not_called()
 
     def test_version_with_longer_shared_prefix_does_not_leak_its_sidecar(self):

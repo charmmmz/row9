@@ -136,6 +136,10 @@ struct FileStreams: View {
                          summary: file.subtitles == nil ? "暂无信息" : "未发现字幕", expanded: nil)
         }
         if session.subtitleManagement, let target {
+            if file.subtitles?.contains(where: { $0.external && $0.indexed == false }) == true {
+                Label("已保存，等待媒体库更新", systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Cinema.quiet)
+            }
             Button {
                 managing = target
             } label: {

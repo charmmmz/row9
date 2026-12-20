@@ -81,6 +81,7 @@ struct FilmSummary: View {
     var detail: HomeMediaDetail?
     var homeStatus: HomeDetailStatus?
     var legacyActions: HomeDetailActions?
+    var shelfFilters: ShelfFilters?
     let close: () -> Void
 
     private enum Section: String {
@@ -134,7 +135,7 @@ struct FilmSummary: View {
     @State private var review: VersionEntry?
     @State private var searchError: String?
     @State private var episode: Int?
-    @State private var version = 0
+    @State private var version: Int? = 0
     @State private var pendingCancellation: FilmSubscription?
     @State private var configuringSubscription: SubscriptionRequest?
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -241,14 +242,29 @@ struct FilmSummary: View {
     private var episodeNumbers: [Int] {
         holdings?.episodes.keys.compactMap(Int.init).sorted() ?? []
     }
-    private var currentEpisode: Int? { film.isTV ? episode ?? episodeNumbers.first : nil }
+    private var currentEpisode: Int? {
+        guard film.isTV else { return nil }
+        return episode ?? (shelfFilters == nil ? episodeNumbers.first : nil)
+    }
+
+    private func selectEpisode(_ number: Int) {
+        guard number != currentEpisode, let holdings else { return }
+        episode = number
+        if let shelfFilters {
+            version = shelfFilters.selection(in: holdings, film: film, season: self.number, episode: number)
+        } else {
+            version = 0
+        }
+    }
+
     private var currentFile: FilmHoldings.Version? {
-        guard let holdings else { return nil }
-        let files = currentEpisode.map { holdings.episodes[String($0)] ?? [] } ?? holdings.versions
+        guard let holdings, let version else { return nil }
+        let files = holdings.files(episode: currentEpisode)
         return files.indices.contains(version) ? files[version] : nil
     }
     private var playback: URL? {
         guard session.legacy || session.can("我的媒体库"),
+            shelfFilters == nil || currentFile?.url?.filmText != nil,
             let value = currentFile?.url?.filmText ?? holdings?.url?.filmText ?? film.media_server_url ?? home?.libraryURL?.absoluteString,
             let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased())
         else { return nil }
@@ -495,7 +511,7 @@ struct FilmSummary: View {
                     ForEach(1...count, id: \.self) { n in
                         let stored = !(holdings?.episodes[String(n)] ?? []).isEmpty
                         Button {
-                            if currentEpisode != n { episode = n; version = 0 }
+                            selectEpisode(n)
                             section = .library
                             scroll.scrollTo(Anchor.tabs, anchor: .top)
                         } label: {
@@ -543,23 +559,37 @@ struct FilmSummary: View {
             if film.isTV, !description.isEmpty {
                 Text(description).font(.caption).foregroundStyle(Cinema.quiet)
             }
-            if let currentEpisode {
+            if film.isTV, !episodeNumbers.isEmpty {
                 Picker("已收录剧集", selection: Binding(get: { currentEpisode }, set: {
-                    episode = $0
-                    version = 0
+                    if let number = $0 { selectEpisode(number) }
                 })) {
-                    ForEach(episodeNumbers, id: \.self) { n in Text("第 \(n) 集").tag(n) }
+                    if currentEpisode == nil { Text("请选择分集").tag(nil as Int?) }
+                    ForEach(episodeNumbers, id: \.self) { n in Text("第 \(n) 集").tag(Optional(n)) }
                 }
                 .pickerStyle(.menu).tint(Cinema.accent).accessibilityLabel("已收录剧集")
             }
-            if let holdings, let file = currentFile {
-                FilmEditions(holdings: holdings, episode: currentEpisode, selection: $version)
+            if let holdings, let file = currentFile, let selection = Binding($version) {
+                FilmEditions(holdings: holdings, episode: currentEpisode, selection: selection, filters: shelfFilters)
                 let target = SubtitleTarget(film: film, file: file, season: number, episode: currentEpisode)
                 FileStreams(file: file, session: session, title: film.title, target: target) { target, listing in
                     self.holdings?.updateSubtitles(listing, for: target, season: number)
                 }
-                .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(version))")
+                .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(selection.wrappedValue))")
                 .padding(.top, 6)
+            } else if shelfFilters != nil, holdings == nil, !fetching, checkedLibrary {
+                Button("重新核对馆藏") { Task { await load() } }
+            } else if let shelfFilters, let holdings, holdings.local {
+                if film.isTV && currentEpisode == nil {
+                    Text(episodeNumbers.isEmpty ? "本季暂无可选分集" : "未能定位筛选结果中的分集，请重新选择。")
+                        .font(.subheadline).foregroundStyle(Cinema.quiet)
+                } else {
+                    let files = holdings.files(episode: currentEpisode)
+                    Text(files.filter(shelfFilters.matches).count > 1
+                         ? "多个版本符合筛选，请选择要管理字幕的文件。"
+                         : "未能确认匹配的版本，请核对文件。")
+                        .font(.subheadline).foregroundStyle(Cinema.quiet)
+                    FilmEditions(holdings: holdings, episode: currentEpisode, filters: shelfFilters) { version = $0 }
+                }
             } else if !film.isTV, !description.isEmpty {
                 Text(description).font(.caption).foregroundStyle(Cinema.quiet)
             }
@@ -703,6 +733,7 @@ struct FilmSummary: View {
 
     private func load() async {
         let requested = number
+        if holdingsSeason == nil, shelfFilters != nil { section = .library }
         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art }
         fetching = true
         message = nil
@@ -720,15 +751,29 @@ struct FilmSummary: View {
             guard !Task.isCancelled else { return }
             checkedLibrary = true
             if let result {
-                let selectedKey = currentFile?.file_key?.filmText
-                if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
+                let previous = currentFile
+                if let shelfFilters {
+                    let target = previous.flatMap {
+                        SubtitleTarget(film: film, file: $0, season: requested, episode: currentEpisode)
+                    }
+                    if holdings == nil {
+                        episode = shelfFilters.initialEpisode(for: film, season: requested, in: result)
+                    } else if let episode, result.episodes[String(episode)]?.isEmpty != false {
+                        self.episode = nil
+                    }
+                    version = shelfFilters.selection(in: result, film: film, season: requested,
+                                                     episode: episode, keeping: target)
+                } else {
+                    if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
+                    let number = film.isTV ? episode ?? result.episodes.keys.compactMap(Int.init).min() : nil
+                    let files = result.files(episode: number)
+                    if let key = previous?.file_key?.filmText {
+                        version = files.firstIndex { $0.file_key == key && $0.item_id == previous?.item_id } ?? 0
+                    } else if !files.indices.contains(version ?? 0) { version = 0 }
+                }
                 holdings = result
                 libraryLogo = result.metadata?.logo
                 if firstBackdrop == nil { firstBackdrop = result.metadata?.backdrop?.filmText }
-                let files = currentEpisode.map { result.episodes[String($0)] ?? [] } ?? result.versions
-                if let selectedKey {
-                    version = files.firstIndex { $0.file_key == selectedKey } ?? 0
-                } else if !files.indices.contains(version) { version = 0 }
             }
         }
         if let mid = film.mediaID {

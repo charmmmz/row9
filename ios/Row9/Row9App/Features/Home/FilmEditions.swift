@@ -65,11 +65,9 @@ struct FilmEditions: View {
     let holdings: FilmHoldings
     var episode: Int?
     var selection: Binding<Int>?
+    var filters: ShelfFilters?
     var open: ((Int) -> Void)?
-    private var versions: [FilmHoldings.Version] {
-        guard let episode else { return holdings.versions }
-        return holdings.episodes[String(episode)] ?? []
-    }
+    private var versions: [FilmHoldings.Version] { holdings.files(episode: episode) }
     @State private var expanded = false
 
     var body: some View {
@@ -112,6 +110,7 @@ struct FilmEditions: View {
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("detail.edition.\(index)")
             .accessibilityHint("查看这个版本的文件和音轨")
         } else {
             editionBody(index)
@@ -138,11 +137,25 @@ struct FilmEditions: View {
             if !formats.isEmpty {
                 FilmListFormats(formats: formats, detail: true)
             }
+            if let filters {
+                Text(filmLine(subtitleStatus(version), version.file))
+                    .font(.footnote)
+                    .foregroundStyle(filters.matches(version) ? Cinema.accent : Cinema.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let note = version.inference_note?.nilIfEmpty, selection == nil || !version.onlySourceInferred {
                 Text("推断项 · \(note)").font(.caption).foregroundStyle(Cinema.quiet)
             }
         }
         .accessibilityElement(children: selection != nil && versions.count > 1 ? .contain : .combine)
+    }
+
+    private func subtitleStatus(_ file: FilmHoldings.Version) -> String {
+        switch file.chinese {
+        case true: "有中文字幕"
+        case false: "无中文字幕"
+        default: "中文字幕未知"
+        }
     }
 
     @ViewBuilder private func provider(_ index: Int) -> some View {
@@ -151,7 +164,9 @@ struct FilmEditions: View {
                 Picker("选择版本", selection: selection) {
                     ForEach(versions.indices, id: \.self) { i in
                         let v = versions[i]
-                        Text(filmLine("版本 \(i + 1)", v.spec, v.codec, v.size)).tag(i)
+                        Text(filmLine("版本 \(i + 1)", v.spec, v.codec, v.size,
+                                      filters == nil ? nil : subtitleStatus(v),
+                                      filters == nil ? nil : v.file)).tag(i)
                     }
                 }
             } label: {

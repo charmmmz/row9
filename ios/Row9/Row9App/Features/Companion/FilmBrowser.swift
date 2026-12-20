@@ -1,17 +1,54 @@
 import SwiftUI
 
-private struct ShelfFilters: Equatable {
+struct ShelfFilters: Equatable {
+    enum Chinese: String { case all = "", present = "yes", missing = "no" }
+
     var lossless = false
     var uhd = false
-    var chinese = false
+    var chinese: Chinese = .all
     var effect = ""
     var parameters: [String: String] {
         var result = [String: String]()
         if lossless { result["lossless_surround"] = "true" }
         if uhd { result["resolution"] = "4K" }
-        if chinese { result["subtitles"] = "yes" }
+        if chinese != .all { result["subtitles"] = chinese.rawValue }
         if !effect.isEmpty { result["effect"] = effect }
         return result
+    }
+
+    func matches(_ file: FilmHoldings.Version) -> Bool {
+        (!lossless || file.lossless_surround == true)
+            && (!uhd || file.resolution == "4K")
+            && (effect.isEmpty || file.effect == effect)
+            && (chinese == .all || file.chinese == (chinese == .present))
+    }
+
+    func initialEpisode(for film: CompanionFilm, season: Int, in holdings: FilmHoldings) -> Int? {
+        guard film.isTV, season == film.specSeason, let episode = film.spec_episode,
+              (1...9999).contains(episode), !holdings.files(episode: episode).isEmpty else { return nil }
+        return episode
+    }
+
+    // A shelf result identifies a title, not the copy that matched the filters.
+    func selection(in holdings: FilmHoldings, film: CompanionFilm, season: Int, episode: Int?,
+                   keeping target: SubtitleTarget? = nil) -> Int? {
+        if film.isTV && episode == nil { return nil }
+        let files = holdings.files(episode: episode)
+        if let target {
+            return files.firstIndex { SubtitleTarget(film: film, file: $0, season: season, episode: episode) == target }
+        }
+        let matches = files.indices.filter { self.matches(files[$0]) }
+        guard holdings.complete, matches.count == 1, let index = matches.first,
+              SubtitleTarget(film: film, file: files[index], season: season, episode: episode) != nil else { return nil }
+        return index
+    }
+
+    func listFormats(for film: CompanionFilm, in holdings: FilmHoldings) -> FilmFormats? {
+        let season = film.seasonNumber
+        let episode = initialEpisode(for: film, season: season, in: holdings)
+        guard let index = selection(in: holdings, film: film, season: season, episode: episode) else { return nil }
+        let formats = holdings.files(episode: episode)[index].formats(episode: episode, forList: true)
+        return formats.isEmpty ? nil : formats
     }
 }
 
@@ -31,7 +68,9 @@ struct FilmBrowser: View {
     @State private var reload = 0
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var options: [String: String] { library && session.streamSpecs ? shelf.parameters : [:] }
+    private var canFilter: Bool { library && session.unifiedSearch && session.streamSpecs }
+    private var options: [String: String] { canFilter ? shelf.parameters : [:] }
+    private var subtitleFilters: ShelfFilters? { canFilter && shelf.chinese != .all ? shelf : nil }
     private var includeOwned: Bool { !library && session.unifiedSearch && session.can("我的媒体库") }
     private var includePrimary: Bool { library || session.can("资源搜索") }
     private var groups: FilmGroups {
@@ -69,9 +108,9 @@ struct FilmBrowser: View {
                 CompanionColumns(items: groups.owned + groups.results, selected: $selected,
                                  compactSheet: true, master: master) { film, wide in
                     if wide {
-                        FilmSummary(session: session, film: film) { selected = nil }
+                        FilmSummary(session: session, film: film, shelfFilters: subtitleFilters) { selected = nil }
                     } else {
-                        MovieSheet(session: session, film: film)
+                        MovieSheet(session: session, film: film, shelfFilters: subtitleFilters)
                     }
                 }
             }
@@ -100,11 +139,25 @@ struct FilmBrowser: View {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                 }.accessibilityLabel("关闭添加订阅")
             } else if library {
-                if session.streamSpecs {
+                if canFilter {
                     Menu {
                         Toggle("4K", isOn: $shelf.uhd)
                         Toggle("无损环绕声", isOn: $shelf.lossless)
-                        Toggle("有中文字幕", isOn: $shelf.chinese)
+                        Menu {
+                            Picker("中文字幕", selection: $shelf.chinese) {
+                                Text("全部").tag(ShelfFilters.Chinese.all)
+                                Text("有").tag(ShelfFilters.Chinese.present)
+                                Text("无").tag(ShelfFilters.Chinese.missing)
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            Text("中文字幕")
+                            switch shelf.chinese {
+                            case .all: Text("全部")
+                            case .present: Text("有")
+                            case .missing: Text("无")
+                            }
+                        }
                         Picker("动态范围", selection: $shelf.effect) {
                             Text("全部").tag("")
                             Text("杜比视界").tag("vision")
@@ -137,7 +190,7 @@ struct FilmBrowser: View {
                 if !library && query.isEmpty {
                     ContentUnavailableView("输入片名开始搜索", systemImage: "magnifyingglass")
                 } else {
-                    ContentUnavailableView(library && text.isEmpty ? "暂无已同步的影片" : "没有匹配影片", systemImage: "film")
+                    ContentUnavailableView(library && text.isEmpty && options.isEmpty ? "暂无已同步的影片" : "没有匹配影片", systemImage: "film")
                 }
             }
             if includeOwned {
@@ -180,7 +233,7 @@ struct FilmBrowser: View {
                     }
                 } label: {
                     FilmListRow(film: film, api: session.api, library: local,
-                                selected: current == film.id, reload: reload)
+                                selected: current == film.id, reload: reload, shelfFilters: subtitleFilters)
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("film." + film.id)
                     .disabled(onSubscribed != nil && film.mediaID == nil)
