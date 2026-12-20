@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { X } from '@lucide/vue'
-defineProps<{ title: string }>()
+defineProps<{ title: string; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLDialogElement>()
 onMounted(() => panel.value?.showModal())
@@ -11,14 +11,14 @@ onBeforeUnmount(() => panel.value?.close())
   <dialog
     ref="panel"
     :aria-label="title"
-    @cancel.prevent="emit('close')"
+    @cancel.prevent="!busy && emit('close')"
     @keydown.stop
-    @click.self="emit('close')"
+    @click.self="!busy && emit('close')"
   >
     <div class="content">
       <header :class="{ centered: $slots.title }">
         <h2 tabindex="-1" autofocus><slot name="title">{{ title }}</slot></h2>
-        <slot name="action" /><button aria-label="关闭" @click="emit('close')"><X /></button>
+        <slot name="action" /><button aria-label="关闭" :disabled="busy" @click="emit('close')"><X /></button>
       </header>
       <slot />
     </div>

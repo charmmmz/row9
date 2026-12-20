@@ -137,15 +137,15 @@ const subtitleOpen = streamPreferences.section('subtitles', true)
     </InlineReveal>
 
     <button
+      v-if="hasCaptions || !canManage"
       class="lib-row inline-toggle"
-      :disabled="!hasCaptions && !canManage"
+      :disabled="!hasCaptions"
       :aria-expanded="hasCaptions ? subtitleOpen : undefined"
-      :data-subtitles="canManage ? '' : undefined"
-      @click="hasCaptions ? (subtitleOpen = !subtitleOpen) : $emit('subtitles')"
+      @click="subtitleOpen = !subtitleOpen"
     >
       <Captions />字幕
       <span v-if="!hasCaptions || !subtitleOpen">{{ captions.summary }}</span>
-      <ChevronDown v-if="hasCaptions" /><ChevronRight v-else-if="canManage" />
+      <ChevronDown v-if="hasCaptions" />
     </button>
     <InlineReveal :open="subtitleOpen && hasCaptions">
       <div class="lib-track-list">
@@ -162,11 +162,20 @@ const subtitleOpen = streamPreferences.section('subtitles', true)
             </InlineReveal>
           </div>
         </template>
-        <button v-if="canManage" class="lib-manage-tracks" @click="$emit('subtitles')">
-          <Captions />字幕管理<ChevronRight />
-        </button>
       </div>
     </InlineReveal>
+    <button
+      v-if="canManage"
+      class="lib-row lib-manage-tracks"
+      data-subtitles
+      aria-label="字幕管理"
+      :aria-description="!hasCaptions ? captions.summary : undefined"
+      @click="$emit('subtitles')"
+    >
+      <Captions />字幕管理
+      <span v-if="!hasCaptions">{{ captions.summary }}</span>
+      <ChevronRight />
+    </button>
   </div>
 </template>
 

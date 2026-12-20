@@ -52,7 +52,13 @@ import {
   type Track,
 } from './subtitles'
 
-const props = defineProps<{ film: ShelfItem; version: Edition; season: number; episode: number }>()
+const props = defineProps<{
+  film: Pick<ShelfItem, 'type' | 'tmdbid' | 'item_id'>
+  version: Pick<Edition, 'file_key' | 'item_id' | 'file'>
+  season: number
+  episode: number
+}>()
+const emit = defineEmits<{ writing: [busy: boolean] }>()
 // The parent remounts this panel for every file, including a different episode of one video.
 const target = {
   kind: props.film.type,
@@ -175,6 +181,7 @@ async function action<T>(operation: string, extra: Record<string, unknown> = {})
     pending.value = ''
   }
 }
+watch(pending, (op) => emit('writing', ['sync', 'save'].includes(op)), { flush: 'sync' })
 async function load(keepPage = false) {
   const listing = await action<SubtitleListing>('list')
   if (!listing) return
@@ -196,7 +203,10 @@ function applyListing(listing: SubtitleListing, keepPage: boolean) {
   const subs = listing.known || listing.tracks.length
     ? listing.tracks.map(({ sync_ticket, ...track }) => track)
     : null
-  cache.setQueriesData<Holdings>({ queryKey: ['film-library', target.kind, target.mid] }, (stock) => {
+  cache.setQueriesData<Holdings>({
+    queryKey: ['film-library', target.kind, target.mid],
+    predicate: ({ queryKey }) => !target.episode || Number(queryKey[4]) === target.season,
+  }, (stock) => {
     if (!stock) return stock
     const update = (versions: Holdings['versions']) =>
       versions.map((v) => {
@@ -434,7 +444,7 @@ load()
           <dt>格式</dt>
           <dd>{{ selected.format || '未知' }}</dd>
         </div>
-        <div>
+        <div v-if="selected.label !== selected.file">
           <dt>轨道</dt>
           <dd>{{ selected.label }}</dd>
         </div>

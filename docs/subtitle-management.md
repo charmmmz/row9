@@ -1,6 +1,8 @@
 # 字幕管理与下载
 
-iPhone 和 iPad 从影片详情的「版本与文件」进入。服务端与 Web 共用[字幕处理逻辑](../web/backend/subtitles.py)，负责核对视频、查询 Assrt 和 Jellyfin 的 Open Subtitles 插件、检查压缩包和写入文件。客户端只选择文件，不接收供应商凭据，也不指定服务器路径。
+Web、iPhone 和 iPad 均可从影片详情的「版本与文件」进入。选好已入库的 Jellyfin 或 Emby 版本，剧集还需选好季和集，再点「字幕管理」。Web 从发现、搜索、追更、收藏或动态打开影片也能直接操作，无需先回到片库。
+
+各端共用服务端的[字幕处理逻辑](../web/backend/subtitles.py)，负责核对视频、查询 Assrt 和 Jellyfin 的 Open Subtitles 插件、检查压缩包和写入文件。客户端只选择文件，不接收供应商凭据，也不指定服务器路径。
 
 [SubtitleStore](../ios/Row9/Row9App/Features/Subtitles/SubtitleStore.swift) 管理目标文件、筛选、候选、确认和保存状态。[SubtitleManager](../ios/Row9/Row9App/Features/Subtitles/SubtitleManager.swift) 负责 iPhone 和 iPad 的界面。后续 tvOS 可复用前者，单独实现遥控器焦点与返回操作。
 

@@ -375,20 +375,22 @@ dialog.drawer:has(.detail-wide) {
   color: var(--ink);
   white-space: pre-line;
 }
-.film-detail dl {
+.film-detail .fd-data {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 7px 16px;
   line-height: 1.75;
-  margin: 16px 0;
+  margin: 8px 0 16px;
+  padding-top: 14px;
+  font-size: 13px;
 }
-.film-detail dt,
+.film-detail .fd-data dt,
 .film-detail small,
 .film-detail .fd-muted {
   color: var(--quiet);
   font-size: 13px;
 }
-.film-detail dd {
+.film-detail .fd-data dd {
   margin: 0;
 }
 .film-detail .fd-recs {
@@ -451,11 +453,6 @@ dialog.drawer:has(.detail-wide) {
 .film-detail .fd-row .fd-green,
 .film-detail .fd-green {
   color: var(--fd-green);
-}
-.film-detail .fd-data {
-  padding-top: 14px;
-  margin-top: 8px;
-  font-size: 13px;
 }
 .film-detail .fd-path {
   font: 12px/1.7 var(--mono);

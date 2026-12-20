@@ -591,8 +591,12 @@
 .lib-row[aria-expanded='true'] > svg:last-child,
 .lib-track-section > button small,
 .lib-track-section > button > svg:nth-child(2),
-.lib-manage-tracks svg:last-child {
+.lib-manage-tracks svg + svg {
   margin-left: auto;
+}
+.lib .lib-row.lib-manage-tracks {
+  color: var(--signal);
+  font-weight: 550;
 }
 .lib-track {
   display: inline-flex;
@@ -646,7 +650,6 @@
   border-top: 1px solid var(--line);
 }
 .lib-track-section > button,
-.lib-track-list .lib-manage-tracks,
 .lib-caption-row {
   display: flex;
   align-items: center;
@@ -655,8 +658,7 @@
   min-height: 45px;
   padding: 7px 14px;
 }
-.lib-track-section > button,
-.lib-track-list .lib-manage-tracks {
+.lib-track-section > button {
   list-style: none;
   justify-content: flex-start;
   color: var(--quiet);
@@ -685,7 +687,7 @@
   border-left: 1px solid var(--line);
 }
 .lib-track-section > button:hover,
-.lib-track-list .lib-manage-tracks:hover {
+.lib .lib-row.lib-manage-tracks:hover {
   color: var(--ink);
 }
 .lib-path a {
@@ -704,7 +706,6 @@
     font-size: min(15px, 3.85cqw);
   }
   .lib-track-section > button,
-  .lib-track-list .lib-manage-tracks,
   .lib-caption-row {
     padding-inline: 10px;
   }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { formatStyle, losslessAspect, trackStyle } from '../src/formatMetrics.ts'
 import {
   badges, guideMarks, formats, formatGroups, groupAudio, audioMark, emptyFilters, pick, subset, order, seasonList,
-  listFormats, searchFormats, activityFormats, editionFormats, editionIndex, releaseFormats, videoFields, audioFields,
+  listFormats, searchFormats, activityFormats, editionFormats, editionIndex, editionSubtitles, releaseFormats, videoFields, audioFields,
 } from '../src/library.ts'
 
 test('header playback and file inspection resolve the same edition after a refresh', () => {
@@ -13,6 +13,51 @@ test('header playback and file inspection resolve the same edition after a refre
   assert.equal(editionIndex(versions, { fileKey: 'missing', index: 1 }), 0)
   assert.equal(editionIndex(versions, { index: 1 }), 1)
   assert.equal(editionIndex(versions, { index: 2 }), 0)
+})
+
+test('subtitle management follows the selected file owner across entry points and reordering', () => {
+  const stock = { local: true, server: 'jellyfin' }
+  const a = { item_id: 'movie-A', file_key: 'a'.repeat(64) }
+  const b = { item_id: 'movie-B', file_key: 'b'.repeat(64) }
+  for (const film of [{ tmdbid: 550 }, { type: 'MOV', tmdbid: '550', item_id: a.item_id }]) {
+    const target = editionSubtitles(film, stock, b, 1, 42)
+    assert.deepEqual(target.film, { type: 'MOV', tmdbid: '550', item_id: b.item_id })
+    assert.equal(target.season, 0)
+    assert.equal(target.episode, 0)
+    assert.equal(target.version, b)
+    const reordered = [b, a]
+    const index = editionIndex(reordered, { fileKey: b.file_key, index: 1 })
+    assert.equal(editionSubtitles(film, stock, reordered[index], 1, 0).key, target.key)
+    assert.notEqual(editionSubtitles(film, stock, a, 1, 0).key, target.key)
+  }
+})
+
+test('local episodes and revisions have independent subtitle sessions', () => {
+  const film = { type: 'TV' }
+  const stock = { local: true, media_server: 'emby' }
+  const file = { item_id: 'series-1', file_key: '1'.repeat(64) }
+  const target = editionSubtitles(film, stock, file, 2, 4)
+  assert.deepEqual(target.film, { type: 'TV', tmdbid: 'local', item_id: 'series-1' })
+  assert.deepEqual([target.season, target.episode], [2, 4])
+  assert.notEqual(editionSubtitles(film, stock, file, 2, 5).key, target.key)
+  assert.notEqual(editionSubtitles(film, stock, file, 3, 4).key, target.key)
+  assert.notEqual(editionSubtitles(film, stock, { ...file, file_key: '2'.repeat(64) }, 2, 4).key, target.key)
+  for (const [s, e] of [[0, 4], [2, 0], [1000, 1], [2, 10000], [2, 1.5]]) {
+    assert.equal(editionSubtitles(film, stock, file, s, e), undefined)
+  }
+})
+
+test('unverified files and unsupported servers keep stream inspection read-only', () => {
+  const film = { type: 'MOV', tmdbid: '550', item_id: 'seed' }
+  const stock = { local: true, server: 'jellyfin' }
+  const file = { item_id: 'owner', file_key: '1'.repeat(64) }
+  for (const invalid of [undefined, { ...stock, local: false }, { ...stock, server: 'plex' }]) {
+    assert.equal(editionSubtitles(film, invalid, file, 0, 0), undefined)
+  }
+  for (const invalid of [undefined, {}, { file_key: file.file_key }, { ...file, file_key: 'unknown' },
+    { ...file, item_id: '../other' }]) {
+    assert.equal(editionSubtitles(film, stock, invalid, 0, 0), undefined)
+  }
 })
 
 const movie = {

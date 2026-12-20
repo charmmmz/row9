@@ -1,5 +1,5 @@
 import type { Film } from './api'
-import type { AudioTrack, StreamField, Version } from './filmDetail'
+import type { AudioTrack, Holdings, StreamField, Version } from './filmDetail'
 
 export const formats = {
   vision: ['Dolby Vision', '杜比视界'],
@@ -45,6 +45,28 @@ export function editionIndex(versions: Version[], selection?: Film['initialVersi
   const { fileKey, index = 0 } = selection ?? {}
   if (fileKey) return Math.max(0, versions.findIndex(v => v.file_key === fileKey))
   return versions[index] ? index : 0
+}
+
+// Discovery and search can group several library copies under one title.
+// Only the selected file identifies the movie or series that owns its subtitles.
+export function editionSubtitles(film: Film, stock: Holdings | undefined, file: Version | undefined,
+  season: number, episode: number) {
+  if (!stock?.local || !['jellyfin', 'emby'].includes(stock.media_server || stock.server)) return
+  if (!file?.item_id || !/^[a-zA-Z0-9-]{1,128}$/.test(file.item_id) || !/^[a-f0-9]{64}$/.test(file.file_key || '')) return
+  const type = film.type || 'MOV'
+  if (type === 'TV') {
+    if (!Number.isInteger(season) || season < 1 || season > 999 ||
+        !Number.isInteger(episode) || episode < 1 || episode > 9999) return
+  } else {
+    season = episode = 0
+  }
+  const id = String(film.tmdbid || '')
+  const tmdbid = /^[1-9]\d{0,15}$/.test(id) ? id : 'local'
+  return {
+    key: [type, tmdbid, file.item_id, season, episode, file.file_key].join(':'),
+    film: { type, tmdbid, item_id: file.item_id },
+    version: file, season, episode,
+  }
 }
 
 export type Filters = { resolution: string; effect: string; copies: boolean; lossless: boolean; subtitles: string }

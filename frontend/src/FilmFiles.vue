@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, editionIndex } from './library'
-import { computed } from 'vue'
-import { ChevronDown, Search } from '@lucide/vue'
-import { serverName, type Download, type Film } from './api'
+import { editionFormats, editionIndex, editionSubtitles } from './library'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { ChevronDown, FileVideo, Search } from '@lucide/vue'
+import { allowed, serverName, title, type Download, type Film } from './api'
 import type { Holdings } from './filmDetail'
 import { taskLabel } from './filmStatus'
 import DownloadRing from './DownloadRing.vue'
+import ResourceModal from './ResourceModal.vue'
+import './subtitles.css'
+
+const LibrarySubtitles = defineAsyncComponent(() => import('./LibrarySubtitles.vue'))
 
 const props = defineProps<{
   film: Film
@@ -28,8 +32,30 @@ const selection = defineModel<Film['initialVersion']>('selection')
 const index = computed(() => editionIndex(versions.value, selection.value))
 const current = computed(() => versions.value[index.value])
 const formats = computed(() => versions.value.length === 1 && current.value ? editionFormats(current.value) : undefined)
+const target = computed(() => allowed('我的媒体库')
+  ? editionSubtitles(props.film, props.stock, current.value, props.season, props.episode)
+  : undefined)
+const managing = ref(false)
+const writing = ref(false)
+// Never carry a search result or a download confirmation to a replacement file.
+watch(() => target.value?.key, () => {
+  managing.value = false
+  writing.value = false
+})
 function chooseVersion(i: number) {
   selection.value = { fileKey: versions.value[i]?.file_key, index: i }
+}
+function openSubtitles() {
+  if (!target.value) return
+  // Pin the default edition too, so a library refresh can reorder the list safely.
+  chooseVersion(index.value)
+  managing.value = true
+}
+function subtitleBack(event: KeyboardEvent) {
+  const back = (event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('[data-cc-back]')
+  if (!back || event.isComposing || event.target instanceof HTMLSelectElement) return
+  event.preventDefault()
+  back.click()
 }
 </script>
 <template>
@@ -62,8 +88,19 @@ function chooseVersion(i: number) {
         :versions="versions"
         :index="index"
         :target-key="[season, episode, current.file_key].join(':')"
+        :can-manage="!!target"
         @select="chooseVersion"
+        @subtitles="openSubtitles"
       />
+      <ResourceModal v-if="managing && target" class="file-subtitles" title="字幕管理"
+        :busy="writing" @close="managing = false" @keydown.esc="subtitleBack">
+        <template #title>
+          {{ title(film) }}<template v-if="tv"> · 第 {{ target.season }} 季 第 {{ target.episode }} 集</template>
+        </template>
+        <div class="cc-file lib-flex"><FileVideo />{{ current.file || '未提供文件名' }}</div>
+        <LibrarySubtitles :key="target.key" :film="target.film" :version="target.version"
+          :season="target.season" :episode="target.episode" @writing="writing = $event" />
+      </ResourceModal>
     </div>
     <div v-else-if="task" class="fd-row">
       <DownloadRing :task="task" /><span>{{ taskLabel(task) }}</span
@@ -87,4 +124,12 @@ function chooseVersion(i: number) {
   min-height: 0;
   margin-top: 12px;
 }
+.file-subtitles {
+  width: min(640px, calc(100% - 16px));
+  overflow-wrap: anywhere;
+}
+.file-subtitles :deep(header.centered h2) { padding-inline: 35px; font-size: 16px }
+.file-subtitles .cc-file { padding-block: 12px; user-select: text; word-break: break-all }
+.file-subtitles:has(.cc-lines) .cc-file { display: none }
+.file-subtitles :deep(.cc-heading h1) { font-size: 24px }
 </style>
