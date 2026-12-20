@@ -565,7 +565,7 @@ struct ActivityPoster: View {
     }
 }
 
-private struct ActivityRow: View {
+struct ActivityRow: View {
     let item: InboxItem
     let api: NastoolAPIClient
     let selected: Bool

@@ -3,6 +3,31 @@ import XCTest
 
 @MainActor
 final class SearchStoreTests: XCTestCase {
+    func testRecentTermsBelongToOneServerAndUserAndOnlySaveCommittedKeywords() throws {
+        let suite = "Row9.GlobalSearch." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func store(_ name: String, _ host: String) throws -> GlobalSearchStore {
+            let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://" + host)))
+            return GlobalSearchStore(session: CompanionSession(api: client), username: name, defaults: defaults)
+        }
+        let search = try store("one", "a.example.com")
+        search.text = "Inters"
+        XCTAssertTrue(search.recent.isEmpty)
+        for word in [" Interstellar ", "星际穿越", "interstellar", "  "] {
+            search.text = word
+            search.remember()
+        }
+        search.reset()
+        XCTAssertEqual(search.recent, ["interstellar", "星际穿越"])
+        XCTAssertTrue(try store("two", "a.example.com").recent.isEmpty)
+        XCTAssertTrue(try store("one", "b.example.com").recent.isEmpty)
+        search.removeRecent("星际穿越")
+        XCTAssertEqual(try store("one", "a.example.com").recent, ["interstellar"])
+        search.clearRecent()
+        XCTAssertTrue(try store("one", "a.example.com").recent.isEmpty)
+    }
+
     func testSearchResultsResponseDecodesApiActionWrappedResult() throws {
         let data = Data("""
         {
@@ -342,7 +367,6 @@ final class SearchStoreTests: XCTestCase {
 
         XCTAssertEqual(api.fetchHistoryCallCount, 1)
         XCTAssertEqual(store.histories.map(\.searchID), ["search-123"])
-        XCTAssertEqual(store.results, [])
         XCTAssertFalse(store.isSearching)
         XCTAssertNil(store.errorMessage)
     }
@@ -426,7 +450,6 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertEqual(api.mediaCandidateKeywords, ["Arrival"])
         XCTAssertEqual(api.searchedRequests.count, 0)
         XCTAssertEqual(store.candidates.map(\.title), ["Arrival"])
-        XCTAssertEqual(store.results, [])
         XCTAssertFalse(store.isSearching)
         XCTAssertNil(store.errorMessage)
     }
@@ -484,9 +507,7 @@ final class SearchStoreTests: XCTestCase {
             SearchAPISpy.SearchRequest(keyword: "Arrival", quickMode: false, tmdbID: "101", mediaType: "电影")
         ])
         XCTAssertEqual(api.fetchedSearchResultIDs, [])
-        XCTAssertEqual(store.results, [])
         XCTAssertEqual(store.candidates, [])
-        XCTAssertNil(store.selectedCandidate)
         XCTAssertEqual(store.statusMessage, "Search task submitted.")
         XCTAssertFalse(store.isSearching)
         XCTAssertNil(store.errorMessage)
@@ -509,49 +530,6 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertEqual(store.histories, [history])
     }
 
-    func testSelectingHistoryLoadsScopedResults() async throws {
-        let api = SearchAPISpy()
-        let result = try makeSearchResult(id: "202", title: "Dune")
-        api.results = SearchResultsResponse(code: 0, total: 1, result: ["Dune": result])
-        let store = SearchStore(api: api)
-        let history = SearchHistoryItem(
-            searchID: "search-456",
-            title: "Dune (2021)",
-            mediaCount: 1,
-            torrentCount: 8,
-            siteCount: 1,
-            latestID: 55,
-            posterPath: "/dune.jpg"
-        )
-
-        await store.openHistory(history)
-
-        XCTAssertEqual(api.fetchedSearchResultIDs, ["search-456"])
-        XCTAssertEqual(store.results.map(\.title), ["Dune"])
-        XCTAssertEqual(store.selectedHistory?.searchID, "search-456")
-        XCTAssertEqual(store.candidates, [])
-        XCTAssertNil(store.selectedCandidate)
-    }
-
-    func testSelectingHistoryKeepsServerResultOrder() async throws {
-        let api = SearchAPISpy()
-        api.results = try makeSearchResultsResponseWithTitles(["Zeta", "Alpha"])
-        let store = SearchStore(api: api)
-        let history = SearchHistoryItem(
-            searchID: "search-ordered",
-            title: "Ordered Search",
-            mediaCount: 2,
-            torrentCount: 0,
-            siteCount: 0,
-            latestID: 99,
-            posterPath: nil
-        )
-
-        await store.openHistory(history)
-
-        XCTAssertEqual(store.results.map(\.title), ["Zeta", "Alpha"])
-    }
-
     func testOpeningHistoryResultCardLoadsFirstResultWithoutShowingResultList() async throws {
         let api = SearchAPISpy()
         api.results = try makeSearchResultsResponseWithTitles(["Zeta", "Alpha"])
@@ -572,8 +550,6 @@ final class SearchStoreTests: XCTestCase {
 
         XCTAssertEqual(api.fetchedSearchResultIDs, ["search-card"])
         XCTAssertEqual(result.title, "Zeta")
-        XCTAssertEqual(store.results, [])
-        XCTAssertNil(store.selectedHistory)
         XCTAssertEqual(api.downloadedRequests, [
             SearchAPISpy.DownloadRequest(id: "zeta", searchID: "search-card")
         ])
@@ -629,7 +605,7 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertNil(store.errorMessage)
     }
 
-    func testDeletingSelectedHistoryClearsOpenedResults() async throws {
+    func testDeletingHistoryClearsTheActiveDownloadScope() async throws {
         let api = SearchAPISpy()
         api.results = try makeSearchResultsResponseWithTitles(["Arrival"])
         let history = SearchHistoryItem(
@@ -645,13 +621,14 @@ final class SearchStoreTests: XCTestCase {
         let store = SearchStore(api: api)
 
         await store.loadHistory()
-        await store.openHistory(history)
+        let opened = await store.openHistoryResultCard(history)
+        XCTAssertEqual(opened?.title, "Arrival")
+        XCTAssertEqual(store.activeSearchID, history.searchID)
         await store.deleteHistory(history)
+        XCTAssertNil(store.activeSearchID)
 
         XCTAssertEqual(api.deletedSearchHistoryIDs, ["search-1"])
         XCTAssertEqual(store.histories, [])
-        XCTAssertEqual(store.results, [])
-        XCTAssertNil(store.selectedHistory)
     }
 
     func testSearchAgainFromHistorySubmitsAsyncKeywordAndReturnsToHistoryList() async throws {
@@ -669,14 +646,12 @@ final class SearchStoreTests: XCTestCase {
             posterPath: "/arrival.jpg"
         )
 
-        await store.openHistory(history)
+        _ = await store.openHistoryResultCard(history)
         await store.searchAgain(from: history)
 
         XCTAssertEqual(api.searchedRequests, [
             SearchAPISpy.SearchRequest(keyword: "Arrival (2016)", quickMode: true, tmdbID: nil, mediaType: nil, searchID: "search-1")
         ])
-        XCTAssertEqual(store.results, [])
-        XCTAssertNil(store.selectedHistory)
         XCTAssertEqual(store.statusMessage, "Search task submitted.")
         XCTAssertEqual(store.query, "manual query")
         XCTAssertFalse(store.isSearching)
@@ -793,8 +768,9 @@ final class SearchStoreTests: XCTestCase {
             posterPath: "/dune.jpg"
         )
 
-        await store.openHistory(history)
-        await store.download(result)
+        api.results = SearchResultsResponse(code: 0, total: 1, result: ["Dune": result])
+        let opened = await store.openHistoryResultCard(history)
+        await store.download(try XCTUnwrap(opened))
 
         XCTAssertEqual(api.downloadedRequests, [
             SearchAPISpy.DownloadRequest(id: "202", searchID: "search-456")

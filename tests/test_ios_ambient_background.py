@@ -21,7 +21,10 @@ class IOSAppearanceSourceTest(TestCase):
     def test_native_tabs_keep_selection_and_personal_badge_on_both_platforms(self):
         root = (APP / "AppRootView.swift").read_text()
         self.assertIn("TabView(selection: $selected)", root)
-        self.assertIn("Tab(tab.title, systemImage: tab.systemImage, value: tab)", root)
+        self.assertIn("Tab(tab.title, systemImage: tab.systemImage, value: tab,", root)
+        self.assertIn("role: tab == .search && !companion.legacy ? .search : nil", root)
+        self.assertIn(".tabViewSearchActivation(.searchTabSelection)", root)
+        self.assertIn(".searchable(text: $search.text", root)
         self.assertIn(".tabItem", root)  # iOS 17
         self.assertIn(".badge(tab == .downloads ? companion.unread : 0)", root)
         self.assertIn('.accessibilityIdentifier("tab." + tab.rawValue)', root)

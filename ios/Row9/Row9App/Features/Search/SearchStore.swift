@@ -27,18 +27,15 @@ final class SearchStore {
 
     var query = ""
     private(set) var candidates: [MediaCandidate] = []
-    private(set) var selectedCandidate: MediaCandidate?
     private var savedHistory: [SearchHistoryItem] = []
     var submitted: [VersionEntry] {
-        guard candidates.isEmpty, results.isEmpty else { return [] }
+        guard candidates.isEmpty else { return [] }
         return resourceSearches?.submitted ?? []
     }
     var histories: [SearchHistoryItem] {
         let pending = Set(submitted.map(\.searchID))
         return pending.isEmpty ? savedHistory : savedHistory.filter { !pending.contains($0.searchID) }
     }
-    private(set) var selectedHistory: SearchHistoryItem?
-    private(set) var results: [SearchMediaResult] = []
     private(set) var isSearching = false
     private(set) var isLoadingHistory = false
     private(set) var downloadingIDs: Set<String> = []
@@ -70,9 +67,6 @@ final class SearchStore {
     }
 
     func showHistory() {
-        selectedCandidate = nil
-        selectedHistory = nil
-        results = []
         candidates = []
         activeSearchID = nil
         statusMessage = nil
@@ -100,9 +94,6 @@ final class SearchStore {
             let response = try await api.fetchMediaCandidates(keyword: trimmedKeyword, source: "tmdb")
             candidates = response.result
             await refreshDownloadedMarkers()
-            selectedCandidate = nil
-            selectedHistory = nil
-            results = []
             activeSearchID = nil
             errorMessage = nil
             statusMessage = nil
@@ -132,8 +123,6 @@ final class SearchStore {
             }
 
             candidates = []
-            selectedCandidate = nil
-            selectedHistory = nil
             activeSearchID = command.searchID
             if let id = command.searchID {
                 resourceSearches?.register(VersionEntry(title: candidate.title, year: candidate.year,
@@ -141,25 +130,6 @@ final class SearchStore {
             }
             errorMessage = nil
             statusMessage = command.message ?? command.msg ?? command.retmsg ?? "Search task submitted."
-        } catch {
-            errorMessage = error.localizedDescription
-            statusMessage = nil
-        }
-    }
-
-    func openHistory(_ history: SearchHistoryItem) async {
-        isSearching = true
-        defer { isSearching = false }
-
-        do {
-            let response = try await api.fetchSearchResults(searchID: history.searchID)
-            results = response.orderedResults
-            candidates = []
-            selectedCandidate = nil
-            selectedHistory = history
-            activeSearchID = history.searchID
-            errorMessage = nil
-            statusMessage = nil
         } catch {
             errorMessage = error.localizedDescription
             statusMessage = nil
@@ -176,9 +146,6 @@ final class SearchStore {
         do {
             let response = try await api.fetchSearchResults(searchID: history.searchID)
             candidates = []
-            selectedCandidate = nil
-            selectedHistory = nil
-            results = []
             activeSearchID = history.searchID
             errorMessage = nil
             statusMessage = nil
@@ -203,9 +170,7 @@ final class SearchStore {
             }
 
             savedHistory.removeAll { $0.searchID == history.searchID }
-            if selectedHistory?.searchID == history.searchID {
-                selectedHistory = nil
-                results = []
+            if activeSearchID == history.searchID {
                 activeSearchID = nil
             }
             errorMessage = nil
@@ -239,9 +204,6 @@ final class SearchStore {
             }
 
             candidates = []
-            selectedCandidate = nil
-            selectedHistory = nil
-            results = []
             activeSearchID = command.searchID
             if let id = command.searchID {
                 resourceSearches?.register(VersionEntry(title: history.title, backdrop: history.backdropPath,

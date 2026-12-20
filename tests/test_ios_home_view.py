@@ -79,11 +79,11 @@ class IOSHomeViewSourceTest(TestCase):
 
     def test_home_avatar_menu_keeps_account_permissions_and_settings(self):
         workspace = (HOME_DIR.parents[1] / "AppRootView.swift").read_text(encoding="utf-8")
-        menu = workspace.split("private var profileMenu:", 1)[1].split("private func page(", 1)[0]
+        menu = workspace.split("private func profileMenu(", 1)[1].split("private func page(", 1)[0]
         self.assertIn('Image("Row9Portrait")', menu)
         self.assertRegex(menu, r'if companion\.canWatchLater \{\s*Button\("我的待播"')
         self.assertRegex(menu, r'if companion\.canFavorite \{\s*Button\("我的收藏"')
-        self.assertIn("settingsButton", menu)
+        self.assertIn('Button("设置", systemImage: "slider.horizontal.3") { settings = true }', menu)
 
     def test_for_you_draw_uses_preferences_and_three_hidden_tickets(self):
         screen = (HOME_DIR / "TonightDraw.swift").read_text(encoding="utf-8")

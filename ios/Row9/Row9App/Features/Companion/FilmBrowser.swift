@@ -28,7 +28,6 @@ struct FilmBrowser: View {
     @State private var filter = "all"
     @State private var shelf = ShelfFilters()
     @State private var find = false
-    @State private var history = false
     @State private var reload = 0
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -92,9 +91,6 @@ struct FilmBrowser: View {
         .onChange(of: session.changes) {
             Task { await refresh(preservingPages: true) }
         }
-        .sheet(isPresented: $history) {
-            ResourceWorkspace(session: session, film: nil)
-        }
     }
 
     private var header: some View {
@@ -128,12 +124,6 @@ struct FilmBrowser: View {
                 } label: {
                     Image(systemName: find ? "xmark" : "magnifyingglass").frame(width: 44, height: 44)
                 }.accessibilityLabel(find ? "关闭片库搜索" : "搜索片库")
-            } else if session.can("资源搜索") {
-                Button {
-                    history = true
-                } label: {
-                    Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44)
-                }.accessibilityLabel("资源搜索历史")
             }
         }
     }
@@ -231,14 +221,7 @@ struct FilmBrowser: View {
             var items = next ? group.items : []
             var keys = Set(items.map(\.id))
             for index in start...end {
-                let response: CompanionPage
-                if session.unifiedSearch {
-                    response = try await session.api.searchFilms(
-                        term, library: local, page: index, filters: selectedOptions)
-                } else {
-                    response = try await session.api.companion(
-                        local ? "library" : "films", query: ["q": term, "page": String(index), "source": "tmdb"])
-                }
+                let response = try await session.filmPage(term, library: local, page: index, filters: selectedOptions)
                 guard !Task.isCancelled, id == group.requestID, term == query, selectedOptions == options else { return }
                 items.append(contentsOf: response.items.filter { keys.insert($0.id).inserted })
                 let hasMore = response.more ?? (index < (response.pages ?? 1))
@@ -254,6 +237,16 @@ struct FilmBrowser: View {
         } catch {
             if !Task.isCancelled, id == group.requestID, term == query { group.message = error.localizedDescription }
         }
+    }
+}
+
+extension CompanionSession {
+    func filmPage(_ term: String, library: Bool, page: Int, filters: [String: String] = [:]) async throws -> CompanionPage {
+        if unifiedSearch {
+            return try await api.searchFilms(term, library: library, page: page, filters: filters)
+        }
+        return try await api.companion(
+            library ? "library" : "films", query: ["q": term, "page": String(page), "source": "tmdb"])
     }
 }
 

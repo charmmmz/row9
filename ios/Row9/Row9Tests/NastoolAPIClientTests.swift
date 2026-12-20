@@ -488,6 +488,143 @@ final class NastoolAPIClientTests: XCTestCase {
         XCTAssertEqual(result, .completed)
     }
 
+    @MainActor
+    func testGlobalSearchGroupsAndPagesPersonalTasksWithoutStartingResourceSearch() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                   session: URLSession(configuration: config), token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            let json: String
+            switch url.path {
+            case "/api/v1/mobile/companion/capabilities":
+                json = #"{"permissions":["资源搜索","我的媒体库","下载管理"],"unifiedSearch":true}"#
+            case "/api/v1/mobile/companion/activity":
+                XCTAssertTrue(query.contains(URLQueryItem(name: "q", value: "哈利波特")))
+                XCTAssertTrue(query.contains(URLQueryItem(name: "tab", value: "all")))
+                if query.contains(URLQueryItem(name: "before", value: "51")) {
+                    json = #"{"revision":51,"issues":0,"unread":1,"more":false,"items":[{"id":2,"title":"B","state":"ready","revision":50,"type":"TV","unread":false,"events":[]}]}"#
+                } else {
+                    json = #"{"revision":51,"issues":0,"unread":1,"more":true,"items":[{"id":1,"title":"A","state":"ready","revision":51,"type":"MOV","unread":true,"events":[]}]}"#
+                }
+            case "/api/v1/search/films":
+                XCTAssertTrue(query.contains(URLQueryItem(name: "q", value: "哈利波特")))
+                json = query.contains(URLQueryItem(name: "scope", value: "library"))
+                    ? #"{"items":[{"key":"MOV:1","type":"MOV","title":"A"}]}"#
+                    : #"{"items":[{"key":"MOV:1","type":"MOV","title":"A"},{"key":"TV:2","type":"TV","title":"B"}]}"#
+            default:
+                XCTFail("Unexpected request \(url.path)")
+                json = "{}"
+            }
+            return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)), Data(json.utf8))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "qa")
+        search.text = " 哈利波特 "
+        await search.search()
+        XCTAssertEqual(search.filtered(.library).map(\.id), [.film("MOV:1")])
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("TV:2")])
+        XCTAssertEqual(search.filtered(.activity).map(\.id), [.task(1)])
+        search.scope = .online
+        XCTAssertEqual(search.filtered(.online).count, 2)
+        search.scope = .activity
+        await search.load(.activity, more: true)
+        XCTAssertEqual(search.filtered(.activity).map(\.id), [.task(1), .task(2)])
+        XCTAssertNil(search.groups[.activity]?.cursor)
+        search.mediaType = "TV"
+        XCTAssertEqual(search.filtered(.activity).map(\.id), [.task(2)])
+        search.reset()
+        XCTAssertTrue(search.groups.isEmpty)
+        XCTAssertNil(search.scope)
+    }
+
+    @MainActor
+    func testActivityOnlySearchAndCancellation() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                   session: URLSession(configuration: config), token: "personal")
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let json: String
+            if url.path.hasSuffix("/capabilities") {
+                json = #"{"permissions":["媒体整理"],"unifiedSearch":true}"#
+            } else {
+                XCTAssertEqual(url.path, "/api/v1/mobile/companion/activity")
+                XCTAssertTrue(url.query?.contains("q=S01E08") == true)
+                json = #"{"items":[],"revision":1,"issues":0,"unread":0,"more":false}"#
+            }
+            return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)), Data(json.utf8))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+        let session = CompanionSession(api: api)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "qa")
+        XCTAssertEqual(search.sources, [.activity])
+        search.text = "S01"
+        let obsolete = Task { await search.search() }
+        await Task.yield()
+        search.text = "S01E08"
+        await search.search()
+        await obsolete.value
+        XCTAssertEqual(search.groups[.activity]?.pages, 1)
+        XCTAssertNil(search.groups[.library])
+        XCTAssertNil(search.groups[.online])
+        search.text = ""
+        await search.search()
+        XCTAssertTrue(search.groups.isEmpty)
+    }
+
+    @MainActor
+    func testSearchKeepsOnlineResultsIfInboxFailsAndSkipsInactiveSources() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = CompanionSession(api: NastoolAPIClient(
+            baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+            session: URLSession(configuration: config), token: "personal"))
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            let status: Int
+            let json: String
+            switch url.path {
+            case "/api/v1/mobile/companion/capabilities":
+                status = 200
+                json = #"{"permissions":["订阅管理","资源搜索"],"unifiedSearch":true}"#
+            case "/api/v1/search/films":
+                XCTAssertTrue(url.query?.contains("scope=online") == true)
+                status = 200
+                json = #"{"items":[{"key":"MOV:7","type":"MOV","title":"Only match"}]}"#
+            case "/api/v1/mobile/companion/activity":
+                status = 503
+                json = "{}"
+            default:
+                XCTFail("Unexpected request \(url.path)")
+                status = 404
+                json = "{}"
+            }
+            return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)), Data(json.utf8))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "demo")
+        search.text = "Only"
+        search.scope = .online
+        await search.search()
+        XCTAssertNil(search.groups[.activity])
+        search.scope = nil
+        await search.search()
+        XCTAssertNotNil(search.groups[.activity]?.error)
+        XCTAssertNil(search.groups[.activity]?.loading)
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:7")])
+        XCTAssertNil(search.groups[.library])
+    }
+
     func testSharedFilmSearchUsesPersonalSessionAndGroupsByMediaType() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]

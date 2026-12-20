@@ -3,13 +3,13 @@ import XCTest
 
 final class ScaffoldTests: XCTestCase {
     func testAppTabContainsExpectedPrimaryTabs() {
-        XCTAssertEqual(AppTab.allCases.map(\.title), ["发现", "追更", "搜索", "片库", "动态"])
+        XCTAssertEqual(AppTab.allCases.map(\.title), ["发现", "追更", "片库", "动态", "搜索"])
     }
 
     func testSearchHistoryRowsUseSwipeIconActionsWithoutTopSearchButton() throws {
         let source = try appSource("Features/Search/SearchView.swift")
         let leadingActions = try XCTUnwrap(source.slice(from: ".swipeActions(edge: .leading", to: ".swipeActions(edge: .trailing"))
-        let trailingActions = try XCTUnwrap(source.slice(from: ".swipeActions(edge: .trailing", to: "if !store.results.isEmpty"))
+        let trailingActions = try XCTUnwrap(source.slice(from: ".swipeActions(edge: .trailing", to: "if empty {"))
 
         XCTAssertFalse(source.contains("ToolbarItem(placement: .topBarTrailing)"))
         XCTAssertFalse(source.contains(".accessibilityLabel(\"Search\")"))
@@ -53,7 +53,7 @@ final class ScaffoldTests: XCTestCase {
 
     func testSearchStatusBannerLivesBeforeOtherListSections() throws {
         let source = try appSource("Features/Search/SearchView.swift")
-        let listLeadingContent = try XCTUnwrap(source.slice(from: "List {", to: "if store.selectedHistory != nil"))
+        let listLeadingContent = try XCTUnwrap(source.slice(from: "List {", to: "if !store.candidates.isEmpty"))
 
         XCTAssertTrue(listLeadingContent.contains("if let statusToast"))
         XCTAssertTrue(listLeadingContent.contains("SearchStatusBanner(content: statusToast)"))
@@ -72,14 +72,11 @@ final class ScaffoldTests: XCTestCase {
 
     func testSearchResultsOpenCardSheetInsteadOfInlineDisclosure() throws {
         let source = try appSource("Features/Search/SearchView.swift")
-        let resultsSection = try XCTUnwrap(source.slice(from: "if !store.results.isEmpty", to: "if !store.isSearching"))
         let resultCard = try XCTUnwrap(source.slice(from: "private struct SearchResourceResultCard", to: "struct SearchTorrentGroupExpansionState"))
 
         XCTAssertTrue(source.contains("@State private var presentedResult: SearchMediaResult?"))
         XCTAssertTrue(source.contains(".sheet(item: $presentedResult)"))
-        XCTAssertTrue(resultsSection.contains("presentedResult = result"))
-        XCTAssertTrue(resultsSection.contains("SearchResourceResultSummary"))
-        XCTAssertFalse(resultsSection.contains("SearchResourceResultRow"))
+        XCTAssertTrue(resultCard.contains("SearchResourceResultSummary"))
         XCTAssertTrue(resultCard.contains("SearchResourceResultDetailView"))
         XCTAssertFalse(resultCard.contains("DisclosureGroup"))
     }
@@ -139,13 +136,13 @@ final class ScaffoldTests: XCTestCase {
         let candidatesSection = try XCTUnwrap(source.slice(from: "ForEach(store.candidates)", to: "if !store.histories.isEmpty"))
         let candidateRow = try XCTUnwrap(source.slice(from: "private struct MediaCandidateRow", to: "private struct SearchResourceResultSummary"))
         let historiesSection = try XCTUnwrap(source.slice(from: "ForEach(store.histories)", to: ".swipeActions(edge: .leading"))
-        let resultsSection = try XCTUnwrap(source.slice(from: "ForEach(store.results)", to: "if !store.isSearching"))
+        let resultSheet = try XCTUnwrap(source.slice(from: ".sheet(item: $presentedResult)", to: ".presentationDetents"))
 
         XCTAssertTrue(source.contains("DownloadedCornerBadge"))
         XCTAssertTrue(candidatesSection.contains("isDownloaded: store.isDownloaded(candidate)"))
         XCTAssertTrue(candidateRow.contains("DownloadedCornerBadge"))
         XCTAssertTrue(historiesSection.contains("isDownloaded: store.isDownloaded(history)"))
-        XCTAssertTrue(resultsSection.contains("isDownloaded: store.isDownloaded(result)"))
+        XCTAssertTrue(resultSheet.contains("isDownloaded: store.isDownloaded(result)"))
     }
 
     private func appSource(_ relativePath: String) throws -> String {

@@ -31,7 +31,7 @@ struct SearchView: View {
         VStack(spacing: 0) {
             CompanionField(
                 text: $store.query, placeholder: "搜索电影或剧集",
-                autofocus: isActive && store.results.isEmpty && store.candidates.isEmpty,
+                autofocus: isActive && store.candidates.isEmpty,
                 onClear: { store.showHistory() }
             ) {
                 guard !store.isSearching else { return }
@@ -44,7 +44,9 @@ struct SearchView: View {
 
     private var results: some View {
         let recent = store.submitted
-        let showingHistory = scenePhase == .active && review == nil && store.candidates.isEmpty && store.results.isEmpty
+        let empty = !store.isSearching && store.errorMessage == nil && recent.isEmpty
+            && store.histories.isEmpty && store.candidates.isEmpty
+        let showingHistory = scenePhase == .active && review == nil && store.candidates.isEmpty
         return List {
             if let statusToast {
                 SearchStatusBanner(content: statusToast)
@@ -52,18 +54,6 @@ struct SearchView: View {
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
-            }
-
-            if store.selectedHistory != nil || store.selectedCandidate != nil {
-                Section {
-                    Button {
-                        store.showHistory()
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("History")
-                }
             }
 
             if !store.candidates.isEmpty {
@@ -104,7 +94,7 @@ struct SearchView: View {
                 }
             }
 
-            if !store.histories.isEmpty && store.candidates.isEmpty && store.results.isEmpty {
+            if !store.histories.isEmpty && store.candidates.isEmpty {
                 Section {
                     ForEach(store.histories) { history in
                         Button {
@@ -151,34 +141,15 @@ struct SearchView: View {
                 }
             }
 
-            if !store.results.isEmpty {
-                Section(resourceSectionTitle) {
-                    ForEach(store.results) { result in
-                        Button {
-                            presentedResult = result
-                        } label: {
-                            SearchResourceResultSummary(
-                                result: result,
-                                imageBaseURL: imageBaseURL,
-                                isDownloaded: store.isDownloaded(result),
-                                showsChevron: true
-                            )
-                        }
-                        .buttonStyle(.plain)
+            if empty {
+                if store.isLoadingHistory {
+                    CinemaLoading("正在加载搜索记录")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
                         .listRowBackground(Color.clear)
-                    }
+                } else {
+                    ContentUnavailableView(emptyTitle, systemImage: "clock.arrow.circlepath")
                 }
-            }
-
-            if !store.isSearching && store.isLoadingHistory && recent.isEmpty && store.histories.isEmpty && store.candidates.isEmpty && store.results.isEmpty {
-                CinemaLoading("正在加载搜索记录")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
-                    .listRowBackground(Color.clear)
-            }
-
-            if !store.isSearching && !store.isLoadingHistory && recent.isEmpty && store.histories.isEmpty && store.candidates.isEmpty && store.results.isEmpty {
-                ContentUnavailableView(emptyTitle, systemImage: emptySystemImage)
             }
         }
         .scrollContentBackground(.hidden)
@@ -254,28 +225,11 @@ struct SearchView: View {
         }
     }
 
-    private var resourceSectionTitle: String {
-        if let title = store.selectedHistory?.title {
-            return title
-        }
-        if let title = store.selectedCandidate?.title {
-            return "Resources for \(title)"
-        }
-        return "Resources"
-    }
-
     private var emptyTitle: String {
-        if store.selectedCandidate != nil {
-            return "暂无资源"
-        }
         if !store.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "暂无匹配影片"
         }
         return "暂无搜索记录"
-    }
-
-    private var emptySystemImage: String {
-        store.selectedCandidate == nil && store.selectedHistory == nil ? "clock.arrow.circlepath" : "tray"
     }
 
     private var statusToast: SearchStatusToastContent? {
@@ -463,7 +417,6 @@ private struct SearchResourceResultSummary: View {
     let result: SearchMediaResult
     let imageBaseURL: URL?
     let isDownloaded: Bool
-    var showsChevron = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -493,13 +446,6 @@ private struct SearchResourceResultSummary: View {
             }
 
             Spacer(minLength: 8)
-
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 4)
-            }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
@@ -1012,126 +958,5 @@ private struct PosterThumbnail: View {
 
     private var resolvedURL: URL? {
         HomeImageURLResolver.resolvedURL(path: path, baseURL: baseURL)
-    }
-}
-
-#Preview {
-    NavigationStack {
-        SearchView(api: PreviewSearchAPI(), imageBaseURL: URL(string: "https://nas.example.com"))
-    }
-}
-
-private struct PreviewSearchAPI: SearchAPI {
-    func fetchMediaCandidates(keyword: String, source: String?) async throws -> NastoolResultResponse<[MediaCandidate]> {
-        NastoolResultResponse(
-            code: 0,
-            success: true,
-            message: nil,
-            msg: nil,
-            total: 1,
-            result: [
-                MediaCandidate(
-                    id: "preview",
-                    title: "Example Movie",
-                    year: "2024",
-                    mediaType: "电影",
-                    vote: "7.6",
-                    posterPath: "/poster.jpg",
-                    tmdbID: "preview",
-                    overview: "A TMDB match from NASTOOL.",
-                    link: "https://www.themoviedb.org/movie/preview"
-                )
-            ]
-        )
-    }
-
-    func searchKeyword(
-        _ keyword: String,
-        quickMode: Bool,
-        tmdbID: String?,
-        mediaType: String?,
-        searchID: String?
-    ) async throws -> NastoolCommandResponse {
-        NastoolCommandResponse(code: 0, retcode: nil, success: true, message: nil, msg: nil, retmsg: nil)
-    }
-
-    func fetchSearchHistory() async throws -> SearchHistoryResponse {
-        SearchHistoryResponse(code: 0, total: 1, result: [
-            SearchHistoryItem(
-                searchID: "preview-search",
-                title: "Example Movie (2024)",
-                mediaCount: 1,
-                torrentCount: 1,
-                siteCount: 1,
-                latestID: 1,
-                posterPath: "/poster.jpg",
-                mediaIdentities: [
-                    SearchMediaIdentity(title: "Example Movie", year: "2024", mediaType: "MOV", tmdbID: "preview")
-                ]
-            )
-        ])
-    }
-
-    func fetchDownloadHistory(page: Int) async throws -> DownloadHistoryResponse {
-        DownloadHistoryResponse(code: 0, items: [
-            CompletedDownloadTask(id: "preview", title: "Example Movie", mediaType: "MOV", year: "2024", tmdbID: "preview")
-        ])
-    }
-
-    func deleteSearchHistory(searchID: String) async throws -> NastoolCommandResponse {
-        NastoolCommandResponse(code: 0, retcode: nil, success: true, message: nil, msg: nil, retmsg: nil)
-    }
-
-    func fetchSearchResults(searchID: String?) async throws -> SearchResultsResponse {
-        let data = Data("""
-        {
-          "code": 0,
-          "total": 1,
-          "result": {
-            "Example Movie": {
-              "key": "preview",
-              "title": "Example Movie",
-              "year": "2024",
-              "type": "电影",
-              "poster": "/poster.jpg",
-              "overview": "A search result from NASTOOL.",
-              "exist": false,
-              "torrent_dict": [
-                [
-                  "MOV",
-                  {
-                    "webdl_1080p": {
-                      "group_total": 1,
-                      "group_torrents": {
-                        "unique": {
-                          "torrent_list": [
-                            {
-                              "id": "torrent-preview",
-                              "site": "PTSite",
-                              "torrent_name": "Example.Movie.2024.1080p.WEB-DL",
-                              "description": "WEB-DL / 1080p",
-                              "size": "8 GB",
-                              "respix": "1080p",
-                              "restype": "WEB-DL",
-                              "seeders": 24,
-                              "uploadvalue": 1.0,
-                              "downloadvalue": 0.0
-                            }
-                          ]
-                        }
-                      }
-                    }
-                  }
-                ]
-              ]
-            }
-          }
-        }
-        """.utf8)
-        return try JSONDecoder().decode(SearchResultsResponse.self, from: data)
-    }
-
-    func downloadSearchResult(id: String, searchID: String?, directory: String?, setting: String?) async throws -> NastoolCommandResponse {
-        NastoolCommandResponse(code: 0, retcode: nil, success: true, message: nil, msg: nil, retmsg: nil)
     }
 }
