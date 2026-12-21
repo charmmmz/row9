@@ -522,12 +522,9 @@ const options = [
           <RouterLink v-if="session.subtitleCenter" class="lib-icon" title="字幕管理" aria-label="字幕管理" to="/library/subtitles"><Captions /></RouterLink>
           <RouterLink v-if="allowed('媒体整理')" class="lib-icon" title="文件与整理" aria-label="文件与整理" to="/files"><FolderOpen/></RouterLink>
           <RouterLink v-if="allowed('资源搜索')" class="lib-icon" title="版本升级" aria-label="版本升级" to="/upgrade"><Layers/></RouterLink>
-          <small :class="{ 'sync-progress': syncing }"
-            >{{ data?.server
-            }}<template v-if="data">
-              · {{ syncing ? (status?.percent || 0) + '%' : data.items.length.toLocaleString('zh-CN') + ' 部' }}</template
-            ></small
-          >
+          <small v-if="status?.state === 'running'" role="progressbar" aria-label="片库同步进度" :aria-valuenow="status.percent">
+            {{ status.percent }}%
+          </small>
           <button class="lib-icon" title="同步片库" aria-label="同步片库" @click="popup = '同步片库'">
             <RefreshCw :class="{ 'lib-spinning': syncing }" />
           </button>

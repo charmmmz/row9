@@ -1141,11 +1141,6 @@
     min-height: 44px;
   }
 }
-@media (max-width: 400px) {
-  .lib-sync small:not(.sync-progress) {
-    display: none;
-  }
-}
 @media (max-width: 360px) {
   .lib-wall {
     gap: 16px 10px;
