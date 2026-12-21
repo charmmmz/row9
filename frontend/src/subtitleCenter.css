@@ -32,12 +32,12 @@
 .sc-confirm {flex-basis:100%;padding-top:8px}
 .sc-report .lib-icon {margin-left:auto}
 .sc-report p {margin:6px 0 0;color:var(--quiet)}
-.sc-grid {display:grid;gap:clamp(10px,1.4cqw,24px);grid-template-columns:minmax(0,1.65fr) minmax(0,1.2fr) minmax(0,.95fr) minmax(0,.8fr) 104px;align-items:center;padding:13px 0}
-.sc-labels {font-size:12px;color:var(--quiet);padding:8px 0 10px;border-bottom:1px solid var(--line)}
+.sc-grid,.sc-files {--sc-inset:12px}
+.sc-grid {display:grid;gap:clamp(10px,1.4cqw,24px);grid-template-columns:minmax(0,1.65fr) minmax(0,1.2fr) minmax(0,.95fr) minmax(0,.8fr) 104px;align-items:center;padding:13px var(--sc-inset)}
+.sc-labels {font-size:12px;color:var(--quiet);padding-block:8px 10px;border-bottom:1px solid var(--line)}
 .sc-labels span:last-child {text-align:center}
 .sc-unit {border-bottom:1px solid var(--line)}
 .sc-unit.current {background:var(--wash);border-radius:12px;border-color:transparent;box-shadow:inset 3px 0 var(--signal)}
-.sc-unit.current>.sc-grid {padding-inline:12px}
 .sc-id,.sc-name,.sc-name span,.sc-technical,.sc-file>div {min-width:0}
 .lib .sc-name {flex:1;justify-content:flex-start;text-align:left;gap:13px;color:var(--ink)}
 .sc-name img,.sc-name .placeholder {display:grid;place-items:center;flex:none;width:46px;height:69px;border-radius:6px;object-fit:cover;background:var(--wash);color:var(--quiet);box-shadow:0 1px 3px #0002}
@@ -45,7 +45,7 @@
 .sc-name em {color:var(--quiet);font-size:12px;font-weight:400;font-style:normal;margin-inline:3px}
 .sc-name .lucide-chevron-down {color:var(--quiet);vertical-align:middle;transition:transform var(--inline-motion)}
 .sc-name[aria-expanded=true] .lucide-chevron-down {transform:rotate(180deg)}
-.sc-name small,.sc-technical small,.sc-file small,.sc-hero small {margin-top:4px}
+.sc-name small,.sc-technical small,.sc-file small {margin-top:4px}
 .lib .sc-compact {display:none}
 .sc-technical {font-size:13.5px}
 .sc-state {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--quiet);font-weight:500}
@@ -54,20 +54,15 @@
 .sc-state[data-state=review] {color:light-dark(#93610c,#efbd67)}
 .sc-state:is([data-state=copy],[data-state=synced],[data-state=aligned],[data-state=saved]) {color:light-dark(#2b705a,#82ceb0)}
 .lib .sc-action {display:inline-flex;align-items:center;min-height:35px;border:1px solid color-mix(in srgb,var(--ink) 18%,transparent);padding:6px 12px}
-.sc-files {margin:0 0 14px clamp(0px,6cqw,65px);padding-block:2px;background:color-mix(in srgb,var(--paper) 45%,var(--wash))}
+.sc-files {margin:0 0 14px clamp(0px,6cqw,65px);padding:2px var(--sc-inset);background:color-mix(in srgb,var(--paper) 45%,var(--wash))}
 .sc-file {padding:12px 0}
 .sc-file+.sc-file {border-top:1px solid var(--line)}
 .sc-file button {margin-left:auto;flex:none}
 .sc-pager {padding:14px 0;justify-content:center}
-.sc-pane {position:sticky;top:90px;max-height:calc(100dvh - 108px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 8px 20px}
+.sc-pane {container-name:edition;position:sticky;top:calc(clamp(76px,6.1vw,98px) + 16px);max-height:calc(100dvh - clamp(76px,6.1vw,98px) - 32px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 8px 20px}
 .lib .sc-close {color:var(--quiet);min-height:36px;margin-bottom:8px}
-.sc-hero {display:flex;align-items:center;isolation:isolate;position:relative;overflow:hidden;min-height:145px;background:var(--wash);border-radius:15px;margin-bottom:15px;padding:21px}
-.sc-hero>.scene {left:16%;mask-image:linear-gradient(to right,transparent 0%,#000 90%);z-index:-1}
-.sc-hero::before {content:"";position:absolute;inset:0;background:linear-gradient(95deg,var(--wash),transparent 95%);z-index:-1}
-.sc-hero>div:last-child {max-width:75%}
-.sc-hero h2 {font:700 26px/1.3 var(--serif);margin:0 0 6px}
-.sc-hero small {color:var(--ink)}
-.sc-pane .sc-filename {margin:-5px 0 10px;overflow-wrap:anywhere}
+.sc-pane .lib-still {border-radius:16px}
+.sc-pane .sc-filename {margin:10px 0;overflow-wrap:anywhere}
 .sc-pane .cc-review-file {margin:6px 0}
 .sc-pane .cc-heading {flex-wrap:wrap}
 .sc-pane .cc-heading h1 {font:700 21px/1.35 var(--serif)}
@@ -97,32 +92,29 @@
   .sc-toolbar .sc-options {width:100%;justify-content:space-between}
   .sc-toolbar .sc-options button {padding:6px 8px;font-size:12.5px}
   .sc-labels,.sc-technical {display:none}
-  .sc-unit .sc-grid {grid-template-columns:minmax(0,1fr) auto;gap:4px 9px;position:relative}
+  .sc-unit .sc-grid {grid-template-columns:minmax(0,1fr) 74px;gap:4px 9px;position:relative}
   .sc-grid .sc-id {grid-column:1;grid-row:1/3;align-self:stretch}
   .sc-grid .sc-name {align-items:flex-start;gap:10px}
   .sc-name strong {font-size:15px}
   .lib .sc-name .sc-compact {display:block}
   .sc-name .sc-expanded {display:none}
-  .sc-state {position:absolute;left:56px;bottom:14px;font-size:12px;gap:4px}
+  .sc-state {position:absolute;left:56px;bottom:14px;margin-left:var(--sc-inset);font-size:12px;gap:4px}
   .sc-state small {display:none}
   .sc-id:has(input)~.sc-state {left:81px}
-  .current .sc-state {margin-left:12px}
   .sc-grid .sc-name>span:last-child {padding-bottom:25px}
-  .sc-grid>.sc-action {grid-column:2;grid-row:1/3;font-size:12.5px;background:var(--wash);border:0}
-  .current .sc-action {background:var(--paper)}
+  .sc-grid>.sc-action {grid-column:2;grid-row:1/3;background:var(--wash);border:0}
+  .sc-unit .sc-action {width:74px;font-size:12.5px;padding-inline:6px}
+  .sc-unit.current .sc-action {background:var(--paper)}
   .sc-files {margin-left:0}
   .sc-title {gap:6px}
   .sc-title h1 {font-size:27px}
   .sc-title .lib-primary {padding:8px 12px;font-size:12px}
-  .sc-hero {min-height:123px}
 }
 @container (max-width:390px){
   .sc-title .lib-primary svg,.sc-options button span {display:none}
   .sc-toolbar .sc-options button {font-size:12px;padding:7px 5px}
   .lib .sc-tabs {gap:16px}
   .sc-title h1 {font-size:24px}
-  .sc-unit.current>.sc-grid {padding-inline:5px}
-  .current .sc-state {margin-left:5px}
+  .sc-grid,.sc-files {--sc-inset:5px}
   .sc-toolbar .sc-options {gap:1px}
-  .sc-grid>.sc-action {padding-inline:9px}
 }

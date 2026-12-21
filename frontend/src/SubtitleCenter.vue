@@ -7,11 +7,11 @@ import { allowed, request, session } from './api'
 import { listFormats } from './library'
 import { language, providerName } from './subtitles'
 import { actionable, batchRequest, episodeName, filters, inventoryInterval, inventoryLabel, operations, sections, states, targets,
-  type CenterPage, type CenterRow, type CenterTab, type FileEntry, type Operation, type Selected } from './subtitleCenter'
+  subtitleCover, type CenterPage, type CenterRow, type CenterTab, type FileEntry, type Operation, type Selected } from './subtitleCenter'
 import LibrarySubtitles from './LibrarySubtitles.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import Poster from './Poster.vue'
-import Art from './Art.vue'
+import SubtitleCover from './SubtitleCover.vue'
 import InlineReveal from './InlineReveal.vue'
 import Notice from './Notice.vue'
 import LoadingStatus from './LoadingStatus.vue'
@@ -65,6 +65,7 @@ const scanLabel = computed(() => inventoryLabel(data.value))
 const rows = computed(() => data.value?.items ?? [])
 const opened = reactive(new Set<string>())
 const selected = ref<Selected>()
+const cover = computed(() => selected.value && subtitleCover(selected.value))
 const writing = ref(false)
 const pane = ref<HTMLElement>()
 let anchor: HTMLElement | null = null
@@ -75,8 +76,10 @@ function show(group: CenterRow, entry: FileEntry, event: Event) {
   anchor = event.currentTarget as HTMLElement
   selected.value = { film: group.film, entry }
   nextTick(() => {
-    pane.value?.focus({ preventScroll: true })
-    if (pane.value && getComputedStyle(pane.value).position !== 'sticky') window.scrollTo(0, 0)
+    if (!pane.value) return
+    pane.value.focus({ preventScroll: true })
+    if (getComputedStyle(pane.value).position === 'sticky') pane.value.scrollTop = 0
+    else window.scrollTo(0, 0)
   })
 }
 function close() {
@@ -336,13 +339,7 @@ const panelKey = computed(() => selected.value?.entry.id)
     </div>
     <aside v-if="selected" ref="pane" tabindex="-1" aria-label="处理字幕" class="sc-pane">
       <button class="sc-close lib-flex" :disabled="writing" @click="close"><ArrowLeft />返回列表</button>
-      <div class="sc-hero">
-        <Art :item="selected.film" />
-        <div><h2>{{ selected.film.title }}</h2>
-          <FilmListFormats :formats="listFormats(selected.entry.version)" />
-          <small>{{ [episodeName(selected.entry),selected.entry.version.source,selected.entry.version.size].filter(Boolean).join(' · ') }}</small>
-        </div>
-      </div>
+      <SubtitleCover v-if="cover" :key="cover.key" :film="cover.film" :entry="selected.entry" />
       <small class="sc-filename">{{ selected.entry.version.file }}</small>
       <LibrarySubtitles :key="panelKey" :film="selected.film" :version="selected.entry.version"
         :episode="selected.entry.episode" :season="selected.entry.season" center

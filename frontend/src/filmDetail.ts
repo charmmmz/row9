@@ -127,7 +127,7 @@ export function episodeTask(tasks: Download[], season: number, ep: number) {
   })
 }
 
-export function useFilmDetail(seed: Film, season: Ref<number>) {
+export function useFilmMedia(seed: Film, season: Ref<number>) {
   // A panel is keyed by its film. Different providers and media types have independent caches.
   const kind = seed.type || 'MOV'
   const id = String(seed.tmdbid || '')
@@ -154,14 +154,6 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
     staleTime: 0,
     refetchOnWindowFocus: true,
   })
-  const canFollow = valid && allowed('订阅管理')
-  const subs = useQuery({
-    queryKey: ['film-subscriptions', key],
-    enabled: canFollow,
-    queryFn: ({ signal }) =>
-      request<{ items: FilmSubscription[]; mid?: string }>('films/' + kind + '/' + id + '/subscriptions', signal),
-    staleTime: 15000,
-  })
   const metadata = computed(() => canLoad ? library.data.value?.metadata : undefined)
   // The logo belongs to the series, not the season being refreshed.
   const logos = computed<LogoSources>((previous) => {
@@ -181,28 +173,25 @@ export function useFilmDetail(seed: Film, season: Ref<number>) {
       media_server_url: stock ? stock.url : seed.media_server_url,
     }
   })
+  return { seed, key, kind, id, valid, numeric, canLoad, film, catalog, metadata, logo, info, library }
+}
+
+export function useFilmDetail(seed: Film, season: Ref<number>) {
+  const media = useFilmMedia(seed, season)
+  const { key, kind, id, valid } = media
+  const canFollow = valid && allowed('订阅管理')
+  const subs = useQuery({
+    queryKey: ['film-subscriptions', key],
+    enabled: canFollow,
+    queryFn: ({ signal }) =>
+      request<{ items: FilmSubscription[]; mid?: string }>('films/' + kind + '/' + id + '/subscriptions', signal),
+    staleTime: 15000,
+  })
   const subscriptions = computed(() => subs.data.value?.items || [])
   const currentSub = computed(() =>
     subscriptions.value.find((sub) => kind === 'MOV' || seasonNumber(sub.season) === season.value),
   )
-  return {
-    key,
-    kind,
-    id,
-    valid,
-    numeric,
-    canLoad,
-    canFollow,
-    film,
-    catalog,
-    metadata,
-    logo,
-    info,
-    library,
-    subs,
-    currentSub,
-    subscriptions,
-  }
+  return { ...media, canFollow, subs, currentSub, subscriptions }
 }
 
 export function useSubscriptionChange() {

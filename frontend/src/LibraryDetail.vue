@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import FramedStill from './FramedStill.vue'
+import LibraryCover from './LibraryCover.vue'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import {
   ChevronDown,
-  ChevronRight,
   Settings2,
   ChevronsUpDown,
   X,
   RefreshCw,
 } from '@lucide/vue'
 import { allowed, facts, title, type Film } from './api'
-import FilmHeading from './FilmHeading.vue'
-import { useLibraryBackdrop } from './artwork'
 import { useFilmDetail } from './filmDetail'
 import {
   listFormats,
@@ -27,7 +24,6 @@ import {
   type Choice,
 } from './library'
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
-import FilmListFormats from './FilmListFormats.vue'
 import Poster from './Poster.vue'
 import FilmActions from './FilmActions.vue'
 
@@ -58,7 +54,8 @@ const tv = props.item.type === 'TV'
 const target = props.start || pick(props.item, props.filters)
 const season = ref(props.part?.season || target?.season || 1),
   episode = ref(props.part?.episode || target?.episode || 0)
-const { film, library, info, logo, currentSub, canFollow, subs } = useFilmDetail(props.item, season)
+const detail = useFilmDetail(props.item, season)
+const { film, library, info, currentSub, canFollow, subs } = detail
 const stock = library.data
 const catalog = info.data
 const seasons = computed(() =>
@@ -104,9 +101,6 @@ function showOverview() {
   })
 }
 const guide = computed(() => active.value ? editionFormats(active.value) : listFormats(preview.value))
-const { art, reject } = useLibraryBackdrop(props.item, catalog,
-  computed(() => stock.value?.metadata?.backdrop), library.isFetching)
-const showPoster = computed(() => !art.value && !info.isLoading.value && !library.isFetching.value)
 const canSearch = allowed('资源搜索') && canIdentify(props.item)
 const episodeCount = computed(() => episodes.value.length || props.item.seasons[season.value])
 const meta = computed(() =>
@@ -197,9 +191,8 @@ watch(
         <small v-if="active">{{ versionLabel(active, index) }} · {{ active.size }}</small> </span
       ><ChevronsUpDown />
     </button>
-    <div v-else class="lib-still" :class="{ blurred: showPoster }">
-      <FramedStill v-if="art" :key="art" class="lib-scenery" :src="art" mode="cover" @error="reject" />
-      <div v-else-if="showPoster" class="lib-scenery"><Poster :src="film.image" :fallback="catalog?.image" /></div>
+    <LibraryCover v-else :media="detail" :formats="guide" :meta="meta.join(' · ')"
+      @overview="showOverview" @guide="emit('guide')">
       <button
         v-if="!managing"
         class="lib-icon lib-exit"
@@ -208,23 +201,7 @@ watch(
       >
         <Settings2 v-if="mobile" /><X v-else />
       </button>
-      <button class="lib-title" aria-label="影片详情" @click="showOverview">
-        <span v-if="showPoster" class="lib-mini"><Poster :src="film.image" :fallback="catalog?.image" /></span>
-        <span class="lib-heading">
-          <FilmHeading compact :film="film" :logo="logo" />
-          <small>{{ meta.join(' · ') }}</small>
-        </span>
-      </button>
-      <button
-        class="lib-rail"
-        v-if="guide"
-        @click="emit('guide')"
-        aria-label="查看影音规格图例"
-      >
-        <FilmListFormats :formats="guide" detail />
-        <ChevronRight />
-      </button>
-    </div>
+    </LibraryCover>
     <div
       v-show="!managing || !mobile || expanded || !active"
       class="lib-inside"

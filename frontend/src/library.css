@@ -403,7 +403,7 @@
   overflow: hidden;
   aspect-ratio: 2/3;
   width: 23%;
-  max-height: 112px;
+  max-width: 74px;
   flex: none;
   border-radius: 6px;
   box-shadow: 0 4px 15px #0003;

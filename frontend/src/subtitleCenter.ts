@@ -1,4 +1,5 @@
 import type { Edition, ShelfItem } from './library'
+import type { Holdings } from './filmDetail'
 import type { Track } from './subtitles'
 
 export const sections = { issues: '待处理', all: '全部字幕', tasks: '任务记录' }
@@ -27,7 +28,7 @@ export type FileEntry = {
 }
 export type CenterRow = {
   id: string
-  film: Pick<ShelfItem, 'key' | 'type' | 'title' | 'original_title' | 'tmdbid' | 'year' | 'item_id' | 'image' | 'media_server'>
+  film: Pick<ShelfItem, 'key' | 'type' | 'title' | 'original_title' | 'tmdbid' | 'year' | 'item_id' | 'image' | 'media_server' | 'local'>
   entries: FileEntry[]
   others: FileEntry[]
 }
@@ -64,6 +65,23 @@ export function inventoryLabel(data?: Pick<CenterPage, 'indexed' | 'scanning' | 
   return data.expected ? label + ' ' + data.checked + ' / ' + data.expected : label
 }
 export type Selected = { film: CenterRow['film']; entry: FileEntry }
+
+// A group may include copies from different library items. Artwork belongs to
+// the selected owner, while two episodes of the same series share a cover.
+export function subtitleCover({ film, entry }: Selected) {
+  const owner = entry.version.item_id || film.item_id
+  const key = JSON.stringify([film.media_server, film.type, film.key, film.tmdbid, owner])
+  if (!owner || owner === film.item_id) return { key, film }
+  const image = '/mediaserver/image?item_id=' + encodeURIComponent(owner) + '&image_type=Primary'
+  return { key, film: { ...film, item_id: owner, image } }
+}
+
+export function subtitleEdition(entry: FileEntry, stock?: Holdings) {
+  const { file_key, item_id } = entry.version
+  if (!file_key || !item_id) return
+  const versions = entry.episode ? stock?.episodes[entry.episode] : stock?.versions
+  return versions?.find(v => v.file_key === file_key && v.item_id === item_id)
+}
 export const operations = { fill: '补全中文', sync: '校准', retry: '重试', duplicates: '检查重复', stop: '停止' }
 export type Operation = keyof typeof operations
 export function episodeName(e: FileEntry) {
