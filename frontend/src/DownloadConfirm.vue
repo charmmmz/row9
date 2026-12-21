@@ -78,6 +78,7 @@ const savedArt = computed<string>((current) => {
   return !review.value && !error.value && url.startsWith('/fanart/image?') ? '' : url
 })
 const kind = props.item.kind
+const category = kind === 'MOV' ? '电影' : kind === 'TV' ? '剧集' : ''
 const tmdbid = props.item.row.tmdbid
 const identified = (kind === 'MOV' || kind === 'TV') && /^[1-9]\d{0,15}$/.test(tmdbid)
 // Save-only and existing tasks may have no TMDB metadata in their preview.
@@ -126,12 +127,22 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
     </div>
     <div class="dc-main">
       <div class="dc-film">
-        <FramedStill v-if="art" :src="art" mode="cover" class="dc-scene" @error="failedArt.add($event)" />
-        <em v-if="review?.original && review.original !== heading" class="dc-original">{{
-          review.original
-        }}</em>
-        <h2>{{ heading }}</h2>
-        <div class="dc-facts">{{ [review?.year || year, item.row.episode].filter(Boolean).join(' · ') }}</div>
+        <FramedStill
+          v-if="art"
+          :src="art"
+          mode="detail"
+          priority="high"
+          class="dc-scene"
+          @error="failedArt.add($event)"
+        />
+        <div class="dc-title">
+          <div v-if="category || review?.year || year" class="dc-facts">
+            <strong v-if="category">{{ category }}</strong>
+            <span v-if="review?.year || year">{{ review?.year || year }}</span>
+          </div>
+          <em v-if="review?.original && review.original !== heading" class="dc-original">{{ review.original }}</em>
+          <h2>{{ heading }}</h2>
+        </div>
         <div class="dc-film-data">
           <div class="dc-film-line">{{ item.sourceLabel }}</div>
           <div class="dc-spec"><FilmListFormats :formats="releaseFormats(item.specs)" detail /></div>
