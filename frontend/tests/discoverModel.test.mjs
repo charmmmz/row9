@@ -5,6 +5,7 @@ import {
   bookmarkKey,
   calendarEvent,
   festival,
+  festivalDisplay,
   homeRows,
   lineupView,
   moved,
@@ -131,6 +132,31 @@ test('festival uses at least three distinct local films with a shared genre and 
   assert.deepEqual(special.items.map(bookmarkKey).sort(), ['MOV:1', 'MOV:2', 'MOV:7'])
   assert.deepEqual(festival(all, new Date(2026, 11, 19)), special)
   assert.notDeepEqual(festival(all, new Date(2026, 11, 21)), special)
+})
+test('the festival window shows three posters, dates and count from the entire program', () => {
+  const items = [2015, '1959', 2022, 2025].map((year, n) => ({
+    ...film(n + 1), year, image: n === 1 ? '' : 'art-' + n,
+  }))
+  const row = { ...section('festival', items), subtitle: 'Comedy' }
+  assert.deepEqual(festivalDisplay(row), {
+    label: '喜剧', caption: '1959 – 2025　·　4 部', posters: [items[0], items[2], items[3]],
+  })
+  assert.deepEqual(items.map(item => item.tmdbid), [1, 2, 3, 4])
+  const noArt = [1, 2, 3].map(film)
+  const fallback = festivalDisplay({ ...row, items: noArt, subtitle: '黑色电影' })
+  assert.deepEqual(fallback, { label: '类型精选', caption: '3 部', posters: noArt })
+  assert.equal(festivalDisplay({ ...row, items: items.map(f => ({ ...f, year: 2000 })) }).caption, '2000　·　4 部')
+  assert.equal(festivalDisplay({ ...row, items: [...items, { ...film(5), year: '0' }] }).caption, '5 部')
+})
+test('the same six-film fixture as iOS rotates at local Monday midnight', () => {
+  const items = [1, 2, 3, 4, 5, 6].map(i => ({ ...film(i), genres: [' Comedy ', 'Drama'] }))
+  const rows = [section('recent', items)]
+  const sunday = festival(rows, new Date(2026, 11, 20, 23, 59, 59))
+  const monday = festival(rows, new Date(2026, 11, 21))
+  assert.equal(sunday.subtitle, 'Comedy')
+  assert.deepEqual(sunday.items.map(f => f.tmdbid), [3, 4, 5, 6, 1, 2])
+  assert.equal(monday.subtitle, 'Drama')
+  assert.deepEqual(monday.items.map(f => f.tmdbid), [4, 5, 6, 1, 2, 3])
 })
 test('layout changes are immutable and resume hides only the removed progress', () => {
   const original = baseLayout()

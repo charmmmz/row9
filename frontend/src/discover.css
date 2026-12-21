@@ -13,13 +13,11 @@
   gap: var(--db-gap);
 }
 .db-heading,
-.db-tabs,
-.db-special {
+.db-tabs {
   display: flex;
   align-items: center;
 }
-.db-heading,
-.db-special {
+.db-heading {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
@@ -209,41 +207,6 @@
 .r9-discover .shelf-tools .link {
   margin-right: 10px;
 }
-.db-special {
-  position: relative;
-  isolation: isolate;
-  min-height: 180px;
-  border-radius: 14px;
-  padding: clamp(20px, 3vw, 46px);
-  overflow: hidden;
-  color: #fff;
-}
-.db-special::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, #090c10d6, #090c1033 64%, #090c10a8);
-}
-.db-special > span {
-  position: relative;
-  z-index: 1;
-  overflow-wrap: anywhere;
-}
-.db-special strong {
-  font: 650 clamp(27px, 3.2vw, 48px) / 1.3 var(--serif);
-  display: block;
-}
-.db-special small {
-  display: block;
-  margin-top: 7px;
-  color: #fffdf5;
-}
-.db-special span:last-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 14px;
-}
 .db-note {
   font-size: 14px;
   color: var(--quiet);
@@ -294,12 +257,6 @@
   }
   .db-chips button {
     padding-inline: 13px;
-  }
-  .db-special {
-    min-height: 145px;
-  }
-  .db-special::after {
-    background: linear-gradient(90deg, #090c10d6, #090c1066);
   }
   .r9-discover .shelf-tools .link {
     font-size: 12px;

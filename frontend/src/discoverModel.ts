@@ -125,6 +125,26 @@ export function festival(sections: Section[], now = new Date()): Section | undef
   }
 }
 
+const genreNames = new Map(Object.entries({
+  Action: '动作', Adventure: '冒险', Animation: '动画', Comedy: '喜剧', Crime: '犯罪',
+  Documentary: '纪录片', Drama: '剧情', Family: '家庭', Fantasy: '奇幻', History: '历史',
+  Horror: '恐怖', Music: '音乐', Mystery: '悬疑', Romance: '爱情', 'Science Fiction': '科幻',
+  'Sci-Fi': '科幻', 'TV Movie': '电视电影', Thriller: '惊悚', War: '战争', Western: '西部',
+}))
+
+export function festivalDisplay({ subtitle, items }: Section) {
+  const years = items.map(f => String(f.year ?? '').trim()).filter(y => /^[1-9]\d{3}$/.test(y)).sort()
+  const range = years.length !== items.length ? '' : years[0] === years.at(-1)
+    ? years[0] : years[0] + ' – ' + years.at(-1)
+  // Prefer actual artwork in the window without changing the order of the full program.
+  const posters = [...items.filter(f => f.image), ...items.filter(f => !f.image)].slice(0, 3)
+  return {
+    label: genreNames.get(subtitle) || '类型精选',
+    caption: [range, items.length + ' 部'].filter(Boolean).join('　·　'),
+    posters,
+  }
+}
+
 export function progressItems(items: Film[], settings?: DiscoverySettings) {
   return items.filter(
     (f) => settings?.removed?.[f.key] == null || settings.removed[f.key] !== f.progress_percent,

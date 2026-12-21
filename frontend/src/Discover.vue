@@ -2,7 +2,7 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { ArrowRight, ChevronLeft, ChevronRight, Play, SlidersHorizontal } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, Play, SlidersHorizontal } from '@lucide/vue'
 import {
   allowed,
   badge,
@@ -27,7 +27,7 @@ import FilmCollection from './FilmCollection.vue'
 import { useFilmLayout } from './filmLayout'
 import PosterShelf from './PosterShelf.vue'
 import DiscoverStill from './DiscoverStill.vue'
-import Art from './Art.vue'
+import FestivalShelf from './FestivalShelf.vue'
 import Notice from './Notice.vue'
 
 const emit = defineEmits<{ details: [film: Film, section: string]; select: [film?: Film] }>()
@@ -371,20 +371,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
               </button>
             </div>
           </section>
-          <section class="recents" v-else-if="row.id === 'festival'">
-            <div class="block-title">
-              <h2>{{ row.title }}</h2>
-              <small>取自个人片库</small>
-            </div>
-            <RouterLink to="/discover?list=festival" class="db-special">
-              <Art :item="row.items[0]" :key="row.items[0].key" />
-              <span
-                ><strong>{{ row.subtitle }}</strong
-                ><small>片库 · {{ row.items.length }} 部</small></span
-              >
-              <span>展开片单 <ArrowRight /></span>
-            </RouterLink>
-          </section>
+          <FestivalShelf v-else-if="row.id === 'festival'" :section="row" @details="detailFor($event, row.id)" />
           <PosterShelf v-else :section="row" @details="detailFor($event, row.id)">
             <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking" class="link"
               >完整榜单 <ChevronRight

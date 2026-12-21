@@ -194,6 +194,7 @@ struct CinemaDisclosureButton: View {
     let title: String
     var alignment: Alignment = .center
     var iconOnly = false
+    var color = Cinema.accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -212,7 +213,7 @@ struct CinemaDisclosureButton: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: alignment)
             .contentShape(Rectangle())
         }
-        .buttonStyle(CinemaDisclosure.PressStyle())
+        .buttonStyle(CinemaDisclosure.PressStyle(color: color))
         .accessibilityLabel(title)
         .accessibilityValue(expanded ? "已展开" : "已收起")
     }

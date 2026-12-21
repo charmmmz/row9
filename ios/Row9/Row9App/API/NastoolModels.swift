@@ -1313,6 +1313,7 @@ struct ForYouSection: Decodable, Equatable, Hashable, Identifiable {
 struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
     let key: String
     let local: Bool
+    let isTV: Bool
     let itemID: String
     let tmdbID: String
     let title: String
@@ -1337,6 +1338,7 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case key
         case local
+        case type
         case itemID = "item_id"
         case tmdbID = "tmdbid"
         case title
@@ -1361,6 +1363,7 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
         itemID: String,
         tmdbID: String,
         title: String,
+        isTV: Bool = false,
         displayTitle: String? = nil,
         year: String? = nil,
         overview: String? = nil,
@@ -1377,6 +1380,7 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
     ) {
         self.key = key
         self.local = local
+        self.isTV = isTV
         self.itemID = itemID
         self.tmdbID = tmdbID
         self.title = title
@@ -1399,6 +1403,7 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         key = try container.decodeFlexibleString(forKey: .key)
         local = try container.decodeFlexibleBoolIfPresent(forKey: .local) ?? false
+        isTV = try container.decodeIfPresent(String.self, forKey: .type) == "TV"
         itemID = try container.decodeFlexibleStringIfPresent(forKey: .itemID) ?? ""
         tmdbID = try container.decodeFlexibleStringIfPresent(forKey: .tmdbID) ?? ""
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? key

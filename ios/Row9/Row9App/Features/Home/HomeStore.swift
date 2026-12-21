@@ -499,7 +499,13 @@ final class ForYouStore {
     private var continueWatchingItemIDs = Set<String>()
 
     private(set) var sections: [ForYouSection] = []
-    private(set) var cards: [ForYouDeckCard] = []
+    private(set) var festival: WeeklyFestival?
+    private(set) var cards: [ForYouDeckCard] = [] {
+        didSet {
+            // Rebuild on load, hide and undo, never from the shuffled order of the draw.
+            festival = WeeklyFestival(sections: sections, available: Set(cards.map(\.item.key)))
+        }
+    }
     private var loadingFeed = false
 
     // Preserve the server's curation order. Only the separate draw uses the daily shuffle.

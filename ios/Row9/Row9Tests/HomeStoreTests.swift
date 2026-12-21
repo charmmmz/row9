@@ -202,6 +202,87 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(store.localPicks.count, 2)
     }
 
+    func testWeeklyFestivalMatchesWebWeekAndRollsOverOnLocalMonday() throws {
+        let films = [2015, 1959, 2022, 2022, 1973, 2025].enumerated().map { index, year in
+            ForYouItem(key: "local:\(index + 1)", local: true, itemID: "\(index + 1)", tmdbID: "\(index + 1)",
+                       title: "Film \(index)", year: String(year), genres: [" Comedy ", "Drama"],
+                       imagePath: index == 2 ? nil : "/poster/\(index)")
+        }
+        let section = ForYouSection(id: "recent", title: "", subtitle: nil, items: films)
+        func festival(_ date: String) throws -> WeeklyFestival {
+            let time = try XCTUnwrap(ISO8601DateFormatter().date(from: date))
+            let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 8 * 3600))
+            return try XCTUnwrap(WeeklyFestival(sections: [section], available: Set(films.map(\.key)),
+                                                date: time, timeZone: zone))
+        }
+        let first = try festival("2026-12-20T15:59:59Z")
+        XCTAssertEqual(first.genre, "Comedy")
+        XCTAssertEqual(first.label, "喜剧")
+        XCTAssertEqual(first.caption, "1959 – 2025　·　6 部")
+        XCTAssertEqual(first.films.map(\.itemID), ["3", "4", "5", "6", "1", "2"])
+        XCTAssertEqual(first.posters.map(\.itemID), ["4", "5", "6"])
+        let next = try festival("2026-12-20T16:00:00Z")
+        XCTAssertEqual(next.genre, "Drama")
+        XCTAssertEqual(next.films.map(\.itemID), ["4", "5", "6", "1", "2", "3"])
+    }
+
+    func testWeeklyFestivalRequiresDistinctUnwatchedLibraryFilmsAndFollowsFeedback() async throws {
+        func film(_ id: String, tmdb: String = "", progress: Double = 0, local: Bool = true) -> ForYouItem {
+            ForYouItem(key: id, local: local, itemID: id, tmdbID: tmdb, title: id, genres: ["Comedy"],
+                       progressPercent: progress)
+        }
+        func section(_ id: String, _ items: [ForYouItem]) -> ForYouSection {
+            ForYouSection(id: id, title: id, subtitle: nil, items: items)
+        }
+        let series = try JSONDecoder().decode(ForYouItem.self, from: Data(
+            #"{"key":"tv","type":"TV","local":true,"item_id":"tv","genres":["Comedy"]}"#.utf8))
+        let candidates = [film("a", tmdb: "7"), film("copy", tmdb: "7"), film("b"), series,
+                          film("watching", progress: 32), film("remote", local: false)]
+        let others = [section("continue", [film("playing")]), section("trending", [film("ranked")]),
+                      section("saved", [film("saved")])]
+        let sections = [section("recent", candidates)] + others
+        XCTAssertNil(WeeklyFestival(sections: sections, available: Set(sections.flatMap(\.items).map(\.key))))
+        let api = ForYouAPISpy()
+        api.response = ForYouResponse(code: 0, success: true, message: nil,
+            data: ForYouPayload(personalized: true, sections: sections + [section("high_rated", [film("c")])]))
+        let store = ForYouStore(api: api)
+        await store.loadIfNeeded()
+        let original = try XCTUnwrap(store.festival)
+        XCTAssertEqual(Set(original.films.map(\.key)), ["copy", "b", "c"])
+        XCTAssertEqual(original.posters.count, 3)
+        XCTAssertEqual(original.caption, "3 部")
+        store.select(film("c"))
+        await store.hideCurrent()
+        XCTAssertNil(store.festival)
+        await store.undoLastFeedback()
+        XCTAssertEqual(store.festival?.films, original.films)
+        XCTAssertEqual(api.fetchLimits, [20])
+    }
+
+    func testFestivalAndRelatedPostersFitNarrowAndSplitLayoutsWithoutArtwork() throws {
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://example.invalid")))
+        let films = (1...6).map { index in
+            ForYouItem(key: "\(index)", local: true, itemID: "\(index)", tmdbID: "\(index)",
+                       title: "A long title for film \(index)", genres: ["Science Fiction"])
+        }
+        let section = ForYouSection(id: "recent", title: "", subtitle: nil, items: films)
+        let program = try XCTUnwrap(WeeklyFestival(sections: [section], available: Set(films.map(\.key))))
+        XCTAssertEqual(program.label, "科幻")
+        for width: CGFloat in [320, 393, 548, 834] {
+            let shelf = FestivalShelf(festival: program, api: api, baseURL: nil, show: { _ in })
+            for size in [DynamicTypeSize.large, .accessibility2] {
+                let measured = UIHostingController(rootView: shelf.dynamicTypeSize(size))
+                    .sizeThatFits(in: CGSize(width: width, height: 1600))
+                XCTAssertEqual(measured.width, width, accuracy: 0.5)
+            }
+            let tileWidth = (width - 60) / 3
+            let tile = FilmPosterButton(title: "Full Metal Jacket", year: "1987", image: nil, api: api, baseURL: nil) {}
+            let size = UIHostingController(rootView: tile).sizeThatFits(in: CGSize(width: tileWidth, height: 1000))
+            XCTAssertEqual(size.width, tileWidth, accuracy: 0.5)
+            XCTAssertGreaterThan(size.height, tileWidth * 1.5)
+        }
+    }
+
     func testDiscoveryReasonDoesNotChangeMovieDetails() throws {
         func film(reason: String) throws -> ForYouItem {
             let data = try JSONEncoder().encode([

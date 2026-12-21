@@ -43,6 +43,7 @@ struct HomeView: View {
         var items = forYouStore.lineup.prefix(5).compactMap(\.mediaDetailItem)
         if items.isEmpty, let movie = featuredStore.movie { items.append(movie.mediaDetailItem) }
         items += forYouStore.inProgress.prefix(3).map(\.resumeDetailItem)
+        if let festival = forYouStore.festival { items += festival.posters.map(\.resumeDetailItem) }
         items += store.items.prefix(8).map(\.mediaDetailItem)
         return items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: companion.can("我的媒体库")) }
     }
@@ -92,6 +93,11 @@ struct HomeView: View {
                 if !forYouStore.inProgress.isEmpty {
                     ContinueRail(items: forYouStore.inProgress, api: authenticatedImageAPI, baseURL: imageBaseURL,
                                  show: showDetail)
+                }
+                if let festival = forYouStore.festival {
+                    FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL) {
+                        showDetail($0.resumeDetailItem)
+                    }
                 }
                 if !playbackStore.sessions.isEmpty {
                     CurrentPlaybackSection(
