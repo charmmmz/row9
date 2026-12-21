@@ -1,4 +1,12 @@
-import type { Job } from './queue'
+import type { DownloadDisk, Job } from './queue'
+
+export function diskUsage(disk?: DownloadDisk) {
+  const { used, total } = disk ?? {}
+  // Reserved space can make total - free larger than the actual used bytes.
+  if (used == null || total == null || !Number.isFinite(used) || !Number.isFinite(total) ||
+      total <= 0 || used < 0 || used > total) return
+  return { used, total, percent: (100 * used) / total }
+}
 
 // The iOS queue excludes finished transfers. A linked issue already has an inbox row.
 export function extraQueueIssues(rows: Job[]) {

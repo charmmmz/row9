@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { extraQueueIssues, matchesQueueJob, selectedRow, revealRow, ratePaths, queueProgress, sortJobs, scheduleActions } from '../src/queueModel.ts'
+import { diskUsage, extraQueueIssues, matchesQueueJob, selectedRow, revealRow, ratePaths, queueProgress, sortJobs, scheduleActions } from '../src/queueModel.ts'
+
+test('disk usage follows the selected volume, excluding reserved space and the upcoming download', () => {
+  const tb = 1024 ** 4
+  const first = { total: 10 * tb, used: 6 * tb, free: 3 * tb }
+  assert.deepEqual(diskUsage(first), { total: 10 * tb, used: 6 * tb, percent: 60 })
+  assert.equal(diskUsage({ ...first, free: 2 * tb }).percent, 60)
+  assert.equal(diskUsage({ total: 8 * tb, used: 7 * tb, free: tb }).percent, 87.5)
+  assert.equal(diskUsage({ total: tb, used: 0, free: tb }).percent, 0)
+  assert.equal(diskUsage({ total: tb, used: tb, free: 0 }).percent, 100)
+})
+
+test('unknown or invalid disk metrics never produce a misleading usage bar', () => {
+  for (const d of [undefined, { free: 123 }, { total: null, used: 1 }, { total: 10, used: null },
+    { total: 0, used: 0 }, { total: 1, used: 2 }, { total: 10, used: -1 }, { total: NaN, used: 0 }])
+    assert.equal(diskUsage(d), undefined)
+})
 
 test('pending downloads match the mobile transfer list and exclude issues already in the inbox', () => {
   const error = { id: 'a', identity: 'first', state: 'Error', complete: false }

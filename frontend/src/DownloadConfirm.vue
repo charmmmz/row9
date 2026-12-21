@@ -3,6 +3,7 @@ import FramedStill from './FramedStill.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats, editionFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
+import StorageBar from './StorageBar.vue'
 import { computed, ref } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
@@ -32,7 +33,8 @@ import { request } from './api'
 import { firstBackdrop } from './artwork'
 import type { Catalog } from './filmDetail'
 import { activityLabel } from './activity'
-import { formatBytes } from './fileSize'
+import { digits, formatBytes } from './fileSize'
+import { diskUsage } from './queueModel'
 import type { Candidate } from './resourceScore'
 import type { Shelf } from './resourceData'
 import { useConfirmation, type Options } from './downloadConfirmation'
@@ -102,6 +104,7 @@ const compactPath = computed(() => {
   return parts.length > 5 ? '…/' + parts.slice(-5).join('/') : details.value
 })
 const short = computed(() => remaining.value != null && remaining.value < 0)
+const usage = computed(() => diskUsage(disk.value))
 const progress = computed(() => Math.max(0, Math.min(100, task.value?.live?.progress ?? 0)))
 const checking = computed(() => uncertain.value || task.value?.state === 'manual')
 const title = computed(() => {
@@ -267,12 +270,19 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               <span class="dc-value">{{ disk?.label || '未配置' }}<ChevronDown v-if="disk" /></span>
             </button>
             <div class="dc-disk" v-if="disk?.free != null">
-              <div class="dc-track" aria-hidden="true">
-                <i :style="{ width: Math.min(100, (100 * review.size) / Math.max(1, disk.free)) + '%' }" />
-              </div>
+              <StorageBar
+                v-if="usage"
+                class="dc-track"
+                :used="usage.used"
+                :total="usage.total"
+                :aria-label="disk.label + ' 已用空间'"
+              />
               <div class="dc-diskkey">
-                <span>本次 {{ review.size ? space(review.size) : '未知' }}</span
-                ><span :class="{ 'dc-error': short }">当前可用 {{ space(disk.free) }}</span>
+                <span v-if="usage" class="dc-used">
+                  已用 {{ digits(usage.percent) }}% · {{ space(usage.used) }} / {{ space(usage.total) }}
+                </span>
+                <span v-else>本次 {{ review.size ? space(review.size) : '未知' }}</span>
+                <span :class="{ 'dc-error': short }">当前可用 {{ space(disk.free) }}</span>
               </div>
             </div>
           </div>
