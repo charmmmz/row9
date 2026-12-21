@@ -35,6 +35,7 @@ def face_region(result):
         return None
     faces = result["facial-recognition"]
     boxes = []
+    single = len(faces["boxes"]) == 1
     for rect, score in zip(faces["boxes"], faces["scores"], strict=True):
         x, y, u, v = rect
         if not all(map(isfinite, (x, y, u, v, score))):
@@ -43,7 +44,10 @@ def face_region(result):
         width, height = box[2] - box[0], box[3] - box[1]
         # A close-up cut off by the original frame can score lower than a distant face.
         threshold = .55 if width >= .25 and height >= .45 else .65
-        if score >= threshold and width >= .035 and height >= .065:
+        # A lone, high-confidence face can be small in a wide establishing shot.
+        # Keep the original size floor for groups, including background bystanders.
+        if (score >= threshold and width >= .035 and height >= .065) or (
+                single and score >= .80 and width >= .025 and height >= .05):
             boxes.append(box)
     if not boxes:
         return None
@@ -209,20 +213,20 @@ class FrameCache:
                                      (key, time.time())).fetchone()
                     if hit:
                         region = json.loads(hit[0])
-                        if not with_faces or self.portrait:
+                        if self.portrait:
                             return region
                         if not self.endpoint:
-                            return CachedFrame(region)
-                        # Serve the old scene immediately. Only its missing face
-                        # detection needs backfilling, never the semantic model.
+                            return CachedFrame(region) if with_faces else region
                         face_key = "faces:" + key
                         group = db.execute("SELECT region FROM framing WHERE digest=? AND expires=?",
                                            (face_key, hit[1])).fetchone()
-                        if group:
-                            return CachedFrame(region, json.loads(group[0]))
+                        # Older detectors stored a miss as JSON null. An empty array
+                        # marks a confirmed miss under the small-face rule.
+                        if group and group[0] != "null":
+                            return CachedFrame(region, json.loads(group[0]) or None) if with_faces else region
                         if time.monotonic() >= self._retry_after:
-                            self._schedule(face_key, data, faces_until=hit[1])
-                        return CachedFrame(region, faces_pending=True)
+                            self._schedule(face_key, data, faces_until=hit[1], recheck=bool(group))
+                        return CachedFrame(region, faces_pending=True) if with_faces else region
                 job = self._schedule(key, data)
                 if job is None:
                     return None
@@ -235,18 +239,18 @@ class FrameCache:
                 return None
         return None
 
-    def _schedule(self, key, data, *, faces_until=None):
+    def _schedule(self, key, data, *, faces_until=None, recheck=False):
         # Caller holds _lock. Backfills share the bounded queue with new work.
         if key in self._pending or len(self._pending) >= 12:
             return None
         try:
-            job = self._worker.submit(self._analyze, key, data, faces_until)
+            job = self._worker.submit(self._analyze, key, data, faces_until, recheck)
         except RuntimeError:
             return None
         self._pending[key] = job
         return job
 
-    def _analyze(self, key, data, faces_until=None):
+    def _analyze(self, key, data, faces_until=None, recheck=False):
         try:
             with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP", "AVIF")) as source:
                 if (not self.portrait and source.width <= source.height) or source.width * source.height > 24_000_000:
@@ -269,11 +273,15 @@ class FrameCache:
                         degraded = True
                         log.warning("Row 9: 人脸检测不可用，暂用本地取景")
             if faces_until is not None:
-                if not degraded and faces_until > now:
+                if degraded or faces_until <= time.time():
+                    return
+                # A newly recovered face also changes the crop used by tickets
+                # and lineups. Other backfills can reuse the existing scene.
+                if not recheck or not faces:
                     with closing(self._open()) as db, db:
                         db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
-                                   (key, json.dumps(faces), faces_until))
-                return
+                                   (key, json.dumps(faces or []), faces_until))
+                    return
             region = faces if self.portrait else (faces or contrast_region(image))
             # A failed detector is different from a successful scan without faces.
             if self.framing_socket and not degraded:
@@ -288,14 +296,18 @@ class FrameCache:
                         degraded = True
                         log.warning("Row 9: 语义取景不可用，暂用人脸或对比度取景 (%s)", type(exc).__name__)
             ttl = 300 if degraded else 90 * 86400
+            scene_key = key.removeprefix("faces:")
             with closing(self._open()) as db, db:
                 db.execute("DELETE FROM framing WHERE expires<=?", (now,))
+                if recheck and not db.execute("SELECT 1 FROM framing WHERE digest=? AND expires=?",
+                                              (scene_key, faces_until)).fetchone():
+                    return
                 db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
-                           (key, json.dumps(region), now + ttl))
+                           (scene_key, json.dumps(region), now + ttl))
                 # Store negative results too, so they don't trigger a backfill.
                 if self.endpoint and not self.portrait:
                     db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
-                               ("faces:" + key, json.dumps(faces), now + ttl))
+                               ("faces:" + scene_key, json.dumps(faces or []), now + ttl))
             return region
         except Exception as error:
             log.debug("Row 9: 跳过图片取景 (%s)", type(error).__name__)

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import struct
@@ -39,6 +40,22 @@ class SmartFramingTest(TestCase):
         self.assertIsNone(face_region(answer))
         answer["facial-recognition"] = {"boxes": [[230, -140, 720, 410]], "scores": [.61]}
         self.assertEqual(face_region(answer), [.18, 0, .77, .9])
+
+    def test_small_face_exception_is_limited_to_a_single_confident_detection(self):
+        # Actual 780px preview of Forrest Gump: 27px wide, just below the old 3.5% cutoff.
+        small = [519, 162, 546, 200]
+        result = {"imageWidth": 780, "imageHeight": 439}
+
+        def region(boxes, scores):
+            return face_region({**result, "facial-recognition": {"boxes": boxes, "scores": scores}})
+
+        self.assertEqual(region([small], [.8588867]), [.61538, .26902, .75, .53558])
+        self.assertIsNone(region([small], [.79]))
+        self.assertIsNone(region([[519, 162, 530, 200]], [.95]))
+        self.assertIsNone(region([[519, 162, 546, 177]], [.95]))
+        self.assertIsNone(region([small, [210, 70, 235, 100]], [.86, .92]))
+        lead = [150, 70, 220, 145]
+        self.assertEqual(region([lead, small], [.76, .86]), region([lead], [.76]))
 
     def test_portrait_prefers_one_face_and_leaves_chin_and_hair_in_the_circle(self):
         result = {"imageWidth": 200, "imageHeight": 300, "facial-recognition": {
@@ -258,6 +275,64 @@ class SmartFramingTest(TestCase):
             self.assertEqual(hybrid.lookup(data, with_faces=True), CachedFrame(scene, faces))
             self.assertEqual(detect_faces.call_count, 2)
             focus.assert_called_once()
+
+    def seed_legacy_miss(self, cache, data):
+        key = "hybrid-v1:True:" + hashlib.sha256(data).hexdigest()
+        scene = [.15383, .27506, .90494, .79794]
+        expiry = int(time.time()) + 80 * 86400
+        with closing(cache._open()) as db, db:
+            db.executemany("INSERT INTO framing VALUES (?,?,?)", [
+                (key, json.dumps(scene), expiry), ("faces:" + key, "null", expiry)])
+        return scene
+
+    def test_legacy_negative_rechecked_once_and_recovered_crop_survives_reopening(self):
+        cache = self.hybrid_cache()
+        data = image_bytes()
+        old = self.seed_legacy_miss(cache, data)
+        faces = [.61538, .26902, .75, .53558]
+        release = threading.Event()
+
+        def recovered(*args, **kwargs):
+            release.wait(3)
+            return faces
+
+        with patch("app.media.framing.detect", side_effect=recovered) as check, \
+                patch("app.media.framing.semantic_region", return_value=faces) as focus, \
+                patch("app.media.framing.frame_cache", return_value=cache):
+            try:
+                self.assertEqual(cache.lookup(data), old)  # discovery prefetch
+                self.assertEqual(cache.lookup(data, with_faces=True), CachedFrame(old, faces_pending=True))
+                self.assertTrue(attach_frame(Response(data), data).cache_control.no_store)
+            finally:
+                release.set()
+            cache._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(self.hybrid_cache().lookup(data, with_faces=True), CachedFrame(faces, faces))
+            ready = attach_frame(Response(data), data)
+            self.assertEqual(json.loads(ready.headers["X-Row9-Frame"]), faces)
+            self.assertEqual(json.loads(ready.headers["X-Row9-Faces"]), faces)
+            check.assert_called_once()
+            focus.assert_called_once()
+            self.assertTrue(focus.call_args.args[-1])
+
+    def test_failed_recheck_retries_and_confirmed_negative_keeps_scene_without_repeating(self):
+        cache = self.hybrid_cache()
+        data = image_bytes()
+        scene = self.seed_legacy_miss(cache, data)
+        pending = CachedFrame(scene, faces_pending=True)
+        with patch("app.media.framing.detect", side_effect=[TimeoutError(), None]) as check, \
+                patch("app.media.framing.semantic_region") as focus:
+            self.assertEqual(cache.lookup(data, with_faces=True), pending)
+            cache._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(cache.lookup(data, with_faces=True), pending)
+            check.assert_called_once()
+            cache._retry_after = 0
+            self.assertEqual(cache.lookup(data, with_faces=True), pending)
+            cache._worker.submit(lambda: None).result(timeout=3)
+            reopened = self.hybrid_cache()
+            self.assertEqual(reopened.lookup(data, with_faces=True), CachedFrame(scene))
+            reopened._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(check.call_count, 2)
+            focus.assert_not_called()
 
     def test_worker_outage_keeps_face_guard_and_retries(self):
         hybrid = self.hybrid_cache()
