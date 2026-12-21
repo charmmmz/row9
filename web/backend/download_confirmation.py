@@ -21,6 +21,7 @@ from app.search_result_scope import is_search_history_marker
 from app.utils import StringUtils
 from app.utils.types import DownloaderType, MediaType, SearchType
 from config import Config
+from web.backend.film_detail import _art
 
 
 class ReviewError(ValueError):
@@ -251,6 +252,10 @@ class Confirmation:
             except Exception as exc:
                 log.warn(f"【下载确认】预览失败：{type(exc).__name__}")
                 self.issue = unavailable = "无法生成入库路径，请检查整理设置或仅下载"
+            # Reuse the exact title verified by _destination. Keep the saved search image as a fallback.
+            still = _art(self.media.tmdb_info.get("backdrop_path"), "w1280")
+            if still:
+                self.preview["tmdbBackdrop"] = still
         self.options = {"setting": key, "disk": selection, "method": method, "rename": rename}
         self.preview.update(self.options, original=self.media.original_title, download=self.download_dir if organize else "",
                             destination=self.stem, conflict=conflict, suffix=suffix,

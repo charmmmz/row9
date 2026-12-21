@@ -13,6 +13,7 @@ type Review = Partial<Options> & {
   year: string
   episode: string
   backdrop: string
+  tmdbBackdrop?: string
   size: number
   task: Receipt | null
   profiles?: { id: string; label: string }[]

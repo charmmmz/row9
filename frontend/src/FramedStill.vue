@@ -25,7 +25,7 @@ watch(() => props.src, async (src, _, cleanup) => {
   if (!src) return
   try {
     const portrait = props.mode === 'portrait'
-    const framed = portrait ? src.startsWith('/tmdb/image?') : /^\/(tmdb|mediaserver)\/image\?/.test(src)
+    const framed = portrait ? src.startsWith('/tmdb/image?') : /^\/(tmdb|mediaserver|fanart)\/image\?/.test(src)
     const url = framed ? src + '&framing=' + (portrait ? 'portrait' : '1') : src
     const response = await fetch(url, {
       signal: controller.signal, priority: props.priority, mode: 'same-origin',

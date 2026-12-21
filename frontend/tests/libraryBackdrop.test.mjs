@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ref } from 'vue'
-import { backdrop, cachedLibraryBackdrop, imageUrl, previewBackdrop, titleLogo, useLibraryBackdrop } from '../src/artwork.ts'
+import { backdrop, cachedLibraryBackdrop, firstBackdrop, imageUrl, previewBackdrop, titleLogo, useLibraryBackdrop } from '../src/artwork.ts'
 
 const item = { key: 'MOV:10', local: true, media_server: 'jellyfin', item_id: 'movie-1' }
 const server = '/mediaserver/image?item_id=movie-1&image_type=Backdrop'
 const tmdb = 'https://image.tmdb.org/t/p/w1280/scene.jpg'
 const proxy = '/tmdb/image?url=' + encodeURIComponent(tmdb)
+
+test('saved Fanart search images use a same-origin filename, never an arbitrary URL', () => {
+  const origin = 'https://assets.fanart.tv/fanart/'
+  const file = 'some-movie_6afe250c45b14.jpg'
+  assert.equal(imageUrl(origin + file), '/fanart/image?file=' + file)
+  assert.equal(imageUrl(imageUrl(origin + file)), imageUrl(origin + file))
+  for (const url of [origin + '../' + file, origin + 'dir%2F' + file, origin + file + '?key=1',
+    origin + 'file.svg', origin.replace('.tv/', '.tv.example/') + file, origin.replace('https:', 'http:') + file]) {
+    assert.equal(imageUrl(url), '')
+  }
+})
+
+test('confirmation skips unsupported and failed stills across review, search and catalog', () => {
+  const fanart = 'https://assets.fanart.tv/fanart/movie.jpg'
+  const failed = new Set()
+  assert.equal(firstBackdrop(failed, 'https://example.org/art.jpg', tmdb), proxy)
+  assert.equal(firstBackdrop(failed, fanart, tmdb), imageUrl(fanart))
+  failed.add(imageUrl(fanart))
+  assert.equal(firstBackdrop(failed, fanart, fanart), '')
+  assert.equal(firstBackdrop(failed, fanart, undefined, tmdb), proxy)
+  failed.add(proxy)
+  assert.equal(firstBackdrop(failed, fanart, proxy, tmdb), '')
+})
 
 test('only use title artwork from the selected library copy or the authenticated catalog', () => {
   const local = server.replace('Backdrop', 'Logo') + '&tag=one'

@@ -214,6 +214,22 @@ class ConfirmationTest(TestCase):
         self.post("preview", self.base, 403)
         self.client.add_torrent.assert_not_called()
 
+    def test_preview_keeps_saved_fanart_and_reuses_only_the_verified_tmdb_still(self):
+        self.row.IMAGE = "https://assets.fanart.tv/fanart/example.jpg"
+        self.db.commit()
+        info = self.dl.media.get_tmdb_info.return_value
+        info["backdrop_path"] = "/scene.jpg"
+        preview = self.preview()
+        self.assertEqual(preview["backdrop"], self.row.IMAGE)
+        self.assertEqual(preview["tmdbBackdrop"], "https://image.tmdb.org/t/p/w1280/scene.jpg")
+        self.dl.media.get_tmdb_info.assert_called_once()
+        self.assertNotIn("tmdbBackdrop", self.preview(method="save"))
+        self.dl.media.get_tmdb_info.assert_called_once()
+        info["id"] = 3
+        self.assertNotIn("tmdbBackdrop", self.preview())
+        info.update(id=2, backdrop_path="/bad.jpg?token=private")
+        self.assertNotIn("tmdbBackdrop", self.preview())
+
     def test_revalidation(self):
         p = self.preview()
         for change in ({"method":"save"}, {"ticket":"bad"}, {"setting":"2"}, {"rename":True}):

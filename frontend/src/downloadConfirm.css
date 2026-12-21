@@ -159,6 +159,8 @@
   flex-wrap: wrap;
 }
 .dc-spec {
+  --mark-ink: currentColor;
+  --quiet: currentColor;
   font-size: 13px;
   color: #fffdf3eb;
   margin-top: 7px;

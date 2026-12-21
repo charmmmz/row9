@@ -143,6 +143,20 @@ def _tmdb_image(framed=False):
     return attach_frame(response, data, portrait=portrait) if framed else response
 
 
+@App.route('/fanart/image', methods=['GET'])
+@session_or_api_login_required
+def fanart_image():
+    image = tmdb_cache().fanart_image(request.args.get("file"))
+    if image is None:
+        return make_response("", 404)
+    mime, data = image
+    response = make_response(data)
+    response.headers["Content-Type"] = mime
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return attach_frame(response, data) if request.args.get("framing") == "1" else response
+
+
 @App.route('/tmdb/logo', methods=['GET'])
 @session_or_api_login_required
 def tmdb_title_logo():

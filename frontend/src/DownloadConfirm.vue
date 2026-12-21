@@ -4,6 +4,7 @@ import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats, editionFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
 import { computed, ref } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import {
   ArrowLeft,
   ArrowDownToLine,
@@ -27,7 +28,9 @@ import {
   RefreshCw,
   Server,
 } from '@lucide/vue'
-import { imageUrl } from './api'
+import { request } from './api'
+import { firstBackdrop } from './artwork'
+import type { Catalog } from './filmDetail'
 import { activityLabel } from './activity'
 import { formatBytes } from './fileSize'
 import type { Candidate } from './resourceScore'
@@ -67,7 +70,27 @@ const dialogs = {
   release: '完整发布名',
 }
 const modal = ref<keyof typeof dialogs>()
-const art = computed(() => imageUrl(review.value?.backdrop || props.backdrop))
+const failedArt = ref(new Set<string>())
+const savedArt = computed<string>((current) => {
+  if (current && !failedArt.value.has(current)) return current
+  const url = firstBackdrop(failedArt.value, review.value?.tmdbBackdrop, review.value?.backdrop, props.backdrop)
+  // Fanart thumbnails often include a title. Wait for the preview's still before showing one.
+  return !review.value && !error.value && url.startsWith('/fanart/image?') ? '' : url
+})
+const kind = props.item.kind
+const tmdbid = props.item.row.tmdbid
+const identified = (kind === 'MOV' || kind === 'TV') && /^[1-9]\d{0,15}$/.test(tmdbid)
+// Save-only and existing tasks may have no TMDB metadata in their preview.
+const { data: catalog } = useQuery({
+  queryKey: ['film-info', kind + ':' + tmdbid],
+  enabled: computed(() => identified && !!review.value && !review.value.tmdbBackdrop && !savedArt.value),
+  queryFn: ({ signal }) => request<Catalog>('films/' + kind + '/' + tmdbid + '/info', signal),
+  staleTime: 600000,
+})
+const art = computed(() => {
+  if (savedArt.value) return savedArt.value
+  return identified && review.value ? firstBackdrop(failedArt.value, catalog.value?.backdrop) : ''
+})
 const heading = computed(() => review.value?.title || props.item.row.media || props.title || '资源下载')
 const methods = { link: '硬链接到片库', save: '仅下载' }
 const method = computed(() => task.value?.options.method || review.value?.method)
@@ -103,7 +126,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
     </div>
     <div class="dc-main">
       <div class="dc-film">
-        <FramedStill v-if="art" :src="art" mode="cover" class="dc-scene" />
+        <FramedStill v-if="art" :src="art" mode="cover" class="dc-scene" @error="failedArt.add($event)" />
         <em v-if="review?.original && review.original !== heading" class="dc-original">{{
           review.original
         }}</em>

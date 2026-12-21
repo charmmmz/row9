@@ -3,9 +3,19 @@ import type { Film } from './api'
 
 export function imageUrl(url?: string) {
   if (!url) return ''
-  if (/^\/(?:mediaserver|tmdb|douban)\/image\?/.test(url)) return url
+  if (/^\/(?:mediaserver|tmdb|douban|fanart)\/image\?/.test(url)) return url
+  const fanart = /^https:\/\/assets\.fanart\.tv\/fanart\/([A-Za-z0-9_-]{1,255}\.(?:jpg|jpeg|png|webp))$/.exec(url)
+  if (fanart) return '/fanart/image?file=' + fanart[1]
   if (/^https?:\/\/(?:image\.tmdb\.org|media\.themoviedb\.org)\//i.test(url)) return '/tmdb/image?url=' + encodeURIComponent(url)
   if (/^https?:\/\/[\w.-]+\.doubanio\.com\//i.test(url)) return '/douban/image?url=' + encodeURIComponent(url)
+  return ''
+}
+
+export function firstBackdrop(failed: Set<string>, ...sources: (string | undefined)[]) {
+  for (const source of sources) {
+    const url = imageUrl(source)
+    if (url && !failed.has(url)) return url
+  }
   return ''
 }
 

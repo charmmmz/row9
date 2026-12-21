@@ -1,4 +1,4 @@
-"""Shared public TMDB responses. Never store a user's decorated cards or media-server images."""
+"""Shared TMDB responses and public artwork. Never store a user's decorated cards or media-server images."""
 import hashlib
 import json
 import logging
@@ -137,13 +137,20 @@ class TMDBCache:
         url = image_url(target)
         if not url:
             return None
+        return self._cdn_image(url, "https://www.themoviedb.org/")
+
+    def fanart_image(self, filename):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,255}\.(?:jpg|jpeg|png|webp)", filename or ""):
+            return None
+        return self._cdn_image("https://assets.fanart.tv/fanart/" + filename, "https://fanart.tv/")
+
+    def _cdn_image(self, url, referer):
         with self._lock(url):
             row = self._get(url)
             if row:
                 return row[1], row[2]
             from app.utils import RequestUtils
-            res = RequestUtils(headers={"User-Agent": Config().get_ua(),
-                                        "Referer": "https://www.themoviedb.org/"},
+            res = RequestUtils(headers={"User-Agent": Config().get_ua(), "Referer": referer},
                                proxies=Config().get_proxies(), timeout=10).get_res(url=url, allow_redirects=False)
             if res is None or res.status_code != 200 or not res.content:
                 return None

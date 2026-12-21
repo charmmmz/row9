@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from app.media.discovery_artwork import refresh_discovery_artwork, warm_first_screen, _warm
+from app.media.framing import CachedFrame
 from app.media.tmdb_cache import DAY, TMDBCache, image_url
 from app.media.tmdbv3api import Trending
 from web.main import App
@@ -36,6 +37,39 @@ class PublicArtTest(TestCase):
         self.addCleanup(network.stop)
         self.get.return_value = upstream()
         self.client = App.test_client()
+
+    @patch("web.security.is_api_key_authorized", side_effect=lambda token: token == "image-test")
+    @patch("app.media.framing.frame_cache")
+    def test_fanart_reuses_authenticated_search_image_for_framed_confirmation(self, frames, auth):
+        filename = "some-movie_6afe250c45b14.jpg"
+        url = "/fanart/image?file=" + filename
+        headers = {"Authorization": "image-test"}
+        frames.return_value.lookup.return_value = CachedFrame([0.1, 0, 0.8, 1])
+        for suffix in ("", "&framing=1"):
+            self.assertEqual(self.client.get(url + suffix).get_json()["code"], 403)
+        for name in ("", "../x.jpg", "a/b.jpg", "x.jpg?token=1", "https://example.org/a.jpg",
+                     "x.svg", "x%2Fy.jpg", "x" * 256 + ".jpg"):
+            response = self.client.get("/fanart/image", query_string={"file": name}, headers=headers)
+            self.assertEqual(response.status_code, 404)
+        self.get.assert_not_called()
+        result = self.client.get(url, headers=headers)
+        self.assertEqual(result.data, b"jpeg-data")
+        self.assertNotIn("X-Row9-Frame", result.headers)
+        self.assertIn("private", result.headers["Cache-Control"])
+        frames.assert_not_called()
+        framed = self.client.get(url + "&framing=1", headers=headers)
+        self.assertEqual(framed.data, result.data)
+        self.assertEqual(framed.headers["X-Row9-Frame"], "[0.1,0,0.8,1]")
+        self.get.assert_called_once_with(url="https://assets.fanart.tv/fanart/" + filename, allow_redirects=False)
+        self.assertIsNone(image_url("https://assets.fanart.tv/fanart/" + filename))
+
+    def test_fanart_does_not_cache_redirects_or_error_pages(self):
+        redirect = upstream()
+        redirect.status_code = 302
+        self.get.side_effect = [redirect, upstream(b"error", "text/html"), upstream()]
+        self.assertIsNone(self.cache.fanart_image("movie.jpg"))
+        self.assertIsNone(self.cache.fanart_image("movie.jpg"))
+        self.assertEqual(self.cache.fanart_image("movie.jpg"), ("image/jpeg", b"jpeg-data"))
 
     def test_previews_reuse_the_same_file_across_job_proxy_and_restart(self):
         _warm([{"backdrop": ORIGINAL}, {"backdrop": PREVIEW}])
