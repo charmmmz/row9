@@ -322,42 +322,33 @@ struct CompanionTests {
     }
 
     @Test(arguments: [
-        "[0.02,0.17,0.22,0.6]", "[0.77,0.03,0.99,0.48]", "[0.31,0.1,0.72,0.94]",
-        "[0.04,0.05,0.95,0.76]", "[0,0,1,1]"
-    ], [CGSize(width: 320, height: 310), CGSize(width: 393, height: 310),
+        "[0.54103,0,0.90769,0.79233]", "[0.15383,0.27506,0.90494,0.79794]",
+        "[0.61538,0.26902,0.75,0.53558]", "[0,0,1,1]"
+    ], [CGSize(width: 320, height: 310), CGSize(width: 402, height: 310),
         CGSize(width: 440, height: 390), CGSize(width: 660, height: 327)])
-    func magazineKeepsSubjectsClearOfTitleAndControls(header: String, size: CGSize) throws {
+    func detailShowsTheFullStillRegardlessOfFocus(header: String, size: CGSize) throws {
         let region = try #require(StillResponse(Data(), header: header).region)
-        for ratio: CGFloat in [1.35, 16/9, 2.4] {
-            let frame = StillLayout(size: size, ratio: ratio, mode: .detail, region: region).frame
+        for ratio: CGFloat in [1.35, 16/9, 1600/899, 2.4] {
+            let shot = StillLayout(size: size, ratio: ratio, mode: .detail, region: region)
+            let frame = shot.frame
+            #expect(frame == StillLayout(size: size, ratio: ratio, mode: .detail, region: nil).frame)
             #expect(abs(frame.width / frame.height - ratio) < 0.001)
-            #expect(frame.minX + region.minX * frame.width >= min(size.width * 0.55, 328) + 7.99)
-            #expect(frame.maxX - (1 - region.maxX) * frame.width <= size.width * 0.97 + 0.001)
-            #expect(frame.minY + region.minY * frame.height >= 51.99)
-            #expect(frame.minY + region.maxY * frame.height <= size.height - 96 + 0.001)
+            #expect(frame.minX >= 0 && frame.minY == 0)
+            #expect(abs(frame.maxX - size.width) < 0.001)
+            #expect(frame.maxY <= size.height + 0.001)
+            #expect(frame.width == size.width || abs(frame.height - size.height) < 0.001)
+            #expect(shot.fade.top == 0 && shot.fade.trailing == 0)
+            #expect(shot.fade.bottom == 0.21)
         }
     }
 
-    @Test func magazineHasStableDefaultWithoutServerCoordinates() {
-        let size = CGSize(width: 660, height: 327)
-        let frame = StillLayout(size: size, ratio: 16/9, mode: .detail, region: nil).frame
-        #expect(frame.minX + frame.width * 0.37 > 328)
-        #expect(frame.minY + frame.height * 0.63 <= 231.001)
-    }
-
-    @Test func magazineKeepsBroadStillsLargeAndPreservesExplicitGroups() {
-        let raw = "[0.12239,0.19503,0.78275,0.94156]"
-        let group = StillResponse(Data(), header: raw, facesHeader: "[0.11,0.12,0.89,0.75]")
-        #expect(group.detailFocus == group.faces)
-        let still = StillResponse(Data(), header: raw, facesHeader: "[0,1,1,0]")
-        #expect(still.region == group.region)
-        #expect(still.faces == nil)
-        for size in [CGSize(width: 320, height: 310), CGSize(width: 393, height: 310), CGSize(width: 660, height: 327)] {
-            let frame = StillLayout(size: size, ratio: 16/9, mode: .detail, region: still.detailFocus).frame
-            #expect(frame.height > size.height * 0.8)
-            #expect(frame.minX + frame.width * 0.395 > StillLayout.detailTitleEdge(size.width))
-            #expect(frame.minX + frame.width * 0.61 < size.width)
-        }
+    @Test func phoneKeepsBothSidesOfForrestGump() {
+        let size = CGSize(width: 402, height: 310)
+        let response = StillResponse(Data(), header: "[0.15383,0.27506,0.90494,0.79794]", facesHeader: "[0,1,1,0]")
+        #expect(response.faces == nil)
+        let shot = StillLayout(size: size, ratio: 16/9, mode: .detail, region: response.region)
+        #expect(shot.frame == CGRect(x: 0, y: 0, width: 402, height: 226.125))
+        #expect(shot.fade.leading == 0)
     }
 
     @Test func listKeepsDynamicRangeAndIMAXAlongsideTheAudioTrack() {

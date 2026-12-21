@@ -106,8 +106,7 @@ dialog.drawer:has(.detail-wide) {
   min-height: 36px;
   min-width: 36px;
 }
-/* Keep the column and controls stable when the logo, holdings or metadata arrive.
-   The clear area on the right is shared with the detail crop in framing.ts. */
+/* Keep the column and controls stable when the logo, holdings or metadata arrive. */
 .film-detail .fd-title {
   position: absolute;
   inset: 36px auto calc(var(--bar) + 22px) var(--gutter);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { detailFocus, readRegion, stillLayout, type Region, type StillMode } from './framing'
+import { readRegion, stillLayout, type Region, type StillMode } from './framing'
 import LineupStill from './LineupStill.vue'
 
 const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low'; continuous?: boolean }>()
@@ -40,9 +40,8 @@ watch(() => props.src, async (src, _, cleanup) => {
     // A server may substitute the primary poster for a missing backdrop.
     if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
     if (controller.signal.aborted) return
-    const bounds = readRegion(response.headers.get('X-Row9-Frame'))
     scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
-      bounds: props.mode === 'detail' ? detailFocus(bounds, readRegion(response.headers.get('X-Row9-Faces'))) : bounds }
+      bounds: readRegion(response.headers.get('X-Row9-Frame')) }
     emit('load')
   } catch {
     if (!controller.signal.aborted) emit('error', src)
@@ -64,10 +63,10 @@ const composition = computed(() => {
 </script>
 
 <template>
-  <span ref="host" class="framed-still" :class="{ panorama: mode === 'lineup' }" aria-hidden="true">
+  <span ref="host" class="framed-still" :class="{ panorama: mode === 'lineup', detail: mode === 'detail' }" aria-hidden="true">
     <LineupStill v-if="continuous && scene && size.w && size.h" :scene="scene" :size="size" />
     <template v-else-if="scene && composition">
-      <span v-if="mode !== 'portrait'" class="extension" :style="{ backgroundImage: composition.backgroundImage }"></span>
+      <span v-if="mode !== 'portrait' && mode !== 'detail'" class="extension" :style="{ backgroundImage: composition.backgroundImage }"></span>
       <span class="subject" :style="composition"></span>
     </template>
   </span>
@@ -75,6 +74,7 @@ const composition = computed(() => {
 
 <style scoped>
 .framed-still { position: absolute; inset: 0; display: block; overflow: hidden; pointer-events: none }
+.framed-still.detail { background: #0b0e10 }
 .extension, .subject { position: absolute; display: block; background-position: center; background-repeat: no-repeat }
 .extension { inset: -12%; background-size: cover; filter: blur(16px) brightness(.78) }
 .subject { background-size: 100% 100%; mask-composite: intersect }

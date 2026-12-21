@@ -1957,7 +1957,7 @@ final class NastoolAPIClientTests: XCTestCase {
         let still = try await client.fetchFramedImage(from: url)
         XCTAssertEqual(still.data, Data([1, 2]))
         XCTAssertEqual(still.region, CGRect(x: 0.25, y: 0.125, width: 0.5, height: 0.375))
-        XCTAssertEqual(still.detailFocus, CGRect(x: 0.375, y: 0.25, width: 0.25, height: 0.25))
+        XCTAssertEqual(still.faces, CGRect(x: 0.375, y: 0.25, width: 0.25, height: 0.25))
     }
 
     func testFetchAuthenticatedImageUsesGetAndTokenForSameOrigin() async throws {

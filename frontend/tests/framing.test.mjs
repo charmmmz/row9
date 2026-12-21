@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { detailFocus, lineupLayout, readRegion, stillLayout } from '../src/framing.ts'
+import { lineupLayout, readRegion, stillLayout } from '../src/framing.ts'
 
 test('invalid optional crop metadata does not displace the original image', () => {
   for (const raw of ['', null, '{}', 'null', '[0,0,1]', '[0,1,0,0]', '[1,-1,2,0]', '["0",0,1,1]']) {
@@ -74,42 +74,26 @@ test('the lineup gradient follows the actual photo edge and keeps groups inside 
   }
 })
 
-test('detail frames the full group between the title, corner controls and action bar', () => {
-  for (const region of [[.02,.17,.22,.6], [.77,.03,.99,.48], [.31,.1,.72,.94], [.04,.05,.95,.76], [0,0,1,1]]) {
-    const [l,t,r,b] = region
-    for (const [w,h] of [[320,310], [393,310], [440,390], [660,327], [940,390]]) {
-      for (const ratio of [1.35, 16/9, 2.4]) {
-        const crop = stillLayout(w, h, ratio, 'detail', region)
-        assert.ok(Math.abs(crop.width / crop.height - ratio) < .0001)
-        assert.ok(crop.x + l * crop.width >= Math.min(w * .55, 328) + 7.99)
-        assert.ok(crop.x + r * crop.width <= w * .97 + .001)
-        assert.ok(crop.y + t * crop.height >= 51.99)
-        assert.ok(crop.y + b * crop.height <= h - 96 + .001)
-      }
+test('detail fits the original still at the top without following face or scene coordinates', () => {
+  const regions = [[.54103,0,.90769,.79233], [.15383,.27506,.90494,.79794], [.61538,.26902,.75,.53558], [0,0,1,1]]
+  for (const [w,h] of [[320,310],[402,310],[440,390],[660,327],[940,390]]) {
+    for (const ratio of [1.35, 16/9, 1600/899, 2.4]) {
+      const shot = stillLayout(w,h,ratio,'detail')
+      assert.equal(shot.y, 0)
+      assert.equal(shot.top, 0)
+      assert.equal(shot.right, 0)
+      assert.equal(shot.bottom, .21)
+      assert.ok(shot.x >= 0 && shot.height <= h + .001)
+      assert.ok(Math.abs(shot.x + shot.width - w) < .001)
+      assert.ok(shot.width === w || Math.abs(shot.height - h) < .001)
+      assert.ok(Math.abs(shot.width / shot.height - ratio) < .0001)
+      for (const region of regions) assert.deepEqual(stillLayout(w,h,ratio,'detail',region), shot)
     }
   }
 })
 
-test('detail protects the center on a cold cache and leaves other covers unchanged', () => {
-  const cold = stillLayout(660, 327, 16/9, 'detail')
-  assert.ok(cold.x + cold.width * .37 > 328)
-  assert.ok(cold.y + cold.height * .63 <= 231.001)
-  const face = [.02,.15,.25,.7]
-  const left = stillLayout(660,327,16/9,'detail',face)
-  assert.ok(left.x > 0 && left.left > 0)
-  assert.equal(stillLayout(660,327,16/9,'cover',face).x, 0)
-})
-
-test('a panoramic subject guides the crop while an explicit group always takes priority', () => {
-  const scene = [.12239,.19503,.78275,.94156]
-  const group = [.11,.12,.89,.75]
-  assert.deepEqual(detailFocus(scene,group),group)
-  assert.deepEqual(detailFocus([.1,.05,.28,.35]),[.1,.05,.28,.35])
-  const focus = detailFocus(scene, readRegion('invalid'))
-  for (const [w,h] of [[660,327], [393,310], [320,310]]) {
-    const s = stillLayout(w,h,16/9,'detail',focus)
-    assert.ok(s.height > h * .8)
-    assert.ok(s.x + s.width * .395 > Math.min(.55 * w,328))
-    assert.ok(s.x + s.width * .61 < w)
-  }
+test('a phone keeps both edges of Forrest Gump and the full top of A Beautiful Mind', () => {
+  const shot = stillLayout(402,310,16/9,'detail',[.15383,.27506,.90494,.79794])
+  assert.deepEqual(shot, { width:402, height:226.125, x:0, y:0, left:0, top:0, right:0, bottom:.21 })
+  assert.equal(stillLayout(402,310,1600/899,'detail',[.54103,0,.90769,.79233]).y, 0)
 })

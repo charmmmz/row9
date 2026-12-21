@@ -19,17 +19,6 @@ struct StillResponse: Sendable {
         }
         return nil
     }
-
-    // Keep every detected head. A broad semantic or contrast box instead
-    // guides the focal point so the still remains large enough to read.
-    var detailFocus: CGRect? {
-        if let faces { return faces }
-        guard let region else { return nil }
-        let dx = max(0, region.width - 0.28)
-        let dy = max(0, region.height - 0.44)
-        return CGRect(x: region.minX + dx * (1 - region.midX), y: region.minY + dy / 4,
-                      width: region.width - dx, height: region.height - dy)
-    }
 }
 
 // The selected rectangle belongs to these exact pixels. Evict them together on account changes.
@@ -62,6 +51,13 @@ struct StillLayout {
             fade = EdgeInsets()
             return
         }
+        if mode == .detail {
+            // Keep the full still at the top. On wider cards leave the extra space under the title.
+            let width = min(w, h * ratio)
+            frame = CGRect(x: w - width, y: 0, width: width, height: width / ratio)
+            fade = EdgeInsets(top: 0, leading: width < w - 0.5 ? 0.16 : 0, bottom: 0.21, trailing: 0)
+            return
+        }
         if mode == .portrait {
             // The detector supplies a square crop in source pixels. Reject tiny or non-square crops.
             let box = region ?? .zero
@@ -76,28 +72,19 @@ struct StillLayout {
             return
         }
         let lineup = mode == .lineup
-        let detail = mode == .detail
-        let box = region ?? (detail
-            ? CGRect(x: 0.37, y: 0.23, width: 0.26, height: 0.4)
-            : CGRect(x: 0.15, y: 0.06, width: 0.7, height: 0.86))
+        let box = region ?? CGRect(x: 0.15, y: 0.06, width: 0.7, height: 0.86)
         let cover = max(h, w / ratio)
-        let start = detail ? Self.detailTitleEdge(w) + min(8, w * 0.025) : 0
-        let end = detail ? w * 0.97 : w
-        let top = detail ? min(52, h * 0.18) : 0
-        let bottom = detail ? max(h * 0.5, h - Self.detailBarHeight) : h
-        let height = min(detail ? cover * 1.22 : cover, (bottom - top) / box.height,
-                         (end - start) / (ratio * box.width), lineup ? h * 3 / ratio : .infinity)
+        let height = min(cover, h / box.height, w / (ratio * box.width), lineup ? h * 3 / ratio : .infinity)
         let width = height * ratio
 
-        func origin(_ space: CGFloat, _ length: CGFloat, _ start: CGFloat, _ end: CGFloat,
-                    _ aim: CGFloat, _ safeStart: CGFloat, _ safeEnd: CGFloat) -> CGFloat {
+        func origin(_ space: CGFloat, _ length: CGFloat, _ start: CGFloat, _ end: CGFloat, _ aim: CGFloat) -> CGFloat {
             let ideal = space * aim - length * (start + end) / 2
             let covered = max(min(0, space - length), min(max(0, space - length), ideal))
-            return max(safeStart - start * length, min(safeEnd - end * length, covered))
+            return max(-start * length, min(space - end * length, covered))
         }
         let x = lineup && width <= w ? w - width
-            : origin(w, width, box.minX, box.maxX, detail ? 0.69 : lineup ? 0.68 : 0.5, start, end)
-        let y = origin(h, height, box.minY, box.maxY, detail || mode == .cover ? 0.38 : 0.5, top, bottom)
+            : origin(w, width, box.minX, box.maxX, lineup ? 0.68 : 0.5)
+        let y = origin(h, height, box.minY, box.maxY, mode == .cover ? 0.38 : 0.5)
         let left = lineup ? max(0.07, min(0.36, box.minX + x / width, box.minX + 0.04))
                           : (x > 0.5 ? min(0.16, box.minX + 0.025) : 0)
         fade = EdgeInsets(top: y > 0.5 ? min(0.12, box.minY + 0.025) : 0,
@@ -144,7 +131,8 @@ struct FramedStill: View {
         let box = layout.frame
         let subject = image.resizable().frame(width: box.width, height: box.height)
         return ZStack(alignment: .topLeading) {
-            if box.minX > 0.5 || box.minY > 0.5 || box.maxX < size.width - 0.5 || box.maxY < size.height - 0.5 {
+            if mode != .detail,
+               box.minX > 0.5 || box.minY > 0.5 || box.maxX < size.width - 0.5 || box.maxY < size.height - 0.5 {
                 image.resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
                     .clipped().scaleEffect(1.15).blur(radius: 14, opaque: true)

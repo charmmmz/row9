@@ -1534,7 +1534,7 @@ struct HomeAuthenticatedRemoteImage: View {
                     continue
                 }
                 guard !Task.isCancelled else { return }
-                region = framing == .detail ? response.detailFocus : response.region
+                region = response.region
                 image = loaded
                 return
             }
