@@ -237,6 +237,11 @@ class PreviewTests(ReviewFixture):
         self.assertIn("Season 01", self.check("library", kind="tv")["layout"]["target"])
         self.check("tmdbcache", {"media.category": "../hidden"}, 400)
         self.check("library", {"media.movie_name_format": "{title.__class__}"}, 400, index=1)
+        sample = self.check("library", {"media.movie_name_format": "{original_title} - {cut} - {edition}"}, index=1)
+        self.assertIn(".Final.Cut.", sample["layout"]["source"])
+        self.assertTrue(sample["layout"]["target"].endswith("Apocalypse Now - Final Cut - WEB-DL.mkv"))
+        self.cfg.get_config.return_value["media"]["movie_name_format"] = "{title} - {cut}"
+        self.assertTrue(self.check("library", index=1)["layout"]["target"].endswith("现代启示录 - Final Cut.mkv"))
         self.assertNotIn("nfo_poster", self.cfg.get_config.return_value["media"])
 
     def test_series_keeps_daily_gaps_and_counter_resets(self):

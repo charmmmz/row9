@@ -13,6 +13,7 @@ from sqlalchemy import Integer, cast
 from app.db.models import CONFIGFILTERGROUP, CONFIGFILTERRULES
 from app.filter import Filter
 from app.media.category import CategoryRules
+from app.movie_cut import movie_cut
 from app.utils.types import MediaType
 from web.backend.management import ManagementError, _text
 from web.backend.studio import CONFIG, assign, changes, read_path
@@ -140,10 +141,16 @@ def layout(cfg, body, patch, directory=None):
     for key, value in patch.items():
         assign(config, key, value)
     media = config.get("media") or {}
-    english, chinese, year, lang, region, genres, gb = _SAMPLES[kind]
-    title = english if read_path(config, "app.tmdb_language") == "en-US" else chinese
     movie = kind == "movie"
-    film = f"{english.replace(' ', '.')}.{year}" + ("" if movie else ".S01E09") + ".2160p.WEB-DL"
+    pattern = (media.get("movie_name_format") or DEFAULT_MOVIE_FORMAT) if movie else (
+        media.get("tv_name_format") or DEFAULT_TV_FORMAT)
+    english, chinese, year, lang, region, genres, gb = _SAMPLES[kind]
+    show_cut = movie and body.get("id") == "rename" and "{cut}" in pattern
+    if show_cut:
+        english, chinese, year, genres = "Apocalypse Now", "现代启示录", "1979", [18, 10752]
+    title = english if read_path(config, "app.tmdb_language") == "en-US" else chinese
+    marker = ".Final.Cut" if show_cut else "" if movie else ".S01E09"
+    film = f"{english.replace(' ', '.')}.{year}{marker}.2160p.WEB-DL"
     sample_file = film + ".mkv"
     info = {"genre_ids": genres, "original_language": lang, "origin_country": [region],
             "production_countries": [{"iso_3166_1": region}]}
@@ -157,14 +164,14 @@ def layout(cfg, body, patch, directory=None):
         category, note = _category(media.get("category"), target_kind, info)
         if note:
             warnings.append(note)
-        pattern = (media.get("movie_name_format") or DEFAULT_MOVIE_FORMAT) if movie else (
-            media.get("tv_name_format") or DEFAULT_TV_FORMAT)
+        cut = movie_cut(film, title, english) if movie else None
         path = _filename(pattern, {
             "title": title, "name": title, "en_title": english, "original_title": english, "original_name": film,
+            "cut": cut["name"] if cut else None,
             "videoFormat": "2160p", "year": year, "part": None, "edition": "WEB-DL", "releaseGroup": None,
             "effect": None, "videoCodec": "HEVC", "audioCodec": "DDP", "season": "01", "episode": "09",
-            "episode_title": None, "season_episode": "S01E09", "tmdbid": {"movie": 157336, "tv": 63639,
-                                                                          "anime": 209867}[kind],
+            "episode_title": None, "season_episode": "S01E09",
+            "tmdbid": {"movie": 28 if show_cut else 157336, "tv": 63639, "anime": 209867}[kind],
         })
     else:
         category, path = "", sample_file

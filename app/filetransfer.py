@@ -17,6 +17,7 @@ from app.media import Media, Category, Scraper
 from app.media.meta import MetaInfo
 from app.mediaserver import MediaServer
 from app.message import Message
+from app.movie_cut import movie_cut
 from app.subtitle import Subtitle
 from app import subtitle_automation
 from app.utils import EpisodeFormat, PathUtils, StringUtils, SystemUtils, ExceptionUtils
@@ -1316,6 +1317,8 @@ class FileTransfer:
             return {}
         episode_title = self.media.get_episode_title(media)
         en_title = Media().get_tmdb_en_title(media)
+        cut = movie_cut(getattr(media, "source_filename", None) or media.org_string,
+                        media.title, media.original_title) if media.type == MediaType.MOVIE else None
         return {
             "title": StringUtils.clear_file_name(media.title),
             "en_title": StringUtils.clear_file_name(en_title),
@@ -1323,6 +1326,7 @@ class FileTransfer:
             "original_title": StringUtils.clear_file_name(media.original_title),
             "name": StringUtils.clear_file_name(media.get_name()),
             "year": media.year,
+            "cut": cut["name"] if cut else None,
             "edition": media.get_edtion_string() or None,
             "videoFormat": media.resource_pix,
             "releaseGroup": media.resource_team,

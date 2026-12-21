@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from app.filetransfer import FileTransfer
 from app.media import Media
 from app.media.meta import MetaInfo
+from app.movie_cut import movie_cut
 from app.utils.types import MediaType
 from tests.cases.movie_filenames import MOVIE_FILES
 
@@ -91,6 +92,41 @@ class MovieRecognitionTest(TestCase):
         self.assertFalse(search("Leon The Professional", "1994"))
         self.entries[202] = (1994, "Leon: The Professional", "Other", [])
         self.assertEqual(search("Leon The Professional", "1994")["id"], 202)
+
+    def test_movie_cut_uses_explicit_markers_not_titles_paths_or_technical_specs(self):
+        for marker, expected in (("Final.Cut", "Final Cut"), ("DIRECTORS_CUT", "Director's Cut"),
+                                 ("Director’s Cut", "Director's Cut"), ("extended-edition", "Extended Edition"),
+                                 ("Redux", "Redux"), ("Theatrical.Cut", "Theatrical Cut"),
+                                 ("UNRATED", "Unrated"), ("导演剪辑版", "Director's Cut")):
+            with self.subTest(marker=marker):
+                cut = movie_cut(f"Film.2000.[{marker}].1080p.mkv")
+                self.assertEqual((cut["name"], cut["matched"]), (expected, marker))
+        for name in ("The.Final.Cut.2004.mkv", "Uncut.Gems.2019.mkv", "My.Final.Cut.2000.mkv",
+                     "/Film.Final.Cut/Film.2000.DC.4K.REMUX.DV.mkv", "Film.Reduxed.mkv",
+                     "Film.2000.Final.Cut.Redux.mkv", "Film.2000.Extended.Unrelated.mkv", ""):
+            self.assertIsNone(movie_cut(name, "My Final Cut"), name)
+        self.assertIsNone(movie_cut("[group].The.Final.Cut.2004.mkv", "The Final Cut"))
+        self.assertEqual(movie_cut("The.Final.Cut.2004.Director.s.Cut.mkv", "The Final Cut")["name"],
+                         "Director's Cut")
+
+    @patch("app.filetransfer.Media")
+    def test_cut_in_destination_is_optional_and_independent_of_edition(self, handler):
+        transfer = object.__new__(FileTransfer)
+        transfer.media = Mock()
+        transfer.media.get_episode_title.return_value = ""
+        handler.return_value.get_tmdb_en_title.return_value = "Earthlings"
+        transfer._movie_dir_rmt_format = "{original_title} ({year})"
+        for token in ("Final.Cut.", ""):
+            with patch("app.media.meta.metainfo.WordsHelper") as words:
+                words.return_value.process.side_effect = lambda text: (text.replace("Final.Cut.", ""), [], {})
+                movie = MetaInfo(f"Earthlings.2005.{token}2160p.BluRay.mkv", mtype=MediaType.MOVIE)
+            movie.set_tmdb_info(self.details(MediaType.MOVIE, 30238))
+            transfer._movie_file_rmt_format = "{original_title}-{part} ({year}) - {cut} - {videoFormat} {edition}"
+            folder, name = transfer.get_moive_dest_path(movie)
+            self.assertEqual(folder, "Earthlings (2005)")
+            self.assertEqual(name, folder + (" - Final Cut" if token else "") + " - 2160p BluRay")
+            transfer._movie_file_rmt_format = "{title} - {edition}"
+            self.assertEqual(transfer.get_moive_dest_path(movie)[1], "Earthlings - BluRay")
 
     def test_split_files_never_share_a_destination_even_without_a_part_placeholder(self):
         transfer = object.__new__(FileTransfer)

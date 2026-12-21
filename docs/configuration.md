@@ -108,6 +108,16 @@ Docker 镜像已包含 MediaInfo。直接运行源码时，可将 `mediainfo` �
 
 在「目录同步」里选择要监控的完成目录和整理方式。避免对同一路径同时启用下载完成整理和目录监控，以免重复处理。给下载中的文件单独留一个目录，或用最小文件大小等条件限制自动整理范围。
 
+### 电影剪辑版名
+
+在 Web「整理规则」的「电影重命名格式」中，可以把 ` - {cut}` 放在年份后、分辨率前。建议只在文件名中使用，让同一部电影的不同版本留在同一个目录。
+
+```text
+{original_title} ({year})/{original_title}-{part} ({year}) - {cut} - {videoFormat} {edition} - {audioCodec}
+```
+
+`{cut}` 读取整理前文件名里的明确标记。例如 `Apocalypse.Now.1979.Final.Cut.2160p.BluRay.mkv` 会生成 `Apocalypse Now (1979) - Final Cut - 2160p BluRay.mkv`。还可识别 Director's Cut、Extended Edition、Extended Cut、Redux、Theatrical Cut、Unrated 和 Uncut 等标记。标记缺失或相互冲突时，省略剪辑版名和前面的分隔符。`{edition}` 继续表示片源和特效。已有自定义格式不会自动添加 `{cut}`。
+
 ## 检索与订阅
 
 - 配置内建索引器，或填写 Jackett / Prowlarr 地址和 API Key。在站点维护里为有权访问的站点配置 RSS 和认证信息。

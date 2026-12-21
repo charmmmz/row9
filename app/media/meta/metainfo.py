@@ -19,6 +19,7 @@ def MetaInfo(title, subtitle=None, mtype=None):
     """
 
     # 应用自定义识别词
+    source_name = title
     title, msg, used_info = WordsHelper().process(title)
     if subtitle:
         subtitle, _, _ = WordsHelper().process(subtitle)
@@ -42,6 +43,9 @@ def MetaInfo(title, subtitle=None, mtype=None):
     else:
         meta_info = MetaVideo(title, subtitle, fileflag)
 
+    if fileflag:
+        # Recognition rules can strip edition markers from org_string.
+        meta_info.source_filename = source_name
     meta_info.ignored_words = used_info.get("ignored")
     meta_info.replaced_words = used_info.get("replaced")
     meta_info.offset_words = used_info.get("offset")

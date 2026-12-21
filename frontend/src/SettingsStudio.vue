@@ -520,6 +520,9 @@ function ask() {
         按列表顺序匹配。只影响后续任务，已有下载不会移动。更换路径前请确认原目录仍可访问。
       </p>
       <p v-else-if="section === 'users'">每个账号独立保存观看绑定和首页。管理员始终保留全部权限。</p>
+      <p v-else-if="section === 'library' && selected === 'rename'">
+        电影文件名可在年份后加 <code> - {cut}</code>，保留 Final Cut 等剪辑版名。未识别时自动省略。{edition} 仍表示片源和特效。
+      </p>
       <section v-else-if="section === 'basic' && selected === 'roles'" class="preview-pane">
         <div class="tabs">
           <button type="button" :aria-pressed="!serviceOnly" @click="serviceOnly = false">管理员</button>
