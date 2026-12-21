@@ -336,13 +336,15 @@ class MediaDb:
         with _Engine.connect() as connection:
             return connection.execute(query).all()
 
-    def shelf_rows(self, server_type, types, *, titles_only=False):
+    def shelf_rows(self, server_type, types, *, titles_only=False, revisions=False):
         row = MEDIASYNCITEMS
         filters = row.SERVER == server_type, row.ITEM_TYPE.in_(types)
         order = row.DATE_CREATED.desc(), row.ID.desc()
         if titles_only:
             # Release the database connection before querying the remote title index.
             fields = (row.ID, row.ITEM_ID, row.ITEM_TYPE, row.TMDBID, row.TITLE, row.ORGIN_TITLE, row.YEAR)
+            if revisions:
+                fields += (row.PATH, row.DATE_CREATED, row.SPEC_ETAG)
             with _Engine.connect() as connection:
                 return connection.execute(select(*fields).where(*filters).order_by(*order)).all()
         return self.session.query(row).filter(*filters).order_by(*order).all()

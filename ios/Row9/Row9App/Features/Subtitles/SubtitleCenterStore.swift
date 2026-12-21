@@ -99,6 +99,13 @@ struct SubtitleInventory: Decodable, Sendable {
     let languages, formats, sources: [String]
     let warning: String
     let scanning, active, engine: Bool
+    let indexed, updating: Bool?
+
+    var refreshing: Bool { scanning || updating == true }
+    var scanLabel: String {
+        let label = indexed == false ? "正在建立字幕索引" : "正在核对片库"
+        return expected > 0 ? "\(label) \(checked) / \(expected)" : label
+    }
 }
 
 struct SubtitleSelection: Identifiable {
@@ -218,7 +225,11 @@ final class SubtitleCenterStore {
         if loaded != query { result = nil }
     }
 
-    func load(rescan: Bool = false) async {
+    enum Refresh {
+        case cached, changes, rebuild
+    }
+
+    func load(_ refresh: Refresh = .cached) async {
         guard session.subtitleCenter, !Task.isCancelled else { return }
         let current = query
         requestID += 1
@@ -227,7 +238,11 @@ final class SubtitleCenterStore {
         error = nil
         defer { if id == requestID { loading = false } }
         var params = current.parameters
-        if rescan { params["refresh"] = "1" }
+        switch refresh {
+        case .cached: break
+        case .changes: params["refresh"] = "changes"
+        case .rebuild: params["refresh"] = "1"
+        }
         do {
             let value: SubtitleInventory = try await session.api.companion("library/subtitle-center", query: params)
             guard current == query, id == requestID, !Task.isCancelled, session.subtitleCenter else { return }
@@ -239,17 +254,24 @@ final class SubtitleCenterStore {
         }
     }
 
-    func follow() async {
+    func loadQuery() async {
         if !query.text.isEmpty {
             do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
         }
         await load()
-        while !Task.isCancelled && session.subtitleCenter {
-            let seconds = result?.scanning == true ? 2 : result?.active == true ? 5 : 15
+    }
+
+    var pollInterval: Int? {
+        guard let result, loaded == query, error == nil else { return nil }
+        if result.refreshing { return 2 }
+        if result.active { return 5 }
+        return query.section == .tasks ? 15 : 30
+    }
+
+    func follow() async {
+        while !Task.isCancelled, session.subtitleCenter, let seconds = pollInterval {
             do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
-            if !loading && error == nil && (result?.scanning == true || result?.active == true || query.section == .tasks) {
-                await load()
-            }
+            if !loading && !Task.isCancelled { await load() }
         }
     }
 

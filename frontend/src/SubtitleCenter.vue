@@ -6,7 +6,7 @@ import { ArrowLeft, CaptionsOff, CheckCircle2, ChevronDown, ChevronLeft, Chevron
 import { allowed, request, session } from './api'
 import { listFormats } from './library'
 import { language, providerName } from './subtitles'
-import { actionable, batchRequest, episodeName, filters, operations, sections, states, targets,
+import { actionable, batchRequest, episodeName, filters, inventoryInterval, inventoryLabel, operations, sections, states, targets,
   type CenterPage, type CenterRow, type CenterTab, type FileEntry, type Operation, type Selected } from './subtitleCenter'
 import LibrarySubtitles from './LibrarySubtitles.vue'
 import FilmListFormats from './FilmListFormats.vue'
@@ -42,7 +42,7 @@ const { data, error, isPending, refetch } = useQuery({
   queryFn: ({ signal, queryKey }) => request<CenterPage>('library/subtitle-center?' + queryKey.at(-1), signal),
   retry: false,
   staleTime: 0,
-  refetchInterval: ({ state }) => state.error ? false : state.data?.scanning ? 1800 : state.data?.active ? 5000 : tab.value === 'tasks' ? 15000 : false,
+  refetchInterval: ({ state }) => state.error ? false : inventoryInterval(state.data, tab.value === 'tasks'),
 })
 const refreshing = ref(false)
 const problem = ref('')
@@ -61,8 +61,7 @@ function changed() {
   cache.invalidateQueries({ queryKey: key })
 }
 const busyScan = computed(() => !!data.value?.scanning)
-const scanLabel = computed(() => data.value?.expected
-  ? '正在核对片库 ' + data.value.checked + ' / ' + data.value.expected : '正在读取片库字幕')
+const scanLabel = computed(() => inventoryLabel(data.value))
 const rows = computed(() => data.value?.items ?? [])
 const opened = reactive(new Set<string>())
 const selected = ref<Selected>()
@@ -211,8 +210,9 @@ const panelKey = computed(() => selected.value?.entry.id)
       <div class="sc-title lib-flex">
         <RouterLink to="/library" aria-label="返回片库" class="lib-icon"><ArrowLeft /></RouterLink>
         <h1>字幕管理</h1>
-        <button class="lib-icon" aria-label="重新扫描字幕" :disabled="busyScan || refreshing || !!running" @click="refresh">
-          <RefreshCw :class="{ 'lib-spinning': refreshing || busyScan }" />
+        <button class="lib-icon" aria-label="重新扫描字幕" title="重新扫描全部字幕"
+          :disabled="busyScan || data?.updating || refreshing || !!running" @click="refresh">
+          <RefreshCw :class="{ 'lib-spinning': refreshing || busyScan || data?.updating }" />
         </button>
         <button v-if="canWrite" class="lib-primary lib-flex" :disabled="!!running || writing" @click="toggleBatch">
           <ListChecks />{{ bulk ? '完成' : tab === 'tasks' ? '批量重试' : '批量处理' }}
@@ -220,14 +220,14 @@ const panelKey = computed(() => selected.value?.entry.id)
       </div>
       <div class="r9-section-tabs sc-tabs" role="group" aria-label="字幕管理">
         <button v-for="(label, k) in sections" :key="k" :aria-pressed="tab === k" :disabled="!!running || writing" @click="switchTab(k)">
-          {{ label }}<small v-if="k === 'issues' && data">{{ data.issues }}</small><i v-if="k === 'tasks' && data?.active" aria-label="任务进行中" />
+          {{ label }}<small v-if="k === 'issues' && data && data.indexed !== false">{{ data.issues }}</small><i v-if="k === 'tasks' && data?.active" aria-label="任务进行中" />
         </button>
       </div>
       <div class="sc-toolbar lib-flex">
         <div class="sc-options lib-flex">
           <button :aria-pressed="!filter" :disabled="!!running || writing" @click="filter = ''">全部</button>
           <button v-for="(label, k) in filters[tab]" :key="k" :aria-pressed="filter === k" :disabled="!!running || writing" @click="filter = String(k)">
-            {{ label }} <span v-if="data && tab === 'issues'">{{ data.counts[k] }}</span>
+            {{ label }} <span v-if="data && data.indexed !== false && tab === 'issues'">{{ data.counts[k] }}</span>
           </button>
         </div>
         <div class="sc-find lib-flex">
@@ -272,7 +272,7 @@ const panelKey = computed(() => selected.value?.entry.id)
       <p v-else-if="data?.skipped" class="lib-hint">有 {{ data.skipped }} 个条目未能核对。</p>
       <LoadingStatus v-if="busyScan && rows.length" :label="scanLabel" />
       <Notice v-if="!rows.length && !data?.warning" :busy="isPending || busyScan" :loading-label="scanLabel" :error="error"
-        :empty="tab === 'issues' && !data?.issues ? '暂时没有待处理的字幕' : '没有符合条件的记录'" @retry="refresh" />
+        :empty="tab === 'issues' && !data?.issues ? '暂时没有待处理的字幕' : '没有符合条件的记录'" @retry="refetch()" />
       <template v-if="rows.length">
         <p v-if="error" role="alert" class="lib-hint">{{ error.message }} <button @click="refetch()">重试</button></p>
         <div class="sc-grid sc-labels"><span>影片 / 剧集</span><span>文件版本</span><span>字幕</span><span>状态</span><span>操作</span></div>

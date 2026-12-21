@@ -2,29 +2,33 @@
 import hashlib
 import re
 import threading
-import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import log
-from app import subtitle_automation, subtitle_sync
+from app import subtitle_automation, subtitle_index, subtitle_sync
 from app.db.media_db import MediaDb
 from app.library_specs import source_specs
+from app.library_subtitle import SUPPORTED_SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.mediaserver import MediaServer
 from app.subtitle_files import SubtitleError, check_sidecar_owner, digest, fingerprint, local_video
 from web.backend import subtitle_timing as timing, subtitles
-from web.backend.film_detail import version_sources
+from web.backend.film_detail import _local_path, version_sources
 from web.backend.library import identity
 
 _PAGE = 24
-_TTL = 600
 _LOCK = threading.Lock()
 _current = None
 _ISSUES = ("missing", "review", "failed")
 _FILTERS = {"issues": _ISSUES, "all": ("external", "internal", "copy"),
             "tasks": ("active", "review", "failed", "done")}
 _ACTIVE = ("queued", "running", "stopping")
+
+
+def _stamp(path):
+    stat = path.lstat()
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
 
 
 @dataclass
@@ -35,18 +39,45 @@ class File:
     episode: int
     video: Path | None
     streams: list | None
+    media_id: str
+    remote: str
+    revision: str
     entries: list | None = None
+    folder: list | None = None
+    stamp: list | None = None
+    sidecars: dict | None = None
 
     @property
     def key(self):
         return self.version["file_key"]
 
+    def record(self):
+        # Store the shared version once, even for releases with dozens of languages.
+        return {**vars(self), "video": str(self.video) if self.video else None,
+                "entries": [{k: v for k, v in e.items() if k != "version"} for e in self.entries]}
+
+    @classmethod
+    def restore(cls, record):
+        file = cls(**record)
+        file.video = Path(file.video) if file.video else None
+        for entry in file.entries:
+            entry["version"] = file.version
+        return file
+
     def inspect(self):
         video = self.video
         if video:
+            self.folder = _stamp(video.parent)
+            self.stamp = _stamp(video)
             check_sidecar_owner(video)
         stamp = fingerprint(video) if video else ""
         disk = subtitles._sidecars(video)
+        # Jellyfin can still advertise a removed sidecar until its next refresh.
+        removed = (self.sidecars or {}).keys() - disk.keys() if video else set()
+        if removed:
+            self.streams = [s for s in self.streams if not (
+                s.get("IsExternal") and Path(s.get("Path") or "").name in removed)] or [{"Type": "Video"}]
+        self.sidecars = {name: _stamp(Path(item["path"])) for name, item in disk.items()}
         listing = subtitles._tracks(self.streams, disk)
         tracks = listing["tracks"]
         base = dict(version=self.version, season=self.season, episode=self.episode)
@@ -83,6 +114,14 @@ class File:
             entries.append(dict(base, id=digest((self.key, "unknown")), state="unknown", track=None, writable=False))
         self.entries = entries
 
+    def refreshed(self):
+        video = local_video(self.remote, self.film["type"])
+        if self.video and not video:
+            raise SubtitleError("媒体目录暂时不可用")
+        file = replace(self, video=video)
+        file.inspect()
+        return file
+
 
 def _files(info, owners, server, movie_types):
     movie = info["Type"] == "Movie"
@@ -101,6 +140,7 @@ def _files(info, owners, server, movie_types):
     film = dict(key=work, type=kind, title=row.TITLE or row.ORGIN_TITLE or "未命名",
                 original_title=row.ORGIN_TITLE, year=row.YEAR, tmdbid=mid, item_id=item, local=True,
                 media_server=server.lower(), image=f"/mediaserver/image?item_id={item}&image_type=Primary")
+    revision = subtitle_index.revision(info)
     for key, source, streams, remote in version_sources(info, None):
         if not remote or source.get("IsRemote"):
             continue
@@ -116,7 +156,35 @@ def _files(info, owners, server, movie_types):
                     for s in streams or [] if s.get("Type") == "Subtitle"]
         if streams and not captions:
             captions.append({"Type": "Video"})
-        yield File(film, version, season, episode, local_video(remote, kind), captions)
+        for stream in captions:
+            path = _local_path(stream.get("Path"))
+            stream["Path"] = "/" + Path(path).name if path else ""
+        yield File(film, version, season, episode, local_video(remote, kind), captions, str(info["Id"]), remote, revision)
+
+
+def _shelf(server, types):
+    rows = MediaDb().shelf_rows(server, types["movie"] + types["series"], titles_only=True, revisions=True)
+    owners = {str(row.ITEM_ID): row for row in rows if re.fullmatch(r"[a-zA-Z0-9-]{1,128}", str(row.ITEM_ID))}
+    revisions = {item: digest(tuple(getattr(row, k, None) for k in (
+        "ID", "ITEM_TYPE", "TMDBID", "TITLE", "ORGIN_TITLE", "YEAR", "PATH", "DATE_CREATED", "SPEC_ETAG"
+    ))) for item, row in owners.items()}
+    return owners, revisions
+
+
+def _changed_items(client, ids, series):
+    """Only ask for tracks of explicit items or a newly added/changed series."""
+    ids = sorted(ids)
+    for i in range(0, len(ids), 40):
+        batch = ids[i:i + 40]
+        for info, _ in subtitle_automation._pages(client, "Movie,Episode", ids=batch, streams=True):
+            if str(info["Id"]) not in batch:
+                raise ValueError("媒体服务器未按条目筛选")
+            yield info
+    for parent in sorted(series):
+        for info, _ in subtitle_automation._pages(client, "Episode", parent=parent, streams=True):
+            if str(info.get("SeriesId")) != parent:
+                raise ValueError("分集所属剧集不匹配")
+            yield info
 
 
 class Inventory:
@@ -124,68 +192,232 @@ class Inventory:
         self.scope = scope
         self.files = {}
         self.dirty = set()
-        self.scanning = False
-        self.checked = self.total = self.skipped = 0
-        self.updated = 0
+        self.observed = {}
+        self.revisions = None
+        self.scanning = self.updating = False
+        self.checked = self.total = 0
+        self.skipped = set()
+        self.error = ""
+        self.attempted = False
+        self.writer = threading.Lock()
+        try:
+            stored = subtitle_index.load(scope)
+            if stored:
+                header, records = stored
+                files = [File.restore(record) for record in records]
+                self.files = {file.key: file for file in files}
+                self.skipped = set(header["skipped"])
+                self.revisions = header["revisions"]
+                self.dirty.update(self._modified(subtitle_index.pending(scope)))
+                # The worker queue is process-local. Never resurrect an interrupted job.
+                self.dirty.update(f.key for f in files if any(e["state"] in _ACTIVE for e in f.entries))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            self.files, self.revisions = {}, None
+            log.warn("【字幕管理】索引格式已变化，将重新建立")
+
+    def _modified(self, events):
+        touched = {item[5:] for item in events.values() if item.startswith("file:")}
+        if not touched:
+            return set()
+        return {f.key for f in self.files.values() if f.video and digest(str(f.video)) in touched}
+
+    def _publish(self, files, revisions, skipped, events, rebuild):
+        if self.scope != subtitle_automation._scope():
+            raise ValueError("媒体库已变化")
+        updates = {k: f.record() for k, f in files.items() if rebuild or f is not self.files.get(k)}
+        removed = self.files.keys() - files.keys()
+        if rebuild or updates or removed or events or revisions != self.revisions or skipped != self.skipped:
+            header = dict(revisions=revisions, skipped=sorted(skipped))
+            subtitle_index.save(self.scope, header, updates, removed, rebuild=rebuild, consumed=events)
+            self.files, self.revisions, self.skipped = files, revisions, skipped
         self.error = ""
 
-    def scan(self, types):
-        fresh = {}
-        try:
-            media = MediaServer()
-            server = media.get_type().value
-            if not media.server or server not in ("Jellyfin", "Emby"):
-                raise ValueError
-            rows = MediaDb().shelf_rows(server, types["movie"] + types["series"], titles_only=True)
-            owners = {str(r.ITEM_ID): r for r in rows}
-            for info, total in subtitle_automation._pages(media.server, "Movie,Episode", streams=True):
-                if not self.checked % 100 and self.scope != subtitle_automation._scope():
-                    raise ValueError
+    def _manual_changes(self, fresh, ids, series):
+        """Only an explicit refresh=changes may check folders for out-of-band edits."""
+        directories = defaultdict(list)
+        for file in fresh.values():
+            if file.video:
+                directories[file.video.parent].append(file)
+            elif local_video(file.remote, file.film["type"]):
+                ids.add(file.media_id)
+        for folder, group in directories.items():
+            try:
+                mark = _stamp(folder)
+            except OSError:
+                # A disconnected volume must not empty the index.
+                continue
+            changed_stems = set()
+            if any(f.folder != mark for f in group):
+                # List a shared season folder once. A new subtitle for E01 should
+                # not force a re-read of every episode in that directory.
+                names = {f.video.name for f in group}
+                known = {name for f in group for name in f.sidecars}
+                try:
+                    children = list(folder.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.suffix.lower() in VIDEO_EXTENSIONS and child.name not in names:
+                        series.update(f.film["item_id"] for f in group if f.season)
+                    if child.suffix.lower() in SUPPORTED_SUBTITLE_EXTENSIONS and child.name not in known:
+                        stem = child.stem
+                        while stem:
+                            changed_stems.add(stem)
+                            stem = stem.rpartition(".")[0]
+            for f in group:
+                try:
+                    if _stamp(f.video) != f.stamp:
+                        ids.add(f.media_id)
+                        continue
+                    if (f.video.stem not in changed_stems
+                            and all(_stamp(folder / name) == value for name, value in f.sidecars.items())):
+                        if mark != f.folder:
+                            fresh[f.key] = replace(f, folder=mark)
+                        continue
+                except FileNotFoundError:
+                    if not f.video.exists():
+                        ids.add(f.media_id)
+                        continue
+                except OSError:
+                    continue
+                try:
+                    fresh[f.key] = f.refreshed()
+                except (OSError, SubtitleError):
+                    ids.add(f.media_id)
+
+    def _update(self, types, rebuild, manual):
+        media = MediaServer()
+        server = media.get_type().value
+        if not media.server or server not in ("Jellyfin", "Emby"):
+            raise ValueError
+        events = subtitle_index.pending(self.scope)
+        owners, revisions = _shelf(server, types)
+        if rebuild:
+            fresh, skipped = {}, set()
+            records = subtitle_automation._pages(media.server, "Movie,Episode", streams=True)
+        else:
+            ids = {item for item in events.values() if ":" not in item}
+            imports = {item[7:] for item in events.values() if item.startswith("import:")}
+            if imports:
+                ids.update(f.media_id for f in self.files.values()
+                           if f.video and digest(str(f.video)) in imports)
+            series = set()
+            for item, signature in revisions.items():
+                if self.revisions.get(item) != signature:
+                    (ids if owners[item].ITEM_TYPE in types["movie"] else series).add(item)
+            fresh = {k: f for k, f in self.files.items() if f.film["item_id"] in owners}
+            for key in self._modified(events) & fresh.keys():
+                try:
+                    fresh[key] = fresh[key].refreshed()
+                except (OSError, SubtitleError):
+                    ids.add(fresh[key].media_id)
+            if manual:
+                self._manual_changes(fresh, ids, series)
+            fresh = {k: f for k, f in fresh.items() if f.media_id not in ids and f.film["item_id"] not in series}
+            skipped = self.skipped - ids - (self.revisions.keys() - revisions.keys())
+            records = ((info, 0) for info in _changed_items(media.server, ids, series))
+        for info, total in records:
+            media_id = str(info["Id"])
+            skipped.discard(media_id)
+            if rebuild:
                 self.total = total
                 self.checked += 1
+            try:
+                matched = False
+                for file in _files(info, owners, server, types["movie"]):
+                    matched = True
+                    try:
+                        old = self.files.get(file.key)
+                        if old and old.video == file.video:
+                            file.sidecars = old.sidecars
+                        file.inspect()
+                        fresh[file.key] = file
+                    except (OSError, SubtitleError):
+                        skipped.add(media_id)
+                if not matched:
+                    skipped.add(media_id)
+            except (OSError, SubtitleError, ValueError, RuntimeError):
+                skipped.add(media_id)
+        self._publish(fresh, revisions, skipped, events, rebuild)
+
+    def run(self, types, rebuild, manual=False):
+        with self.writer:
+            try:
+                self._update(types, rebuild, manual)
+            except Exception as exc:
+                log.warn(f"【字幕管理】读取片库失败：{type(exc).__name__}")
+                self.error = "片库读取未完成，请检查媒体服务器或稍后刷新"
+            finally:
+                with _LOCK:
+                    self.attempted = True
+                    self.scanning = self.updating = False
+            # An event may arrive after the transaction read its work list.
+            # Never acknowledge it as part of that earlier batch.
+            if not self.error:
                 try:
-                    matched = False
-                    for file in _files(info, owners, server, types["movie"]):
-                        matched = True
-                        try:
-                            file.inspect()
-                            fresh[file.key] = file
-                        except (OSError, SubtitleError):
-                            self.skipped += 1
-                    if not matched:
-                        self.skipped += 1
-                except (OSError, SubtitleError, ValueError, RuntimeError):
-                    self.skipped += 1
-            if self.scope != subtitle_automation._scope():
-                raise ValueError
-            with _LOCK:
-                self.files = fresh
-        except Exception as exc:
-            log.warn(f"【字幕管理】读取片库失败：{type(exc).__name__}")
-            self.error = "片库读取未完成，请检查媒体服务器或稍后刷新"
-        finally:
-            with _LOCK:
-                self.updated = time.monotonic()
-                self.scanning = False
+                    if subtitle_index.pending(self.scope):
+                        subtitle_index.schedule()
+                except Exception as exc:
+                    log.warn(f"【字幕管理】未能确认待更新记录：{type(exc).__name__}")
 
     def snapshot(self):
-        # Re-read only changed files, including jobs started by the background import worker.
-        recent = subtitle_sync.recent_states()
-        with _LOCK:
-            files = self.files.copy()
-            scanning = self.scanning
-            dirty = self.dirty.copy()
-            if not self.scanning:
-                self.dirty.clear()
-        for file in files.values():
-            if file.key in dirty or any(
-                (pair := e.get("_pair")) and pair in recent and recent[pair] != e["state"] for e in file.entries
-            ):
+        # Never block the list on a media server request or mutate an already visible entry.
+        if not self.writer.acquire(blocking=False):
+            return list(self.files.values())
+        try:
+            recent = subtitle_sync.recent_states()
+            transitions = {k: v for k, v in recent.items() if self.observed.get(k) != v}
+            self.observed = recent
+            with _LOCK:
+                dirty, self.dirty = self.dirty, set()
+            updates = {}
+            for file in self.files.values():
+                if file.key in dirty or any(
+                    (pair := e.get("_pair")) and pair in transitions and transitions[pair] != e["state"]
+                    for e in file.entries
+                ):
+                    try:
+                        updates[file.key] = file.refreshed()
+                    except (OSError, SubtitleError):
+                        # An unavailable mount must not become a probe on every page poll.
+                        # The next change event or explicit scan can revisit this file.
+                        continue
+            if updates and self.scope == subtitle_automation._scope():
                 try:
-                    file.inspect()
-                except (OSError, SubtitleError):
-                    file.entries = []
-        return list(files.values()), scanning
+                    subtitle_index.save(self.scope, None, {k: f.record() for k, f in updates.items()})
+                except Exception:
+                    self.dirty.update(updates)
+                    raise
+                self.files = {**self.files, **updates}
+            return list(self.files.values())
+        finally:
+            self.writer.release()
+
+
+def _inventory(scope):
+    global _current
+    if not _current or _current.scope != scope or not subtitle_index.path().is_file():
+        _current = Inventory(scope)
+    return _current
+
+
+def maintain():
+    """Drain queued events only. Never walk the library on a worker wake-up."""
+    if not subtitle_index.path().is_file():
+        return True
+    scope = subtitle_automation._scope()
+    if not scope or not subtitle_index.pending(scope):
+        return True
+    from web.ui import LIBRARY_TYPES
+    with _LOCK:
+        index = _inventory(scope)
+        if index.revisions is None:
+            return True
+        if index.scanning or index.updating:
+            return False
+        index.updating = True
+    index.run(LIBRARY_TYPES, False)
+    return not index.error
 
 
 def changed(key):
@@ -296,28 +528,33 @@ def page(files, args, download):
 
 
 def read(args, types, download):
-    global _current
     scope = subtitle_automation._scope()
     if not scope:
         raise SubtitleError("请先配置 Jellyfin 或 Emby", 409)
     with _LOCK:
-        if not _current or _current.scope != scope:
-            _current = Inventory(scope)
-        index = _current
-        age = time.monotonic() - index.updated
-        if not index.scanning and (not index.updated or age > _TTL or (args.get("refresh") == "1" and age > 3)):
-            index.scanning = True
-            index.checked = index.total = index.skipped = 0
+        index = _inventory(scope)
+        refresh = args.get("refresh")
+        rebuild = index.revisions is None or refresh == "1"
+        if (not index.scanning and not index.updating
+                and (refresh in ("1", "changes") or (rebuild and not index.attempted))):
+            index.scanning, index.updating = rebuild, not rebuild
+            index.checked = index.total = 0
             index.error = ""
             try:
-                threading.Thread(target=index.scan, args=(types,), daemon=True, name="subtitle-inventory").start()
+                threading.Thread(target=index.run, args=(types, rebuild, refresh == "changes"), daemon=True,
+                                 name="subtitle-inventory").start()
             except RuntimeError:
-                index.scanning = False
+                index.scanning = index.updating = False
                 raise
-    files, scanning = index.snapshot()
+        # Capture this before releasing the lock. A scan completing while the page
+        # is assembled must not leave the client with an empty, "finished" page.
+        scanning, updating = index.scanning, index.updating
+        checked, expected, warning = index.checked, index.total, index.error
+    files = index.snapshot()
     data = page(files, args, download)
-    return dict(data, scanning=scanning, checked=index.checked, expected=index.total,
-                skipped=index.skipped, warning=index.error, engine=bool(timing.engine()))
+    return dict(data, scanning=scanning, updating=updating, indexed=index.revisions is not None,
+                checked=checked, expected=expected, skipped=len(index.skipped),
+                warning=warning, engine=bool(timing.engine()))
 
 
 def _duplicates(disk):

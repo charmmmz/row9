@@ -2,7 +2,7 @@ import threading
 import time
 
 import log
-from app import subtitle_automation
+from app import subtitle_automation, subtitle_index
 from app.message import Message
 from app.mediaserver import MediaServer
 from app.media import Media
@@ -104,6 +104,8 @@ class WebhookEvent:
         """
         event_info = self.__parse_jellyfin_msg(message)
         event = event_info.get("event")
+        if event in ("ItemAdded", "ItemDeleted", "ItemUpdated") and message.get("ItemType") in (None, "Movie", "Episode"):
+            subtitle_index.notify("jellyfin", message.get("ItemId"))
         if event in ("ItemAdded", "ItemDeleted"):
             self.__schedule_library_sync(MediaServerType.JELLYFIN, event)
             if event == "ItemAdded" and message.get("ItemType") in (None, "Movie", "Episode"):
@@ -116,6 +118,10 @@ class WebhookEvent:
         执行Emby webhook动作
         """
         event = message.get("Event")
+        if event in ("library.new", "library.deleted", "library.updated"):
+            item = message.get("Item")
+            if isinstance(item, dict) and item.get("Type") in (None, "Movie", "Episode"):
+                subtitle_index.notify("emby", item.get("Id"))
         if event in ["library.new", "library.deleted"]:
             self.__schedule_library_sync(MediaServerType.EMBY, event)
             item = message.get("Item")

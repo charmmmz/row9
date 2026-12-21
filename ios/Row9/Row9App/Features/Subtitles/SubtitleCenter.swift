@@ -42,6 +42,9 @@ struct SubtitleCenter: View {
         .interactiveDismissDisabled(store.locked)
         .onChange(of: store.query) { old, _ in store.change(old) }
         .task(id: scenePhase == .active ? store.query : nil) {
+            if scenePhase == .active { await store.loadQuery() }
+        }
+        .task(id: scenePhase == .active ? store.pollInterval : nil) {
             if scenePhase == .active { await store.follow() }
         }
         .sheet(isPresented: $filters) {
@@ -58,9 +61,9 @@ struct SubtitleCenter: View {
                 }.accessibilityLabel("返回片库")
                 Text("字幕管理").font(Cinema.heading(28)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { Task { await store.load(rescan: true) } } label: {
+                Button { Task { await store.load(.rebuild) } } label: {
                     Image(systemName: "arrow.clockwise").frame(width: 40, height: 44)
-                }.accessibilityLabel("重新扫描字幕").disabled(store.loading || store.result?.scanning == true)
+                }.accessibilityLabel("重新扫描全部字幕").disabled(store.loading || store.result?.refreshing == true)
                 if store.canWrite {
                     Button(store.bulk ? "完成" : store.query.section == .tasks ? "批量重试" : "批量处理") {
                         store.changeBatch()
@@ -73,7 +76,7 @@ struct SubtitleCenter: View {
 
             Picker("字幕栏目", selection: $store.query.section) {
                 ForEach(SubtitleSection.allCases, id: \.self) { section in
-                    Text(section == .issues && store.result != nil ? "待处理 \(store.result?.issues ?? 0)" : section.label)
+                    Text(section == .issues && store.result != nil && store.result?.indexed != false ? "待处理 \(store.result?.issues ?? 0)" : section.label)
                         .tag(section)
                 }
             }.pickerStyle(.segmented).padding(.horizontal, 16).disabled(store.locked)
@@ -85,7 +88,7 @@ struct SubtitleCenter: View {
                 }.accessibilityLabel("筛选").padding(.trailing, 9)
             }.disabled(store.locked).padding(.top, 8)
             FilmFilters(entries: [("", "全部")] + store.query.section.filters.map { key, label in
-                if store.query.section == .issues, let count = store.result?.counts[key] {
+                if store.query.section == .issues, store.result?.indexed != false, let count = store.result?.counts[key] {
                     return (key, "\(label) \(count)")
                 }
                 return (key, label)
@@ -125,11 +128,11 @@ private struct SubtitleList: View {
                     if let error = store.error {
                         VStack {
                             Text(error).font(.subheadline).foregroundStyle(Cinema.accent)
-                            Button("重新读取") { Task { await store.load(rescan: true) } }
+                            Button("重新读取") { Task { await store.load(.changes) } }
                         }.padding()
                     } else if let page = store.result {
                         if page.scanning {
-                            CinemaLoading(page.expected > 0 ? "正在核对片库 \(page.checked) / \(page.expected)" : "正在读取片库字幕").padding()
+                            CinemaLoading(page.scanLabel).padding()
                         } else if page.items.isEmpty {
                             ContentUnavailableView(store.query.section == .issues && page.issues == 0
                                 ? "暂时没有待处理的字幕" : "没有符合条件的记录", systemImage: "captions.bubble")
@@ -159,7 +162,7 @@ private struct SubtitleList: View {
                 }.padding(.horizontal, 16)
             }
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await store.load(rescan: true) }
+            .refreshable { await store.load(.changes) }
             .onChange(of: store.query) { reader.scrollTo("start", anchor: .top) }
         }
     }

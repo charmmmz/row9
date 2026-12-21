@@ -40,11 +40,14 @@ private final class SubtitleProtocol: URLProtocol {
             return (200, #"{"permissions":["我的媒体库","下载管理","媒体整理"],"subtitleManagement":true}"#)
         }
         if host == "center.invalid", url.lastPathComponent == "subtitle-center" {
+            let refresh = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "refresh" }?.value
             return (200, #"""
             {"items":[{"id":"series","film":{"key":"TV:42","type":"TV","title":"Demo","tmdbid":"42","item_id":"parent"},
               "entries":[{"id":"episode-a","season":2,"episode":4,"writable":true,"state":"missing","track":null,
                 "version":{"item_id":"series","file_key":"\#(versionKey)","file":"S02E04.mkv"}}],"others":[]}],
-              "issues":1,"scanning":false,"active":false,"engine":true,"counts":{"missing":1},"formats":["SRT"],
+              "issues":1,"scanning":\#(refresh == "1"),"updating":\#(refresh == "changes"),
+              "indexed":true,"active":false,"engine":true,"counts":{"missing":1},"formats":["SRT"],
               "sources":[],"languages":[],"page":1,"pages":1,"total":1,"skipped":0,"warning":"","checked":1,"expected":1}
             """#)
         }
@@ -168,6 +171,17 @@ struct SubtitleTests {
         await session.connect()
         #expect(session.subtitleCenter)
         let store = SubtitleCenterStore(session: session)
+        await store.load()
+        #expect(store.result?.refreshing == false)
+        #expect(store.pollInterval == 30)
+        await store.load(.changes)
+        #expect(store.pollInterval == 2)
+        #expect(store.result?.updating == true)
+        #expect(store.result?.scanning == false)
+        #expect(store.visible.count == 1)
+        await store.load(.rebuild)
+        #expect(store.result?.scanLabel == "正在核对片库 1 / 1")
+        #expect(store.result?.scanning == true)
         await store.load()
         let first = try #require(store.visible.first)
         #expect(first.target.item == "series")

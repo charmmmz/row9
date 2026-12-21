@@ -1,6 +1,7 @@
 import io
 import os
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -73,16 +74,22 @@ class WebSubtitles(TestCase):
             sess["account_key"] = self.user.account_key
             sess["_ui_csrf"] = "csrf"
 
-    def center_setup(self):
+    def center_setup(self, *, worker=False):
         from web.backend import subtitle_center
+        if not worker:
+            self.schedule = self.mock("app.subtitle_index.schedule")
+        self.mock("app.subtitle_index.Config").return_value.get_config.return_value = {"media_server": "jellyfin"}
         current = patch.object(subtitle_center, "_current", None)
         current.start()
         self.addCleanup(current.stop)
-        self.mock("web.backend.subtitle_center.subtitle_automation._scope").return_value = "scope"
+        self.index_scope = self.mock("web.backend.subtitle_center.subtitle_automation._scope")
+        self.index_scope.return_value = "scope"
         self.mock("web.backend.subtitle_center.MediaServer").return_value = self.media
         self.mock("app.subtitle_sync.Config").return_value.get_config_path.return_value = str(self.root.parent)
+        self.mock("app.subtitle_index.path").return_value = self.root.parent / "index.sqlite3"
         self.row.ID, self.row.ITEM_TYPE, self.row.TMDBID = 5, "Movie", "12"
-        self.mock("web.backend.subtitle_center.MediaDb").return_value.shelf_rows.return_value = [self.row]
+        self.shelf = self.mock("web.backend.subtitle_center.MediaDb").return_value.shelf_rows
+        self.shelf.return_value = [self.row]
         self.info["Type"] = "Movie"
         self.media.server.library_tracks.return_value = {"Items": [self.info], "TotalRecordCount": 1}
         self.mock("web.security.is_api_key_authorized").return_value = False
@@ -94,14 +101,245 @@ class WebSubtitles(TestCase):
         for _ in range(100):
             response = self.client.get(path + "/library/subtitle-center", query_string=query,
                                        headers={"Authorization": "phone"} if native else {})
+            query.pop("refresh", None)
             self.assertEqual(response.status_code, 200, response.text[:250])
             self.assertNotIn(str(self.root), response.text)
             self.assertNotIn("ticket", response.text)
-            if not response.json["scanning"]:
+            if not response.json["scanning"] and not response.json.get("updating"):
                 self.assertFalse(response.json["warning"])
                 return response.json
             time.sleep(.01)
         self.fail("inventory was not published")
+
+    def test_inventory_survives_restart_and_idle_time_without_rescanning(self):
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        page = self.center()
+        self.assertTrue(page["indexed"])
+        center._current = None
+        with patch.object(center.File, "inspect", side_effect=AssertionError("unexpected file probe")):
+            self.assertEqual(self.center(native=True)["items"], page["items"])
+            self.assertEqual(self.center()["items"], page["items"])
+            center.maintain()
+            self.assertEqual(self.center()["items"], page["items"])
+        self.media.server.library_tracks.assert_called_once()
+        self.index_scope.return_value = "different-server"
+        self.shelf.return_value = []
+        self.media.server.library_tracks.return_value = dict(Items=[], TotalRecordCount=0)
+        self.assertEqual(self.center(native=True)["total"], 0)
+        center._current = None
+        self.assertTrue(self.center()["indexed"])
+        self.assertEqual(self.media.server.library_tracks.call_count, 2)
+
+    def test_inventory_idle_and_browsing_never_probe_media_and_smb_needs_manual_refresh(self):
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.assertEqual(self.center()["issues"], 1)
+        self.old.write_bytes(self.content)
+        with patch.object(center, "_stamp", side_effect=AssertionError("idle stat")), \
+             patch.object(center, "local_video", side_effect=AssertionError("idle resolve")), \
+             patch.object(center, "_shelf", side_effect=AssertionError("idle shelf")):
+            self.assertTrue(center.maintain())
+            self.assertEqual(self.center()["issues"], 1)
+            self.assertEqual(self.center(native=True, tab="all", filter="external")["total"], 0)
+            self.schedule.assert_not_called()
+        self.assertEqual(self.center(native=True, refresh="changes")["issues"], 0)
+        first = self.center(tab="all", filter="external")["items"][0]["id"]
+        self.old.write_bytes(self.content + b"changed")
+        self.center(native=True, refresh="changes")
+        center._current = None
+        self.assertNotEqual(self.center(tab="all", filter="external")["items"][0]["id"], first)
+        self.old.unlink()
+        self.assertEqual(self.center(native=True, refresh="changes")["issues"], 1)
+        self.media.server.library_tracks.assert_called_once()
+        self.assertEqual(self.center(refresh="1")["issues"], 1)
+        self.assertEqual(self.media.server.library_tracks.call_count, 2)
+
+    def test_inventory_targets_movie_changes_and_drops_removed_owner(self):
+        from app import subtitle_index, subtitle_automation
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.center()
+        remote = self.media.server.library_tracks
+        second = SimpleNamespace(**{**vars(self.row), "ITEM_ID": "new", "ID": 7, "TMDBID": "15"})
+        self.shelf.return_value.append(second)
+        remote.return_value = dict(Items=[dict(self.info, Id="new")], TotalRecordCount=1)
+        subtitle_index.library_synced("Jellyfin")
+        center.maintain()
+        self.assertEqual(remote.call_args.args[0]["Ids"], "new")
+        self.assertEqual(self.center(native=True)["issues"], 2)
+        self.shelf.return_value.remove(second)
+        subtitle_index.library_synced("Jellyfin")
+        center.maintain()
+        self.assertEqual(self.center()["issues"], 1)
+        self.assertEqual(remote.call_count, 2)
+        self.video.write_bytes(b"new version")
+        remote.return_value = dict(Items=[self.info], TotalRecordCount=1)
+        self.streams[0]["Language"] = "zho"
+        with patch.object(subtitle_automation, "_record"):
+            subtitle_automation.transferred([self.video])
+        center.maintain()
+        self.assertEqual(remote.call_args.args[0]["Ids"], "item")
+        self.assertEqual(self.center()["issues"], 0)
+        self.row.SPEC_ETAG = "modified"
+        subtitle_index.library_synced("Jellyfin")
+        center.maintain()
+        self.assertEqual(remote.call_count, 4)
+        self.assertEqual(remote.call_args.args[0]["Ids"], "item")
+
+    def test_inventory_webhook_wakes_worker_once_and_coalesces_identical_notifications(self):
+        from app import subtitle_index
+        from app.mediaserver import WebhookEvent
+        from web.backend import subtitle_center as center
+        self.center_setup(worker=True)
+        self.assertEqual(self.center()["issues"], 1)
+        self.streams[0]["Language"] = "zho"
+        handler = object.__new__(WebhookEvent)
+        drain = center.maintain
+        done = threading.Event()
+
+        def worker():
+            ok = drain()
+            if ok:
+                done.set()
+            return ok
+
+        with patch.object(handler, "_WebhookEvent__schedule_library_sync"), \
+                patch.object(center.subtitle_automation, "added"), \
+                patch.object(center, "maintain", side_effect=worker) as calls, \
+                patch.object(subtitle_index, "_delays", (0.15, 0.2)), \
+                patch.object(center.Inventory, "_manual_changes", side_effect=AssertionError("background scan")):
+            for _ in range(2):
+                handler.jellyfin_action(dict(NotificationType="ItemAdded", ItemType="Movie", ItemId="item"))
+            self.assertTrue(done.wait(4))
+            calls.assert_called_once()
+        self.assertIsNone(subtitle_index._timer)
+        self.assertFalse(subtitle_index.pending("scope"))
+        self.assertEqual(self.media.server.library_tracks.call_args.args[0]["Ids"], "item")
+        self.assertEqual(self.center(native=True)["issues"], 0)
+
+    def test_inventory_episode_webhooks_survive_restart_and_retry_failed_requests(self):
+        from app import subtitle_index
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.row.ITEM_TYPE = "Series"
+        remote = self.media.server.library_tracks
+        episode = dict(self.info, Type="Episode", Id="ep1", SeriesId="item", ParentIndexNumber=1, IndexNumber=1)
+        remote.return_value = dict(Items=[episode], TotalRecordCount=1)
+        self.assertEqual(self.center()["issues"], 1)
+        with patch("app.subtitle_index.Config") as config:
+            config.return_value.get_config.return_value = {"media_server": "jellyfin"}
+            subtitle_index.notify("emby", "wrong")
+            subtitle_index.notify("jellyfin", "../path")
+            subtitle_index.notify("jellyfin", "ep2")
+            subtitle_index.notify("jellyfin", "ep2")
+        center._current = None
+        remote.return_value = dict(Items=[], TotalRecordCount=1)
+        center.maintain()
+        self.assertTrue(center._current.error)
+        self.assertEqual(remote.call_args.args[0]["Ids"], "ep2")
+        self.assertEqual(list(subtitle_index.pending("scope").values()), ["ep2"])
+        self.assertEqual(self.client.get("/api/web/library/subtitle-center").json["issues"], 1)
+        remote.return_value = dict(Items=[dict(episode, Id="ep2", IndexNumber=2)], TotalRecordCount=1)
+        center.maintain()
+        self.assertEqual(self.center(native=True)["issues"], 2)
+        self.assertFalse(subtitle_index.pending("scope"))
+        with patch("app.subtitle_index.Config") as config:
+            config.return_value.get_config.return_value = {"media_server": "jellyfin"}
+            subtitle_index.notify("jellyfin", "ep1")
+        remote.return_value = dict(Items=[], TotalRecordCount=0)
+        center.maintain()
+        self.assertEqual(self.center()["items"][0]["entries"][0]["episode"], 2)
+
+    def test_inventory_uses_existing_shelf_response_to_discover_missing_episode_events(self):
+        from app import subtitle_index
+        from app.library_specs import index_tracks
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.row.ITEM_TYPE = "Series"
+        remote = self.media.server.library_tracks
+        first = dict(self.info, Type="Episode", Id="first", SeriesId="item", ParentIndexNumber=1, IndexNumber=1)
+        second = dict(first, Id="second", ParentIndexNumber=2)
+        remote.return_value = dict(Items=[first], TotalRecordCount=1)
+        self.assertEqual(self.center()["issues"], 1)
+        rows = {"item": {"type": "Series"}}
+        revisions = index_tracks(rows, lambda _: dict(Items=[first, second], TotalRecordCount=2), self.media)
+        with patch("app.subtitle_index.Config") as config:
+            config.return_value.get_config.return_value = {"media_server": "jellyfin"}
+            subtitle_index.library_synced("Jellyfin", revisions)
+        self.assertEqual(set(subtitle_index.pending("scope").values()), {"second", "shelf:"})
+        remote.return_value = dict(Items=[second], TotalRecordCount=1)
+        center.maintain()
+        self.assertEqual(remote.call_args.args[0]["Ids"], "second")
+        self.assertEqual(self.center(native=True)["issues"], 2)
+
+    def test_inventory_recovers_finished_job_without_an_open_client(self):
+        from app import subtitle_index, subtitle_sync
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.old.write_bytes(self.content)
+        key = subtitle_sync.pair_key(self.video, self.old)
+        with patch.dict(subtitle_sync._active, {key: "running"}):
+            self.assertTrue(self.center()["active"])
+        center._current = None
+        self.assertFalse(self.center(native=True)["active"])
+        subtitle_sync._history(key, ({"state": "review", "offset_ms": 1125}, None))
+        subtitle_index.modified(self.video)
+        center._current = None
+        self.assertEqual(self.center(filter="review")["issues"], 1)
+        self.media.server.library_tracks.assert_called_once()
+
+    def test_inventory_ignores_unrelated_files_and_updates_only_matching_sibling(self):
+        from app import subtitle_sync
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        self.center()
+        with patch.object(center.subtitles, "_sidecars", wraps=center.subtitles._sidecars) as inspect:
+            self.video.with_suffix(".nfo").touch()
+            center.maintain()
+            inspect.assert_not_called()
+            self.old.write_bytes(self.content)
+            subtitle_sync.record_download(self.video, self.old)
+            self.schedule.assert_called_once()
+            with patch.object(center.Inventory, "_manual_changes", side_effect=AssertionError("background scan")):
+                self.assertTrue(center.maintain())
+            inspect.assert_called_once_with(self.video)
+        self.assertEqual(self.center()["issues"], 0)
+
+    def test_inventory_recovers_from_damaged_database(self):
+        from app import subtitle_index
+        from web.backend import subtitle_center as center
+        self.center_setup()
+        path = subtitle_index.path()
+        path.write_bytes(b"not a sqlite inventory")
+        self.assertEqual(self.center()["issues"], 1)
+        center._current = None
+        self.assertEqual(self.center(native=True)["issues"], 1)
+        self.media.server.library_tracks.assert_called_once()
+
+    def test_inventory_failed_rebuild_keeps_snapshot_and_refresh_modes_are_distinct(self):
+        from web.backend import subtitle_center as center
+        from web.ui import LIBRARY_TYPES
+        self.center_setup()
+        expected = self.center()["items"]
+        remote = self.media.server.library_tracks
+        remote.side_effect = RuntimeError("offline")
+        result = center.read({"refresh": "changes"}, LIBRARY_TYPES, True)
+        self.assertFalse(result["scanning"])
+        self.assertEqual(result["items"], expected)
+        self.center()
+        remote.assert_called_once()
+        result = center.read({"refresh": "1"}, LIBRARY_TYPES, True)
+        self.assertTrue(result["scanning"])
+        self.assertEqual(result["items"], expected)
+        for _ in range(100):
+            if not center._current.scanning:
+                break
+            time.sleep(.01)
+        self.assertTrue(center._current.error)
+        center._current = None
+        self.assertEqual(self.center(native=True)["items"], expected)
+        self.assertEqual(remote.call_count, 2)
 
     def test_center_exact_episode_movie_versions_access_and_unknown_languages(self):
         self.center_setup()

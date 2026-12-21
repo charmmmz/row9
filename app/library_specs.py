@@ -242,6 +242,8 @@ def movie_spec_batches(targets, fetch):
 
 def index_tracks(snapshot, fetch, progress):
     """Page streams separately from discovery; only persist the whitelisted summary."""
+    from app.subtitle_index import revision
+    revisions = {}
     versions = defaultdict(list)
     seen = set()
     expected = None
@@ -274,6 +276,7 @@ def index_tracks(snapshot, fetch, progress):
                            and type(episode) is int and type(end) is int and 1 <= episode <= end <= 9999
                            and end - episode <= 500):
                 continue
+            revisions[str(item["Id"])] = revision(item)
             for spec in _source_summaries(item):
                 for number in range(episode, end + 1):
                     versions[key].append({**spec, "season": season, "episode": number})
@@ -284,3 +287,4 @@ def index_tracks(snapshot, fetch, progress):
             break
     for key, row in snapshot.items():
         row["shelf_specs"] = json.dumps(versions[key], ensure_ascii=False, separators=(",", ":"))
+    return revisions

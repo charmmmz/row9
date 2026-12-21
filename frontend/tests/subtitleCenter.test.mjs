@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { actionable, batchRequest, episodeName, targets } from '../src/subtitleCenter.ts'
+import { actionable, batchRequest, episodeName, inventoryInterval, inventoryLabel, targets } from '../src/subtitleCenter.ts'
+
+test('the initial build reports progress while incremental updates poll without a scan banner', () => {
+  const data = { scanning: true, indexed: false, checked: 1800, expected: 9236 }
+  assert.equal(inventoryLabel(data), '正在建立字幕索引 1800 / 9236')
+  assert.equal(inventoryLabel({ ...data, indexed: true }), '正在核对片库 1800 / 9236')
+  assert.equal(inventoryInterval(data), 1800)
+  assert.equal(inventoryInterval({ scanning: false, updating: true }), 1800)
+  assert.equal(inventoryInterval({ scanning: false, active: true }), 5000)
+  assert.equal(inventoryInterval({ scanning: false }), 30000)
+})
 
 const entry = { id: 'pick', writable: true, state: 'missing', season: 4, episode: 3,
   version: { file_key: 'file-key', file: 'not-sent.mkv', item_id: 'owner' },

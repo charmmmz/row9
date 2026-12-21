@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import log
-from app import subtitle_sync
+from app import subtitle_index, subtitle_sync
 from app.library_specs import chinese_subtitles
 from app.library_subtitle import LibrarySubtitleService, VIDEO_EXTENSIONS
 from app.subtitle_files import SubtitleError, digest, fingerprint, local_video
@@ -101,6 +101,7 @@ def transferred(paths):
                 continue
             try:
                 entries.append((fingerprint(video), digest(video.name)))
+                subtitle_index.imported(video)
             except (OSError, SubtitleError):
                 continue
         if entries:
@@ -131,7 +132,7 @@ def _new_item(row):
         return False
 
 
-def _pages(client, kinds, *, ids=None, recent=False, streams=False):
+def _pages(client, kinds, *, ids=None, recent=False, streams=False, parent=None):
     offset = 0
     total = None
     seen = set()
@@ -144,6 +145,8 @@ def _pages(client, kinds, *, ids=None, recent=False, streams=False):
             params["Fields"] += ",MediaStreams"
         if ids:
             params["Ids"] = ",".join(ids)
+        if parent:
+            params["ParentId"] = parent
         page = client.library_tracks(params)
         items, count = page.get("Items"), page.get("TotalRecordCount")
         if (not isinstance(items, list) or type(count) is not int or count < offset + len(items)
@@ -235,7 +238,7 @@ class _Run:
         self.stats["candidates"] = len(self.jobs)
         return mapped
 
-    def _scan_imports(self, client, pending):
+    def _scan_imports(self, client, server, pending):
         found = set()
         ids = [k[3:] for k, _, _ in pending if k.startswith("id:")]
         for i in range(0, len(ids), 40):
@@ -252,7 +255,10 @@ class _Run:
             for row, _ in _pages(client, _SCOPES["all"], recent=recent):
                 if not self.check():
                     return found
-                found.update(self._collect(row, names, targets))
+                matched = self._collect(row, names, targets)
+                if matched:
+                    subtitle_index.notify(server.lower(), row["Id"])
+                    found.update(matched)
                 if targets.keys() <= found:
                     break
         return found
@@ -272,7 +278,7 @@ class _Run:
                 self._collect(row)
                 self.stats["scanned"] += 1
         else:
-            found = self._scan_imports(client, pending)
+            found = self._scan_imports(client, server, pending)
             with _store() as db:
                 declined_keys = {v[0] for v in db.execute("SELECT key FROM declined WHERE until >= ?", (time.time(),))}
         self.stats["state"] = "running"

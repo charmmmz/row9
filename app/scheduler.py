@@ -199,6 +199,10 @@ class Scheduler:
         self.SCHEDULER.add_job(Sync().transfer_mon_files, 'interval', seconds=SYNC_TRANSFER_INTERVAL)
         self.SCHEDULER.add_job(monitor_activity, 'interval', seconds=12, max_instances=1, coalesce=True)
         self.SCHEDULER.add_job(subtitle_automation.tick, 'interval', seconds=30, max_instances=1, coalesce=True)
+        # Recover durable events once at startup. Further work is event-driven.
+        from app import subtitle_index
+        if subtitle_index.path().is_file():
+            self.SCHEDULER.add_job(subtitle_index.schedule, 'date', misfire_grace_time=None)
         self.SCHEDULER.add_job(refresh_titles, 'interval', seconds=30, max_instances=1, coalesce=True)
         self.SCHEDULER.add_job(scan_download_metadata, 'interval', seconds=30, max_instances=1, coalesce=True)
 

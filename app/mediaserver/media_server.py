@@ -269,12 +269,15 @@ class MediaServer:
                 if with_specs:
                     from app.library_specs import index_tracks
                     self.progress.update(ptype="mediasync", value=60, text="正在核对影音规格")
-                    index_tracks(snapshot, server.library_tracks, self.progress)
+                    revisions = index_tracks(snapshot, server.library_tracks, self.progress)
 
                 sync_result = self.mediadb.sync_snapshot(
                     server_type=server.server_type,
                     items=snapshot.values()
                 )
+                if with_specs or any(sync_result.get(k) for k in ("added_count", "updated_count", "deleted_count")):
+                    from app import subtitle_index
+                    subtitle_index.library_synced(server.server_type, revisions if with_specs else None)
                 if not with_specs and server.server_type == MediaServerType.JELLYFIN.value:
                     self._sync_movie_specs(server)
                 library_search.invalidate()

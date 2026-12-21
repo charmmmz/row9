@@ -42,12 +42,26 @@ export type CenterPage = {
   pages: number
   page: number
   scanning: boolean
+  indexed?: boolean
+  updating?: boolean
   checked: number
   expected: number
   skipped: number
   warning: string
   active: boolean
   engine: boolean
+}
+
+export function inventoryInterval(data?: Pick<CenterPage, 'scanning' | 'updating' | 'active'>, tasks = false) {
+  if (data?.scanning || data?.updating) return 1800
+  if (data?.active) return 5000
+  return tasks ? 15000 : 30000
+}
+
+export function inventoryLabel(data?: Pick<CenterPage, 'indexed' | 'scanning' | 'checked' | 'expected'>) {
+  if (!data?.scanning) return '正在读取片库字幕'
+  const label = data.indexed === false ? '正在建立字幕索引' : '正在核对片库'
+  return data.expected ? label + ' ' + data.checked + ' / ' + data.expected : label
 }
 export type Selected = { film: CenterRow['film']; entry: FileEntry }
 export const operations = { fill: '补全中文', sync: '校准', retry: '重试', duplicates: '检查重复', stop: '停止' }

@@ -18,6 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import log
+from app import subtitle_index
 from app.library_subtitle import VIDEO_EXTENSIONS
 from app.subtitle_files import SubtitleError, digest, fingerprint
 from config import Config
@@ -254,6 +255,7 @@ def _history(key, record=None):
 
 def record_download(video, subtitle):
     """The inventory joins the event only while this exact file still exists."""
+    subtitle_index.modified(video)
     try:
         _history("download:" + digest((fingerprint(video), fingerprint(subtitle))), ({"state": "saved"}, None))
     except Exception as exc:
@@ -429,6 +431,7 @@ def _work():
             _history(job.key, (result, stamp))
         except Exception as error:
             log.warn(f"【字幕校准】状态保存失败：{type(error).__name__}")
+        subtitle_index.modified(job.video)
         with _lock:
             # Keep polling responsive even when the on-disk cache is read-only.
             _recent[job.key] = (result, stamp)
