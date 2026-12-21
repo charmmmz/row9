@@ -225,6 +225,42 @@
 .cc-lines small {
   margin-top: 4px;
 }
+.cc-lines .cc-adjustment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.cc-lines button.cc-adjustment {
+  color: var(--signal);
+  min-height: 36px;
+}
+.cc-adjustment svg {
+  flex: none;
+}
+.cc-segments {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+.cc-segments :is(th, td) {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.cc-segments th {
+  color: var(--quiet);
+  font-weight: 500;
+}
+.cc-segments :is(th, td):first-child {
+  text-align: left;
+}
 .cc-confirm {
   justify-content: flex-end;
   flex-wrap: wrap;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { candidateSources, canSync, syncing, syncLabel, language, trackNote, filterTracks, groupCaptions, matchLabel, matched, providerName } from '../src/subtitles.ts'
+import { adjustmentText, candidateSources, canSync, syncing, syncLabel, shiftText, language, trackNote, filterTracks, groupCaptions, matchLabel, matched, providerName } from '../src/subtitles.ts'
 import { filterCandidates, languageMatches } from '../src/subtitleChoices.ts'
 
 test('provider filter intersects script and format without changing server order or tickets', () => {
@@ -60,6 +60,25 @@ test('only verified external originals can request timing, active jobs cannot be
     assert.equal(canSync(row), false)
   }
   assert.equal(syncing({ ...source, sync: { state: 'review' } }), false)
+})
+
+test('timing detail separates the verified adjustment from confidence and suggested offsets', () => {
+  const adjustment = { total: 1691, changed: 1691, resized: 0, min_ms: 9573, max_ms: 10183,
+    segments: [9573, 9802, 10021, 10183].map(offset_ms => ({ offset_ms })) }
+  const sync = { state: 'synced', confidence: 0.755239, adjustment }
+  assert.equal(adjustmentText(sync), '分 4 段延后 9.573–10.183 秒 · 1,691 条')
+  assert.equal(adjustmentText({ ...sync, adjustment: { ...adjustment, min_ms: -3000, max_ms: -10 } }),
+    '分 4 段提前 0.010–3.000 秒 · 1,691 条')
+  assert.equal(adjustmentText({ ...sync, adjustment: { ...adjustment, min_ms: -348, max_ms: 120, resized: 1 } }),
+    '起止时间提前 0.348 秒至延后 0.120 秒 · 1,691 条')
+  assert.equal(adjustmentText({ ...sync, adjustment: { ...adjustment, changed: 0 } }), '时间码未变化')
+  assert.equal(adjustmentText({ state: 'synced' }), '无法核对调整量')
+  assert.equal(adjustmentText({ state: 'synced', offset_ms: -500 }), '整体提前 0.500 秒')
+  assert.equal(syncLabel({ sync: { state: 'synced', offset_ms: 500 } }, true), '已生成校时版')
+  assert.equal(adjustmentText({ state: 'aligned', offset_ms: 40 }), '未调整时间轴')
+  assert.equal(adjustmentText({ state: 'review', offset_ms: 2000 }), '未调整时间轴')
+  assert.equal(adjustmentText({ state: 'running' }), '')
+  assert.equal(shiftText(0), '未调整')
 })
 
 test('timing labels distinguish directions, confidence failures, originals and output copies', () => {

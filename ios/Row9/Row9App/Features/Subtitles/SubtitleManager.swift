@@ -161,8 +161,13 @@ struct SubtitleManager: View {
                     if row.synced_copy == true {
                         Label("校时版", systemImage: "clock.badge.checkmark").font(.footnote)
                     } else if let timing = row.sync {
-                        Label(timing.summary, systemImage: timing.active ? "clock" : "waveform")
+                        Label(timing.state == "synced" ? "已生成校时版" : timing.summary,
+                              systemImage: timing.active ? "clock" : "waveform")
                             .font(.subheadline)
+                        if let text = timing.adjustmentText {
+                            SubtitleTimingChange(text: text, segments: timing.state == "synced" ? timing.adjustment?.segments : nil)
+                                .id(row.track.file)
+                        }
                         if let confidence = timing.confidence, (0...1).contains(confidence) {
                             Text("置信度 \(confidence.formatted(.percent.precision(.fractionLength(0...1))))")
                                 .font(.footnote).foregroundStyle(Cinema.quiet)
@@ -225,6 +230,41 @@ private struct TrackLine: View {
                     .font(.footnote).foregroundStyle(Cinema.quiet)
             }
         }.padding(.vertical, 4)
+    }
+}
+
+private struct SubtitleTimingChange: View {
+    let text: String
+    let segments: [SubtitleSync.Adjustment.Segment]?
+    @State private var expanded = false
+
+    var body: some View {
+        if let segments, !segments.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                CinemaDisclosureButton(expanded: $expanded, title: text, alignment: .leading)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                    GridRow {
+                        Text("原字幕起点")
+                        Text("条数")
+                        Text("调整量")
+                    }
+                    .foregroundStyle(Cinema.quiet)
+                    ForEach(segments) { segment in
+                        GridRow {
+                            Text(segment.timestamp)
+                            Text(segment.count.formatted())
+                            Text(SubtitleSync.shiftText(segment.offset_ms))
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .padding(.bottom, 8)
+                .cinemaReveal(expanded)
+            }
+        } else {
+            Text(text).font(.footnote.monospacedDigit())
+        }
     }
 }
 

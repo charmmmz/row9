@@ -340,6 +340,30 @@ struct SubtitleTests {
         #expect(delayed.summary.contains("延后 23.946 秒"))
         #expect(advanced.summary.contains("提前 0.500 秒"))
         #expect(review.summary.contains("核对片源") && !review.active)
+        #expect(delayed.adjustmentText == "整体延后 23.946 秒")
+        #expect(advanced.adjustmentText == "整体提前 0.500 秒")
+        #expect(review.adjustmentText == "未调整时间轴")
+    }
+
+    @Test func adjustmentShowsMeasuredSegmentsAboveConfidence() throws {
+        let result: SubtitleSync = try decode("""
+            {"state":"synced","confidence":0.755239,"adjustment":{
+              "total":6,"changed":6,"resized":0,"min_ms":9573,"max_ms":10183,
+              "segments":[{"first":1,"start_ms":640,"offset_ms":9573,"count":3},
+                          {"first":4,"start_ms":5155650,"offset_ms":10183,"count":3}]}}
+            """)
+        #expect(result.adjustmentText == "分 2 段延后 9.573–10.183 秒 · 6 条")
+        let segments = try #require(result.adjustment?.segments)
+        #expect(segments.map(\.timestamp) == ["00:00:00.640", "01:25:55.650"])
+        #expect(SubtitleSync.shiftText(segments[1].offset_ms) == "延后 10.183 秒")
+        let mixed: SubtitleSync = try decode(#"{"state":"synced","adjustment":{"total":6,"changed":5,"resized":1,"min_ms":-348,"max_ms":120}}"#)
+        #expect(mixed.adjustmentText == "起止时间提前 0.348 秒至延后 0.120 秒 · 5 / 6 条")
+        let aligned: SubtitleSync = try decode(#"{"state":"aligned","offset_ms":40}"#)
+        #expect(aligned.adjustmentText == "未调整时间轴")
+        let old: SubtitleSync = try decode(#"{"state":"synced"}"#)
+        #expect(old.adjustmentText == "无法核对调整量")
+        let running: SubtitleSync = try decode(#"{"state":"running"}"#)
+        #expect(running.adjustmentText == nil)
     }
 
     @Test func libraryFiltersApplyToOneFileAndNeverTreatUnknownAsMissing() throws {

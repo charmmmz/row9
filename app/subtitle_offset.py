@@ -1,5 +1,6 @@
-"""User-confirmed constant shifts. Edit only cue boundaries, preserving payload and encoding."""
+"""Measure and shift subtitle cues without interpreting their text."""
 import re
+from itertools import zip_longest
 
 from app.subtitle_files import SubtitleError
 
@@ -19,6 +20,60 @@ def _encoding(content):
 def _milliseconds(value):
     hours, minutes, seconds = value.split(":")
     return (int(hours) * 3600 + int(minutes) * 60 + int(seconds[:2])) * 1000 + int(seconds[3:].ljust(3, "0"))
+
+
+def _cues(content, ext):
+    text = content.decode(_encoding(content)).removeprefix("\ufeff").removeprefix("\xef\xbb\xbf")
+    ass = ext in (".ass", ".ssa")
+    pattern = _ASS if ass else _SRT
+    expected = len(re.findall(r"(?im)^[ \t]*Dialogue:", text)) if ass else text.count("-->")
+    count = 0
+    for m in pattern.finditer(text):
+        if m[1].lstrip().lower().startswith("comment"):
+            continue
+        start, end = _milliseconds(m[2]), _milliseconds(m[4])
+        if end < start:
+            raise ValueError("invalid cue duration")
+        count += 1
+        yield start, end
+    if count != expected:
+        raise ValueError("incomplete subtitle timestamps")
+
+
+def compare_times(original, corrected, ext):
+    """Compare matching cue boundaries, including edits that cannot be described by one offset."""
+    total = changed = resized = 0
+    low = high = None
+    segments = []
+    try:
+        for before, after in zip_longest(_cues(original, ext), _cues(corrected, ext)):
+            if before is None or after is None:
+                return None
+            start, end = after[0] - before[0], after[1] - before[1]
+            total += 1
+            changed += before != after
+            resized += start != end
+            low = min(start, end) if low is None else min(low, start, end)
+            high = max(start, end) if high is None else max(high, start, end)
+            # For drift or duration edits, show the range without inventing a fixed shift.
+            if segments is None:
+                continue
+            if start != end:
+                segments = None
+            elif segments and segments[-1]["offset_ms"] == start:
+                segments[-1]["count"] += 1
+            elif len(segments) == 12:
+                segments = None
+            else:
+                segments.append(dict(first=total, start_ms=before[0], offset_ms=start, count=1))
+    except ValueError:
+        return None
+    if not total:
+        return None
+    result = dict(total=total, changed=changed, resized=resized, min_ms=low, max_ms=high)
+    if segments and len(segments) > 1:
+        result["segments"] = segments
+    return result
 
 
 def sample_times(content, ext):

@@ -1,6 +1,16 @@
+type Adjustment = {
+  total: number
+  changed: number
+  resized: number
+  min_ms: number
+  max_ms: number
+  segments?: { first: number; start_ms: number; offset_ms: number; count: number }[]
+}
+
 export type SubtitleSync = {
   state: 'queued' | 'running' | 'aligned' | 'synced' | 'review' | 'failed' | 'stopping' | 'stopped'
   offset_ms?: number
+  adjustment?: Adjustment
   confidence?: number
   output?: string
 }
@@ -79,7 +89,30 @@ export function canSync(track: Track) {
   return track.external && !track.synced_copy && !!track.sync_ticket && !syncing(track)
 }
 
-export function syncLabel(track: Track) {
+const seconds = (ms: number) => (Math.abs(ms) / 1000).toFixed(3)
+
+export function shiftText(ms: number) {
+  if (!ms) return '未调整'
+  return (ms > 0 ? '延后 ' : '提前 ') + seconds(ms) + ' 秒'
+}
+
+export function adjustmentText(sync?: SubtitleSync) {
+  if (!sync) return ''
+  if (sync.state === 'aligned' || sync.state === 'review') return '未调整时间轴'
+  if (sync.state !== 'synced') return ''
+  const change = sync.adjustment
+  if (!change) return sync.offset_ms ? '整体' + shiftText(sync.offset_ms) : '无法核对调整量'
+  if (!change.changed) return '时间码未变化'
+  const { min_ms: low, max_ms: high, changed, total, segments, resized } = change
+  const count = changed === total ? total.toLocaleString('zh-CN') : changed.toLocaleString('zh-CN') + ' / ' + total.toLocaleString('zh-CN')
+  if (low === high) return '整体' + shiftText(low) + ' · ' + count + ' 条'
+  const range = low < 0 && high > 0 ? shiftText(low) + '至' + shiftText(high)
+    : (high > 0 ? '延后 ' : '提前 ') + seconds(high > 0 ? low : high) + '–' + seconds(high > 0 ? high : low) + ' 秒'
+  const mode = resized ? '起止时间' : segments ? '分 ' + segments.length + ' 段' : '逐条'
+  return mode + range + ' · ' + count + ' 条'
+}
+
+export function syncLabel(track: Track, detail = false) {
   if (track.synced_copy) return '校时版'
   if (!track.sync) return ''
   const { state, offset_ms: offset } = track.sync
@@ -90,7 +123,7 @@ export function syncLabel(track: Track) {
     case 'running': return '正在校准时间轴'
     case 'aligned': return '时间轴已匹配'
     case 'synced':
-      return '已生成校时版' + (offset ? ' · ' + (offset > 0 ? '延后' : '提前') + ' ' + (Math.abs(offset) / 1000).toFixed(3) + ' 秒' : '')
+      return '已生成校时版' + (!detail && offset ? ' · ' + shiftText(offset) : '')
     case 'review': return '匹配不确定，请核对片源'
     case 'failed': return '校准失败，原字幕已保留'
     default: return '校准状态未知'

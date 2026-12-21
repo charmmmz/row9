@@ -585,6 +585,37 @@ class WebSubtitles(TestCase):
         self.assertEqual(result["sync"], {"state": "synced", "offset_ms": 23946, "confidence": 0.97})
         self.search.assert_not_called()
 
+    def test_existing_segmented_history_is_measured_only_for_the_matching_pair(self):
+        from app import subtitle_sync
+        from app.subtitle_files import fingerprint
+        from web.backend import subtitle_timing
+        self.mock("app.subtitle_sync.Config").return_value.get_config_path.return_value = str(self.root.parent)
+        self.mock("web.backend.subtitles.timing.engine").return_value = subtitle_sync
+        self.mock("web.security.is_api_key_authorized").return_value = False
+        self.mock("web.security.token_user").return_value = self.user
+        self.user.mobile_session_id = "phone-session"
+        self.old.write_bytes(self.content + b"\n2\n00:00:05,000 --> 00:00:06,000\nTest\n")
+        copy = self.video.with_suffix(".校时版.zh-CN.assrt.srt")
+        copy.write_bytes(self.old.read_bytes().replace(b",000", b",120", 2))
+        key = subtitle_sync.pair_key(self.video, self.old)
+        subtitle_sync._history(key, ({"state": "synced", "confidence": .755239, "output": copy.name},
+                                     fingerprint(copy)))
+
+        def status(response):
+            return next(t for t in response["tracks"] if t["file"] == self.old.name).get("sync")
+
+        with patch.object(subtitle_timing, "compare_times", wraps=subtitle_timing.compare_times) as compare:
+            result = status(self.call("list"))
+            self.assertEqual(result, status(self.native("list")))
+            self.assertEqual(result["adjustment"]["changed"], 1)
+            self.assertEqual(result["adjustment"]["max_ms"], 120)
+            self.assertEqual(result["adjustment"]["segments"][1]["offset_ms"], 0)
+            self.assertNotIn("offset_ms", result)
+            self.assertNotIn("Test", str(result))
+            compare.assert_called_once()
+            copy.write_bytes(self.old.read_bytes())
+            self.assertIsNone(status(self.call("list")))
+
     def test_manual_sync_checks_identity_session_expiry_and_disk_again(self):
         self.mock("web.security.is_api_key_authorized").return_value = False
         self.mock("web.security.token_user").side_effect = lambda token: self.user if token == "phone" else None

@@ -36,10 +36,58 @@ struct SubtitleTarget: Hashable, Identifiable {
 }
 
 struct SubtitleSync: Decodable, Sendable {
+    struct Adjustment: Decodable, Sendable {
+        struct Segment: Decodable, Sendable, Identifiable {
+            let first, start_ms, offset_ms, count: Int
+            var id: Int { first }
+            var timestamp: String {
+                String(format: "%02d:%02d:%02d.%03d", start_ms / 3600000, start_ms / 60000 % 60,
+                       start_ms / 1000 % 60, start_ms % 1000)
+            }
+        }
+
+        let total, changed, resized, min_ms, max_ms: Int
+        let segments: [Segment]?
+    }
+
     let state: String
     let offset_ms: Int?
     let confidence: Double?
     let output: String?
+    let adjustment: Adjustment?
+
+    private static func seconds(_ ms: Int) -> String {
+        String(format: "%.3f", abs(Double(ms)) / 1000)
+    }
+
+    static func shiftText(_ ms: Int) -> String {
+        guard ms != 0 else { return "未调整" }
+        return "\(ms > 0 ? "延后" : "提前") \(seconds(ms)) 秒"
+    }
+
+    var adjustmentText: String? {
+        if state == "aligned" || state == "review" { return "未调整时间轴" }
+        guard state == "synced" else { return nil }
+        guard let change = adjustment else {
+            guard let offset_ms, offset_ms != 0 else { return "无法核对调整量" }
+            return "整体" + Self.shiftText(offset_ms)
+        }
+        guard change.changed > 0 else { return "时间码未变化" }
+        let low = change.min_ms, high = change.max_ms
+        let total = change.total.formatted()
+        let count = change.changed == change.total ? total : "\(change.changed.formatted()) / \(total)"
+        if low == high { return "整体\(Self.shiftText(low)) · \(count) 条" }
+        let range: String
+        if low < 0 && high > 0 {
+            range = "\(Self.shiftText(low))至\(Self.shiftText(high))"
+        } else {
+            let start = Self.seconds(high > 0 ? low : high)
+            let end = Self.seconds(high > 0 ? high : low)
+            range = "\(high > 0 ? "延后" : "提前") \(start)–\(end) 秒"
+        }
+        let mode = change.resized > 0 ? "起止时间" : change.segments.map { "分 \($0.count) 段" } ?? "逐条"
+        return "\(mode)\(range) · \(count) 条"
+    }
 
     var active: Bool { state == "queued" || state == "running" || state == "stopping" }
     var summary: String {
@@ -51,8 +99,7 @@ struct SubtitleSync: Decodable, Sendable {
         case "aligned": return "时间轴已匹配"
         case "synced":
             guard let offset_ms, offset_ms != 0 else { return "已生成校时版" }
-            let seconds = String(format: "%.3f", abs(Double(offset_ms)) / 1000)
-            return "已生成校时版 · \(offset_ms > 0 ? "延后" : "提前") \(seconds) 秒"
+            return "已生成校时版 · " + Self.shiftText(offset_ms)
         case "review": return "匹配不确定，请核对片源"
         case "failed": return "校准失败，原字幕已保留"
         default: return "校准状态未知"

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
+import InlineReveal from './InlineReveal.vue'
 import { computed, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowDownToLine,
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -35,6 +37,7 @@ import {
 import type { ShelfItem, Edition } from './library'
 import type { Holdings } from './filmDetail'
 import {
+  adjustmentText,
   candidateSources,
   canSync,
   filterTracks,
@@ -42,6 +45,7 @@ import {
   matched,
   matchLabel,
   providerName,
+  shiftText,
   syncing,
   syncLabel,
   trackNote,
@@ -87,6 +91,10 @@ const reason = ref('')
 const known = ref(false)
 const tracks = ref<Track[]>([])
 const selected = ref<Track>()
+const expanded = ref(false)
+const adjustment = computed(() => adjustmentText(selected.value?.sync))
+const segments = computed(() => selected.value?.sync?.state === 'synced'
+  ? selected.value.sync.adjustment?.segments : undefined)
 const shift = ref<number | ''>('')
 const offset = computed(() => typeof shift.value === 'number' ? Math.round(shift.value * 1000) : 0)
 function timestamp(ms: number) {
@@ -159,6 +167,7 @@ watch(
   { flush: 'sync' },
 )
 function inspect(track: Track) {
+  expanded.value = false
   selected.value = track
   const suggested = track.sync?.offset_ms
   shift.value = suggested == null ? '' : suggested / 1000
@@ -464,6 +473,7 @@ load(false, true)
           <dt>待核对</dt>
           <dd>{{ language(selected) }} · {{ selected.format }}
             <small>{{ selected.file }}</small>
+            <small>{{ adjustment }}</small>
             <small v-if="selected.sync.confidence != null">置信度 {{ (selected.sync.confidence * 100).toFixed(1) }}%</small>
           </dd>
         </div>
@@ -498,7 +508,25 @@ load(false, true)
         <div v-if="syncLabel(selected) || canSync(selected)">
           <dt>时间轴</dt>
           <dd aria-live="polite">
-            {{ syncLabel(selected) || '未校准' }}
+            {{ syncLabel(selected, true) || '未校准' }}
+            <template v-if="segments?.length">
+              <button class="cc-adjustment inline-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
+                {{ adjustment }}<ChevronDown />
+              </button>
+              <InlineReveal :open="expanded">
+                <table class="cc-segments" aria-label="分段校准明细">
+                  <thead><tr><th>原字幕起点</th><th>条数</th><th>调整量</th></tr></thead>
+                  <tbody>
+                    <tr v-for="segment in segments" :key="segment.first">
+                      <td>{{ timestamp(segment.start_ms) }}</td>
+                      <td>{{ segment.count }}</td>
+                      <td>{{ shiftText(segment.offset_ms) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </InlineReveal>
+            </template>
+            <span v-else-if="adjustment" class="cc-adjustment">{{ adjustment }}</span>
             <small v-if="selected.sync?.confidence != null">置信度 {{ (selected.sync.confidence * 100).toFixed(1) }}%</small>
             <small v-if="selected.sync?.output">{{ selected.sync.output }}</small>
             <small v-if="canSync(selected)">校准后另存一份，保留原字幕。</small>

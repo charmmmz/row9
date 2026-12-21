@@ -2,11 +2,13 @@
 
 import math
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import log
 from app.library_specs import chinese_subtitles
 from app.subtitle_files import SubtitleError, fingerprint
+from app.subtitle_offset import compare_times
 
 
 def engine():
@@ -44,6 +46,18 @@ def _public(result, video):
     return data
 
 
+@lru_cache(maxsize=128)
+def _adjustment(source, source_key, output, output_key):
+    # Cache numbers only. Both fingerprints change on replacement or in-place edits.
+    from app.subtitle_sync import _only_times_changed, _read
+    original, corrected = _read(source), _read(output)
+    if fingerprint(source) != source_key or fingerprint(output) != output_key:
+        return None
+    if not _only_times_changed(original, corrected):
+        return None
+    return compare_times(original, corrected, source.suffix.lower())
+
+
 def describe(backend, video, tracks, disk, scope, signer):
     """Only a verified sibling on disk is actionable. Media server paths are display data."""
     sources = {}
@@ -69,6 +83,18 @@ def describe(backend, video, tracks, disk, scope, signer):
         sources[key] = (subtitle, current)
         if current:
             track["sync"] = current
+            # Only inspect a verified pair on the per-file screen. The library scan
+            # and timing worker never need to read old captions to populate history.
+            copy = disk.get(current.get("output"))
+            if current["state"] == "synced" and copy:
+                output = Path(copy["path"])
+                try:
+                    if output.parent == video.parent and output.name == current["output"]:
+                        change = _adjustment(subtitle, key, output, fingerprint(output))
+                        if change:
+                            current["adjustment"] = change
+                except (OSError, ValueError, SubtitleError):
+                    pass
         if signer and (not current or current["state"] in ("failed", "review", "stopped")):
             track["sync_ticket"] = signer.dumps({"scope": scope, "action": "sync", "source": key})
             if current and current["state"] == "review":

@@ -19,6 +19,38 @@ from app.subtitle_files import SubtitleError
 
 
 class SubtitleSync(TestCase):
+    def test_compare_times_measures_consecutive_groups_and_never_guesses_for_missing_cues(self):
+        from app.subtitle_offset import compare_times
+        rows = [(1, 2), (1, 2), (8, 10), (12, 14)]
+
+        def cues(pairs):
+            return "".join(f"{i}\r\n00:00:{a:02},000 --> 00:00:{b:02},000\r\n"
+                           "文字 00:00:00,888\r\n\r\n" for i, (a, b) in enumerate(pairs)).encode("utf-16")
+
+        before = cues(rows)
+        after = cues([(2, 3), (2, 3), (8, 10), (11, 13)])
+        self.assertEqual(compare_times(before, after, ".srt"), {
+            "total": 4, "changed": 3, "resized": 0, "min_ms": -1000, "max_ms": 1000,
+            "segments": [{"first": 1, "start_ms": 1000, "count": 2, "offset_ms": 1000},
+                         {"first": 3, "start_ms": 8000, "count": 1, "offset_ms": 0},
+                         {"first": 4, "start_ms": 12000, "count": 1, "offset_ms": -1000}],
+        })
+        self.assertIsNone(compare_times(before, cues(rows[:3]), ".srt"))
+        self.assertIsNone(compare_times(b"bad", b"bad", ".srt"))
+        self.assertEqual(compare_times(before, before, ".srt")["changed"], 0)
+        drift = compare_times(cues([(0, 1)] * 15), cues([(i, i + 1) for i in range(15)]), ".srt")
+        self.assertNotIn("segments", drift)
+        self.assertEqual((drift["max_ms"], drift["changed"]), (14000, 14))
+
+    def test_compare_times_excludes_comments_and_detects_duration_changes(self):
+        from app.subtitle_offset import compare_times
+        original = ("Dialogue: 0,0:00:02.00,0:00:03.50,Default,,0,0,0,,字幕\n"
+                    "Comment: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,注释").encode("utf-8-sig")
+        result = original.replace(b"02.00", b"01.05").replace(b"03.50", b"03.45")
+        for ext in (".ass", ".ssa"):
+            self.assertEqual(compare_times(original, result, ext), {
+                "total": 1, "changed": 1, "resized": 1, "min_ms": -950, "max_ms": -50})
+
     def test_manual_adjustment_preserves_encoding_text_and_cue_duration(self):
         from app.subtitle_offset import shifted
         srt = "1\r\n00:00:59,500 --> 00:01:01,021\r\n原文 00:00:01,000\r\n"
