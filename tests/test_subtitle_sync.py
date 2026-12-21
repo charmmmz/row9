@@ -238,6 +238,58 @@ class SubtitleSync(TestCase):
         self.assertIsNone(sync.status(self.video, self.sub))
         proc.assert_not_called()
 
+    def test_reference_cache_is_per_video_and_does_not_reuse_another_subtitles_result(self):
+        proc = self.fake()
+        other = self.video.with_suffix(".zho.srt")
+        other.write_bytes(self.original)
+        with patch.dict(os.environ, {"LAPSE_CACHE": "inherited"}):
+            self.enqueue()
+            self.wait()
+            result = sync.run_background(self.video, other, item_id="episode-123", server="Jellyfin",
+                                         expected=sync.pair_key(self.video, other), stopped=threading.Event())
+            self.assertEqual(result, "synced")
+            self.assertEqual(os.environ["LAPSE_CACHE"], "inherited")
+        self.assertEqual(proc.call_count, 2)
+        first, second = proc.call_args_list
+        path = Path(first.kwargs["env"]["LAPSE_CACHE"])
+        self.assertEqual(path.parent, self.folder / "cache" / "lapse")
+        self.assertEqual(second.kwargs["env"]["LAPSE_CACHE"], str(path))
+        self.assertNotIn("--no-cache", second.args[0])
+        self.assertNotEqual(sync.status(self.video, self.sub)["output"], sync.status(self.video, other)["output"])
+
+        original = self.video.stat()
+        new = self.folder / "replacement"
+        new.write_bytes(b"other")
+        os.utime(new, ns=(original.st_atime_ns, original.st_mtime_ns))
+        new.replace(self.video)
+        self.assertNotEqual(sync._reference_cache(self.video), path)
+
+    def test_invalid_reference_directory_falls_back_without_touching_symlink(self):
+        outside = self.folder / "elsewhere"
+        outside.mkdir()
+        (self.folder / "cache").mkdir()
+        (self.folder / "cache" / "lapse").symlink_to(outside, target_is_directory=True)
+        proc = self.fake()
+        self.enqueue()
+        self.wait()
+        self.assertIn("--no-cache", proc.call_args.args[0])
+        self.assertEqual(self.output.read_bytes(), self.corrected)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_reference_pruning_keeps_recent_and_active_entries_and_unrelated_files(self):
+        self.patch(sync, "_next_trim", 0)
+        self.patch(sync, "_MAX_REFERENCES", 2)
+        root = self.folder / "cache" / "lapse"
+        old, recent, current = [root / (n * 64) for n in "abc"]
+        for stamp, directory in enumerate((current, old, recent), start=1):
+            directory.mkdir(parents=True)
+            (directory / ("0" * 16 + ".spans")).write_bytes(b"cache")
+            os.utime(directory, (stamp, stamp))
+        keep = root / "other.sqlite3"
+        keep.write_bytes(b"unrelated")
+        sync._trim_references(root, current)
+        self.assertEqual(set(root.iterdir()), {current, recent, keep})
+
     @skipUnless(shutil.which("lapse") and shutil.which("ffmpeg"), "requires bundled media tools")
     def test_real_cli_with_embedded_reference(self):
         self.assertTrue(sync.available())
@@ -266,6 +318,24 @@ class SubtitleSync(TestCase):
         self.assertEqual(result["offset_ms"], 12000)
         self.assertEqual(self.output.read_bytes(), expected)
         self.assertEqual(self.sub.read_text(), "".join(original))
+
+        # A different file and shift must reuse the embedded timing, not the first offset.
+        spans, = (self.folder / "cache" / "lapse").glob("*/*.spans")
+        stored = spans.read_bytes()
+        self.assertTrue(stored)
+        os.utime(spans, (1, 1))
+        sync._recent.clear()
+        second = self.video.with_suffix(".zho.srt")
+        from app.subtitle_offset import shifted
+        second.write_bytes(shifted(self.sub.read_bytes(), ".srt", 5000))
+        self.enqueue(second)
+        self.wait(60)
+        result = sync.status(self.video, second)
+        self.assertEqual(result["state"], "synced", result)
+        self.assertEqual(result["offset_ms"], 7000)
+        self.assertEqual((self.folder / result["output"]).read_bytes(), expected)
+        self.assertGreater(spans.stat().st_mtime, 1)
+        self.assertEqual(spans.read_bytes(), stored)
 
 
 class RefreshItem(TestCase):

@@ -27,6 +27,8 @@ _MIN_SHIFT = 100
 _MAX_JOBS = 32
 _TIMEOUT = 1800
 _MARK = "校时版"
+_MAX_REFERENCES = 4096
+_next_trim = 0.0
 
 
 @lru_cache(maxsize=2)
@@ -127,6 +129,48 @@ def _publish(job, content):
     raise SubtitleError("同名校时版过多")
 
 
+def _trim_references(root, current):
+    """The serial worker touches a directory on use. Only prune LAPSE's own files."""
+    global _next_trim
+    now = time.monotonic()
+    if now < _next_trim:
+        return
+    _next_trim = now + 3600
+    older = []
+    for path in root.iterdir():
+        if path != current and re.fullmatch("[0-9a-f]{64}", path.name) and not path.is_symlink() and path.is_dir():
+            older.append((path.stat().st_mtime_ns, path))
+    for _, path in sorted(older, reverse=True)[_MAX_REFERENCES - 1:]:
+        try:
+            for entry in path.iterdir():
+                if re.fullmatch(r"[0-9a-f]{16}\.spans(?:\.tmp)?", entry.name):
+                    entry.unlink()
+            path.rmdir()
+        except OSError:
+            continue
+
+
+def _reference_cache(video):
+    # LAPSE keys by path, size, mtime, track and detector. Also isolate a replacement
+    # with the same name, length and timestamp using Row 9's video-only fingerprint.
+    root = Path(Config().get_config_path()).absolute() / "cache" / "lapse"
+    folder = root / fingerprint(video)
+    try:
+        if root.parent.is_symlink() or root.is_symlink() or folder.is_symlink():
+            return None
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if any(p.is_symlink() or not p.is_file() for p in folder.iterdir()):
+            return None
+        os.utime(folder, None)
+    except OSError:
+        return None
+    try:
+        _trim_references(root, folder)
+    except OSError:
+        pass  # Cleanup must not block a calibration.
+    return folder
+
+
 def _run(job):
     job.check()
     original = _read(job.subtitle)
@@ -141,9 +185,13 @@ def _run(job):
         source = Path(folder) / ("source" + ext)
         output = Path(folder) / ("result" + ext)
         source.write_bytes(original)
+        cache = _reference_cache(job.video)
+        args = ["lapse", str(job.video), str(source), "--output", str(output), "--json",
+                "--no-backup", "--no-sidecar", "--min-shift", str(_MIN_SHIFT), "--threads", "2"]
+        if cache is None:
+            args.append("--no-cache")
         proc = subprocess.run(
-            ["lapse", str(job.video), str(source), "--output", str(output), "--json",
-             "--no-backup", "--no-sidecar", "--no-cache", "--min-shift", str(_MIN_SHIFT), "--threads", "2"],
+            args, env={**os.environ, "LAPSE_CACHE": str(cache)} if cache else None,
             cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=_TIMEOUT,
         )
