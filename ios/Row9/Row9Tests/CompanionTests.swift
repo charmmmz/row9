@@ -257,6 +257,35 @@ struct CompanionTests {
         #expect(row.task?.summary == "下载完成")
     }
 
+    @Test @MainActor func movieFilesKeepCutAndSourceWithSelectedVersion() throws {
+        let holdings = try JSONDecoder().decode(FilmHoldings.self, from: Data("""
+            {"local":true,"complete":true,"server":"jellyfin","episodes":{},"versions":[
+              {"file_key":"first","file":"Film.2160p.mkv","resolution":"4K","source":"原盘封装","inferred":["source"],
+               "cut":{"name":"Final Cut","label":"最终剪辑版","matched":"Final.Cut"},
+               "original_file":"Film.1979.Final.Cut.2160p.BluRay.mkv","folder":"/Movies/Film"},
+              {"file_key":"second","file":"Film.1080p.mkv","resolution":"1080p","source":"蓝光",
+               "cut":{"name":"Redux","label":"加长版"}},
+              {"file_key":"third","file":"Film.web.mkv"}]}
+            """.utf8))
+        let first = holdings.versions[0]
+        #expect(first.cut?.matched == "Final.Cut")
+        #expect(first.movieDescription(multiple: false) == "原盘封装（推断）")
+        #expect(first.movieDescription(multiple: true) == "4K · 原盘封装（推断）")
+        #expect(holdings.versions[1].cut?.name == "Redux")
+        #expect(holdings.versions[1].original_file == nil)
+        #expect(holdings.versions[2].cut == nil)
+        let view = VStack {
+            FilmEditions(holdings: holdings, selection: .constant(0))
+            MovieFileName(file: first, canRead: true, expanded: .constant(true))
+        }
+        for width in [CGFloat(288), 355, 548, 834] {
+            let host = UIHostingController(rootView: view)
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 1000))
+            #expect(size.width <= width + 1 / host.traitCollection.displayScale)
+            #expect(size.height > 3 * 44)
+        }
+    }
+
     @Test func listAndDetailShareBadgesForOneVersion() throws {
         let data = Data(#"{"key":"MOV:1","title":"A","type":"MOV","local":true,"resolution":"4K","effect":"vision","enhanced":true,"sound":"atmos","carrier":"thd","best_audio":"DD+"}"#.utf8)
         let row = try JSONDecoder().decode(CompanionFilm.self, from: data)

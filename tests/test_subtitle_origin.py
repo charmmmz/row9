@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -80,6 +81,44 @@ class OriginalNameTest(TestCase):
                        dict(jellyfin_host=["/nas/other/" + self.video.name])):
             write(**change)
             self.assertIsNone(self.original())
+
+    def test_movie_editions_match_each_file_and_limit_original_names_by_permission(self):
+        from web.backend.film_detail import _versions
+
+        first = self.video
+        second = first.with_name("Film (2020) - 1080p.mkv")
+        second.write_bytes(b"redux")
+        release = "Film.2020.Final.Cut.2160p.REMUX.mkv"
+        self.add(release)
+        self.add("Film.2020.Redux.1080p.mkv", second)
+        row = SimpleNamespace(TMDBID="12", TITLE="Film")
+        info = {"MediaSources": [{"Path": str(second)}, {"Path": str(first)}]}
+        before = set(self.root.iterdir())
+        with patch("app.subtitle_files.Config") as config:
+            config.return_value.get_config.return_value = {"movie_path": [str(self.root)]}
+            redux, final = _versions(info, str(first), "", True, movie=row)
+            self.assertEqual([redux["cut"]["name"], final["cut"]["name"]], ["Redux", "Final Cut"])
+            self.assertEqual(final["original_file"], release)
+            self.assertEqual(final["cut"]["matched"], "Final.Cut")
+            self.assertNotIn(str(self.downloads), str(final))
+            limited = list(_versions(info, str(first), "", False, movie=row))[1]
+            self.assertEqual(limited["cut"], {"label": "最终剪辑版", "name": "Final Cut"})
+            self.assertNotIn("original_file", limited)
+            self.assertEqual(limited["folder"], "")
+            self.assertNotIn("cut", next(_versions(info, str(first), "", True)))
+            self.add("Film.2020.Directors.Cut.mkv")
+            ambiguous = next(_versions({}, str(first), "", True, movie=row))
+            self.assertNotIn("cut", ambiguous)
+            self.assertEqual(ambiguous["original_file"], "")
+            unchanged = self.root / release
+            unchanged.write_bytes(b"same name")
+            self.add(release, unchanged)
+            self.assertIsNone(original_filename(unchanged, "MOV", 12))
+            same = next(_versions({}, str(unchanged), "", True, movie=row))
+            self.assertEqual(same["cut"]["name"], "Final Cut")
+            self.assertEqual(same["original_file"], release)
+            self.assertEqual(set(self.root.iterdir()), before | {unchanged})
+            self.assertEqual(first.read_bytes(), b"movie")
 
     def test_invalid_and_duplicate_names_are_not_queries(self):
         for name in (self.video.name, "../secret.mkv", "/private/a.mkv", "folder\\movie.mkv",

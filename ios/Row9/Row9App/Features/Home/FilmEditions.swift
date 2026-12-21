@@ -44,6 +44,15 @@ extension FilmHoldings.Version {
     }
 
     var marks: [FilmFormat] { formats().marks }
+
+    func movieDescription(multiple: Bool) -> String {
+        func value(_ text: String?, _ key: String) -> String? {
+            guard let text = text?.filmText else { return nil }
+            return inferred?.contains(key) == true || (key == "source" && onlySourceInferred)
+                ? "\(text)（推断）" : text
+        }
+        return filmLine(multiple ? value(resolution, "resolution") : nil, value(source, "source"))
+    }
 }
 
 // A single logo within the technical video or audio rows.
@@ -68,17 +77,26 @@ struct FilmEditions: View {
     var filters: ShelfFilters?
     var open: ((Int) -> Void)?
     private var versions: [FilmHoldings.Version] { holdings.files(episode: episode) }
+    private var movieFiles: Bool { episode == nil && (selection != nil || filters != nil) }
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let selection, versions.indices.contains(selection.wrappedValue) {
+            if movieFiles {
+                ForEach(versions.enumerated().map { MovieRow(index: $0.offset, file: $0.element) }) { row in
+                    if versions.count == 1 && selection != nil {
+                        movieLabel(row, multiple: false)
+                    } else {
+                        movieButton(row)
+                    }
+                }
+            } else if let selection, versions.indices.contains(selection.wrappedValue) {
                 edition(selection.wrappedValue)
             } else {
                 if !versions.isEmpty { edition(0) }
                 if versions.count >= 2 { edition(1) }
             }
-            if selection == nil, versions.count > 2 {
+            if !movieFiles, selection == nil, versions.count > 2 {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(2..<versions.count, id: \.self) { number in
                         edition(number)
@@ -89,7 +107,7 @@ struct FilmEditions: View {
             if !holdings.complete && episode == nil {
                 Text("未能获取完整版本信息").font(.caption).foregroundStyle(Cinema.quiet).padding(.top, 13)
             }
-            if selection == nil, versions.count > 2 {
+            if !movieFiles, selection == nil, versions.count > 2 {
                 CinemaDisclosureButton(
                     expanded: $expanded,
                     title: expanded ? "收起 \(versions.count) 个版本" : "全部 \(versions.count) 个版本"
@@ -97,6 +115,74 @@ struct FilmEditions: View {
                 .accessibilityIdentifier("detail.moreEditions")
             }
         }
+    }
+
+    private struct MovieRow: Identifiable {
+        let index: Int
+        let file: FilmHoldings.Version
+        var id: String {
+            "\(file.item_id ?? ""):\(file.file_key?.filmText ?? file.file?.filmText ?? String(index))"
+        }
+    }
+
+    private func movieButton(_ row: MovieRow) -> some View {
+        let selected = selection?.wrappedValue == row.index
+        return Button {
+            if let selection { selection.wrappedValue = row.index } else { open?(row.index) }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: selected ? "smallcircle.filled.circle" : "circle")
+                    .font(.subheadline)
+                    .foregroundStyle(selected ? Cinema.accent : Cinema.quiet)
+                    .accessibilityHidden(true)
+                movieLabel(row, multiple: true)
+            }
+            .padding(.horizontal, 11).padding(.vertical, 9)
+            .frame(minHeight: 44)
+            .background(selected ? Cinema.accent.opacity(0.085) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("detail.version.\(row.index)")
+    }
+
+    private func movieLabel(_ row: MovieRow, multiple: Bool) -> some View {
+        let file = row.file
+        let title = file.cut?.label ?? (multiple ? "版本 \(row.index + 1)" : "电影文件")
+        let description = file.movieDescription(multiple: multiple)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                let name = HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    if let cut = file.cut {
+                        Text(cut.name).font(.system(.footnote, design: .serif).italic()).foregroundStyle(Cinema.quiet)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        name
+                        Spacer(minLength: 18)
+                        if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
+                    }
+                    .frame(minWidth: 360)
+                    VStack(alignment: .leading, spacing: 3) {
+                        name
+                        if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
+                    }
+                }
+                if let filters {
+                    Text(subtitleStatus(file)).font(.caption)
+                        .foregroundStyle(filters.matches(file) ? Cinema.accent : Cinema.quiet)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let size = file.size?.filmText {
+                Text(size).font(.footnote.monospacedDigit()).fixedSize()
+            }
+        }
+        .foregroundStyle(Cinema.ink).multilineTextAlignment(.leading)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func edition(_ index: Int) -> some View {

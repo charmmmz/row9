@@ -80,6 +80,8 @@ export type StreamField = { label: string; value: string; unit?: string }
 export type StreamDetails = { video: StreamField[]; audio: Record<string, StreamField[]> }
 export type StreamProbe = { kind: 'MOV' | 'TV'; item: string; season: number; key: string }
 export type Version = Specs & {
+  cut?: { name: string; label: string; matched?: string }
+  original_file?: string
   specs?: VersionSpecs
   video_detail?: string
   stream_details?: StreamDetails

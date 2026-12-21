@@ -10,6 +10,9 @@ from app.db.media_db import MediaDb
 from app.media import DouBan, Media
 from app.media.jellyfin_metadata import film_metadata
 from app.mediaserver import MediaServer
+from app.movie_cut import movie_cut
+from app.subtitle_files import local_video
+from app.subtitle_origin import original_filename
 from app.utils.types import MediaType
 from app.library_specs import source_specs
 from app.stream_details import probe_fields, stream_fields, stream_key
@@ -162,7 +165,25 @@ def version_sources(info, path):
         yield hashlib.sha256(repr(identity).encode()).hexdigest(), source, streams, file
 
 
-def _versions(info, path, url, expose_paths, *, probe=None, item_id=None):
+def _movie_origin(file, movie, expose_paths):
+    """Look up this exact copy only. Never send download paths to the client."""
+    try:
+        video = local_video(file, "MOV")
+        original = original_filename(video, "MOV", getattr(movie, "TMDBID", None), include_same=True) if video else None
+    except (OSError, ValueError, RuntimeError):
+        # A disconnected mount must not prevent inspecting the media server's streams.
+        return {}
+    fields = {"original_file": original or ""} if expose_paths else {}
+    if original:
+        cut = movie_cut(original, getattr(movie, "TITLE", None), getattr(movie, "ORGIN_TITLE", None))
+        if cut:
+            if not expose_paths:
+                del cut["matched"]
+            fields["cut"] = cut
+    return fields
+
+
+def _versions(info, path, url, expose_paths, *, probe=None, item_id=None, movie=None):
     for key, source, streams, file in version_sources(info, path):
         spec = source_specs(source, streams, file)
         audio = [s for s in streams or [] if s.get("Type") == "Audio"]
@@ -185,6 +206,8 @@ def _versions(info, path, url, expose_paths, *, probe=None, item_id=None):
             # Jellyfin also returns an empty stream list before probing a file.
             "subtitles": [subtitle_track(s) for s in streams if s.get("Type") == "Subtitle"] if streams else None,
         }
+        if movie is not None and file:
+            version.update(_movie_origin(file, movie, expose_paths))
         # A TMDB result may combine several library rows. Keep the owning movie
         # or series on each file, even before probing or when MediaInfo is absent.
         if item_id and info:
@@ -295,12 +318,12 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False)
                 if not info:
                     result["complete"] = False
                 result["versions"].extend(_versions(info or {}, row.PATH, url, expose_paths,
-                                                    probe=probe, item_id=row.ITEM_ID))
+                                                    probe=probe, item_id=row.ITEM_ID, movie=row))
         except Exception as exc:
             log.warn(f"【影片详情】无法读取完整馆藏：{type(exc).__name__}")
             result["complete"] = False
             if kind == "MOV":
-                result["versions"].extend(_versions({}, row.PATH, url, expose_paths))
+                result["versions"].extend(_versions({}, row.PATH, url, expose_paths, movie=row))
         if metadata and server.value == "Jellyfin" and row.ITEM_ID == source:
             try:
                 # Movie versions already supplied the item. Episodes do not describe their series.

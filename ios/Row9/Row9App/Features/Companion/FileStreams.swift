@@ -2,6 +2,7 @@ import SwiftUI
 
 struct FileStreams: View {
     let file: FilmHoldings.Version
+    let movie: Bool
     let session: CompanionSession
     let title: String
     let target: SubtitleTarget?
@@ -23,6 +24,9 @@ struct FileStreams: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if movie {
+                MovieFileName(file: file, canRead: session.can("媒体整理"), expanded: $fileOpen)
+            }
             Divider()
             let fields = file.videoFields(details)
             let picture = file.videoFormats
@@ -34,22 +38,27 @@ struct FileStreams: View {
                     StreamFields(fields: fields).padding(.horizontal, 14)
                 }.cinemaReveal(videoOpen)
             }
+            if movie, !file.onlySourceInferred, let note = file.inference_note?.filmText {
+                Text("推断项 · \(note)").font(.caption).foregroundStyle(Cinema.quiet).padding(.bottom, 8)
+            }
             audio
             subtitles
-            Divider()
-            StreamHeader(title: "文件", icon: "doc", summary: file.containerLabel, expanded: $fileOpen)
-            VStack(alignment: .leading, spacing: 6) {
-                if file.onlySourceInferred {
-                    Text(file.source?.filmText.map { "片源 · \($0)（推断）" } ?? "片源根据文件名推断")
-                        .foregroundStyle(Cinema.quiet)
+            if !movie {
+                Divider()
+                StreamHeader(title: "文件", icon: "doc", summary: file.containerLabel, expanded: $fileOpen)
+                VStack(alignment: .leading, spacing: 6) {
+                    if file.onlySourceInferred {
+                        Text(file.source?.filmText.map { "片源 · \($0)（推断）" } ?? "片源根据文件名推断")
+                            .foregroundStyle(Cinema.quiet)
+                    }
+                    Text(file.file?.filmText ?? "未提供文件名")
+                    if session.can("媒体整理"), let folder = file.folder?.filmText {
+                        Text(folder).foregroundStyle(Cinema.quiet)
+                    }
                 }
-                Text(file.file?.filmText ?? "未提供文件名")
-                if session.can("媒体整理"), let folder = file.folder?.filmText {
-                    Text(folder).foregroundStyle(Cinema.quiet)
-                }
+                .font(.footnote).textSelection(.enabled).padding(.bottom, 12)
+                .cinemaReveal(fileOpen)
             }
-            .font(.footnote).textSelection(.enabled).padding(.bottom, 12)
-            .cinemaReveal(fileOpen)
         }
         .task(id: file.stream_probe) {
             guard let target = file.stream_probe else { return }
@@ -213,6 +222,70 @@ private struct StreamList<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 14))
             .padding(.bottom, 8)
+    }
+}
+
+struct MovieFileName: View {
+    let file: FilmHoldings.Version
+    let canRead: Bool
+    @Binding var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var canExpand: Bool {
+        canRead && (file.original_file != nil || file.folder?.filmText != nil)
+    }
+
+    var body: some View {
+        if canExpand {
+            Button {
+                withAnimation(CinemaDisclosure.motion(reduceMotion: reduceMotion)) { expanded.toggle() }
+            } label: {
+                name.contentShape(Rectangle())
+            }
+            .buttonStyle(CinemaDisclosure.PressStyle(color: Cinema.quiet))
+            .accessibilityIdentifier("detail.filename")
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            VStack(alignment: .leading, spacing: 5) {
+                if let source = file.original_file {
+                    Text("整理前文件名").font(.caption).foregroundStyle(Cinema.quiet)
+                    Text(releaseName(source))
+                }
+                if let folder = file.folder?.filmText {
+                    Text("所在目录").font(.caption).foregroundStyle(Cinema.quiet)
+                        .padding(.top, file.original_file == nil ? 0 : 5)
+                    Text(folder)
+                }
+            }
+            .font(.footnote).textSelection(.enabled)
+            .padding(13).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.bottom, 13).cinemaReveal(expanded)
+        } else {
+            name.foregroundStyle(Cinema.quiet).textSelection(.enabled)
+        }
+    }
+
+    private var name: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "doc").accessibilityHidden(true)
+            Text(file.file?.filmText ?? "未提供文件名")
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if canExpand {
+                Image(systemName: "chevron.down").font(.caption2.bold())
+                    .rotationEffect(.degrees(expanded ? 180 : 0)).accessibilityHidden(true)
+            }
+        }
+        .font(.footnote).padding(.vertical, 7).frame(minHeight: 44)
+    }
+
+    private func releaseName(_ source: String) -> AttributedString {
+        var text = AttributedString(source.filmText ?? "未找到可核对的整理记录")
+        if let marker = file.cut?.matched?.filmText, let range = text.range(of: marker, options: .backwards) {
+            text[range].foregroundColor = Cinema.accent
+            text[range].font = .footnote.weight(.semibold)
+        }
+        return text
     }
 }
 

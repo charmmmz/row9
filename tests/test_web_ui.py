@@ -743,6 +743,36 @@ class WebUiTest(TestCase):
 
     @patch("web.backend.film_detail.MediaDb")
     @patch("web.backend.film_detail.MediaServer")
+    def test_web_and_mobile_show_movie_cuts_without_exposing_private_history(self, server, db):
+        self.login()
+        db.return_value.film_rows.return_value = [
+            SimpleNamespace(ITEM_ID="film", PATH="/movies/Film.mkv", TMDBID="42", TITLE="Film")]
+        media = server.return_value
+        media.get_type.return_value.value = "Jellyfin"
+        media.get_web_item_url.return_value = ""
+        media.get_iteminfo.return_value = {"Id": "film", "Path": "/movies/Film.mkv"}
+        path = "/films/MOV/42/library?item=film"
+        release = "Film.1979.Final.Cut.2160p.private-group.mkv"
+        with patch("web.backend.film_detail.local_video", return_value="/movies/Film.mkv"), \
+                patch("web.backend.film_detail.original_filename", return_value=release), \
+                patch("web.security.token_user", return_value=self.user):
+            for organize in (False, True):
+                self.user.pris = "媒体整理,我的媒体库" if organize else "我的媒体库"
+                web = self.client.get("/api/web" + path).json["versions"][0]
+                app = self.client.get("/api/v1/mobile/companion" + path,
+                                      headers={"Authorization": "personal-test"}).json["versions"][0]
+                self.assertEqual(web, app)
+                self.assertEqual(web["cut"]["name"], "Final Cut")
+                if organize:
+                    self.assertEqual(web["original_file"], release)
+                    self.assertEqual(web["cut"]["matched"], "Final.Cut")
+                else:
+                    self.assertNotIn("original_file", web)
+                    self.assertNotIn("matched", web["cut"])
+                    self.assertNotIn("private-group", str(web))
+
+    @patch("web.backend.film_detail.MediaDb")
+    @patch("web.backend.film_detail.MediaServer")
     def test_jellyfin_metadata_reuses_movie_request_and_is_scoped_to_selected_version(self, server, db):
         self.login()
         path = "/films/MOV/42/library?item=b&metadata=1"

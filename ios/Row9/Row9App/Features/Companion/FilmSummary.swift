@@ -620,20 +620,22 @@ struct FilmSummary: View {
 
     private var collection: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                if fetching && holdings == nil {
-                    CinemaLoading("正在核对馆藏")
-                } else if let holdings, holdings.local, !film.isTV, !holdings.versions.isEmpty {
-                    Text("馆藏版本").font(Cinema.heading(22)).accessibilityAddTraits(.isHeader)
-                } else {
-                    Label(spec, systemImage: "books.vertical").font(.headline)
-                }
-                Spacer()
-                if let playback {
-                    Button {
-                        openURL(playback)
-                    } label: {
-                        Label("打开", systemImage: "play.fill").font(.footnote).frame(minHeight: 44)
+            if let holdings, holdings.local, !film.isTV, !holdings.versions.isEmpty {
+                movieHeader(holdings)
+            } else {
+                HStack {
+                    if fetching && holdings == nil {
+                        CinemaLoading("正在核对馆藏")
+                    } else {
+                        Label(spec, systemImage: "books.vertical").font(.headline)
+                    }
+                    Spacer()
+                    if let playback {
+                        Button {
+                            openURL(playback)
+                        } label: {
+                            Label("打开", systemImage: "play.fill").font(.footnote).frame(minHeight: 44)
+                        }
                     }
                 }
             }
@@ -652,7 +654,7 @@ struct FilmSummary: View {
             if let holdings, let file = currentFile, let selection = Binding($version) {
                 FilmEditions(holdings: holdings, episode: currentEpisode, selection: selection, filters: shelfFilters)
                 let target = SubtitleTarget(film: film, file: file, season: number, episode: currentEpisode)
-                FileStreams(file: file, session: session, title: film.title, target: target) { target, listing in
+                FileStreams(file: file, movie: !film.isTV, session: session, title: film.title, target: target) { target, listing in
                     self.holdings?.updateSubtitles(listing, for: target, season: number)
                 }
                 .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(selection.wrappedValue))")
@@ -675,6 +677,29 @@ struct FilmSummary: View {
                 Text(description).font(.caption).foregroundStyle(Cinema.quiet)
             }
         }.padding(.vertical, 15)
+    }
+
+    private func movieHeader(_ holdings: FilmHoldings) -> some View {
+        let server = (holdings.media_server ?? holdings.server ?? film.media_server)?.lowercased()
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 9))
+        return layout {
+            Text("馆藏版本").font(Cinema.heading(22)).accessibilityAddTraits(.isHeader)
+            let brand = ["emby": "Emby", "jellyfin": "Jellyfin", "plex": "Plex"][server ?? ""] ?? "媒体库"
+            let label = MediaServerBrandLabel(mediaServer: server, title: brand, iconSize: 14)
+                .font(.caption.weight(.semibold)).foregroundStyle(Cinema.quiet)
+            if let playback {
+                Button { openURL(playback) } label: { label.frame(minHeight: 44) }
+                    .buttonStyle(.plain).accessibilityHint("打开所选版本")
+            } else {
+                label
+            }
+            Rectangle().stroke(Cinema.quiet.opacity(0.3), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                .frame(height: 1).layoutPriority(-1).accessibilityHidden(true)
+            if legacyActions == nil, session.can("资源搜索"), let mediaID = film.mediaID {
+                searchButton(ResourceSearchSubject(type: film.type, mediaID: mediaID, season: nil), inFiles: true)
+            }
+        }
     }
 
     private var actions: some View {
@@ -753,7 +778,7 @@ struct FilmSummary: View {
         }
     }
 
-    private func searchButton(_ subject: ResourceSearchSubject) -> some View {
+    private func searchButton(_ subject: ResourceSearchSubject, inFiles: Bool = false) -> some View {
         let searches = session.resourceSearches
         let submitted = searches.entry(for: subject)
         let submitting = searches.submitting.contains(subject)
@@ -769,12 +794,16 @@ struct FilmSummary: View {
                 }
             }
         } label: {
-            let title = submitting ? "提交中…" : submitted == nil ? "查找资源" : "查看结果"
+            let title = submitting ? "提交中…" : submitted == nil ? (inFiles ? "查找版本" : "查找资源") : "查看结果"
             let symbol = submitted == nil ? "magnifyingglass" : "list.bullet"
-            FilmControlLabel(title: title, symbol: symbol)
+            if inFiles {
+                Label(title, systemImage: symbol).font(.footnote).foregroundStyle(Cinema.accent).frame(minHeight: 44)
+            } else {
+                FilmControlLabel(title: title, symbol: symbol)
+            }
         }
         .disabled(submitting)
-        .accessibilityIdentifier("detail.search")
+        .accessibilityIdentifier(inFiles ? "detail.findVersion" : "detail.search")
         .accessibilityHint(submitted == nil ? "查找可用资源" : "已提交后台搜索，可在资源搜索历史查看")
     }
 

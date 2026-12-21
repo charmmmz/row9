@@ -41,6 +41,26 @@ export type ShelfItem = Film & { type: 'MOV' | 'TV'; seasons: Record<string, num
 export type Shelf = { items: ShelfItem[]; server: string; needsIndex: boolean }
 export type Edition = Version & Specs & { languages?: string[] }
 
+export function movieEdition(file: Edition, index: number, multiple: boolean) {
+  const source = file.source && (file.inferred?.includes('source') || file.inference_note === '片源')
+    ? file.source + '（推断）' : file.source
+  const resolution = file.resolution && file.inferred?.includes('resolution')
+    ? file.resolution + '（推断）' : file.resolution
+  return {
+    title: file.cut?.label || (multiple ? '版本 ' + (index + 1) : '电影文件'),
+    version: file.cut?.name,
+    description: [multiple && resolution, source].filter(Boolean).join(' · '),
+  }
+}
+
+export function originalNameParts(file: Edition) {
+  const name = file.original_file || ''
+  const marker = file.cut?.matched
+  const start = marker ? name.lastIndexOf(marker) : -1
+  if (!marker || start < 0) return { before: name }
+  return { before: name.slice(0, start), marker, after: name.slice(start + marker.length) }
+}
+
 export function editionIndex(versions: Version[], selection?: Film['initialVersion']) {
   const { fileKey, index = 0 } = selection ?? {}
   if (fileKey) return Math.max(0, versions.findIndex(v => v.file_key === fileKey))

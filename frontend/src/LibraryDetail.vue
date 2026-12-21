@@ -221,7 +221,7 @@ watch(
         @find="emit('find', tv ? season : 0, tv ? episode : 0)"
         @subscribe="emit('subscribe', tv ? season : 0)"
       />
-      <div v-if="tv || versions.length > 1 || !active" class="lib-flex lib-subhead">
+      <div class="lib-flex lib-subhead">
         <template v-if="tv">
           <label
             >第 {{ season }} 季<ChevronDown /><select
@@ -242,7 +242,7 @@ watch(
             </select></label
           >
         </template>
-        <strong v-else>版本与文件</strong>
+        <strong v-else>{{ active ? '馆藏版本' : '版本与文件' }}</strong>
         <small v-if="versions.length > 1">{{ versions.length }} 个版本</small>
       </div>
       <div

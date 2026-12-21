@@ -5,7 +5,27 @@ import { formatStyle, losslessAspect, trackStyle } from '../src/formatMetrics.ts
 import {
   badges, guideMarks, formats, formatGroups, groupAudio, audioMark, emptyFilters, pick, subset, order, seasonList,
   listFormats, searchFormats, activityFormats, editionFormats, editionIndex, editionSubtitles, releaseFormats, videoFields, audioFields,
+  movieEdition, originalNameParts,
 } from '../src/library.ts'
+
+test('movie summaries and highlighted release markers belong only to the selected version', () => {
+  const movie = {
+    resolution: '4K', source: '原盘封装', inferred: ['source'],
+    cut: { label: '最终剪辑版', name: 'Final Cut', matched: 'Final.Cut' },
+    original_file: 'The.Final.Cut.2004.Final.Cut.2160p.mkv',
+  }
+  assert.deepEqual(movieEdition(movie, 0, false), {
+    title: '最终剪辑版', version: 'Final Cut', description: '原盘封装（推断）',
+  })
+  assert.equal(movieEdition(movie, 1, true).description, '4K · 原盘封装（推断）')
+  assert.deepEqual(originalNameParts(movie), {
+    before: 'The.Final.Cut.2004.', marker: 'Final.Cut', after: '.2160p.mkv',
+  })
+  assert.equal(movieEdition({}, 2, true).title, '版本 3')
+  assert.equal(movieEdition({}, 0, false).title, '电影文件')
+  assert.deepEqual(originalNameParts({ cut: movie.cut }), { before: '' })
+  assert.deepEqual(originalNameParts({ original_file: 'Film.mkv', cut: movie.cut }), { before: 'Film.mkv' })
+})
 
 test('header playback and file inspection resolve the same edition after a refresh', () => {
   const versions = [{ file_key: 'a' }, { file_key: 'b' }]

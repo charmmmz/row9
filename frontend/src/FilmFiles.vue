@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
 import FilmListFormats from './FilmListFormats.vue'
+import ProviderMark from './ProviderMark.vue'
 import { editionFormats, editionIndex, editionSubtitles } from './library'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { ChevronDown, FileVideo, Search } from '@lucide/vue'
-import { allowed, serverName, title, type Download, type Film } from './api'
+import { allowed, playLink, serverName, title, type Download, type Film } from './api'
 import type { Holdings } from './filmDetail'
 import { taskLabel } from './filmStatus'
 import DownloadRing from './DownloadRing.vue'
@@ -31,7 +32,8 @@ const versions = computed(() =>
 const selection = defineModel<Film['initialVersion']>('selection')
 const index = computed(() => editionIndex(versions.value, selection.value))
 const current = computed(() => versions.value[index.value])
-const formats = computed(() => versions.value.length === 1 && current.value ? editionFormats(current.value) : undefined)
+const playback = computed(() => current.value && playLink({ ...props.film, media_server_url: current.value.url }))
+const formats = computed(() => tv.value && versions.value.length === 1 && current.value ? editionFormats(current.value) : undefined)
 const target = computed(() => allowed('我的媒体库')
   ? editionSubtitles(props.film, props.stock, current.value, props.season, props.episode)
   : undefined)
@@ -60,8 +62,15 @@ function subtitleBack(event: KeyboardEvent) {
 </script>
 <template>
   <section aria-label="版本与文件">
-    <div class="fd-spread">
-      <label v-if="tv && episodes.length" class="fd-select">
+    <div :class="!tv && current ? 'fd-section-head movie-head' : 'fd-spread'">
+      <h3 v-if="!tv && current" class="fd-heading">
+        馆藏版本
+        <component :is="playback ? 'a' : 'span'" class="movie-server" :href="playback || undefined"
+          :title="playback ? '在 ' + serverName(film) + ' 中打开条目' : undefined" target="_blank" rel="noopener noreferrer">
+          <ProviderMark :name="serverName(film)" />{{ serverName(film) }}
+        </component>
+      </h3>
+      <label v-else-if="tv && episodes.length" class="fd-select">
         S{{ season }} · 第 {{ episode }} 集 <ChevronDown />
         <select
           aria-label="选择集数"
@@ -119,6 +128,19 @@ function subtitleBack(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+.film-detail .movie-head { margin-top: 0; gap: 10px; flex-wrap: wrap }
+.movie-head .fd-heading { gap: 10px; white-space: nowrap }
+.movie-head .fd-heading .movie-server {
+  --provider-size: 14px;
+  --mark-ink: currentColor;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--quiet);
+  font: 600 13px/1.4 system-ui, sans-serif;
+}
+.movie-head .fd-heading a.movie-server:hover { color: var(--signal) }
+.film-detail .movie-head .fd-link { color: var(--signal) }
 .lib.fd-library {
   container: edition / inline-size;
   min-height: 0;

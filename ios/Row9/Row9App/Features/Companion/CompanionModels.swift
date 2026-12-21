@@ -303,6 +303,13 @@ struct FilmCatalog: Decodable {
 
 struct FilmHoldings: Decodable {
     struct Version: Decodable {
+        struct Cut: Decodable {
+            let name, label: String
+            let matched: String?
+        }
+        let cut: Cut?
+        let original_file: String?
+
         struct StreamField: Decodable, Identifiable, Equatable {
             let label: String
             let value: String

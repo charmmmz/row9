@@ -32,7 +32,7 @@ def _safe_name(name):
             and Path(name).suffix.lower() in VIDEO_EXTENSIONS)
 
 
-def _resolve(video, records, identity):
+def _resolve(video, records, identity, *, include_same=False):
     direct, migrated = [], []
     for row in records:
         if not _safe_name(row.get("SOURCE_FILENAME")):
@@ -72,16 +72,16 @@ def _resolve(video, records, identity):
     names = verified or recorded
     if len(names) == 1:
         name = names.pop()
-        if Path(name).stem.casefold() != video.stem.casefold():
+        if include_same or Path(name).stem.casefold() != video.stem.casefold():
             return name
     return None
 
 
-def original_filename(video, kind, tmdbid):
+def original_filename(video, kind, tmdbid, *, include_same=False):
     """History is optional. Never match on title, TMDB ID or basename alone."""
     try:
         identity = tmdb_key(kind, tmdbid)
-        return _resolve(video, _records(video, identity), identity)
+        return _resolve(video, _records(video, identity), identity, include_same=include_same)
     except (OSError, SQLAlchemyError, ValueError, TypeError, KeyError) as error:
-        log.warn(f"【字幕搜索】无法核对整理前的文件名：{type(error).__name__}")
+        log.warn(f"【整理记录】无法核对整理前的文件名：{type(error).__name__}")
         return None

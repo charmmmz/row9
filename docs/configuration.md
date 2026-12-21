@@ -118,6 +118,8 @@ Docker 镜像已包含 MediaInfo。直接运行源码时，可将 `mediainfo` �
 
 `{cut}` 读取整理前文件名里的明确标记。例如 `Apocalypse.Now.1979.Final.Cut.2160p.BluRay.mkv` 会生成 `Apocalypse Now (1979) - Final Cut - 2160p BluRay.mkv`。还可识别 Director's Cut、Extended Edition、Extended Cut、Redux、Theatrical Cut、Unrated 和 Uncut 等标记。标记缺失或相互冲突时，省略剪辑版名和前面的分隔符。`{edition}` 继续表示片源和特效。已有自定义格式不会自动添加 `{cut}`。
 
+已入库的电影无需重新整理。Web、iPhone 和 iPad 的「版本与文件」会按所选文件核对整理记录。媒体服务器路径无法对应到唯一的本地文件、记录缺失或有歧义时，保留文件名和可用规格，不根据时长或大小猜测版本。有「媒体整理」权限的账号可展开文件名，核对整理前文件名和当前所在目录。
+
 ## 检索与订阅
 
 - 配置内建索引器，或填写 Jackett / Prowlarr 地址和 API Key。在站点维护里为有权访问的站点配置 RSS 和认证信息。
