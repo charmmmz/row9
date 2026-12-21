@@ -797,6 +797,21 @@ class WebSubtitles(TestCase):
         self.assertEqual(self.old.read_bytes(), self.content)
         self.assertEqual(len(list(self.root.glob("*.srt"))), 1)
 
+    def test_member_failure_saves_only_the_confirmed_subtitle_from_its_parent(self):
+        url = "https://file1.assrt.net/pack?token=private"
+        self.downloads.return_value[0]["archive_url"] = url
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("Demo.cht.srt", self.content + b"other")
+            archive.writestr("pack/Demo.chs.srt", self.content)
+        plan = self.plan()
+        self.fetch.assert_not_called()
+        self.fetch.side_effect = [SubtitleError("missing", 502), data.getvalue()]
+        self.save(plan)
+        self.assertEqual(self.fetch.call_args.args[0], url)
+        self.assertEqual(self.old.read_bytes(), self.content)
+        self.assertEqual(list(self.root.glob("*.srt")), [self.old])
+
     def test_malformed_payload_or_changed_provider_file_is_not_written(self):
         plan = self.plan()
         self.fetch.return_value = b"<html>unavailable</html>"
@@ -903,7 +918,7 @@ class AssrtEpisodeTest(TestCase):
 
     def test_skip_unusable_archives_but_keep_exposed_members(self):
         api = Assrt("test")
-        archive = {"filename": "demo.rar", "url": "https://file0.assrt.net/a"}
+        archive = {"filename": "demo.7z", "url": "https://file0.assrt.net/a"}
         member = {"f": "demo.srt", "url": "http://file1.assrt.net/b"}
         with patch.object(api, "search_subtitles", return_value=[{"id": 1}, {"id": 2}]), \
                 patch.object(api, "get_subtitle_detail", side_effect=[[archive], [{**archive, "filelist": [member]}]]):

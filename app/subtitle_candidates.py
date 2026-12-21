@@ -1,22 +1,21 @@
 """Manual subtitle selection for a single verified library file."""
 
-import io
 import re
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
+import log
 from app.helper.assrt import Assrt, AssrtError
 from app.media import Media
 from app.subtitle import subtitle_language_tag
+from app.subtitle_archive import MAX_BYTES, RAR_HEADERS, ZIP_HEADERS, SubtitleArchive
 from app.subtitle_files import SubtitleError, digest
 from app.utils.types import MediaType
 from config import Config, RMT_MEDIAEXT, RMT_SUBEXT
 
-MAX_BYTES = 8 * 1024 * 1024
 _EPISODE = re.compile(r"(?i)(?:s(\d{1,3})[ ._-]*e|(?<!\d)(\d{1,3})x)(\d{1,4})(?!\d)")
 _SEASON = re.compile(r"(?i)(?<![a-z0-9])s(\d{1,3})(?!\d)|第\s*(\d{1,3})\s*季")
 
@@ -181,7 +180,8 @@ def _fetch(url, base_url):
                 url = urljoin(url, response.headers["Location"])
                 continue
             if response.status_code in (404, 410):
-                raise SubtitleError("Assrt 找不到这个字幕文件，请换一个候选", 502)
+                log.info(f"【片库字幕】Assrt 下载链接返回 HTTP {response.status_code}")
+                raise SubtitleError("Assrt 下载链接失效，请换一个候选", 502)
             if response.status_code != 200:
                 break
             content = bytearray()
@@ -198,6 +198,8 @@ def _fetch(url, base_url):
 def _check_content(data, ext):
     if not data or len(data) > MAX_BYTES:
         raise SubtitleError("字幕为空或超出大小限制", 422)
+    if data.startswith(RAR_HEADERS + ZIP_HEADERS):
+        raise SubtitleError("收到压缩包，未取得可用的字幕文件", 422)
     # Only check structural ASCII markers; preserve original encoding and line endings.
     sample = data.decode("utf-16", errors="ignore") if data.startswith((b"\xff\xfe", b"\xfe\xff")) \
         else data.decode("ascii", errors="ignore")
@@ -205,6 +207,51 @@ def _check_content(data, ext):
     if not re.search(pattern, sample) or re.search(r"(?i)<(?:!doctype|html)\b", sample[:256]):
         raise SubtitleError("文件内容与字幕格式不符，请更换候选", 422)
     return data
+
+
+class AssrtDownload:
+    """Preview and read a single Assrt result, using only its own parent as fallback."""
+
+    def __init__(self, download, base_url):
+        self.base_url = base_url
+        self.url = download["url"]
+        self.parent = download.get("archive_url")
+        self.name = _filename(download.get("filename"))
+        self.archive = None
+        self.members = {}
+        if not _label(self.name):
+            return
+        ext = PurePosixPath(self.name).suffix.lower()
+        if ext in (".zip", ".rar"):
+            self.archive = SubtitleArchive(self._download(self.url))
+            self.members = self.archive.members
+        elif ext in RMT_SUBEXT:
+            self.members = {download["filename"]: None}
+
+    def _download(self, url):
+        try:
+            return _fetch(url, self.base_url)
+        except requests.RequestException:
+            raise SubtitleError("Assrt 下载失败，请稍后重试", 502) from None
+
+    def read(self, member):
+        if member not in self.members:
+            raise SubtitleError("字幕候选已更新，请重新搜索")
+        ext = PurePosixPath(member).suffix.lower()
+        if self.archive:
+            return _check_content(self.archive.read(member), ext)
+        try:
+            data = self._download(self.url)
+            if data.startswith(RAR_HEADERS + ZIP_HEADERS):
+                data = SubtitleArchive(data).matching(member)
+            return _check_content(data, ext)
+        except SubtitleError:
+            if not self.parent or self.parent == self.url:
+                raise
+        archive = SubtitleArchive(self._download(self.parent))
+        content = _check_content(archive.matching(member), ext)
+        log.info("【片库字幕】Assrt 单文件下载失败，已从完整字幕包取回所选字幕")
+        return content
 
 
 class CandidateSource:
@@ -245,39 +292,18 @@ class CandidateSource:
     def options(self, sid, episode, release, chosen=None):
         """Only read an archive in memory. Never unpack provider paths into a directory."""
         for download in self.api.get_downloads(sid):
-            name = _filename(download.get("filename"))
-            if not _label(name):
-                continue
-            archive = name.lower().endswith(".zip")
-            data = None
-            if archive:
-                data = _fetch(download["url"], self.base_url)
-                with zipfile.ZipFile(io.BytesIO(data)) as z:
-                    entries = [(m.filename, m.CRC) for m in z.infolist()
-                               if not m.is_dir() and m.file_size <= MAX_BYTES and not m.flag_bits & 1]
-                    if len(entries) > 512:
-                        raise SubtitleError("压缩包文件过多，请更换候选", 422)
-            else:
-                entries = [(name, None)]
-            for member, crc in entries:
+            source = AssrtDownload(download, self.base_url)
+            for member, stamp in source.members.items():
                 filename = _label(member)
                 ext = PurePosixPath(filename).suffix.lower()
-                if ext not in RMT_SUBEXT or not _episode_matches(filename, episode, name + " " + release):
+                if ext not in RMT_SUBEXT or not _episode_matches(filename, episode, source.name + " " + release):
                     continue
                 tag = subtitle_language_tag(filename, download.get("language"))
-                key = digest((sid, name, member, crc, tag))
+                key = digest((sid, source.name, member, stamp, tag))
                 if chosen is None:
                     yield key, filename, tag, ext
                 elif key == chosen:
-                    if archive:
-                        with zipfile.ZipFile(io.BytesIO(data)) as z:
-                            if z.namelist().count(member) != 1:
-                                raise SubtitleError("压缩包中有重名文件，请更换候选", 422)
-                            with z.open(member) as sub:
-                                content = sub.read(MAX_BYTES + 1)
-                    else:
-                        content = _fetch(download["url"], self.base_url)
-                    yield _check_content(content, ext)
+                    yield source.read(member)
                     return
 
 

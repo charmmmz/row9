@@ -129,6 +129,10 @@ class Assrt:
                         "url": url,
                         "filename": filename
                     }
+                    # Keep the parent of this specific member. Signed URLs stay on the server.
+                    parent = subtitle.get("url")
+                    if parent and parent != url:
+                        download["archive_url"] = parent
                     if language:
                         download["language"] = language
                     downloads.append(download)
@@ -426,7 +430,7 @@ class Assrt:
 
     @staticmethod
     def __is_supported_archive(filename):
-        return os.path.splitext(filename or "")[-1].lower() == ".zip"
+        return os.path.splitext(filename or "")[-1].lower() in (".zip", ".rar")
 
     @staticmethod
     def __filename_from_url(url):

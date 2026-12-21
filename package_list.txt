@@ -8,6 +8,7 @@ libxslt-dev
 tzdata
 su-exec
 zip
+libarchive
 curl
 bash
 fuse

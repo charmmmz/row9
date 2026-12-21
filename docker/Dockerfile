@@ -24,6 +24,7 @@ FROM python:3.12-alpine3.25
 
 ARG NASTOOL_VERSION=custom
 ENV LANG="C.UTF-8" \
+    LIBARCHIVE=/usr/lib/libarchive.so.13 \
     TZ="Asia/Shanghai" \
     NASTOOL_CONFIG="/config/config.yaml" \
     NASTOOL_AUTO_UPDATE=false \
@@ -49,6 +50,7 @@ RUN apk add --no-cache libffi-dev $(grep -Ev '^(python3-dev|py3-pip)$' package_l
     && curl -fsSL https://rclone.org/install.sh | bash \
     && pip install --no-cache-dir -r requirements.txt \
     && pip check \
+    && python3 -c "from libarchive.ffi import get_read_format_function as check; check('rar'); check('rar5')" \
     && npm install pm2 -g \
     && rm -rf /tmp/* /root/.cache /var/cache/apk/*
 

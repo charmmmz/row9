@@ -9,6 +9,7 @@ from lxml import etree
 import log
 from app.conf import SiteConf
 from app.helper import OpenSubtitles, Assrt
+from app.subtitle_files import SubtitleError
 from app.utils import RequestUtils, PathUtils, SystemUtils, StringUtils, ExceptionUtils
 from app.utils.commons import singleton
 from app.utils.types import MediaType
@@ -346,20 +347,21 @@ class Subtitle:
                 continue
             subtitle_count = 0
             media_file = "%s%s" % (item.get("file"), item.get("file_ext"))
+            episode = ""
+            if (item.get("type") != MediaType.MOVIE and str(item.get("season")).isdigit()
+                    and str(item.get("episode")).isdigit() and int(item["episode"]) > 0):
+                episode = f"S{int(item['season']):02}E{int(item['episode']):02}"
             for subtitle in subtitles:
-                if subtitle_count > 2:
+                if subtitle_count >= 3:
                     break
-                subtitle_id = subtitle.get("id")
-                if not subtitle_id:
+                if not subtitle.get("id"):
                     continue
-                downloads = self.assrt.get_downloads(subtitle_id)
-                if not downloads:
-                    continue
-                for download in downloads:
-                    if subtitle_count > 2:
+                release = subtitle.get("videoname") or subtitle.get("sub_name") or ""
+                for download in self.assrt.get_downloads(subtitle["id"]):
+                    if subtitle_count >= 3:
                         break
-                    if self.__download_assrt_file(download, media_file):
-                        subtitle_count += 1
+                    subtitle_count += self.__download_assrt_file(
+                        download, media_file, episode, release, 3 - subtitle_count)
             if not subtitle_count:
                 log.info("【Subtitle】%s 未找到可下载的Assrt字幕" % item.get("name"))
                 ret_msg = "%s 未找到可下载的Assrt字幕" % item.get("name")
@@ -372,55 +374,29 @@ class Subtitle:
         else:
             return False, ret_msg
 
-    def __download_assrt_file(self, download, media_file):
-        url = download.get("url") if download else None
-        if not url:
-            return False
-        file_name = self.__safe_filename(download.get("filename")) \
-            or self.__get_url_subtitle_name(None, url)
-        file_ext = os.path.splitext(file_name)[-1].lower()
-        if file_ext not in (RMT_SUBEXT + ['.zip']):
-            log.warn("【Subtitle】Assrt下载链接不是支持的字幕文件：%s" % url)
-            return False
-        log.info("【Subtitle】正在从Assrt下载字幕 %s 到 %s " % (file_name, media_file))
-        ret = RequestUtils().get_res(url)
-        if not ret or ret.status_code != 200:
-            log.error("【Subtitle】下载Assrt字幕文件失败：%s" % url)
-            return False
-        download_file = os.path.join(self._save_tmp_path, file_name)
-        with open(download_file, 'wb') as f:
-            f.write(ret.content)
-        language = download.get("language") or {}
-        if file_ext == ".zip":
-            return self.__transfer_assrt_zip(download_file, media_file, language=language)
-        transfer_ret = self.__transfer_assrt_subtitle(download_file, media_file, language=language)
-        try:
-            os.remove(download_file)
-        except Exception as err:
-            ExceptionUtils.exception_traceback(err)
-        return self.__is_transfer_success(transfer_ret)
+    def __download_assrt_file(self, download, media_file, episode, release, limit):
+        from app.subtitle_candidates import AssrtDownload, _episode_matches
 
-    def __transfer_assrt_zip(self, zip_file, media_file, language=None):
-        zip_path = os.path.splitext(zip_file)[0]
         try:
-            shutil.unpack_archive(zip_file, zip_path, format='zip')
-            transferred = False
-            for sub_file in PathUtils.get_dir_files(in_path=zip_path, exts=RMT_SUBEXT):
-                if self.__is_transfer_success(
-                        self.__transfer_assrt_subtitle(sub_file, media_file, language=language)):
-                    transferred = True
-            return transferred
-        except Exception as err:
-            ExceptionUtils.exception_traceback(err)
-            return False
-        finally:
+            source = AssrtDownload(download, self._assrt_base_url)
+        except SubtitleError as error:
+            log.warn(f"【Subtitle】Assrt 字幕包读取失败：{error}")
+            return 0
+        count = 0
+        for member in source.members:
+            name = self.__safe_filename(member)
+            if not _episode_matches(name, episode, source.name + " " + release):
+                continue
             try:
-                if os.path.exists(zip_path):
-                    shutil.rmtree(zip_path)
-                if os.path.exists(zip_file):
-                    os.remove(zip_file)
-            except Exception as err:
-                ExceptionUtils.exception_traceback(err)
+                content = source.read(member)
+            except SubtitleError as error:
+                log.warn(f"【Subtitle】Assrt 字幕下载失败：{error}")
+                continue
+            if self.__transfer_assrt_subtitle(name, media_file, content, download.get("language")):
+                count += 1
+                if count == limit:
+                    break
+        return count
 
     @staticmethod
     def __transfer_subtitle(sub_file, media_file):
@@ -434,22 +410,20 @@ class Subtitle:
             return SystemUtils.copy(sub_file, new_sub_file)
 
     @classmethod
-    def __transfer_assrt_subtitle(cls, sub_file, media_file, language=None):
-        """
-        转移Assrt字幕，文件名保留来源和语言，避免与其它字幕服务命名冲突。
-        """
-        file_ext = os.path.splitext(sub_file)[-1]
+    def __transfer_assrt_subtitle(cls, name, media_file, content, language=None):
+        # Only the language and supported extension affect the destination.
+        file_ext = os.path.splitext(name)[-1].lower()
         media_base = os.path.splitext(media_file)[0]
-        for sub_tag in cls.__assrt_subtitle_tags(sub_file, language=language):
-            new_sub_file = "%s%s%s" % (media_base, sub_tag, file_ext)
-            if not os.path.exists(new_sub_file):
-                return SystemUtils.copy(sub_file, new_sub_file)
+        for sub_tag in cls.__assrt_subtitle_tags(name, language=language):
+            destination = media_base + sub_tag + file_ext
             try:
-                if os.path.getsize(new_sub_file) == os.path.getsize(sub_file):
-                    return 1
-            except OSError:
-                continue
-        return -1
+                with open(destination, "xb") as output:
+                    output.write(content)
+                return True
+            except FileExistsError:
+                if os.path.isfile(destination) and os.path.getsize(destination) == len(content):
+                    return True
+        return False
 
     @classmethod
     def __assrt_subtitle_tags(cls, sub_file, language=None):
@@ -457,14 +431,6 @@ class Subtitle:
         if lang_tag:
             return ["%s.assrt" % lang_tag] + ["%s.assrt.%s" % (lang_tag, index) for index in range(1, 6)]
         return [".assrt"] + [".assrt.%s" % index for index in range(1, 6)]
-
-    @staticmethod
-    def __is_transfer_success(ret):
-        if ret == 1:
-            return True
-        if isinstance(ret, tuple):
-            return ret[0] == 0
-        return ret == 0
 
     def download_subtitle_from_site(self, media_info, cookie, ua, download_dir):
         """

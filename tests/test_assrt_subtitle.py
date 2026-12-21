@@ -327,6 +327,7 @@ class AssrtClientTest(TestCase):
         self.assertEqual(downloads, [{
             "url": "https://file.assrt.test/movie.zh.ass?api=1",
             "filename": "movie.zh.ass",
+            "archive_url": "https://file.assrt.test/archive.rar?api=1",
         }])
         self.assertEqual(request.gets[0]["url"], "https://api.assrt.net/v1/sub/detail")
         self.assertEqual(request.gets[0]["params"]["id"], 602333)
@@ -356,6 +357,7 @@ class AssrtClientTest(TestCase):
         self.assertEqual(downloads[0], {
             "url": "https://file.assrt.test/chs.srt",
             "filename": "Obsession.2025.简中.srt",
+            "archive_url": "https://file.assrt.test/archive.rar?api=1",
         })
 
     def test_detail_preserves_parent_language_metadata_for_each_download(self):
@@ -472,13 +474,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
     def test_download_subtitle_uses_assrt_and_writes_media_adjacent_subtitle(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             fake_assrt = FakeAssrt()
-            fake_download = FakeRequest([
-                FakeResponse(
-                    status_code=200,
-                    content=b"1\n00:00:01,000 --> 00:00:02,000\nhello\n",
-                    headers={"content-disposition": 'filename="movie.srt"'},
-                )
-            ])
+            fake_download = [b"1\n00:00:01,000 --> 00:00:02,000\nhello\n"]
             subtitle_config = {
                 "server": "assrt",
                 "assrt": {
@@ -490,7 +486,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             with patch("app.subtitle.Config", return_value=FakeConfig(temp_dir, subtitle_config)), \
                     patch("app.subtitle.OpenSubtitles"), \
                     patch("app.subtitle.Assrt", return_value=fake_assrt, create=True), \
-                    patch("app.subtitle.RequestUtils", return_value=fake_download):
+                    patch("app.subtitle_candidates._fetch", side_effect=fake_download):
                 commons.INSTANCES.clear()
                 success, message = Subtitle().download_subtitle([{
                     "type": MediaType.MOVIE,
@@ -515,13 +511,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
     def test_download_subtitle_can_use_selected_assrt_subtitle_id_without_searching(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             fake_assrt = FakeAssrt()
-            fake_download = FakeRequest([
-                FakeResponse(
-                    status_code=200,
-                    content=b"1\n00:00:01,000 --> 00:00:02,000\nselected\n",
-                    headers={"content-disposition": 'filename="movie.srt"'},
-                )
-            ])
+            fake_download = [b"1\n00:00:01,000 --> 00:00:02,000\nselected\n"]
             subtitle_config = {
                 "server": "assrt",
                 "assrt": {
@@ -533,7 +523,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             with patch("app.subtitle.Config", return_value=FakeConfig(temp_dir, subtitle_config)), \
                     patch("app.subtitle.OpenSubtitles"), \
                     patch("app.subtitle.Assrt", return_value=fake_assrt, create=True), \
-                    patch("app.subtitle.RequestUtils", return_value=fake_download):
+                    patch("app.subtitle_candidates._fetch", side_effect=fake_download):
                 commons.INSTANCES.clear()
                 success, message = Subtitle().download_subtitle([{
                     "type": MediaType.MOVIE,
@@ -564,11 +554,8 @@ class SubtitleAssrtIntegrationTest(TestCase):
                 {"url": "https://file.assrt.test/cht.srt", "filename": "Obsession.2025.繁中.srt"},
                 {"url": "https://file.assrt.test/eng.srt", "filename": "Obsession.2025.eng.srt"},
             ]
-            fake_download = FakeRequest([
-                FakeResponse(status_code=200, content=b"simplified"),
-                FakeResponse(status_code=200, content=b"traditional"),
-                FakeResponse(status_code=200, content=b"english"),
-            ])
+            stamp = b"1\n00:00:01,000 --> 00:00:02,000\n"
+            fake_download = [stamp + name for name in (b"simplified", b"traditional", b"english")]
             subtitle_config = {
                 "server": "assrt",
                 "assrt": {
@@ -580,7 +567,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             with patch("app.subtitle.Config", return_value=FakeConfig(temp_dir, subtitle_config)), \
                     patch("app.subtitle.OpenSubtitles"), \
                     patch("app.subtitle.Assrt", return_value=fake_assrt, create=True), \
-                    patch("app.subtitle.RequestUtils", return_value=fake_download):
+                    patch("app.subtitle_candidates._fetch", side_effect=fake_download):
                 commons.INSTANCES.clear()
                 success, message = Subtitle().download_subtitle([{
                     "type": MediaType.MOVIE,
@@ -598,9 +585,9 @@ class SubtitleAssrtIntegrationTest(TestCase):
             self.assertTrue(success, message)
             self.assertIn("3 个字幕", message)
             expected_files = {
-                "Obsession.2026.zh-CN.assrt.srt": b"simplified",
-                "Obsession.2026.zh-TW.assrt.srt": b"traditional",
-                "Obsession.2026.eng.assrt.srt": b"english",
+                "Obsession.2026.zh-CN.assrt.srt": stamp + b"simplified",
+                "Obsession.2026.zh-TW.assrt.srt": stamp + b"traditional",
+                "Obsession.2026.eng.assrt.srt": stamp + b"english",
             }
             self.assertEqual(set(os.listdir(temp_dir)), set(expected_files.keys()))
             for file_name, expected_content in expected_files.items():
@@ -613,9 +600,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             fake_assrt.downloads = [
                 {"url": "https://file.assrt.test/movie.zh.ass", "filename": "movie.zh.ass"},
             ]
-            fake_download = FakeRequest([
-                FakeResponse(status_code=200, content=b"ass subtitle"),
-            ])
+            fake_download = [b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,ass subtitle\n"]
             subtitle_config = {
                 "server": "assrt",
                 "assrt": {
@@ -627,7 +612,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             with patch("app.subtitle.Config", return_value=FakeConfig(temp_dir, subtitle_config)), \
                     patch("app.subtitle.OpenSubtitles"), \
                     patch("app.subtitle.Assrt", return_value=fake_assrt, create=True), \
-                    patch("app.subtitle.RequestUtils", return_value=fake_download):
+                    patch("app.subtitle_candidates._fetch", side_effect=fake_download):
                 commons.INSTANCES.clear()
                 success, message = Subtitle().download_subtitle([{
                     "type": MediaType.MOVIE,
@@ -673,11 +658,11 @@ class SubtitleAssrtIntegrationTest(TestCase):
                     "language": simplified,
                 },
             ]
-            fake_download = FakeRequest([
-                FakeResponse(status_code=200, content=b"bilingual"),
-                FakeResponse(status_code=200, content=b"taiwan"),
-                FakeResponse(status_code=200, content=b"hong-kong"),
-            ])
+            fake_download = [
+                b"[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,bilingual\n",
+                b"1\n00:00:01,000 --> 00:00:02,000\ntaiwan\n",
+                b"1\n00:00:01,000 --> 00:00:02,000\nhong-kong\n",
+            ]
             subtitle_config = {
                 "server": "assrt",
                 "assrt": {
@@ -689,7 +674,7 @@ class SubtitleAssrtIntegrationTest(TestCase):
             with patch("app.subtitle.Config", return_value=FakeConfig(temp_dir, subtitle_config)), \
                     patch("app.subtitle.OpenSubtitles"), \
                     patch("app.subtitle.Assrt", return_value=fake_assrt, create=True), \
-                    patch("app.subtitle.RequestUtils", return_value=fake_download):
+                    patch("app.subtitle_candidates._fetch", side_effect=fake_download):
                 commons.INSTANCES.clear()
                 success, message = Subtitle().download_subtitle([{
                     "type": MediaType.MOVIE,
