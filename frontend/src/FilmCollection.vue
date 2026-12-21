@@ -5,6 +5,7 @@ import FilmEntry from './FilmEntry.vue'
 const props = defineProps<{
   items: T[]
   list: boolean
+  yearOnly?: boolean
   continuous?: boolean
   ranked?: boolean
   offset?: number
@@ -23,11 +24,18 @@ function select(film: T) {
 </script>
 
 <template>
-  <div class="film-collection" :class="{ 'film-cards': !list }">
+  <div class="film-collection" :class="{ 'film-cards': !list, 'year-cards': yearOnly && !list }">
     <FilmEntry v-for="(film, i) in items" :key="key(film)"
       :film="film" :number="i + 1 + (offset || 0)" :active="selected === key(film)"
-      :cards="!list" :summary="summary?.(film)" :ranked="ranked" :continuous="continuous" @click="select(film)">
+      :cards="!list" :year-only="yearOnly" :summary="summary?.(film)" :ranked="ranked" :continuous="continuous" @click="select(film)">
       <template v-if="$slots.actions" #actions><slot name="actions" :film="film" /></template>
     </FilmEntry>
   </div>
 </template>
+
+<style scoped>
+.film-cards.year-cards {
+  grid-template-columns: repeat(var(--poster-columns, 3), minmax(0, 1fr));
+  gap: 20px clamp(10px, 2.65cqw, 19px);
+}
+</style>

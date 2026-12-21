@@ -99,23 +99,7 @@ struct FilmOverview: View {
                 }
             }
             if let movies = catalog?.related, !movies.isEmpty {
-                DetailSection("相似作品") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14),
-                                             count: typeSize.isAccessibilitySize ? 2 : 3), alignment: .leading) {
-                        ForEach(movies) { movie in
-                            Button { onMovie(movie) } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HomeAuthenticatedRemoteImage(path: movie.image, baseURL: session.api.baseURL, api: session.api)
-                                        .aspectRatio(2 / 3, contentMode: .fit)
-                                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                                        .accessibilityHidden(true)
-                                    Text(movie.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                                    if let year = movie.released { Text(year).font(.caption).foregroundStyle(Cinema.quiet) }
-                                }
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }
+                SimilarFilms(movies: movies, api: session.api, baseURL: session.api.baseURL, onMovie: onMovie)
             }
         }
         .padding(.top, 12)
@@ -164,5 +148,103 @@ struct FilmOverview: View {
             Text(person.role == "creator" ? (film.isTV ? "主创" : "导演") : person.character ?? "主演")
                 .font(.caption2).foregroundStyle(Cinema.quiet).lineLimit(2)
         }.multilineTextAlignment(.center).accessibilityElement(children: .combine)
+    }
+}
+
+struct SimilarFilms: View {
+    let movies: [CompanionFilm]
+    let api: any AuthenticatedImageAPI
+    let baseURL: URL?
+    let onMovie: (CompanionFilm) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("row9.related.list") private var list = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                Text("相似作品").font(Cinema.heading(22)).layoutPriority(1).accessibilityAddTraits(.isHeader)
+                Rectangle()
+                    .stroke(Cinema.quiet.opacity(0.3), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+                HStack(spacing: 2) {
+                    layoutButton(false, title: "海报墙", icon: "square.grid.2x2")
+                    layoutButton(true, title: "列表", icon: "list.bullet")
+                }
+                .padding(3).background(Cinema.wash, in: Capsule())
+            }
+            let columns = list ? 1 : typeSize.isAccessibilitySize ? 2 : 3
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: columns),
+                      spacing: 14) {
+                ForEach(movies) { film in
+                    FilmPosterButton(title: film.title, year: film.released, image: film.image,
+                                     api: api, baseURL: baseURL, list: list) { onMovie(film) }
+                }
+            }
+        }
+    }
+
+    private func layoutButton(_ rows: Bool, title: String, icon: String) -> some View {
+        Button { list = rows } label: {
+            Image(systemName: icon)
+                .font(.body).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .frame(width: 44, height: 44)
+                .foregroundStyle(list == rows ? Cinema.paper : Cinema.quiet)
+                .background(list == rows ? Cinema.ink : .clear, in: Circle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(list == rows ? .isSelected : [])
+    }
+}
+
+struct FilmPosterButton: View {
+    let title: String
+    let year: String?
+    let image: String?
+    let api: any AuthenticatedImageAPI
+    let baseURL: URL?
+    var list = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if list {
+                HStack(spacing: 14) {
+                    poster.frame(width: 50)
+                    caption
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Cinema.quiet)
+                }
+                .contentShape(Rectangle())
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
+                    poster
+                    caption
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(filmLine(title, year))
+        .accessibilityHint("查看详情")
+    }
+
+    private var poster: some View {
+        Color.clear.aspectRatio(2 / 3, contentMode: .fit)
+            .overlay { HomeAuthenticatedRemoteImage(path: image, baseURL: baseURL, api: api) }
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .accessibilityHidden(true)
+    }
+
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Cinema.ink).lineLimit(2)
+            if let year = year?.filmText {
+                Text(year).font(.caption).monospacedDigit().foregroundStyle(Cinema.quiet)
+            }
+        }.multilineTextAlignment(.leading)
     }
 }

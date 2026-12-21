@@ -564,10 +564,10 @@ function finishSwipe(e: TouchEvent) {
           />
           <div v-if="catalog?.related?.length" class="fd-recs">
             <div class="fd-recs-head">
-              <h3 :class="{ 'fd-heading': split }">相似作品</h3>
-              <FilmLayout v-model="relatedList" />
+              <h3 class="fd-heading">相似作品</h3>
+              <FilmLayout v-model="relatedList" show-both />
             </div>
-            <FilmCollection :items="catalog.related" :list="relatedList" @details="emit('related', $event)" />
+            <FilmCollection :items="catalog.related" :list="relatedList" year-only @details="emit('related', $event)" />
           </div>
           <p v-if="metadataError" class="fd-muted" role="status">
             {{ metadataError.message }}

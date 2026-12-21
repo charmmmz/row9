@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { Grid2X2, List } from '@lucide/vue'
+defineProps<{ showBoth?: boolean }>()
 const list = defineModel<boolean>({ required: true })
 </script>
 
 <template>
-  <span class="film-layout" role="group" aria-label="浏览方式">
+  <span class="film-layout" :class="{ paired: showBoth }" role="group" aria-label="浏览方式">
     <button type="button" aria-label="海报墙" title="海报卡片" :aria-pressed="!list" @click="list = false"><Grid2X2 /></button>
     <button type="button" aria-label="列表" title="长条片单" :aria-pressed="list" @click="list = true"><List /></button>
   </span>
@@ -25,10 +26,10 @@ const list = defineModel<boolean>({ required: true })
   .film-layout button { min-width: 40px; min-height: 44px }
 }
 @media (max-width: 550px) {
-  .film-layout { padding: 0; background: none }
-  .film-layout button { width: 42px; height: 44px; color: var(--ink) }
-  .film-layout button[aria-pressed=true] { display: none }
-  .film-layout button svg { width: 19px; height: 19px }
+  .film-layout:not(.paired) { padding: 0; background: none }
+  .film-layout:not(.paired) button { width: 42px; height: 44px; color: var(--ink) }
+  .film-layout:not(.paired) button[aria-pressed=true] { display: none }
+  .film-layout:not(.paired) button svg { width: 19px; height: 19px }
 }
 </style>
 <style>

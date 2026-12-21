@@ -13,6 +13,7 @@ const props = defineProps<{
   number: number
   active: boolean
   cards?: boolean
+  yearOnly?: boolean
   summary?: string
   featured?: boolean
   continuous?: boolean
@@ -38,7 +39,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 
 <template>
   <div class="entry-wrap" :class="{ card: cards, featured, marked: !!$slots.marks, open: continuous && active && !cards }">
-    <button v-if="cards" type="button" class="poster-card" :class="{ selected: active }"
+    <button v-if="cards" type="button" class="poster-card" :class="{ selected: active, 'year-only': yearOnly }"
       :aria-label="label" v-bind="$attrs">
       <span class="print">
         <Poster :src="film.image" />
@@ -48,7 +49,8 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
         </span>
       </span>
       <strong :title="title(film)">{{ title(film) }}</strong>
-      <small>{{ [facts, rating?.display].filter(Boolean).join(' · ') }}</small>
+      <small v-if="!yearOnly">{{ [facts, rating?.display].filter(Boolean).join(' · ') }}</small>
+      <small v-else-if="film.year">{{ film.year }}</small>
       <slot name="marks" />
     </button>
     <div v-else class="pick" :class="{ active, 'no-art': !still && !film.image }">
@@ -122,6 +124,10 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 .selected .print { outline: 2px solid var(--signal); outline-offset: 2px }
 .poster-card:hover strong { color: var(--signal) }
 .poster-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35 }
+.year-only .print { width: 100%; margin-bottom: clamp(4px, 4cqw, 8px) }
+.year-only .print .placeholder { display: grid; place-items: center; color: var(--quiet) }
+.year-only strong { font-size: clamp(13px, 9cqw, 17px); line-height: 1.23; font-weight: 620; letter-spacing: -.025em; text-wrap: balance }
+.year-only small { font-size: clamp(12px, 7cqw, 14px); line-height: 1.35; color: var(--quiet) }
 .marked .pick:not(.active) { height: var(--row-height, 108px) }
 .marked .compact strong { -webkit-line-clamp: 1 }
 .film-progress { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--signal); pointer-events: none }

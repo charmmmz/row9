@@ -47,7 +47,7 @@ dialog.drawer:has(.detail-wide) {
 .film-detail .scene {
   z-index: -2;
 }
-.film-detail .print {
+.film-detail .fd-cover .print {
   height: auto;
   max-height: 62%;
   max-width: 33%;
@@ -395,10 +395,7 @@ dialog.drawer:has(.detail-wide) {
 }
 .film-detail .fd-recs {
   margin-top: 21px;
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
 }
-.film-detail .fd-recs h3:not(.fd-heading),
 .film-detail .fd-section-name {
   color: var(--quiet);
   line-height: 1.6;
@@ -407,19 +404,16 @@ dialog.drawer:has(.detail-wide) {
   font-family: inherit;
   letter-spacing: 0.01em;
 }
-.fd-recs-head {
+.film-detail .fd-recs-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
+  gap: 14px;
+  margin-bottom: clamp(14px, 2.65cqw, 20px);
 }
-.fd-recs-head h3 { margin: 0 }
-.fd-recs .film-cards {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+.film-detail .fd-recs-head h3 {
+  flex: 1;
+  margin: 0;
 }
-.fd-recs .film-cards strong { font-size: 14px }
 .film-detail .fd-row {
   width: 100%;
   text-align: left;
@@ -604,10 +598,6 @@ dialog.drawer:has(.detail-wide) {
   background: var(--wash);
   color: var(--fd-quiet);
   backdrop-filter: none;
-}
-.fd-split .fd-recs {
-  padding: 0;
-  border: 0;
 }
 @media (max-height: 780px) {
   .fd-split .fd-tabs {
