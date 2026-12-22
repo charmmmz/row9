@@ -5,7 +5,7 @@ import ProviderMark from './ProviderMark.vue'
 import FilmActions from './FilmActions.vue'
 import FilmRatings from './FilmRatings.vue'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, editionIndex, type Edition } from './library'
+import { editionFormats, editionIndex, editionSummary, type Edition } from './library'
 import { useQuery } from '@tanstack/vue-query'
 import { detailScores, type Score } from './providerMarks'
 import { computed, ref, watch } from 'vue'
@@ -135,8 +135,7 @@ const editions = computed(() => {
   return stock.value.versions.map((v: Edition, index) => ({
     selection: { fileKey: v.file_key, index },
     formats: editionFormats(v),
-    notes: [v.codec, v.size].filter(Boolean).join(' · '),
-    inferred: v.inference_note,
+    notes: editionSummary(v),
   }))
 })
 const editionRows = computed(() => [editions.value.slice(0, 2), editions.value.slice(2)].filter(row => row.length))
@@ -517,7 +516,7 @@ function finishSwipe(e: TouchEvent) {
                 <span v-if="edition.formats" class="fd-marks">
                   <FilmListFormats :formats="edition.formats" detail />
                 </span>
-                <small>{{ edition.notes }}<template v-if="edition.inferred"> · 推断项 {{ edition.inferred }}</template></small>
+                <small v-if="edition.notes">{{ edition.notes }}</small>
                 <ChevronRight />
               </button>
             </InlineReveal>

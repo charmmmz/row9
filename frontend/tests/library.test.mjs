@@ -5,7 +5,7 @@ import { formatStyle, losslessAspect, trackStyle } from '../src/formatMetrics.ts
 import {
   badges, guideMarks, formats, formatGroups, groupAudio, audioMark, emptyFilters, pick, subset, order, seasonList,
   listFormats, searchFormats, activityFormats, editionFormats, editionIndex, editionSubtitles, releaseFormats, videoFields, audioFields,
-  movieEdition, originalNameParts,
+  editionSummary, movieEdition, originalNameParts,
 } from '../src/library.ts'
 
 test('movie summaries and highlighted release markers belong only to the selected version', () => {
@@ -15,9 +15,9 @@ test('movie summaries and highlighted release markers belong only to the selecte
     original_file: 'The.Final.Cut.2004.Final.Cut.2160p.mkv',
   }
   assert.deepEqual(movieEdition(movie, 0, false), {
-    title: '最终剪辑版', version: 'Final Cut', description: '原盘封装（推断）',
+    title: '最终剪辑版', version: 'Final Cut', description: '原盘封装',
   })
-  assert.equal(movieEdition(movie, 1, true).description, '4K · 原盘封装（推断）')
+  assert.equal(movieEdition(movie, 1, true).description, '4K · 原盘封装')
   assert.deepEqual(originalNameParts(movie), {
     before: 'The.Final.Cut.2004.', marker: 'Final.Cut', after: '.2160p.mkv',
   })
@@ -25,6 +25,24 @@ test('movie summaries and highlighted release markers belong only to the selecte
   assert.equal(movieEdition({}, 0, false).title, '电影文件')
   assert.deepEqual(originalNameParts({ cut: movie.cut }), { before: '' })
   assert.deepEqual(originalNameParts({ original_file: 'Film.mkv', cut: movie.cut }), { before: 'Film.mkv' })
+})
+
+test('edition summaries show known sources and preserve provenance for comparisons', () => {
+  const file = {
+    source: 'WEB-DL', codec: 'HEVC', size: '23.5 GB', resolution: '4K',
+    inferred: ['source', 'resolution'], inference_note: '分辨率、片源',
+  }
+  assert.equal(editionSummary(file), 'WEB-DL · HEVC · 23.5 GB')
+  assert.equal(movieEdition(file, 0, true).description, '4K · WEB-DL')
+  assert.equal(movieEdition({ source: '蓝光', inference_note: '片源' }, 0, false).description, '蓝光')
+  assert.deepEqual(file.inferred, ['source', 'resolution'])
+  assert.equal(file.inference_note, '分辨率、片源')
+  for (const source of [undefined, null, '', '  ', '未知', '未标注', 'Unknown']) {
+    assert.equal(editionSummary({ ...file, source }), 'HEVC · 23.5 GB')
+    assert.equal(movieEdition({ ...file, source }, 0, false).description, '')
+  }
+  assert.equal(editionSummary({ size: '8 GB' }), '8 GB')
+  assert.equal(editionSummary({}), '')
 })
 
 test('header playback and file inspection resolve the same edition after a refresh', () => {

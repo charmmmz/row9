@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { ArrowUpRight, ChevronDown, FileVideo, FolderOpen } from '@lucide/vue'
 import { allowed, playLink, serverName, type Film } from './api'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, movieEdition, originalNameParts, type Edition } from './library'
+import { editionFormats, editionSource, movieEdition, originalNameParts, type Edition } from './library'
 import { streamPreferences } from './filmDetail'
 import InlineReveal from './InlineReveal.vue'
 import ProviderMark from './ProviderMark.vue'
@@ -39,16 +39,11 @@ const folder = computed(() => allowed('媒体整理') && active.value.folder)
 const expandable = computed(() => !movie.value || !!(showHistory.value || folder.value || link.value))
 const options = computed(() => props.versions.map((v, i) => ({
   formats: editionFormats(v),
-  description: [v.source, v.codec].filter(Boolean).join(' · ') || '版本 ' + (i + 1),
+  description: [editionSource(v), v.codec].filter(Boolean).join(' · ') || '版本 ' + (i + 1),
 })))
 const fileSummary = computed(() => {
   const v = active.value
-  const source = movie.value || !multiple.value ? v?.source : ''
-  const inferredSource = source && v?.inference_note === '片源'
-  return {
-    label: [inferredSource ? source + '（推断）' : source, v?.size].filter(Boolean).join(' · '),
-    note: inferredSource ? '' : v?.inference_note,
-  }
+  return [!multiple.value && editionSource(v), v.size].filter(Boolean).join(' · ')
 })
 </script>
 
@@ -76,7 +71,7 @@ const fileSummary = computed(() => {
       <span class="lib-radio"></span>
       <span>
         <FilmListFormats :formats="options[i].formats" detail />
-        <small>{{ options[i].description }}<template v-if="v.inference_note"> · 推断项 {{ v.inference_note }}</template></small>
+        <small>{{ options[i].description }}</small>
       </span>
       <small>{{ v.size }}</small>
     </button>
@@ -100,7 +95,7 @@ const fileSummary = computed(() => {
       :aria-expanded="files"
       @click="toggleFile"
     >
-      <FolderOpen />{{ versions.length === 1 && !insideTab ? '版本与文件' : '查看文件' }}<small>{{ fileSummary.label }}</small
+      <FolderOpen />{{ versions.length === 1 && !insideTab ? '版本与文件' : '查看文件' }}<small>{{ fileSummary }}</small
       ><ChevronDown />
     </button>
     <InlineReveal :open="expandable && files" :key="targetKey">
@@ -127,7 +122,6 @@ const fileSummary = computed(() => {
     <LibraryStreams
       :key="targetKey + ':' + index"
       :version="active"
-      :inference-note="fileSummary.note"
       :can-manage="!!canManage"
       @subtitles="emit('subtitles')"
     />

@@ -290,7 +290,8 @@ struct VersionTests {
         #expect(file.videoFields().map(\.value) == ["3840 × 1600", "10", "23.976", "20.14", "HDR10"])
         #expect(file.videoFields().map(\.unit) == [nil, "bit", "fps", "Mbps", nil])
         #expect(file.containerLabel == "MKV")
-        #expect(file.onlySourceInferred)
+        #expect(file.editionSummary == "蓝光 · HEVC")
+        #expect(file.inferred == ["source"])
     }
 
     @Test func videoRowsShowOnlyKnownFormats() throws {

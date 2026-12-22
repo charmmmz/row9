@@ -41,15 +41,20 @@ export type ShelfItem = Film & { type: 'MOV' | 'TV'; seasons: Record<string, num
 export type Shelf = { items: ShelfItem[]; server: string; needsIndex: boolean }
 export type Edition = Version & Specs & { languages?: string[] }
 
+export function editionSource(file: Edition) {
+  const source = file.source?.trim()
+  return source && !['未知', '未标注', 'unknown'].includes(source.toLowerCase()) ? source : ''
+}
+
+export function editionSummary(file: Edition) {
+  return [editionSource(file), file.codec, file.size].filter(Boolean).join(' · ')
+}
+
 export function movieEdition(file: Edition, index: number, multiple: boolean) {
-  const source = file.source && (file.inferred?.includes('source') || file.inference_note === '片源')
-    ? file.source + '（推断）' : file.source
-  const resolution = file.resolution && file.inferred?.includes('resolution')
-    ? file.resolution + '（推断）' : file.resolution
   return {
     title: file.cut?.label || (multiple ? '版本 ' + (index + 1) : '电影文件'),
     version: file.cut?.name,
-    description: [multiple && resolution, source].filter(Boolean).join(' · '),
+    description: [multiple && file.resolution, editionSource(file)].filter(Boolean).join(' · '),
   }
 }
 
@@ -348,7 +353,7 @@ export function groupAudio(version: Edition) {
   }
 }
 export const versionLabel = (v: Edition, i: number) =>
-  [v.resolution, v.source].filter(Boolean).join(' ') || '版本 ' + (i + 1)
+  [v.resolution, editionSource(v)].filter(Boolean).join(' ') || '版本 ' + (i + 1)
 
 // Use the same main track in the overview, version picker and collapsed file details.
 export function editionFormats(v: Edition): ListFormats | undefined {

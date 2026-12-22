@@ -17,7 +17,6 @@ import TrackMark from './TrackMark.vue'
 const props = defineProps<{
   version: Edition
   canManage: boolean
-  inferenceNote?: string
 }>()
 defineEmits<{ subtitles: [] }>()
 
@@ -90,7 +89,6 @@ const subtitleOpen = streamPreferences.section('subtitles', true)
         <StreamFields :fields="video" />
       </div>
     </InlineReveal>
-    <small class="lib-detail-note" v-if="inferenceNote">推断项 · {{ inferenceNote }}</small>
 
     <button
       class="lib-row inline-toggle audio-header"

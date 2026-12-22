@@ -29,14 +29,13 @@ extension FilmHoldings {
 
 extension FilmHoldings.Version {
     func formats(episode: Int? = nil, forList: Bool = false) -> FilmFormats {
-        let inferredAudio = inferred?.contains("audio") == true
-        let omitAudio = inferredAudio && forList
+        let omitAudio = inferred?.contains("audio") == true
         var result = FilmFormats(resolution: resolution, effect: effect?.filmText ?? range, enhanced: enhanced,
                                  sound: omitAudio ? nil : sound, carrier: omitAudio ? nil : carrier,
                                  bestAudio: omitAudio ? nil : best_audio, defaultAudio: omitAudio ? nil : default_audio,
                                  episode: episode)
         if let tracks = audio_tracks, !tracks.isEmpty {
-            let track = inferredAudio ? nil : FilmAudioGroups(self).primary
+            let track = omitAudio ? nil : FilmAudioGroups(self).primary
             result.setAudio(track?.mark, fallback: forList ? nil : track?.formatLabel,
                             channels: forList ? nil : track?.channelText.filmText)
         }
@@ -46,12 +45,7 @@ extension FilmHoldings.Version {
     var marks: [FilmFormat] { formats().marks }
 
     func movieDescription(multiple: Bool) -> String {
-        func value(_ text: String?, _ key: String) -> String? {
-            guard let text = text?.filmText else { return nil }
-            return inferred?.contains(key) == true || (key == "source" && onlySourceInferred)
-                ? "\(text)（推断）" : text
-        }
-        return filmLine(multiple ? value(resolution, "resolution") : nil, value(source, "source"))
+        filmLine(multiple ? resolution : nil, sourceLabel)
     }
 }
 
@@ -207,7 +201,7 @@ struct FilmEditions: View {
         let version = versions[index]
         let formats = version.formats()
         // Selected editions show the full video summary immediately below in FileStreams.
-        let note = selection == nil ? filmLine(version.codec, version.size) : (version.size ?? "")
+        let note = selection == nil ? version.editionSummary : filmLine(version.sourceLabel, version.size)
         return VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack {
@@ -229,9 +223,6 @@ struct FilmEditions: View {
                     .foregroundStyle(filters.matches(version) ? Cinema.accent : Cinema.quiet)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let note = version.inference_note?.nilIfEmpty, selection == nil || !version.onlySourceInferred {
-                Text("推断项 · \(note)").font(.caption).foregroundStyle(Cinema.quiet)
-            }
         }
         .accessibilityElement(children: selection != nil && versions.count > 1 ? .contain : .combine)
     }
@@ -250,7 +241,7 @@ struct FilmEditions: View {
                 Picker("选择版本", selection: selection) {
                     ForEach(versions.indices, id: \.self) { i in
                         let v = versions[i]
-                        Text(filmLine("版本 \(i + 1)", v.spec, v.codec, v.size,
+                        Text(filmLine("版本 \(i + 1)", v.spec, v.editionSummary,
                                       filters == nil ? nil : subtitleStatus(v),
                                       filters == nil ? nil : v.file)).tag(i)
                     }

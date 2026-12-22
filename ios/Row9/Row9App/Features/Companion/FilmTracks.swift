@@ -17,8 +17,14 @@ private func languageName(_ code: String?) -> String? {
 }
 
 extension FilmHoldings.Version {
-    var onlySourceInferred: Bool {
-        inferred == ["source"] || (inferred == nil && inference_note == "片源")
+    var sourceLabel: String? {
+        guard let value = source?.trimmingCharacters(in: .whitespacesAndNewlines).filmText,
+              !["未知", "未标注", "unknown"].contains(value.lowercased()) else { return nil }
+        return value
+    }
+
+    var editionSummary: String {
+        filmLine(sourceLabel, codec, size)
     }
 
     var containerLabel: String? {

@@ -269,8 +269,8 @@ struct CompanionTests {
             """.utf8))
         let first = holdings.versions[0]
         #expect(first.cut?.matched == "Final.Cut")
-        #expect(first.movieDescription(multiple: false) == "原盘封装（推断）")
-        #expect(first.movieDescription(multiple: true) == "4K · 原盘封装（推断）")
+        #expect(first.movieDescription(multiple: false) == "原盘封装")
+        #expect(first.movieDescription(multiple: true) == "4K · 原盘封装")
         #expect(holdings.versions[1].cut?.name == "Redux")
         #expect(holdings.versions[1].original_file == nil)
         #expect(holdings.versions[2].cut == nil)
@@ -283,6 +283,34 @@ struct CompanionTests {
             let size = host.sizeThatFits(in: CGSize(width: width, height: 1000))
             #expect(size.width <= width + 1 / host.traitCollection.displayScale)
             #expect(size.height > 3 * 44)
+        }
+    }
+
+    @Test @MainActor func editionSummariesShowSourceWithoutInferenceLabels() throws {
+        let holdings = try JSONDecoder().decode(FilmHoldings.self, from: Data("""
+            {"local":true,"complete":true,"server":"jellyfin","episodes":{},"versions":[
+              {"source":"WEB-DL","codec":"HEVC","size":"23.5 GB","resolution":"4K","effect":"vision",
+               "inferred":["source","resolution"],"inference_note":"分辨率、片源",
+               "audio_tracks":[
+                 {"id":0,"label":"FLAC","language":"eng","codec":"FLAC","channels":1,"is_default":true},
+                 {"id":1,"label":"Atmos","language":"eng","codec":"TrueHD","spatial":"Dolby Atmos","channels":8,"is_best":true}]},
+              {"source":"未知","codec":"H264","size":"4 GB","inference_note":"片源"},
+              {"size":"8 GB"}]}
+            """.utf8))
+        let first = holdings.versions[0]
+        #expect(first.editionSummary == "WEB-DL · HEVC · 23.5 GB")
+        #expect(first.movieDescription(multiple: true) == "4K · WEB-DL")
+        #expect(first.inferred == ["source", "resolution"])
+        #expect(first.formats().audio == .thdatmos)
+        #expect(holdings.versions[1].editionSummary == "H264 · 4 GB")
+        #expect(holdings.versions[1].movieDescription(multiple: false).isEmpty)
+        #expect(holdings.versions[2].editionSummary == "8 GB")
+        for (width, scheme) in [(CGFloat(288), ColorScheme.light), (355, .dark), (548, .light), (834, .dark)] {
+            let view = FilmEditions(holdings: holdings, open: { _ in }).environment(\.colorScheme, scheme)
+            let host = UIHostingController(rootView: view)
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 1000))
+            #expect(size.width <= width + 1 / host.traitCollection.displayScale)
+            #expect(size.height >= 2 * 44)
         }
     }
 
@@ -454,11 +482,12 @@ struct CompanionTests {
         #expect(audio.audio == .dtsx)
     }
 
-    @Test func fileNameOnlyAudioIsNotAdvertisedInList() throws {
+    @Test func fileNameOnlyAudioIsNotAdvertisedInListOrOverview() throws {
         let data = Data(#"{"local":true,"complete":true,"episodes":{},"versions":[{"resolution":"4K","sound":"atmos","carrier":"thd","inferred":["audio"]}]}"#.utf8)
         let holdings = try JSONDecoder().decode(FilmHoldings.self, from: data)
         #expect(holdings.listFormats(tv: false)?.marks == [.uhd])
-        #expect(holdings.versions.first?.marks == [.uhd, .thdatmos])
+        #expect(holdings.versions.first?.marks == [.uhd])
+        #expect(holdings.versions.first?.sound == "atmos")
     }
 
     @Test(arguments: [8, 9])

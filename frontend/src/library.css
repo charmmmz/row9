@@ -571,10 +571,6 @@
   color: var(--ink);
   font-weight: 550;
 }
-.lib-detail-note {
-  text-align: right;
-  padding: 0 24px 8px;
-}
 .lib-row > span {
   margin-left: auto;
   font-size: 13px;

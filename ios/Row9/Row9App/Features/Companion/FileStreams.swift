@@ -38,19 +38,12 @@ struct FileStreams: View {
                     StreamFields(fields: fields).padding(.horizontal, 14)
                 }.cinemaReveal(videoOpen)
             }
-            if movie, !file.onlySourceInferred, let note = file.inference_note?.filmText {
-                Text("推断项 · \(note)").font(.caption).foregroundStyle(Cinema.quiet).padding(.bottom, 8)
-            }
             audio
             subtitles
             if !movie {
                 Divider()
                 StreamHeader(title: "文件", icon: "doc", summary: file.containerLabel, expanded: $fileOpen)
                 VStack(alignment: .leading, spacing: 6) {
-                    if file.onlySourceInferred {
-                        Text(file.source?.filmText.map { "片源 · \($0)（推断）" } ?? "片源根据文件名推断")
-                            .foregroundStyle(Cinema.quiet)
-                    }
                     Text(file.file?.filmText ?? "未提供文件名")
                     if session.can("媒体整理"), let folder = file.folder?.filmText {
                         Text(folder).foregroundStyle(Cinema.quiet)
