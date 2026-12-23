@@ -125,6 +125,10 @@ class MediaDb:
             }
             if "shelf_specs" in item:
                 snapshot[item_id]["SHELF_SPECS"] = item["shelf_specs"]
+            # Only the mount scanner supplies a curated, local record. Do not
+            # persist raw media-server responses (credentials and user state).
+            if server_type == "CloudDrive":
+                snapshot[item_id]["JSON"] = item["mount_record"]
             if server_type == "Jellyfin" and item.get("type") == "Movie" and item.get("etag"):
                 snapshot[item_id]["SPEC_ETAG"] = item["etag"]
 
@@ -335,6 +339,14 @@ class MediaDb:
             row.SERVER == server_type, row.TMDBID.in_(tmdbids), row.SHELF_SPECS.is_not(None))
         with _Engine.connect() as connection:
             return connection.execute(query).all()
+
+    @staticmethod
+    def mount_records(library):
+        """Only load this root's matches, without holding a cursor during the scan."""
+        row = MEDIASYNCITEMS
+        query = select(row.ITEM_ID, row.JSON).where(row.SERVER == "CloudDrive", row.LIBRARY == library)
+        with _Engine.connect() as connection:
+            return {item: record for item, record in connection.execute(query) if record}
 
     def shelf_rows(self, server_type, types, *, titles_only=False, revisions=False):
         row = MEDIASYNCITEMS

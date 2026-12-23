@@ -51,7 +51,8 @@ class ModuleConf(object):
     MEDIASERVER_DICT = {
         "emby": MediaServerType.EMBY,
         "jellyfin": MediaServerType.JELLYFIN,
-        "plex": MediaServerType.PLEX
+        "plex": MediaServerType.PLEX,
+        "clouddrive": MediaServerType.CLOUDDRIVE
     }
 
     # 消息通知类型

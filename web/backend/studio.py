@@ -41,7 +41,7 @@ def group(prefix, *rows):
     return [field(prefix + "." + key, label, *rest) for key, label, *rest in rows]
 
 
-SERVERS = {"jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"}
+SERVERS = {"jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex", "clouddrive": "CloudDrive"}
 DOWNLOADERS = {"qbittorrent": "qBittorrent", "transmission": "Transmission", "aria2": "Aria2"}
 INDEXERS = {"jackett": "Jackett", "prowlarr": "Prowlarr", "builtin": "内置索引器"}
 SUBTITLES = {"assrt": "Assrt", "opensubtitles": "OpenSubtitles", "chinesesubfinder": "ChineseSubFinder"}
@@ -57,6 +57,9 @@ WEB_HOST = ("web_host", "Web 外部地址", "url")
 PROFILES = {
     "jellyfin": group("jellyfin", HOST, WEB_HOST, AUTH),
     "emby": group("emby", HOST, WEB_HOST, AUTH),
+    "clouddrive": group("clouddrive", ("movie_path", "电影挂载目录", "paths"),
+                        ("tv_path", "剧集与动漫挂载目录", "paths"),
+                        ("auto_writeback", "自动写回 NFO 和图片", "switch")),
     "plex": group(
         "plex",
         HOST,
@@ -486,6 +489,11 @@ def save_config(section, card, body):
         if k in ("app.ssl_cert", "app.ssl_key") and v and not os.path.isfile(v):
             raise ManagementError("找不到指定的证书或私钥")
         assign(cfg, k, v)
+    if (section == "mediaserver" and card["id"] == "clouddrive"
+            and patch != {"clouddrive.auto_writeback": False}):
+        from web.backend.studio_checks import check_clouddrive
+
+        check_clouddrive(cfg.get("clouddrive") or {})
     if section == "trakt" and "trakt.client_id" in patch:
         for k in ("access_token", "refresh_token", "expires_at"):
             cfg["trakt"].pop(k, None)
@@ -505,6 +513,11 @@ def save_config(section, card, body):
             return "已保存。服务重载失败，请检查连接并在合适时重启。"
     if section == "mediaserver" and set(patch) == {card["id"] + ".web_host"}:
         return "影片网页链接已更新。后台连接和观看账号绑定未变。"
+    if section == "mediaserver" and card["id"] == "clouddrive":
+        if patch == {"clouddrive.auto_writeback": False}:
+            return "自动写回已关闭。网盘中的已有文件保持不变。"
+        active = read_path(cfg, "media.media_server") == "clouddrive"
+        return "CloudDrive 设置已保存。" + ("可在片库手动同步。" if active else "")
     return "已保存。系统、调度及后台服务参数可能需要重启后生效。"
 
 

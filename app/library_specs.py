@@ -213,6 +213,11 @@ def _source_summaries(item, require_tracks=False):
         yield summary
 
 
+def filename_summary(file):
+    """Index a mounted file's name and length without opening its contents."""
+    return next(_source_summaries({"Path": file["Path"], "Size": file["Size"]}))
+
+
 def movie_spec_batches(targets, fetch):
     """Yield completed movies by batch. Missing or unprobed IDs remain pending."""
     ids = [key for key in targets if re.fullmatch(r"[a-zA-Z0-9-]{1,128}", key)]

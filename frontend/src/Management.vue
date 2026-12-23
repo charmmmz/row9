@@ -157,6 +157,8 @@ const matching = computed(() =>
           <p>浏览器打开 Jellyfin 和 Emby 时使用。留空沿用服务器地址，不会附带 API Key。</p>
           <strong>连接凭据</strong>
           <p>更换服务器地址时需重新填写。新主机或路径保存后才能测试。</p>
+          <strong>CloudDrive</strong>
+          <p>先在服务器上挂载网盘，再填写 Row 9 能读取的目录。无需填写网盘账号或密钥。</p>
         </div>
       </ResourceModal>
       <SettingsStudio v-if="editing" :key="item.id" :section="item.id" />

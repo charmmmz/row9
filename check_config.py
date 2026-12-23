@@ -80,6 +80,10 @@ def check_config():
                     if not Config().get_config('jellyfin').get('host') \
                             or not Config().get_config('jellyfin').get('api_key'):
                         print("jellyfin配置不完整")
+            elif media_server == "clouddrive":
+                mounted = Config().get_config("clouddrive") or {}
+                if not (mounted.get("movie_path") or mounted.get("tv_path")):
+                    print("CloudDrive 未配置电影或剧集挂载目录")
             elif media_server == "plex":
                 if not Config().get_config('plex'):
                     print("plex未配置")

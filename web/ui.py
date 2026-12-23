@@ -37,7 +37,7 @@ from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
 from web.backend import subscription_settings
-from web.backend.library import search_shelf, shelf
+from web.backend.library import library_poster, search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
 from web.backend.film_detail import catalog, holdings, inspect_streams
 from web.backend.logo_warmup import ready_logos
@@ -989,7 +989,7 @@ def library():
     items = []
     for row in rows:
         item_id = str(row.ITEM_ID or "")
-        use_proxy = server in ("Jellyfin", "Emby") and re.fullmatch(r"[a-zA-Z0-9-]+", item_id)
+        safe_id = item_id if re.fullmatch(r"[a-zA-Z0-9-]+", item_id) else ""
         items.append(
             {
                 "key": f"library:{row.ID}",
@@ -1001,9 +1001,9 @@ def library():
                 "local": True,
                 "item_id": item_id,
                 "media_server": server.lower(),
-                "image": f"/mediaserver/image?item_id={item_id}&image_type=Primary" if use_proxy else "",
+                "image": library_poster(row, server, safe_id),
                 "media_server_url": media.get_web_item_url(item_id) if item_id else "",
-                "reason": row.LIBRARY or server,
+                "reason": server if server == "CloudDrive" else row.LIBRARY or server,
                 **(shelf_spec(row) if request.endpoint == "ui.companion_library" else {}),
             }
         )
@@ -1167,38 +1167,56 @@ def activity_read():
 _activity_sync = threading.Lock()
 
 
-def _sync_activity(include_specs=False):
+def _sync_activity(include_specs=False, export_mount=None):
     try:
-        MediaServer().sync_mediaserver(include_specs=include_specs)
+        if export_mount is not None:
+            MediaServer().sync_mediaserver(include_specs=include_specs, export_mount=export_mount)
+        else:
+            MediaServer().sync_mediaserver(include_specs=include_specs)
     finally:
         _activity_sync.release()
 
 
-def _start_sync(include_specs):
+def _start_sync(include_specs, export_mount=None):
     if _activity_sync.acquire(blocking=False):
         try:
-            ThreadHelper().start_thread(_sync_activity, (include_specs,))
+            ThreadHelper().start_thread(_sync_activity, (include_specs, export_mount))
+            return True
         except Exception:
             _activity_sync.release()
             raise
+    return False
 
 
 @ui.route("/api/web/library/sync", methods=["GET", "POST"])
 @access(LIBRARY)
 def library_sync():
     media = MediaServer()
-    if not media.get_type():
+    server = media.get_type()
+    if not server:
         return {"msg": "请先配置媒体服务器"}, 503
     progress = ProgressHelper().get_process("mediasync") or {}
     if request.method == "POST":
-        if not progress.get("enable"):
+        if request.json.get("export_missing") is True:
+            if not is_admin():
+                return {"msg": "仅管理员可以写入挂载目录"}, 403
+            if server.value != "CloudDrive" or not media.server:
+                return {"msg": "请重新核对当前片库来源"}, 409
+            if progress.get("enable") or not _start_sync(True, media.server):
+                return {"msg": "已有同步正在进行，请在完成后重新确认写入"}, 409
+        elif not progress.get("enable"):
             _start_sync(True)
         return {"submitted": True}, 202
     # The raw progress message can include internal URLs or an exception.
     running = bool(progress.get("enable") or _activity_sync.locked())
     value = progress.get("value", 0) if progress.get("enable") or not running else 0
     state = "running" if running else "idle" if not progress else "done" if value == 100 else "failed"
-    return {"state": state, "percent": value, "time": media.get_mediasync_status().get("time")}
+    result = {"state": state, "percent": value, "time": media.get_mediasync_status().get("time")}
+    if server.value == "CloudDrive" and is_admin() and media.server:
+        result["auto_writeback"] = media.server.auto_writeback
+        if state == "done":
+            result["export"] = media.server.last_export
+    return result
 
 
 @ui.post("/api/web/activity/action")

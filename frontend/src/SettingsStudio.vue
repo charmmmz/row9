@@ -32,6 +32,7 @@ import {
   UserRound,
 } from '@lucide/vue'
 import { request, session } from './api'
+import { reloadViewing } from './viewingNotices'
 import { mediaTestBlocker, mediaWebUrl, sameServerAddress } from './mediaServer'
 import ResourceModal from './ResourceModal.vue'
 import Notice from './Notice.vue'
@@ -98,9 +99,10 @@ const cards = computed<Card[]>(() => {
     : list
 })
 const item = computed(() => cards.value.find((c) => c.id === selected.value))
+const cloudDrive = computed(() => props.section === 'mediaserver' && selected.value === 'clouddrive')
 const media = computed(() => {
   const card = item.value
-  if (props.section !== 'mediaserver' || !card) return
+  if (props.section !== 'mediaserver' || !card || cloudDrive.value) return
   const host = card.id + '.host'
   const web = card.id + '.web_host'
   const key = card.id + '.api_key'
@@ -160,6 +162,7 @@ const titleMap: Record<string, string> = {
   userdownloader: '自定义下载器',
 }
 const icon: Record<string, string> = {
+  clouddrive: 'CD',
   plex: 'P',
   jackett: 'Ja',
   prowlarr: 'Pr',
@@ -179,6 +182,7 @@ const showMediaNote = computed(
 const network = computed(() => props.section === 'basic' && selected.value === 'network')
 const testLabel = computed(() => {
   if (testing.value) return '测试中…'
+  if (cloudDrive.value) return '检查挂载目录'
   if (network.value) return '核对网络草稿'
   if (mobile.value) return '测试连接'
   if (media.value) return '测试后台连接'
@@ -356,6 +360,8 @@ async function act(action: 'save' | 'remove' | 'test' | 'preview') {
       return
     }
     dirty.value = false
+    // The selected server determines the available routes and viewing account at startup.
+    if ('media.media_server' in changes) return reloadViewing()
     if (action === 'remove') selected.value = ''
     await refetch()
     await cache.invalidateQueries({ queryKey: ['management'] })
@@ -820,7 +826,10 @@ function ask() {
       <p v-if="network" class="studio-note">
         仅核对本机端口、证书配对及已登记代理的端口。不会重启或改变当前连接。
       </p>
-      <p v-if="testable && !media && (!mobile || dirty)" class="studio-note">
+      <p v-if="cloudDrive" class="studio-note">
+        每行填写一个挂载目录，例如 /cloud/Movies。开启自动写回后，定时同步会在视频所在的网盘目录补齐资料，保留已有文件。请确保目录可写。
+      </p>
+      <p v-else-if="testable && !media && (!mobile || dirty)" class="studio-note">
         测试目标　{{ target }}。只连接本服务已登记的主机与路径，不切换正在使用的服务。
       </p>
       <p role="alert" v-if="error">
@@ -930,8 +939,11 @@ function ask() {
           }}媒体文件不会删除。
         </p>
         <template v-else>
+          <p v-if="cloudDrive && diff['media.media_server']">
+            所有账号将切换到 CloudDrive 片库。请在保存后同步片库。播放和观看记录由第三方播放器管理。
+          </p>
           <p
-            v-if="
+            v-else-if="
               media && (diff['media.media_server'] || (media.hasWeb && (diff[media.host] || diff[media.key])))
             "
             class="danger"
@@ -942,6 +954,9 @@ function ask() {
             只更新所有账号打开影片的网页链接。后台连接、密钥和观看账号绑定保持不变。
           </p>
           <p v-else>修改仅涉及以下项目。共享设置会影响使用该服务的账号。</p>
+          <p v-if="cloudDrive && draft['clouddrive.auto_writeback']">
+            定时同步会向已配置的挂载目录写入缺少的 NFO 和图片，交由 CloudDrive 上传。管理员手动同步时也会默认勾选写回。
+          </p>
           <div v-for="f in item.fields.filter((x) => Object.hasOwn(diff, x.key))" :key="f.key" class="review">
             <span>{{ fieldLabel(f) }}</span
             ><b>{{

@@ -58,9 +58,16 @@ app:
   # Debug mode
   debug: true
 
+# CloudDrive 挂载目录，填写 Row 9 容器内可见的绝对路径，与整理目标分开。动漫剧集放在 tv_path。
+clouddrive:
+  movie_path: []
+  tv_path: []
+  # 定时同步时自动在网盘视频目录补齐 NFO 和图片。需要可写挂载，已有文件保留。
+  auto_writeback: false
+
 # 【配置媒体库信息】
 media:
-  # 【媒体库管理软件】：emby、jellyfin、plex，需要在emby或jellyfin或plex区配置详细信息，用于下载检查控重、媒体库展示等，建议配置
+  # 【片库来源】：emby、jellyfin、plex 或 clouddrive，在同名配置项中设置连接或挂载目录
   media_server: emby
   # 【媒体库数据同步周期】：定时同步媒体服务器数据到本地，单位小时
   mediasync_interval: 12

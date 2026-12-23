@@ -1,5 +1,6 @@
 import os.path
 import time
+from functools import cached_property
 from xml.dom import minidom
 
 import log
@@ -16,7 +17,11 @@ class Scraper:
 
     def __init__(self):
         self.media = Media()
-        self.douban = DouBan()
+
+    @cached_property
+    def douban(self):
+        # Only the optional Chinese credits lookup needs a Douban session.
+        return DouBan()
 
     def __gen_common_nfo(self,
                          tmdbinfo: dict,

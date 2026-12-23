@@ -19,6 +19,8 @@ from app.stream_details import probe_fields, stream_fields, stream_key
 from app.version_specs import library_comparison
 from web.backend.clearlogo import FILM_EXTRAS, tmdb_logo_path
 
+_FILE_SERVERS = ("Emby", "Jellyfin", "CloudDrive")
+
 
 def _names(values, limit):
     if isinstance(values, str):
@@ -268,7 +270,7 @@ def subscription_inventory(kind, mid, types):
     rows = MediaDb().film_rows(server.value, types, tmdbid=mid)
     if kind == "MOV":
         return bool(rows)
-    if server.value not in ("Emby", "Jellyfin"):
+    if server.value not in _FILE_SERVERS:
         return None
     owned = {}
     for row in rows:
@@ -291,7 +293,7 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False)
         selected = next(iter(ids))
     result = {"server": server.value.lower(), "media_server": server.value.lower(), "item_id": selected,
               "versions": [], "episodes": {}, "local": bool(matches),
-              "url": "", "complete": bool(matches) and server.value in ("Emby", "Jellyfin")}
+              "url": "", "complete": bool(matches) and server.value in _FILE_SERVERS}
     can_probe = server.value in ("Emby", "Jellyfin") and shutil.which("mediainfo")
     # With no explicit selection use the same first copy as the file list.
     # Never mix fields from different copies or follow a removed selection.
@@ -304,9 +306,10 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False)
         url = media.get_web_item_url(row.ITEM_ID)
         result["url"] = result["url"] or url
         probe = {"kind": kind, "item": row.ITEM_ID, "season": season if kind == "TV" else 0} if can_probe else None
+        origin = None if server.value == "CloudDrive" else row
         info = None
         try:
-            if kind == "TV" and server.value in ("Jellyfin", "Emby"):
+            if kind == "TV" and server.value in _FILE_SERVERS:
                 for number, item in _episode_items(media, row, season):
                     eid = str(item.get("Id") or "")
                     link = media.get_web_item_url(eid) if re.fullmatch(r"[a-zA-Z0-9-]+", eid) else ""
@@ -314,16 +317,16 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False)
                     versions.extend(_versions(item, item.get("Path"), link, expose_paths,
                                               probe=probe, item_id=row.ITEM_ID))
             elif kind == "MOV":
-                info = media.get_iteminfo(row.ITEM_ID) if server.value in ("Jellyfin", "Emby") else {}
+                info = media.get_iteminfo(row.ITEM_ID) if server.value in _FILE_SERVERS else {}
                 if not info:
                     result["complete"] = False
                 result["versions"].extend(_versions(info or {}, row.PATH, url, expose_paths,
-                                                    probe=probe, item_id=row.ITEM_ID, movie=row))
+                                                    probe=probe, item_id=row.ITEM_ID, movie=origin))
         except Exception as exc:
             log.warn(f"【影片详情】无法读取完整馆藏：{type(exc).__name__}")
             result["complete"] = False
             if kind == "MOV":
-                result["versions"].extend(_versions({}, row.PATH, url, expose_paths, movie=row))
+                result["versions"].extend(_versions({}, row.PATH, url, expose_paths, movie=origin))
         if metadata and server.value == "Jellyfin" and row.ITEM_ID == source:
             try:
                 # Movie versions already supplied the item. Episodes do not describe their series.

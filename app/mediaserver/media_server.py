@@ -217,7 +217,7 @@ class MediaServer:
             return []
         return self.server.get_items(parent)
 
-    def sync_mediaserver(self, expected_type=None, include_specs=False):
+    def sync_mediaserver(self, expected_type=None, include_specs=False, *, export_mount=None, scheduled=False):
         """
         同步媒体库所有数据到本地数据库
         """
@@ -233,6 +233,15 @@ class MediaServer:
             self.progress.start("mediasync")
             self.progress.update(ptype="mediasync", text="请稍候...")
             try:
+                mounted = server.server_type == MediaServerType.CLOUDDRIVE.value
+                if export_mount is not None and (not mounted or export_mount is not server):
+                    raise RuntimeError("挂载来源已变更，请重新确认")
+                # Only the interval job inherits the administrator's setting.
+                # Other calls, including ordinary library users, remain read-only.
+                if mounted and scheduled and server.auto_writeback:
+                    export_mount = server
+                if export_mount is not None:
+                    server.last_export = None
                 medias_count = server.get_medias_count()
                 if not medias_count:
                     raise RuntimeError("无法获取媒体库数量")
@@ -244,8 +253,8 @@ class MediaServer:
 
                 snapshot = {}
                 with_specs = include_specs and hasattr(server, "library_tracks")
-                limit = 60 if with_specs else 99
-                for library in libraries:
+                limit = 60 if with_specs else 70 if export_mount is not None else 99
+                for index, library in enumerate(libraries):
                     self.progress.update(
                         ptype="mediasync",
                         text="正在获取 %s 数据..." % library.get("name")
@@ -254,7 +263,13 @@ class MediaServer:
                         if not item or item.get("id") is None:
                             continue
                         snapshot[str(item.get("id"))] = item
-                        if total_media_count:
+                        if mounted:
+                            if self.server is not server:
+                                raise RuntimeError("CloudDrive 挂载来源已变更")
+                            value = limit * (index + item["scan_fraction"]) / len(libraries)
+                            self.progress.update(ptype="mediasync", value=round(value, 1),
+                                                 text="已核对 %s 项" % len(snapshot))
+                        elif total_media_count:
                             self.progress.update(
                                 ptype="mediasync",
                                 value=min(limit, round(limit * len(snapshot) / total_media_count, 1)),
@@ -266,6 +281,8 @@ class MediaServer:
                 if total_media_count and not snapshot:
                     raise RuntimeError("媒体库快照为空，取消本次同步")
 
+                if mounted and self.server is not server:
+                    raise RuntimeError("CloudDrive 挂载来源已变更")
                 if with_specs:
                     from app.library_specs import index_tracks
                     self.progress.update(ptype="mediasync", value=60, text="正在核对影音规格")
@@ -275,6 +292,9 @@ class MediaServer:
                     server_type=server.server_type,
                     items=snapshot.values()
                 )
+                if export_mount is not None:
+                    from app.media.cloud_sidecars import export_missing
+                    server.last_export = export_missing(snapshot.values(), self.progress, lambda: self.server is server)
                 if with_specs or any(sync_result.get(k) for k in ("added_count", "updated_count", "deleted_count")):
                     from app import subtitle_index
                     subtitle_index.library_synced(server.server_type, revisions if with_specs else None)

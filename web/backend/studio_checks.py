@@ -140,12 +140,28 @@ def _check(client, kind, url, cfg):
     return False
 
 
+def check_clouddrive(draft):
+    from app.mediaserver.client.clouddrive import check_mount
+
+    try:
+        check_mount(draft, writable=draft.get("auto_writeback") is True)
+    except ValueError as exc:
+        raise ManagementError(str(exc)) from exc
+    except (OSError, RuntimeError, TypeError) as exc:
+        raise ManagementError("无法读取挂载目录，请核对 CloudDrive 挂载状态、容器路径和读取权限") from exc
+
+
 def service(card, cfg, patch):
     kind = card["id"]
     if kind == "builtin":
         return {"message": "内置索引器只核对参数。站点连接请在站点维护中单独测试。"}
     saved = cfg.get(kind) or {}
     draft = {**saved, **{k.split(".", 1)[1]: v for k, v in patch.items() if k.startswith(kind + ".")}}
+    if kind == "clouddrive":
+        check_clouddrive(draft)
+        if draft.get("auto_writeback") is True:
+            return {"message": "挂载目录读写权限检查通过。没有创建文件或触发上传。"}
+        return {"message": "挂载目录可读取。没有扫描、写入文件或切换片库。"}
     url = _service_url(kind, saved, draft)
     try:
         with requests.Session() as client:

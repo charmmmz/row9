@@ -110,7 +110,7 @@ export function playLink(film: Film) {
 }
 export function serverName(film: Film) {
   return (
-    ({ jellyfin: 'Jellyfin', emby: 'Emby', plex: 'Plex' } as Record<string, string>)[
+    ({ jellyfin: 'Jellyfin', emby: 'Emby', plex: 'Plex', clouddrive: 'CloudDrive' } as Record<string, string>)[
       film.media_server || ''
     ] || '媒体服务器'
   )

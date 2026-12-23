@@ -15,6 +15,15 @@ def identity(row, movie_types):
     return kind, mid, f"{kind}:{mid or 'local-' + str(row.ID)}"
 
 
+def library_poster(row, server, item_id):
+    if server == "CloudDrive":
+        from app.mediaserver.client.clouddrive import mounted_poster
+        return mounted_poster(row)
+    if item_id and server in ("Jellyfin", "Emby"):
+        return f"/mediaserver/image?item_id={item_id}&image_type=Primary"
+    return ""
+
+
 def shelf(rows, server, movie_types):
     works = {}
     files = defaultdict(lambda: defaultdict(list))
@@ -29,8 +38,7 @@ def shelf(rows, server, movie_types):
                 "key": key, "title": row.TITLE or row.ORGIN_TITLE or "未命名", "original_title": row.ORGIN_TITLE,
                 "year": row.YEAR, "tmdbid": mid, "type": kind, "local": True,
                 "item_id": item_id, "media_server": server.lower(),
-                "image": f"/mediaserver/image?item_id={item_id}&image_type=Primary"
-                if item_id and server in ("Jellyfin", "Emby") else "",
+                "image": library_poster(row, server, item_id),
             }
         specs = synced_specs(row)
         if not specs and kind == "MOV":

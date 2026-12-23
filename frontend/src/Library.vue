@@ -23,6 +23,7 @@ import {
   Sparkles,
 } from '@lucide/vue'
 import { allowed, request, session, title, type Film } from './api'
+import LoadingStatus from './LoadingStatus.vue'
 import ResourceSubmitted from './ResourceSubmitted.vue'
 import {
   types,
@@ -439,7 +440,19 @@ async function find(f: ShelfItem, season = 0, episode = 0) {
   }
 }
 
-type Sync = { state: 'running' | 'done' | 'idle' | 'failed'; time?: string; percent: number }
+type Sync = {
+  state: 'running' | 'done' | 'idle' | 'failed'
+  time?: string
+  percent: number
+  auto_writeback?: boolean
+  export?: { written: number; skipped: number; failed: number }
+}
+const cloudDrive = computed(() => data.value?.server === 'CloudDrive')
+const unmatched = computed(() => items.value.filter((item) => !item.tmdbid).length)
+const writeChoice = ref<boolean>()
+watch([popup, cloudDrive], () => {
+  writeChoice.value = undefined
+})
 const starting = ref(false),
   syncError = ref(''),
   submitted = ref(false)
@@ -451,6 +464,10 @@ const sync = useQuery({
   refetchInterval: (q) => (q.state.data?.state === 'running' && !q.state.error ? 1300 : false),
 })
 const status = sync.data
+const exportMissing = computed({
+  get: () => cloudDrive.value && session.admin && (writeChoice.value ?? status.value?.auto_writeback ?? false),
+  set: (checked: boolean) => { writeChoice.value = checked },
+})
 const syncing = computed(() => starting.value || status.value?.state === 'running')
 watch(status, (value, old) => {
   if (!value || value.state === 'running') return
@@ -469,7 +486,7 @@ async function startSync() {
   starting.value = true
   syncError.value = ''
   try {
-    await request('library/sync', undefined, {})
+    await request('library/sync', undefined, exportMissing.value ? { export_missing: true } : {})
     submitted.value = true
     const res = await sync.refetch()
     if (res.data?.state === 'done' && submitted.value) await refetch()
@@ -519,10 +536,10 @@ const options = [
       <div class="lib-head">
         <h1>片库</h1>
         <div class="lib-flex lib-sync">
-          <RouterLink v-if="session.subtitleCenter" class="lib-icon" title="字幕管理" aria-label="字幕管理" to="/library/subtitles"><Captions /></RouterLink>
+          <RouterLink v-if="session.subtitleCenter && !cloudDrive" class="lib-icon" title="字幕管理" aria-label="字幕管理" to="/library/subtitles"><Captions /></RouterLink>
           <RouterLink v-if="allowed('媒体整理')" class="lib-icon" title="文件与整理" aria-label="文件与整理" to="/files"><FolderOpen/></RouterLink>
           <RouterLink v-if="allowed('资源搜索')" class="lib-icon" title="版本升级" aria-label="版本升级" to="/upgrade"><Layers/></RouterLink>
-          <small v-if="status?.state === 'running'" role="progressbar" aria-label="片库同步进度" :aria-valuenow="status.percent">
+          <small v-if="status?.state === 'running' && status.percent && popup !== '同步片库'" role="progressbar" aria-label="片库同步进度" :aria-valuenow="status.percent">
             {{ status.percent }}%
           </small>
           <button class="lib-icon" title="同步片库" aria-label="同步片库" @click="popup = '同步片库'">
@@ -751,17 +768,40 @@ const options = [
           {{ syncError || '无法读取同步进度' }}
           <button @click="checkSync">重新核对</button>
         </p>
-        <template v-else-if="syncing"
-          ><progress max="100" :value="status?.percent || 0" aria-label="片库同步进度"></progress>
-          <p role="status">正在同步 · {{ status?.percent || 0 }}%</p></template
-        >
+        <LoadingStatus
+          v-else-if="syncing && (starting || !status?.percent)"
+          :label="cloudDrive ? '正在读取挂载目录' : '正在同步片库'"
+        />
+        <template v-else-if="syncing">
+          <progress max="100" :value="status?.percent" aria-label="片库同步进度"></progress>
+          <p aria-hidden="true">正在同步 · {{ status?.percent }}%</p>
+        </template>
         <template v-else>
-          <p v-if="status?.state === 'failed'" role="alert">同步失败，请检查媒体服务器后重试。</p>
+          <p v-if="status?.state === 'failed'" role="alert">
+            {{ cloudDrive ? '同步失败，请检查挂载目录和 TMDB 连接。' : '同步失败，请检查媒体服务器后重试。' }}
+          </p>
           <p v-if="status?.time">上次同步 · {{ status.time }}</p>
-          <p>更新共享片库{{ data?.server === 'Plex' ? '' : '和影音规格' }}，不修改媒体文件。</p>
+          <template v-if="cloudDrive">
+            <p v-if="status?.export">
+              上次写回 · 挂载目录新增 {{ status.export.written }} 个文件 · 跳过 {{ status.export.skipped }} 项 · 失败 {{ status.export.failed }} 项
+            </p>
+            <p v-if="status?.export?.failed" role="alert">部分资料未能写入，请检查挂载目录的写权限和 TMDB 连接。</p>
+            <p>读取 CloudDrive 挂载目录，用文件名匹配影片和剧集。原视频保持不变。</p>
+            <p v-if="unmatched">
+              {{ unmatched }} 项未匹配，不会写入资料。可在文件名或作品目录名里加上 TMDB 编号，如 {tmdb-13}，再同步。
+            </p>
+            <label v-if="session.admin" class="lib-flex">
+              <input v-model="exportMissing" type="checkbox" />
+              本次在网盘视频目录补齐 NFO 和图片
+            </label>
+            <p v-if="exportMissing">保留已有文件。上传进度请在 CloudDrive 中查看。</p>
+            <p v-else-if="session.admin">本次只更新 Row 9 片库，不写入网盘。</p>
+            <p v-if="status?.auto_writeback">定时同步已开启自动写回。</p>
+          </template>
+          <p v-else>更新共享片库{{ data?.server === 'Plex' ? '' : '和影音规格' }}，不修改媒体文件。</p>
           <div class="lib-done lib-flex">
             <button @click="popup = undefined">关闭</button
-            ><button class="lib-primary" @click="startSync"><RefreshCw />开始同步</button>
+            ><button class="lib-primary" @click="startSync"><RefreshCw />{{ exportMissing ? '同步并写入' : '开始同步' }}</button>
           </div>
         </template>
       </template>

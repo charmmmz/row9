@@ -66,6 +66,7 @@ class MediaServerType(Enum):
     JELLYFIN = "Jellyfin"
     EMBY = "Emby"
     PLEX = "Plex"
+    CLOUDDRIVE = "CloudDrive"
 
 
 class BrushDeleteType(Enum):
