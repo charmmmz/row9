@@ -62,7 +62,7 @@ docker run -d --name row9 \
   <img src="docs/images/screenshots/row9-phone-ticket.webp" alt="放映员 99 的电影票，第 9 排第 9 座" width="30%">
 </p>
 
-标志上穿蓝衬衫的猫叫 99，是 Row 9 的放映员。点一下登录页的山景，就能看到她的电影票，上面印着第 9 排第 9 座。
+标志上穿蓝衬衫的猫叫 99，是 Row 9 的放映员。点一下登录页的山景，就能看到她的电影票，上面印着第 9 排第 9 座。想把她放到自己的导航页上，可以用这张[透明图标（720 × 720 PNG）](assets/row9.png)。
 
 点开[「推荐分」](docs/images/screenshots/row9-phone-score.webp)，可以把库内版本和最多两个候选放在一起比较。以《星际穿越》为例，库里的 1080p 版带 DTS 5.1 音轨，占 12.6 GB。候选的 4K 版带 TrueHD Atmos 音轨，占 67.8 GB。
 
