@@ -265,10 +265,11 @@ trawl:
   # 仅用于自有内网 JS 列表，独立端口不对公网发布。修改后重启 Row 9。
   render_proxy:
     enabled: false
-    bind: 127.0.0.1
+    # Row 9 在与 Jackett 共享的私有网络中的 IPv4 地址
+    bind:
     port: 8713
-    # 唯一可访问的客户端 IPv4 地址
-    client: 127.0.0.1
+    # 自动核对 jackett.host。可选填 Jackett 的固定内网 IPv4，额外限制来源。
+    client:
     # 固定内网源站根地址和列表加载完成时出现的 CSS 选择器
     origin:
     ready_selector:

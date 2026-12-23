@@ -4,6 +4,7 @@ import ipaddress
 import json
 import logging
 import re
+import socket
 from contextlib import contextmanager
 from threading import BoundedSemaphore, Thread
 from urllib.parse import urlencode, urlsplit
@@ -13,6 +14,8 @@ import soupsieve
 from bs4 import BeautifulSoup
 from flask import Flask, Response, abort, request
 from werkzeug.serving import WSGIRequestHandler, make_server
+
+from config import Config
 
 _LOCAL = tuple(
     ipaddress.ip_network(s)
@@ -26,6 +29,32 @@ def _local_ip(value):
     if not any(address in network for network in _LOCAL):
         raise ValueError("expected an internal IPv4 address")
     return str(address)
+
+
+def _private_peer(value):
+    address = _local_ip(value)
+    if ipaddress.IPv4Address(address).is_loopback:
+        raise ValueError("a shared loopback address does not identify Jackett")
+    return address
+
+
+def _jackett_peer(peer, pin):
+    # Only direct peers on the trusted bridge. Re-resolve the configured service
+    # on every connection so a recycled container IP does not retain access.
+    if pin and peer != pin:
+        return False
+    try:
+        peer = _private_peer(peer)
+        saved = Config().get_config("jackett")
+        if not isinstance(saved, dict):
+            return False
+        host = urlsplit(_root(saved.get("host"), service=True)).hostname
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", host):
+            entries = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_STREAM)
+            return {entry[4][0] for entry in entries} == {peer}
+        return host == peer
+    except (ValueError, OSError):
+        return False
 
 
 def _root(value, *, service=False):
@@ -62,7 +91,9 @@ def _fetch(url, payload=None):
 
 def create_app(config):
     proxy = config["render_proxy"]
-    client = _local_ip(proxy.get("client", "127.0.0.1"))
+    pin = proxy.get("client")
+    if pin is not None:
+        pin = _private_peer(pin)
     origin = _root(proxy.get("origin"))
     service = _root(config.get("host"), service=True)
     selector = proxy.get("ready_selector")
@@ -77,7 +108,9 @@ def create_app(config):
 
     @app.before_request
     def restrict():
-        if request.remote_addr != client:
+        if any(h in request.headers for h in ("Forwarded", "X-Forwarded-For", "X-Real-IP")):
+            abort(403)
+        if not _jackett_peer(request.remote_addr, pin):
             abort(403)
         if request.method != "GET":
             abort(405)
@@ -161,9 +194,7 @@ def serve(config, web_port):
         yield None
         return
     try:
-        bind = proxy.get("bind", "127.0.0.1")
-        if bind != "0.0.0.0":
-            bind = _local_ip(bind)
+        bind = _private_peer(proxy.get("bind"))
         port = proxy.get("port", 8713)
         if type(port) is not int or not 1024 <= port <= 65535 or port == web_port:
             raise ValueError("invalid listener port")

@@ -1,5 +1,6 @@
 """Prepare the disposable Row 9 container's configuration from the repository template."""
 
+import socket
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -10,10 +11,13 @@ config["app"].update(
     {"web_host": "127.0.0.1", "web_port": 3000, "lan_discovery": False, "debug": False}
 )
 config["trawl"]["host"] = "http://127.0.0.1:8191"
+config["jackett"]["host"] = "http://jackett:9117"
+address = socket.gethostbyname("row9lab")
 config["trawl"]["render_proxy"].update(
     {
         "enabled": True,
-        "origin": "http://127.0.0.1:8712",
+        "origin": f"http://{address}:8712",
+        "bind": address,
         "ready_selector": "#results li:nth-child(10) a",
     }
 )

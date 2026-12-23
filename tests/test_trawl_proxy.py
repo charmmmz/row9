@@ -1,6 +1,7 @@
 """Exercise the in-process renderer with no external connections."""
 
 import json
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -18,10 +19,16 @@ class RenderProxyTests(unittest.TestCase):
                 "enabled": True,
                 "origin": "http://127.0.0.1:8712",
                 "ready_selector": "#results li",
-                "client": "127.0.0.1",
+                "bind": "172.23.0.2",
             },
         }
         self.client = proxy.create_app(self.config).test_client()
+        self.peer = "172.23.0.3"
+        self.client.environ_base["REMOTE_ADDR"] = self.peer
+        settings = patch.object(proxy, "Config")
+        self.saved = settings.start().return_value.get_config
+        self.addCleanup(settings.stop)
+        self.saved.return_value = {"host": f"http://{self.peer}:9117"}
         self.doc = {
             "statusCode": 200,
             "tier": 3,
@@ -51,6 +58,9 @@ class RenderProxyTests(unittest.TestCase):
                 ("origin", "http://127.0.0.1@elsewhere"),
                 ("origin", "http://127.0.0.1/other"),
                 ("client", "0.0.0.0"),
+                ("client", "127.0.0.1"),
+                ("bind", "0.0.0.0"),
+                ("bind", "127.0.0.1"),
                 ("ready_selector", "["),
                 ("ready_selector", ":unsupported"),
                 ("port", 3000),
@@ -63,6 +73,39 @@ class RenderProxyTests(unittest.TestCase):
                 ):
                     self.assertIsNone(app)
             create.assert_not_called()
+
+    def test_only_the_current_jackett_container_is_allowed(self):
+        self.saved.return_value = {"host": "http://jackett:9117/"}
+        path = "/item/1"
+        old = (socket.AF_INET, socket.SOCK_STREAM, 6, "", (self.peer, 0))
+        new = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.23.0.4", 0))
+        with patch.object(proxy.socket, "getaddrinfo") as lookup:
+            lookup.return_value = [old]
+            self.assertEqual(self.client.get(path).status_code, 200)
+            lookup.assert_called_with("jackett", None, socket.AF_INET, socket.SOCK_STREAM)
+            for addresses in ([new], [old, new], []):
+                lookup.return_value = addresses
+                self.assertEqual(self.client.get(path).status_code, 403)
+            lookup.return_value = [new]
+            self.client.environ_base["REMOTE_ADDR"] = "172.23.0.4"
+            self.assertEqual(self.client.get(path).status_code, 200)
+            lookup.side_effect = socket.gaierror()
+            self.assertEqual(self.client.get(path).status_code, 403)
+        self.assertEqual(self.http.request.call_count, 2)
+
+    def test_pin_cannot_authorize_a_different_host_or_forwarder(self):
+        self.config["render_proxy"]["client"] = self.peer
+        client = proxy.create_app(self.config).test_client()
+        client.environ_base["REMOTE_ADDR"] = self.peer
+        for key in ("Forwarded", "X-Real-IP", "X-Forwarded-For"):
+            self.assertEqual(client.get("/item/1", headers={key: self.peer}).status_code, 403)
+        for host in ("", "http://127.0.0.1:9117", "http://172.23.0.4:9117", "https://example.org"):
+            self.saved.return_value = {"host": host}
+            self.assertEqual(client.get("/item/1").status_code, 403)
+        client.environ_base["REMOTE_ADDR"] = "172.23.0.4"
+        self.saved.return_value = {"host": "172.23.0.4:9117"}
+        self.assertEqual(client.get("/item/1").status_code, 403)
+        self.http.request.assert_not_called()
 
     def test_rejects_other_peers_methods_and_targets(self):
         denied = self.client.get(

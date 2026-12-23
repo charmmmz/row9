@@ -2,19 +2,20 @@
 
 import json
 import secrets
+import socket
 import time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-PROXY = "http://127.0.0.1:8713"
+PROXY = "http://row9lab:8713"
 TRAWL = "http://127.0.0.1:8191"
 LAB_CONFIG = json.loads(Path(__file__).with_name("ServerConfig.json").read_text())
 TORZNAB = (
-    "http://127.0.0.1:9117/api/v2.0/indexers/{indexer}/results/torznab/api"
+    "http://jackett:9117/api/v2.0/indexers/{indexer}/results/torznab/api"
     f"?apikey={LAB_CONFIG['APIKey']}"
 )
 SHELL = b"""<!doctype html><title>Local list</title><ul id="results"></ul>
@@ -74,6 +75,9 @@ class Fixture(LocalHandler):
             self.send_json(case.titles)
         elif self.path in case.details:
             self.send_body(case.details[self.path].encode(), "text/plain")
+            case.remaining.discard(self.path)
+            if not case.remaining:
+                case.checked.set()
         else:
             self.send_error(404)
 
@@ -85,6 +89,8 @@ class Case:
         self.path = "/search?q=" + self.query
         self.titles = [f"List {token} item {i:02}" for i in range(1, 11)]
         self.details = {f"/item/{i}": title for i, title in enumerate(self.titles)}
+        self.remaining = set(self.details)
+        self.checked = Event()
         self.events = []
 
     def search(self, indexer):
@@ -108,34 +114,28 @@ class Case:
         assert self.events == ["shell", "JS data"], self.events
         expected = [(title, PROXY + path) for path, title in self.details.items()]
         assert sorted(results) == sorted(expected), results
-        for title, url in results:
-            detail = fetch(url).decode()
-            assert detail == title, (url, detail, title)
-            print(f"  {title} | {url} | OK")
+        print("DETAILS", self.query.removeprefix("list"), flush=True)
+        assert self.checked.wait(15), self.remaining
         print(f"verified titles={len(results)} links={len(results)}")
 
 
 def main():
-    # Docker Desktop may expose inactive tunnel interfaces even with --network none.
-    active = {
-        flags.parent.name
-        for flags in Path("/sys/class/net").glob("*/flags")
-        if int(flags.read_text(), 16) & 1
-    }
-    if active != {"lo"}:
-        raise RuntimeError("Use run.sh with Docker networking disabled")
+    routes = Path("/proc/net/route").read_text().splitlines()[1:]
+    if any(line.split()[1] == "00000000" for line in routes):
+        raise RuntimeError("Use run.sh with an isolated Docker network")
     wait_until_ready(TRAWL + "/health")
     for indexer in ("row9lab", "row9proxy"):
         wait_until_ready(TORZNAB.format(indexer=indexer) + "&t=caps")
     wait_until_ready("http://127.0.0.1:3000/robots.txt")
-    for path in ("/dashboard", "/scrape", "/search?q=a&url=other"):
+    for path in ("/item/0", "/search?q=sample", "/dashboard", "/scrape"):
         try:
             fetch(PROXY + path)
         except HTTPError as error:
-            assert error.code in (400, 404), error.code
+            assert error.code == 403, error.code
         else:
             raise AssertionError(f"Unexpected proxy route: {path}")
-    with ThreadingHTTPServer(("127.0.0.1", 8712), Fixture) as site:
+    print("Non-Jackett client: 403 for all four requests")
+    with ThreadingHTTPServer((socket.gethostbyname("row9lab"), 8712), Fixture) as site:
         Thread(target=site.serve_forever, daemon=True).start()
         for i in range(3):
             case = Case()
