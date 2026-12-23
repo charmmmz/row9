@@ -14,7 +14,7 @@ from app.message import Message
 from app.searcher import Searcher
 from app.sites import Sites
 from app.indexer import Indexer
-from app.subscription_selection import stored_selection
+from app.subscription_selection import season_finished, stored_selection
 from app.subscription_filters import normalize_filter_values, subscription_revision
 from app.utils.types import MediaType, SearchType
 from web.backend.web_utils import WebUtils
@@ -22,7 +22,7 @@ from web.backend.web_utils import WebUtils
 lock = Lock()
 
 
-def season_need(mid, season, total, start, remaining, library=None):
+def season_need(mid, season, total, start, remaining, library=None, *, tv_info=None):
     """Build a single subscription's download range. [] means a whole season to the downloader."""
     first = int(start or 1)
     count = int(total or 0)
@@ -36,8 +36,11 @@ def season_need(mid, season, total, start, remaining, library=None):
             needed.intersection_update(item["episodes"])
     if not needed:
         return {}
-    return {mid: [dict(season=season, episodes=[] if len(needed) == count else sorted(needed),
-                       total_episodes=count)]}
+    whole = len(needed) == count
+    row = dict(season=season, episodes=[] if whole else sorted(needed), total_episodes=count)
+    if whole and season_finished(tv_info, season, count):
+        row["prefer_pack"] = True
+    return {mid: [row]}
 
 
 class Subscribe:
@@ -830,7 +833,8 @@ class Subscribe:
                                                                                rssid=rssid)
 
             rss_no_exists = season_need(media_info.tmdb_id, season, total_ep, current_ep,
-                                        episodes, library_no_exists)
+                                        episodes, library_no_exists,
+                                        tv_info=None if over_edition else media_info.tmdb_info)
             if not rss_no_exists:
                 if total_ep and not over_edition:
                     self.finish_rss_subscribe(rssid=rssid, media=media_info)

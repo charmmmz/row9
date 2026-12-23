@@ -13,7 +13,7 @@ from app.media.meta import MetaInfo
 from app.mediaserver import MediaServer
 from app.message import Message
 from app.sites import Sites
-from app.subscription_selection import priority_number, score_release, valid_selection
+from app.subscription_selection import SeasonPack, priority_number, score_release, valid_selection
 from app.subtitle import Subtitle
 from app.conf import SystemConfig
 from app.utils import Torrent, StringUtils, SystemUtils, ExceptionUtils, PathUtils
@@ -573,8 +573,8 @@ class Downloader:
 
         # 已下载的项目
         return_items = []
-        # 返回按季、集数倒序排序的列表
-        download_list = self.get_download_list(media_list)
+        pack = SeasonPack.from_needs(need_tvs) if in_from == SearchType.RSS else None
+        download_list = self.get_download_list(media_list, pack=pack)
         # Resolve target-quality episodes before considering a fallback season pack.
         # The ordinary pack-first pass would otherwise consume all missing episodes.
         primary_tv = {item.tmdb_id for item in download_list
@@ -670,21 +670,28 @@ class Downloader:
                     if item.type == MediaType.MOVIE:
                         continue
                     item_season = item.get_season_list()
-                    if item.get_episode_list():
+                    if pack:
+                        if not pack.matches(item):
+                            continue
+                    elif item.get_episode_list():
                         continue
                     if need_tmdbid == item.tmdb_id:
                         if set(item_season).issubset(set(need_season)):
                             if len(item_season) == 1:
-                                # 只有一季的可能是命名错误，需要打开种子鉴别，只有实际集数大于等于总集数才下载
+                                # 文件清单可用时逐集核对，只有磁力链接时沿用发布名判断。
                                 torrent_episodes, torrent_path = self.get_torrent_episodes(
                                     url=item.enclosure,
-                                    page_url=item.page_url)
-                                if not torrent_episodes \
-                                        or len(torrent_episodes) >= __get_season_episodes(need_tmdbid, item_season[0]):
+                                    page_url=item.page_url,
+                                    season=pack.season if pack else None)
+                                if pack:
+                                    complete = (not torrent_path and not torrent_episodes) or pack.covers(torrent_episodes)
+                                else:
+                                    complete = not torrent_episodes or len(torrent_episodes) >= __get_season_episodes(
+                                        need_tmdbid, item_season[0])
+                                if complete:
                                     download_state = __download(download_item=item, torrent_file=torrent_path)
                                 else:
-                                    log.info(
-                                        f"【Downloader】种子 {item.org_string} 未含集数信息，解析文件数为 {len(torrent_episodes)}")
+                                    log.info(f"【Downloader】种子 {item.org_string} 未覆盖整季，跳过")
                                     continue
                             else:
                                 download_state = __download(item)
@@ -693,6 +700,12 @@ class Downloader:
                                 need_season = __update_seasons(tmdbid=need_tmdbid,
                                                                need=need_season,
                                                                current=item_season)
+        if pack and need_tvs:
+            # Do not retry a rejected pack as individual episodes. Keep the
+            # subscription's ordering within each group of remaining releases.
+            download_list = [item for item in download_list if item.get_episode_list() and not pack.matches(item)]
+            download_list.sort(key=lambda item: len(item.get_episode_list()) > 1, reverse=True)
+
         # 电视剧季内的集匹配
         if need_tvs:
             need_tv_list = list(need_tvs)
@@ -1002,7 +1015,7 @@ class Downloader:
                 _client.set_files(torrent_hash=tid, file_ids=file_ids, priority=0)
         return sucess_epidised
 
-    def get_download_list(self, media_list):
+    def get_download_list(self, media_list, *, pack=None):
         """
         对媒体信息进行排序、去重
         """
@@ -1035,6 +1048,10 @@ class Downloader:
                                        t_item.get_season_episode_string())
             else:
                 media_name = t_item.get_title_string()
+            if pack and pack.matches(t_item):
+                # Different packs may share "S01". Keep alternatives until the
+                # contents of the preferred one have actually been checked.
+                media_name = (media_name, t_item.enclosure or t_item.org_string)
             if media_name not in can_download_list:
                 can_download_list.append(media_name)
                 can_download_list_item.append(t_item)
@@ -1125,9 +1142,10 @@ class Downloader:
             if dict_type.name == type_name or dict_type.value == type_name:
                 return dict_type
 
-    def get_torrent_episodes(self, url, page_url=None):
+    def get_torrent_episodes(self, url, page_url=None, *, season=None):
         """
         解析种子文件，获取集数
+        :param season: 指定时排除明确属于其他季的文件
         :return: 集数列表、种子路径
         """
         site_info = self.sites.get_site_attr(url)
@@ -1150,6 +1168,8 @@ class Downloader:
                 continue
             meta = MetaInfo(file)
             if not meta.begin_episode:
+                continue
+            if season is not None and meta.begin_season is not None and meta.get_season_list() != [season]:
                 continue
             episodes = list(set(episodes).union(set(meta.get_episode_list())))
         return episodes, file_path

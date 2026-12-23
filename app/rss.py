@@ -237,7 +237,8 @@ class Rss:
                                 season = int(str(match_info.get("season") or 1).replace("S", ""))
                                 need = season_need(media_info.tmdb_id, season, match_info.get("total"),
                                                    match_info.get("current_ep"),
-                                                   self.subscribe.get_subscribe_tv_episodes(rid), library_no_exists)
+                                                   self.subscribe.get_subscribe_tv_episodes(rid), library_no_exists,
+                                                   tv_info=None if match_info.get("over_edition") else media_info.tmdb_info)
                                 if not need:
                                     continue
                                 needs_by_subscription[rid] = need

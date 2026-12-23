@@ -5,6 +5,7 @@ from config import Config
 from app.message import Message
 from app.downloader import Downloader
 from app.douban_wish import match_release
+from app.subscription_selection import SeasonPack
 from app.media import Media
 from app.helper import ProgressHelper
 from app.utils.types import SearchType
@@ -118,13 +119,28 @@ class Searcher:
                 return items
             return [item for item in items if match_release(item, rule, floor)]
 
-        log.info("【Searcher】开始检索 %s ..." % first_search_name)
-        media_list = candidates(first_search_name)
-        # Try the alternative title before settling for a lower resolution.
-        if second_search_name and (
-                not media_list or (rule and not any(item._wish_rank[0] for item in media_list))):
-            log.info("【Searcher】尝试通过 %s 重新检索 ..." % second_search_name)
-            media_list = media_list + candidates(second_search_name)
+        pack = SeasonPack.from_needs(no_exists) if in_from == SearchType.RSS else None
+        names = [first_search_name, second_search_name]
+        if pack and not media_info.keyword:
+            # A show-only query can fill the indexer's result limit with newer seasons.
+            primary = media_info.cn_name or media_info.title
+            english = media_info.en_name or next((name for name in names if name and name != primary), first_search_name)
+            names.insert(0, f"{english} S{pack.season:02d}")
+        media_list = []
+        seen = set()
+        for name in dict.fromkeys(filter(None, names)):
+            log.info("【Searcher】开始检索 %s ..." % name)
+            found = candidates(name)
+            for item in found:
+                if pack and item.enclosure:
+                    if item.enclosure in seen:
+                        continue
+                    seen.add(item.enclosure)
+                media_list.append(item)
+            # A single episode or lower-resolution fallback must not suppress
+            # the remaining title searches for a qualifying season pack.
+            if any((not rule or item._wish_rank[0]) and (not pack or pack.matches(item)) for item in found):
+                break
         if len(media_list) == 0:
             log.info("【Searcher】%s 未搜索到任何资源" % (second_search_name or first_search_name))
             return None, no_exists, 0, 0

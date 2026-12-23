@@ -1,11 +1,71 @@
 """Per-subscription ordering for releases that already passed the filters."""
 import json
+import re
+from dataclasses import dataclass
+from datetime import date
 
 from app.search_audio import get_search_audio_tags
 from app.version_specs import release_specs
 
 WEIGHTS = (5, 10, 15, 20)
 DEFAULT_WEIGHT = 15
+
+
+def season_finished(info, season, total):
+    """Require evidence of a finished season, not merely a known episode count."""
+    if not info or not season or total < 2:
+        return False
+    try:
+        # TMDB returns both dicts and its dictionary-like AsObj instances.
+        seasons = info.get("seasons") or []
+        if not any(s.get("season_number") == season and s.get("episode_count") == total for s in seasons):
+            return False
+        last = info.get("last_episode_to_air") or {}
+        upcoming = info.get("next_episode_to_air") or {}
+        if upcoming.get("season_number") == season:
+            return False
+        if date.fromisoformat(last.get("air_date") or "") > date.today():
+            return False
+        if last.get("season_number") > season:
+            return True
+        if last.get("season_number") != season or last.get("episode_number") != total:
+            return False
+        return (last.get("episode_type") == "finale" or info.get("status") in ("Ended", "Canceled")
+                or (upcoming.get("season_number") or 0) > season)
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+@dataclass(frozen=True)
+class SeasonPack:
+    tmdb_id: int | str
+    season: int
+    total: int
+
+    @classmethod
+    def from_needs(cls, needs):
+        # Exact subscriptions are processed one season at a time. Recheck the
+        # remaining range because a quality fallback may already be filling gaps.
+        if needs and len(needs) == 1:
+            mid, rows = next(iter(needs.items()))
+            if rows and len(rows) == 1 and rows[0].get("prefer_pack") and not rows[0].get("episodes"):
+                return cls(mid, rows[0]["season"], rows[0]["total_episodes"])
+        return None
+
+    def covers(self, episodes):
+        return set(episodes) == set(range(1, self.total + 1))
+
+    def matches(self, item):
+        if item.tmdb_id != self.tmdb_id or item.get_season_list() != [self.season]:
+            return False
+        episodes = item.get_episode_list()
+        if episodes:
+            return self.covers(episodes)
+        # The title parser defaults an unspecified season to S01. Neither that
+        # default nor an explicitly split season is evidence of a whole pack.
+        return (getattr(item, "begin_season", self.season) is not None
+                and not re.search(r"(?i)\b(?:part|pt|vol(?:ume)?)[ ._-]*(?:\d+|[ivx]+)\b|[上下]半季",
+                                  item.org_string or ""))
 
 
 def valid_selection(value):
