@@ -215,11 +215,11 @@ class Scraper:
             # 添加时间
             DomUtils.add_node(doc, root, "dateadded", time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(time.time())))
             # TMDBID
-            uniqueid = DomUtils.add_node(doc, root, "uniqueid", tmdbinfo.get("id") or "")
-            uniqueid.setAttribute("type", "tmdb")
-            uniqueid.setAttribute("default", "true")
-            # tmdbid
-            DomUtils.add_node(doc, root, "tmdbid", tmdbinfo.get("id") or "")
+            if episode_detail.get("id"):
+                uniqueid = DomUtils.add_node(doc, root, "uniqueid", episode_detail["id"])
+                uniqueid.setAttribute("type", "tmdb")
+                uniqueid.setAttribute("default", "true")
+                DomUtils.add_node(doc, root, "tmdbid", episode_detail["id"])
             # 标题
             DomUtils.add_node(doc, root, "title", episode_detail.get("name") or "第 %s 集" % episode)
             # 简介
@@ -254,7 +254,7 @@ class Scraper:
                     DomUtils.add_node(doc, xactor, "type", "Actor")
                     DomUtils.add_node(doc, xactor, "tmdbid", actor.get("id") or "")
         # 保存文件
-        self.__save_nfo(doc, os.path.join(out_path, os.path.join(out_path, "%s.nfo" % file_name)))
+        self.__save_nfo(doc, os.path.join(out_path, "%s.nfo" % file_name))
 
     @staticmethod
     def __save_image(url, out_path, itype=''):
