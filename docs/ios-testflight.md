@@ -45,6 +45,11 @@
 
 ## 本地验证
 
+主屏幕图标和 App 内的放映员头像共用[透明原图](../assets/row9.png)。更换原图后，在仓库根目录运行
+`python3 ios/Row9/sync_marks.py` 同步素材，运行 `python3 ios/Row9/sync_marks.py --check` 检查是否一致。
+如需调整图层位置或深浅色背景，用 [Icon Composer](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer)
+打开 [AppIcon.icon](../ios/Row9/Row9App/AppIcon.icon)。
+
 ```bash
 cd ios/Row9
 xcodegen generate

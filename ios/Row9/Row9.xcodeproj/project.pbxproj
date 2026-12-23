@@ -114,6 +114,7 @@
 		C4EF02A56A5AC433417AB85D /* ActivityInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67036EE395356BC12E451AEB /* ActivityInbox.swift */; };
 		C551BEE504376BB81DA8A612 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE87E978B31825D37F7F46C /* SearchView.swift */; };
 		C74FA8D7A6BBF48540A25427 /* VersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3F9FEFA4DC7BB5E93C43DD /* VersionTests.swift */; };
+		C9AE2A757F7CC253C1B71737 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = C25365FDF078927767CDC72F /* AppIcon.icon */; };
 		CB8A081F0BD3CF5EC7BDFB3C /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B30B04B2E1260BFDCA430005 /* SessionStoreTests.swift */; };
 		CBD344BD12D3CC79E8BBAED5 /* NoticeBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3BD168F0B5BC68A0040894 /* NoticeBanner.swift */; };
 		CC5D1AE5A92D923D82458C8A /* CompanionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80C9EC45C047CDAD271C1022 /* CompanionViews.swift */; };
@@ -289,6 +290,7 @@
 		BAC423D19EF3CB20DB82C349 /* SettingsPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPreview.swift; sourceTree = "<group>"; };
 		C0E2084A939A84DD65D2DD2D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C1052A923ACE8208B3A7481A /* MobilePushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePushTests.swift; sourceTree = "<group>"; };
+		C25365FDF078927767CDC72F /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		CD3BD168F0B5BC68A0040894 /* NoticeBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeBanner.swift; sourceTree = "<group>"; };
 		CD9C3231BA3A3AD24EC42A58 /* SubscriptionsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionsStoreTests.swift; sourceTree = "<group>"; };
 		D050041461D80D6D6CBAFDF2 /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
@@ -493,6 +495,7 @@
 		704ACBB0551614318C632618 /* Row9App */ = {
 			isa = PBXGroup;
 			children = (
+				C25365FDF078927767CDC72F /* AppIcon.icon */,
 				8378B80A825315481F14EECC /* AppRootView.swift */,
 				C0E2084A939A84DD65D2DD2D /* Assets.xcassets */,
 				A75E0B8FB6931610EBED9744 /* Cinema.swift */,
@@ -837,6 +840,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C9AE2A757F7CC253C1B71737 /* AppIcon.icon in Resources */,
 				1F4021928708960CC2BCF3A2 /* Assets.xcassets in Resources */,
 				BEA1403304BA80355741ED01 /* PrivacyInfo.xcprivacy in Resources */,
 				9DEA6F8FC1DFCAE5E674CB03 /* format-metrics.json in Resources */,

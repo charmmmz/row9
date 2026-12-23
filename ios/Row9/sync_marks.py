@@ -1,4 +1,4 @@
-"""Check shared layout metrics and synchronize the two offline asset bundles."""
+"""Check shared layout metrics and sync the Web and iOS artwork."""
 
 import argparse
 import copy
@@ -8,7 +8,8 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 APP = Path(__file__).resolve().parent / "Row9App" / "Assets.xcassets"
-WEB = APP.parents[3] / "frontend" / "src" / "assets"
+ROOT = APP.parents[3]
+WEB = ROOT / "frontend" / "src" / "assets"
 SVG = "{http://www.w3.org/2000/svg}"
 ET.register_namespace("", SVG[1:-1])
 
@@ -73,6 +74,9 @@ def check_metrics():
 
 
 def outputs():
+    portrait = (ROOT / "assets/row9.png").read_bytes()
+    yield APP / "Row9Portrait.imageset/99.png", portrait
+    yield APP.parent / "AppIcon.icon/Assets/row9.png", portrait
     for svg in sorted(APP.glob("rating-*.imageset/*.svg")):
         yield WEB / "providers" / svg.name.removeprefix("rating-"), svg.read_bytes()
     yield WEB / "providers/jellyfin.png", (APP / "jellyfin-logo.imageset/jellyfin-logo.png").read_bytes()
