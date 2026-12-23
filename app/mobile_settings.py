@@ -167,7 +167,7 @@ def _build_external_services(config):
     if not isinstance(users, list):
         users = [users]
     ratings = config.get("ratings") or {}
-    return [
+    services = [
         {
             "id": "trakt",
             "name": "Trakt",
@@ -187,6 +187,10 @@ def _build_external_services(config):
             "authorized": bool(ratings.get("mdblist_api_key")),
         },
     ]
+    if _config_value(config, "trawl.host"):
+        # Shared clients may display the integration, but never its address or credentials.
+        services.append({"id": "trawl", "name": "TRAWL", "configured": True, "authorized": False})
+    return services
 
 
 def _config_value(config, key):

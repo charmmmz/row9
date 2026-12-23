@@ -20,6 +20,13 @@ export function mediaWebUrl(value: string): string {
   return parsed.origin + path.replace(/\/+$/, '') + '/web/index.html'
 }
 
+export function trawlDashboardUrl(value: string): string {
+  const parsed = addressUrl(value)
+  if (!parsed) return ''
+  const path = parsed.pathname.replace(/\/+$/, '').replace(/\/dashboard$/, '')
+  return parsed.origin + path + '/dashboard'
+}
+
 export function sameServerAddress(a: string, b: string) {
   return a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
 }

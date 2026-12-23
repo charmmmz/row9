@@ -49,7 +49,7 @@ export const groups = [
       setting('disks', '下载盘映射', 'qBittorrent 下载路径与本地路径'),
       setting('groups', '过滤规则组', '规则分组与导入'),
       setting('download_setting', '下载设置', '默认下载器和下载行为', system),
-      setting('indexer', '索引器', 'Jackett 与其他索引源', system),
+      setting('indexer', '索引器', session.admin ? 'Jackett、Prowlarr、内置索引器与 TRAWL 服务' : 'Jackett 与其他索引源', system),
       setting('filterrule', '过滤规则', '包含、排除、优先级和测试', system),
       setting('torrent_remove', '自动删种', '分享率、做种时长和保留条件', '下载管理'),
     ],

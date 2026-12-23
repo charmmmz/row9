@@ -299,6 +299,11 @@ for section, (key, clients) in CHANNELS.items():
         (service, name, [field(key, "当前服务", options=clients)] + PROFILES[service])
         for service, name in clients.items()
     ]
+# TRAWL is a separate service. It cannot be selected as pt.search_indexer.
+CONFIG["indexer"].append((
+    "trawl", "TRAWL",
+    group("trawl", HOST, ("web_host", "面板地址", "url"), ("token", "面板令牌", "secret")),
+))
 
 
 def read_path(cfg, name):
@@ -326,6 +331,8 @@ def revision(obj):
 def clean(f, v):
     kind = f["kind"]
     error = ManagementError("请检查「" + f["label"] + "」")
+    if f["key"] == "trawl.token" and v is False:
+        return None
     if kind == "proxy" and v is False:
         return {}
     if kind == "switch":
@@ -446,7 +453,7 @@ def config_changes(section, card, body):
         service_key = CHANNELS[section][0]
         if service_key in patch and patch[service_key] != card["id"]:
             raise ManagementError("请先打开要启用的服务")
-    if section == "mediaserver":
+    if section == "mediaserver" or card["id"] == "trawl":
         host = card["id"] + ".host"
         # Match the viewing profile identity. An unchanged host in a full form
         # submission must not force a credential change for a Web link edit.
@@ -458,7 +465,13 @@ def config_changes(section, card, body):
             if f.get("configured") and f["kind"] == "secret" and f["key"] not in patch:
                 if section == "mediaserver" and card["id"] in ("jellyfin", "emby"):
                     raise ManagementError("更换服务器地址需重新填写 API Key。只改影片链接，请保留服务器地址，填写「Web 外部地址」。")
+                if card["id"] == "trawl":
+                    raise ManagementError("更换 TRAWL 服务地址时，请重新填写或移除面板令牌")
                 raise ManagementError("更换地址时需重新填写凭据，避免将原密钥发送到新地址")
+    if section == "indexer" and card["id"] == "trawl":
+        from web.backend.studio_checks import validate_trawl
+
+        validate_trawl({**card["values"], **patch})
     return patch
 
 
@@ -500,6 +513,10 @@ def save_config(section, card, body):
     if section == "basic" and bool(read_path(cfg, "app.ssl_cert")) != bool(read_path(cfg, "app.ssl_key")):
         raise ManagementError("请同时配置证书与私钥")
     Config().save_config(cfg)
+    if section == "indexer" and card["id"] == "trawl":
+        if "trawl.host" in patch and read_path(cfg, "trawl.render_proxy.enabled") is True:
+            return "TRAWL 设置已保存。请重启 Row 9，让内网渲染代理使用新地址。"
+        return "TRAWL 设置已保存。当前索引器和搜索路径保持不变。"
     refresh = {"downloader": Downloader, "indexer": Indexer, "mediaserver": MediaServer, "subtitle": Subtitle}
     if section in refresh:
         try:

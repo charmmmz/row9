@@ -38,6 +38,7 @@ if __name__ == "__main__" and os.environ.get("NASTOOL_CONFIG"):
 from config import Config
 import log
 from web.main import App
+from web.backend import trawl_proxy
 from app.utils import SystemUtils, ConfigLoadCache
 from app.utils.commons import INSTANCES
 from app.db import init_db, update_db, init_data
@@ -204,6 +205,7 @@ if __name__ == '__main__':
     listener = get_run_config()
     publisher.start(listener, Config().get_config("app"))
     try:
-        App.run(**listener)
+        with trawl_proxy.serve(Config().get_config("trawl"), listener["port"]):
+            App.run(**listener)
     finally:
         publisher.stop()

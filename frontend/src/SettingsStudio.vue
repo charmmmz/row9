@@ -33,7 +33,7 @@ import {
 } from '@lucide/vue'
 import { request, session } from './api'
 import { reloadViewing } from './viewingNotices'
-import { mediaTestBlocker, mediaWebUrl, sameServerAddress } from './mediaServer'
+import { mediaTestBlocker, mediaWebUrl, sameServerAddress, trawlDashboardUrl } from './mediaServer'
 import ResourceModal from './ResourceModal.vue'
 import Notice from './Notice.vue'
 
@@ -100,6 +100,22 @@ const cards = computed<Card[]>(() => {
 })
 const item = computed(() => cards.value.find((c) => c.id === selected.value))
 const cloudDrive = computed(() => props.section === 'mediaserver' && selected.value === 'clouddrive')
+const trawl = computed(() => {
+  if (props.section !== 'indexer' || item.value?.id !== 'trawl') return
+  const saved = String(item.value.values['trawl.host'] || '')
+  const host = String(draft.value['trawl.host'] || '').trim()
+  const web = String(draft.value['trawl.web_host'] || '').trim()
+  const token = draft.value['trawl.token']
+  const moved = !sameServerAddress(saved, host)
+  const hasToken = item.value.fields.some((f) => f.key === 'trawl.token' && f.configured)
+  const link = trawlDashboardUrl(web || host)
+  let error = ''
+  if (!host && (web || token)) error = '请填写服务地址，或同时清空面板地址和令牌。'
+  else if (host && !trawlDashboardUrl(host)) error = '请填写有效的 TRAWL 服务地址。'
+  else if (web && !link) error = '请检查面板地址，请勿包含账号、参数或片段。'
+  else if (moved && hasToken && token === '') error = '更换服务地址时，请重新填写或移除面板令牌。'
+  return { link, error, moved, canTest: !!host && !moved && !error }
+})
 const media = computed(() => {
   const card = item.value
   if (props.section !== 'mediaserver' || !card || cloudDrive.value) return
@@ -142,6 +158,7 @@ const diff = computed(() =>
       ([k, v]) =>
         JSON.stringify(v) !== JSON.stringify(item.value?.values[k]) &&
         !(k === media.value?.host && media.value.unchanged) &&
+        !(k === 'trawl.host' && trawl.value && !trawl.value.moved) &&
         !(v === '' && item.value?.fields.some((f) => f.key === k && ['secret', 'proxy'].includes(f.kind))),
     ),
   ),
@@ -166,6 +183,7 @@ const icon: Record<string, string> = {
   plex: 'P',
   jackett: 'Ja',
   prowlarr: 'Pr',
+  trawl: 'TW',
   qbittorrent: 'qb',
   transmission: 'Tr',
   assrt: '字',
@@ -174,7 +192,9 @@ const testable = ['downloader', 'indexer', 'mediaserver'].includes(props.section
 const services = testable || props.section === 'subtitle'
 const serviceKeys = ['media.media_server', 'pt.search_indexer', 'pt.pt_client', 'subtitle.server']
 const serviceField = computed(() => item.value?.fields.find((f) => serviceKeys.includes(f.key)))
-const activeService = computed(() => serviceField.value && item.value?.values[serviceField.value.key])
+const activeService = computed(() =>
+  trawl.value ? cards.value[0]?.values['pt.search_indexer'] : serviceField.value && item.value?.values[serviceField.value.key],
+)
 const editingField = computed(() => mobile.value && item.value?.fields.some((f) => f.key === expanded.value))
 const showMediaNote = computed(
   () => media.value && (!mobile.value || media.value.blocked || media.value.moved),
@@ -184,6 +204,7 @@ const testLabel = computed(() => {
   if (testing.value) return '测试中…'
   if (cloudDrive.value) return '检查挂载目录'
   if (network.value) return '核对网络草稿'
+  if (trawl.value) return '检查连接'
   if (mobile.value) return '测试连接'
   if (media.value) return '测试后台连接'
   return dirty.value ? '测试草稿连接' : '测试所选服务'
@@ -290,7 +311,7 @@ function fieldLabel(f: Field) {
 }
 function fieldIcon(f: Field) {
   if (secret(f)) return KeyRound
-  if (f.key === media.value?.web) return Globe
+  if (f.key === media.value?.web || f.key === 'trawl.web_host') return Globe
   if (['url', 'host'].includes(f.kind)) return Server
   if (['paths', 'path'].includes(f.kind)) return Folder
   if (f.kind === 'multi' || f.key === 'douban.types') return ListChecks
@@ -414,6 +435,7 @@ const canSubmit = computed(
     !pending.value &&
     !media.value?.invalidWeb &&
     !media.value?.missingKey &&
+    !trawl.value?.error &&
     (item.value?.create || dirty.value),
 )
 function ask() {
@@ -526,6 +548,7 @@ function ask() {
         按列表顺序匹配。只影响后续任务，已有下载不会移动。更换路径前请确认原目录仍可访问。
       </p>
       <p v-else-if="section === 'users'">每个账号独立保存观看绑定和首页。管理员始终保留全部权限。</p>
+      <p v-else-if="trawl">查看 TRAWL 浏览器池和请求统计。保存不会切换索引器或修改 Jackett 配置。</p>
       <p v-else-if="section === 'library' && selected === 'rename'">
         电影文件名可在年份后加 <code> - {cut}</code>，保留 Final Cut 等剪辑版名。未识别时自动省略。{edition} 仍表示片源和特效。
       </p>
@@ -598,7 +621,7 @@ function ask() {
                 ><input type="checkbox" v-model="draft[f.key]" :value="k" />{{ title }}</label
               >
             </div>
-            <label v-else :class="{ full: ['paths', 'area', 'path', 'list'].includes(f.kind) }">
+            <label v-else :class="{ full: f.key === 'trawl.token' || ['paths', 'area', 'path', 'list'].includes(f.kind) }">
               <span v-if="!mobile">{{ f.label }} <LockKeyhole v-if="secret(f)" /></span>
               <select
                 v-if="f.kind === 'select'"
@@ -623,10 +646,10 @@ function ask() {
                 @input="draft[f.key] = ($event.target as HTMLTextAreaElement).value"
               />
               <input
-                v-else-if="f.kind !== 'proxy' || draft[f.key] !== false"
+                v-else-if="draft[f.key] !== false"
                 :type="type(f)"
                 :aria-label="fieldLabel(f)"
-                :aria-describedby="media && f.kind === 'url' ? f.key + '-help' : undefined"
+                :aria-describedby="trawl || (media && f.kind === 'url') ? f.key + '-help' : undefined"
                 :aria-invalid="(f.key === media?.web && media.invalidWeb) || undefined"
                 :spellcheck="f.kind === 'url' ? false : undefined"
                 :autocapitalize="f.kind === 'url' ? 'none' : undefined"
@@ -649,6 +672,15 @@ function ask() {
                           : ''
                 "
               />
+              <small v-if="f.key === 'trawl.host'" :id="f.key + '-help'">
+                填写 Row 9 能访问的根地址，例如 http://trawl:8191
+              </small>
+              <small v-if="f.key === 'trawl.web_host'" :id="f.key + '-help'">
+                浏览器打开面板时使用，留空沿用服务地址。
+              </small>
+              <small v-if="f.key === 'trawl.token'" :id="f.key + '-help'">
+                选填。检查连接时从服务地址读取近一小时的请求统计。打开面板时仍需登录。
+              </small>
               <small v-if="f.key === media?.host" :id="f.key + '-help'">
                 {{
                   media.hasWeb
@@ -663,14 +695,14 @@ function ask() {
                     : '浏览器打开影片时使用，留空沿用服务器地址。'
                 }}
               </small>
-              <small v-if="mobile && secret(f)">已保存的凭据不会显示。更换服务地址后需重新填写。</small>
+              <small v-if="mobile && secret(f) && !trawl">已保存的凭据不会显示。更换服务地址后需重新填写。</small>
               <button
                 type="button"
-                v-if="f.kind === 'proxy' && f.configured"
+                v-if="(f.kind === 'proxy' || f.key === 'trawl.token') && f.configured"
                 class="link"
                 @click="draft[f.key] = draft[f.key] === false ? '' : false"
               >
-                {{ draft[f.key] === false ? '已选停用 · 撤销' : '停用代理' }}
+                {{ draft[f.key] === false ? '撤销移除' : trawl ? '移除令牌' : '停用代理' }}
               </button>
             </label>
           </SettingRow>
@@ -815,6 +847,10 @@ function ask() {
           </template>
         </div>
       </div>
+      <p v-else-if="trawl" class="studio-note server-note" id="trawl-note" :class="{ danger: trawl.error }">
+        <ShieldCheck />
+        {{ trawl.error || (trawl.canTest ? '只读检查已保存的服务地址，不会请求索引站。' : '请先保存服务地址，再检查连接。') }}
+      </p>
       <p class="studio-note" v-else-if="previewPath && !sample"><Folder />{{ previewPath }}</p>
       <p class="studio-note" v-else-if="!mobile && item.fields.some(secret)">
         <ShieldCheck />已保存的凭据不会回传。更换服务地址时，请重新填写凭据。
@@ -829,7 +865,7 @@ function ask() {
       <p v-if="cloudDrive" class="studio-note">
         每行填写一个挂载目录，例如 /cloud/Movies。开启自动写回后，定时同步会在视频所在的网盘目录补齐资料，保留已有文件。请确保目录可写。
       </p>
-      <p v-else-if="testable && !media && (!mobile || dirty)" class="studio-note">
+      <p v-else-if="testable && !media && !trawl && (!mobile || dirty)" class="studio-note">
         测试目标　{{ target }}。只连接本服务已登记的主机与路径，不切换正在使用的服务。
       </p>
       <p role="alert" v-if="error">
@@ -852,13 +888,13 @@ function ask() {
       <p v-if="message" role="status">{{ message }}</p>
       <footer v-if="selected !== 'roles' && !editingField">
         <a
-          v-if="media?.link"
+          v-if="media?.link || trawl?.link"
           class="link web-preview"
-          :href="media.link"
+          :href="media?.link || trawl?.link"
           target="_blank"
           rel="noopener noreferrer"
-          :title="media.link"
-          >打开网页<ArrowUpRight
+          :title="media?.link || trawl?.link"
+          >{{ trawl ? '打开面板' : '打开网页' }}<ArrowUpRight
         /></a>
         <button
           v-if="item.remove && (!mobile || !dirty)"
@@ -873,8 +909,8 @@ function ask() {
           v-if="testable || network"
           class="alternate"
           type="button"
-          :aria-describedby="showMediaNote ? 'media-check-note' : undefined"
-          :disabled="pending || !!media?.blocked || media?.missingKey"
+          :aria-describedby="trawl ? 'trawl-note' : showMediaNote ? 'media-check-note' : undefined"
+          :disabled="pending || !!media?.blocked || media?.missingKey || trawl?.canTest === false"
           @click="act('test')"
         >
           <Plug />{{ testLabel }}
@@ -967,7 +1003,7 @@ function ask() {
                     .join('、') || '不读取列表'
                 : secret(f)
                   ? draft[f.key] === false
-                    ? '停用代理'
+                    ? trawl ? '移除令牌' : '停用代理'
                     : '替换凭据'
                   : f.kind === 'switch'
                     ? draft[f.key]

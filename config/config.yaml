@@ -254,6 +254,25 @@ prowlarr:
   # 【单站搜索超时】：单个Prowlarr索引器搜索等待秒数，留空默认为10秒
   search_timeout:
 
+# 【TRAWL 服务】可选，独立于当前索引器
+trawl:
+  # Row 9 可访问的服务根地址，例如 http://trawl:8191
+  host:
+  # 浏览器使用的面板地址，可包含 /dashboard，留空沿用服务地址
+  web_host:
+  # 可选面板令牌，填写后检查连接时一并读取近一小时的请求统计
+  token:
+  # 仅用于自有内网 JS 列表，独立端口不对公网发布。修改后重启 Row 9。
+  render_proxy:
+    enabled: false
+    bind: 127.0.0.1
+    port: 8713
+    # 唯一可访问的客户端 IPv4 地址
+    client: 127.0.0.1
+    # 固定内网源站根地址和列表加载完成时出现的 CSS 选择器
+    origin:
+    ready_selector:
+
 # 【配置qBittorrent下载软件】：pt区的pt_client如配置为qbittorrent则需要同步配置该项
 qbittorrent:
   # 【qBittorrent IP地址和端口】：注意如果qb启动了HTTPS证书，则需要配置为https://IP

@@ -677,6 +677,12 @@ const notes: Record<string, string> = {
         <small v-else>请先配置 Trakt 客户端。</small>
       </div>
       <div class="mg-tools">
+        <RouterLink
+          v-if="session.admin && key === 'indexer'"
+          class="alternate"
+          to="/manage?item=indexer&edit=1&editor=trawl"
+          >TRAWL 服务<ChevronRight
+        /></RouterLink>
         <button
           v-if="session.admin && ['downloader', 'mediaserver', 'indexer'].includes(key)"
           class="primary"
