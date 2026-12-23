@@ -1,4 +1,5 @@
 export type Film = {
+  calendarNote?: string
   key: string
   originTaskId?: number
   initialVersion?: { fileKey?: string; index: number }

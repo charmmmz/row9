@@ -40,7 +40,7 @@ export const pages: Page[] = [
     component: () => import('./Discover.vue'),
   },
   {
-    name: '追更',
+    name: '日历',
     path: '/following',
     icon: CalendarDays,
     visible: allowed('订阅管理'),
@@ -105,7 +105,7 @@ export const additional: Page[] = [
   },
   {
     path: '/subscriptions',
-    name: '高级追更',
+    name: '高级订阅',
     icon: Rss,
     visible: allowed('订阅管理'),
     component: () => import('./Subscriptions.vue'),

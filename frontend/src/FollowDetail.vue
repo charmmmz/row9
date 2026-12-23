@@ -44,7 +44,7 @@ import {
   shortDay,
   numbers,
   seasonLabel,
-  logs,
+  logLabel,
   ruleLabel,
   pickEpisode,
   type Work,
@@ -193,7 +193,7 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
         alt=""
         @error="($event.target as HTMLImageElement).style.visibility = 'hidden'"
       />
-      <button class="ico return" aria-label="返回追更" @click="emit('home')"><ChevronLeft /></button>
+      <button class="ico return" aria-label="返回日历" @click="emit('home')"><ChevronLeft /></button>
       <button class="ico" aria-label="订阅管理" @click="emit('open', 'menu')"><Ellipsis /></button>
       <Poster v-if="tv" :src="poster" class="pict" />
       <div class="hero-caption">
@@ -336,7 +336,7 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
         <div v-for="h in history" :key="h.key" class="log">
           <CircleCheck v-if="h.action === 'finished'" class="ok" /><CircleDot v-else class="muted" />
           <span class="grow"
-            ><strong>{{ logs[h.action] }}</strong
+            ><strong>{{ logLabel(h) }}</strong
             ><small>{{ h.time.slice(0, 10) }}</small></span
           ><span class="sub">{{ h.time.slice(11, 16) }}</span>
         </div>

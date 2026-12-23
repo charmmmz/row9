@@ -8,6 +8,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.db import MainDb, DbPersist
 from app.activity import request_account
+from app.digital_release import server_day, server_now
 from app.db.models import *
 from app.download_media_identity import info_hash, tmdb_key
 from app.search_result_scope import normalize_media_type
@@ -20,11 +21,11 @@ from app.utils.types import MediaType, RmtMode
 PAUSED = {"P": "R", "Q": "D"}
 
 
-def record_subscription(db, row, action):
+def record_subscription(db, row, action, *, created=None):
     db.add(SubscriptionEvent(TYPE="TV" if isinstance(row, RSSTVS) else "MOV",
                              NAME=row.NAME, YEAR=row.YEAR, TMDBID=row.TMDBID,
                              SEASON=getattr(row, "SEASON", None), IMAGE=row.IMAGE,
-                             ACTION=action, CREATED=time.strftime("%Y-%m-%d %H:%M:%S")))
+                             ACTION=action, CREATED=created or time.strftime("%Y-%m-%d %H:%M:%S")))
 
 
 class DbHelper:
@@ -703,7 +704,7 @@ class DbHelper:
         return query.order_by(model.ID.desc()).all()
 
     @DbPersist(_db)
-    def claim_rss_search(self, kind, rid, revision):
+    def claim_rss_search(self, kind, rid, revision, *, digital=False):
         """Discard work invalidated by pause, cancellation or a competing search."""
         model = RSSTVS if kind == "TV" else RSSMOVIES
         query = self._db.query(model).filter(model.ID == rid, model.STATE.in_(("D", "R")))
@@ -712,9 +713,32 @@ class DbHelper:
             return False
         if not query.filter_by(**row.as_dict()).update({"STATE": "S"}, synchronize_session=False):
             return False
-        record_subscription(self._db.session, row, "search")
+        if not digital:
+            record_subscription(self._db.session, row, "search")
         self._db.session.expire(row)
         return True
+
+    def release_dispatched(self, mid, day):
+        return self._db.query(DigitalReleaseSearch.TMDBID).filter_by(TMDBID=mid, DAY=day).first() is not None
+
+    @DbPersist(_db)
+    def start_release_search(self, rid, mid, day):
+        """Commit the unique dispatch before handing off to the external indexers."""
+        if server_day() != day:
+            return False
+        row = self._db.query(RSSMOVIES).filter_by(ID=rid, TMDBID=mid, STATE="S").populate_existing().first()
+        if not row:
+            return False
+        statement = sqlite_insert(DigitalReleaseSearch).values(
+            DAY=day, TMDBID=mid, STATUS="searching").on_conflict_do_nothing()
+        if not self._db.session.execute(statement).rowcount:
+            return False
+        record_subscription(self._db.session, row, "digital_search", created=day + server_now().strftime(" %H:%M:%S"))
+        return True
+
+    @DbPersist(_db)
+    def finish_release_search(self, mid, day, status):
+        self._db.query(DigitalReleaseSearch).filter_by(TMDBID=mid, DAY=day).update({"STATUS": status})
 
     def get_rss_movies(self, state=None, rssid=None):
         """

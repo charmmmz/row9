@@ -7,12 +7,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.conf import ModuleConf
+from app.digital_release import server_day
 from app.douban_wish import edited_rule
 from app.db.main_db import _Engine
-from app.db.models import RSSHISTORY, RSSMOVIES, RSSTVS, RSSTVEPISODES, SubscriptionEvent
+from app.db.models import RSSHISTORY, RSSMOVIES, RSSTVS, RSSTVEPISODES, SubscriptionEvent, DigitalReleaseSearch
 from app.helper.db_helper import DbHelper, PAUSED, record_subscription
 from app.indexer import Indexer
 from app.media import Media
+from app.media.tmdb_cache import image_url
 from app.sites import Sites
 from app.subscribe import Subscribe
 from app.subscription_filters import normalize_filter_values, serialize_filter_values, subscription_revision
@@ -20,6 +22,7 @@ from app.subscription_selection import DEFAULT_WEIGHT, WEIGHTS, stored_selection
 from app.utils.types import MediaType
 from config import Config
 from web.action import WebAction
+from web.backend import calendar_feed
 from web.security import account_key
 
 MODELS = {"TV": RSSTVS, "MOV": RSSMOVIES}
@@ -87,7 +90,8 @@ def _identity(kind, row):
             r"https?://(?:image\.tmdb\.org|[\w.-]+\.doubanio\.com)/[^?#]+", poster):
         poster = ""
     return {"key": f"{kind}:{row.ID}", "type": kind, "tmdbid": mid, "season": season,
-            "title": row.NAME or "未命名", "year": row.YEAR, "image": poster}
+            "title": row.NAME or "未命名", "year": row.YEAR, "image": poster,
+            "backdrop": image_url(row.IMAGE, preview=True) or ""}
 
 
 def _item(kind, row):
@@ -111,13 +115,34 @@ def board():
     with Session(_Engine) as db:
         items = [_item(kind, row) for kind, model in MODELS.items()
                  for row in db.query(model).order_by(model.ID.desc())]
-        records = [{**_identity(r.TYPE, r), "key": f"log:{r.ID}", "action": r.ACTION, "time": r.CREATED}
-                   for r in db.query(SubscriptionEvent).order_by(SubscriptionEvent.ID.desc()).limit(100)]
-        records.extend({**_identity(r.TYPE, r), "key": f"done:{r.ID}", "action": "finished",
-                        "time": r.FINISH_TIME or ""} for r in db.query(RSSHISTORY).filter(
-                            RSSHISTORY.TYPE.in_(list(MODELS))).order_by(RSSHISTORY.ID.desc()).limit(100))
-    records.sort(key=lambda r: r["time"], reverse=True)
-    return {"items": items, "history": records[:100], "today": date.today().isoformat()}
+        records = _history(db)
+    return {"items": items, "history": records, "today": server_day()}
+
+
+def _history(db):
+    records = [{**_identity(r.TYPE, r), "key": f"log:{r.ID}", "action": r.ACTION, "time": r.CREATED}
+               for r in db.query(SubscriptionEvent).order_by(SubscriptionEvent.ID.desc()).limit(100)]
+    days = {r["time"][:10] for r in records if r["action"] == "digital_search"}
+    if days:
+        results = {(r.TMDBID, r.DAY): r.STATUS for r in db.query(DigitalReleaseSearch)
+                   .filter(DigitalReleaseSearch.DAY.in_(days))}
+        for record in records:
+            if record["action"] == "digital_search":
+                record["status"] = results.get((record["tmdbid"], record["time"][:10]))
+    records.extend({**_identity(r.TYPE, r), "key": f"done:{r.ID}", "action": "finished",
+                    "time": r.FINISH_TIME or ""} for r in db.query(RSSHISTORY).filter(
+                        RSSHISTORY.TYPE.in_(list(MODELS))).order_by(RSSHISTORY.ID.desc()).limit(100))
+    return sorted(records, key=lambda r: r["time"], reverse=True)[:100]
+
+
+def calendar(month, discover, *, history=False):
+    start, end = calendar_feed.window(month)
+    events, partial, pending = calendar_feed.public_month(month) if discover else ([], False, False)
+    with Session(_Engine) as db:
+        searches = [{"tmdbid": row.TMDBID, "date": row.DAY, "status": row.STATUS}
+                    for row in db.query(DigitalReleaseSearch).filter(DigitalReleaseSearch.DAY.between(start, end))]
+        return {"events": events, "partial": partial, "pending": pending, "searches": searches,
+                "history": _history(db) if history else [], "today": server_day()}
 
 
 def _day(value):

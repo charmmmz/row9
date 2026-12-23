@@ -4,6 +4,7 @@ from threading import Lock
 
 import log
 from app.activity import SHARED
+from app.digital_release import first_digital_release, server_day
 from app.douban_wish import edited_rule, library_check, stored_rule
 from app.downloader import Downloader
 from app.filter import Filter
@@ -667,7 +668,11 @@ class Subscribe:
         finally:
             lock.release()
 
-    def subscribe_search_movie(self, rssid=None, state='D'):
+    def subscribe_search_releases(self):
+        for state in ("R", "D"):
+            self.subscribe_search_movie(state=state, release_only=True)
+
+    def subscribe_search_movie(self, rssid=None, state='D', *, release_only=False):
         """
         检索电影RSS
         :param rssid: 订阅ID，未输入时检索所有状态为D的，输入时检索该ID任何状态的
@@ -677,85 +682,118 @@ class Subscribe:
             rss_movies = self.get_subscribe_movies(rid=rssid, with_owner=True)
         else:
             rss_movies = self.get_subscribe_movies(state=state, with_owner=True)
-        if rss_movies:
+        if rss_movies and not release_only:
             log.info("【Subscribe】共有 %s 个电影订阅需要检索" % len(rss_movies))
         for rid, rss_info in rss_movies.items():
             # 跳过模糊匹配的
             if rss_info.get("fuzzy_match"):
                 continue
-            # 搜索站点范围
-            rssid = rss_info.get("id")
-            name = rss_info.get("name")
-            year = rss_info.get("year") or ""
-            tmdbid = rss_info.get("tmdbid")
-            over_edition = rss_info.get("over_edition")
-            keyword = rss_info.get("keyword")
+            mid = str(rss_info.get("tmdbid") or "")
+            release_day = None
+            if not rssid and re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+                today = server_day()
+                if self.dbhelper.release_dispatched(mid, today):
+                    # A re-added subscription still needs to leave the pending queue.
+                    if state == "D" and self.dbhelper.claim_rss_search(
+                            "MOV", rss_info["id"], rss_info.get("_revision"), digital=True):
+                        self.dbhelper.update_rss_movie_state(rssid=rss_info["id"], state="R")
+                    continue
+                try:
+                    release = first_digital_release(self.media.get_tmdb_movie_release_dates(mid))
+                    if release == today:
+                        release_day = release
+                except Exception as exc:
+                    log.warn(f"【Subscribe】无法核对电影 {mid} 的数字发行日：{type(exc).__name__}")
+            if release_only and not release_day:
+                continue
+            rid = rss_info["id"]
+            if not self.dbhelper.claim_rss_search("MOV", rid, rss_info.get("_revision"), digital=bool(release_day)):
+                continue
+            try:
+                self._search_movie(rss_info, release_day)
+            except Exception as exc:
+                self.dbhelper.update_rss_movie_state(rssid=rid, state="R")
+                log.error(f"【Subscribe】电影订阅 {rid} 搜索失败：{type(exc).__name__}")
 
-            # 开始搜索
-            if not self.dbhelper.claim_rss_search("MOV", rssid, rss_info.get("_revision")):
-                continue
-            # 识别
-            media_info = self.__get_media_info(tmdbid, name, year, MediaType.MOVIE)
-            # 未识别到媒体信息
-            if not media_info or not media_info.tmdb_info:
-                self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
-                continue
-            media_info.set_download_info(download_setting=rss_info.get("download_setting"),
-                                         save_path=rss_info.get("save_path"))
-            # 自定义搜索词
-            media_info.keyword = keyword
-            floor = 0
-            # 非洗版的情况检查是否存在
-            if not over_edition:
-                # 检查是否存在
-                exist_flag, no_exists, floor = library_check(self.downloader, media_info, rss_info.get("wish_rule"))
-                if exist_flag is None and rss_info.get("wish_rule") is not None:
-                    self.dbhelper.update_rss_movie_state(rssid=rssid, state="R")
-                    continue
-                # 已经存在
-                if exist_flag:
-                    log.info("【Subscribe】电影 %s 已存在" % media_info.get_title_string())
-                    self.finish_rss_subscribe(rssid=rssid, media=media_info)
-                    continue
-            else:
-                # 洗版时按缺失来下载
-                no_exists = {}
-                # 把洗版标志加入检索
-                media_info.over_edition = over_edition
-                # 将当前的优先级传入搜索
-                media_info.res_order = self.dbhelper.get_rss_overedition_order(rtype=media_info.type,
-                                                                               rssid=rssid)
-            # 开始检索
-            filter_dict = {
-                "restype": rss_info.get('filter_restype'),
-                "audio": rss_info.get('filter_audio'),
-                "pix": rss_info.get('filter_pix') if rss_info.get("wish_rule") is None else None,
-                "wish_rule": rss_info.get("wish_rule"),
-                "wish_floor": floor,
-                "selection": rss_info.get("selection"),
-                "team": rss_info.get('filter_team'),
-                "include": re.escape(rss_info.get("filter_include") or ""),
-                "exclude": rss_info.get("filter_exclude") or "",
-                "rule": rss_info.get('filter_rule'),
-                "site": rss_info.get("search_sites")
-            }
-            media_info._activity_subscription = rss_info.get("_owner")
+    def _search_movie(self, rss_info, release_day):
+        rssid = rss_info["id"]
+        name = rss_info.get("name")
+        year = rss_info.get("year") or ""
+        tmdbid = rss_info.get("tmdbid")
+        over_edition = rss_info.get("over_edition")
+        keyword = rss_info.get("keyword")
+        # 识别
+        media_info = self.__get_media_info(tmdbid, name, year, MediaType.MOVIE)
+        # 未识别到媒体信息
+        if not media_info or not media_info.tmdb_info:
+            self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
+            return
+        media_info.set_download_info(download_setting=rss_info.get("download_setting"),
+                                     save_path=rss_info.get("save_path"))
+        # 自定义搜索词
+        media_info.keyword = keyword
+        floor = 0
+        # 非洗版的情况检查是否存在
+        if not over_edition:
+            # 检查是否存在
+            exist_flag, no_exists, floor = library_check(self.downloader, media_info, rss_info.get("wish_rule"))
+            if exist_flag is None and rss_info.get("wish_rule") is not None:
+                self.dbhelper.update_rss_movie_state(rssid=rssid, state="R")
+                return
+            # 已经存在
+            if exist_flag:
+                log.info("【Subscribe】电影 %s 已存在" % media_info.get_title_string())
+                self.finish_rss_subscribe(rssid=rssid, media=media_info)
+                return
+        else:
+            # 洗版时按缺失来下载
+            no_exists = {}
+            # 把洗版标志加入检索
+            media_info.over_edition = over_edition
+            # 将当前的优先级传入搜索
+            media_info.res_order = self.dbhelper.get_rss_overedition_order(rtype=media_info.type,
+                                                                           rssid=rssid)
+        # 开始检索
+        filter_dict = {
+            "restype": rss_info.get('filter_restype'),
+            "audio": rss_info.get('filter_audio'),
+            "pix": rss_info.get('filter_pix') if rss_info.get("wish_rule") is None else None,
+            "wish_rule": rss_info.get("wish_rule"),
+            "wish_floor": floor,
+            "selection": rss_info.get("selection"),
+            "team": rss_info.get('filter_team'),
+            "include": re.escape(rss_info.get("filter_include") or ""),
+            "exclude": rss_info.get("filter_exclude") or "",
+            "rule": rss_info.get('filter_rule'),
+            "site": rss_info.get("search_sites")
+        }
+        media_info._activity_subscription = rss_info.get("_owner")
+        if release_day and not self.dbhelper.start_release_search(rssid, tmdbid, release_day):
+            self.dbhelper.update_rss_movie_state(rssid=rssid, state="R")
+            return
+        try:
             search_result, _, _, _ = self.searcher.search_one_media(
                 media_info=media_info,
                 in_from=SearchType.RSS,
                 no_exists=no_exists,
                 sites=rss_info.get("search_sites"),
                 filters=filter_dict)
-            if search_result:
-                # 洗版
-                if over_edition:
-                    self.update_subscribe_over_edition(rtype=search_result.type,
-                                                       rssid=rssid,
-                                                       media=search_result)
-                else:
-                    self.finish_rss_subscribe(rssid=rssid, media=media_info)
+        except Exception:
+            if release_day:
+                self.dbhelper.finish_release_search(tmdbid, release_day, "failed")
+            raise
+        if release_day:
+            self.dbhelper.finish_release_search(tmdbid, release_day, "matched" if search_result else "unmatched")
+        if search_result:
+            # 洗版
+            if over_edition:
+                self.update_subscribe_over_edition(rtype=search_result.type,
+                                                   rssid=rssid,
+                                                   media=search_result)
             else:
-                self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
+                self.finish_rss_subscribe(rssid=rssid, media=media_info)
+        else:
+            self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
 
     def subscribe_search_tv(self, rssid=None, state="D"):
         """

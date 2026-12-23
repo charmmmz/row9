@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  calendarDays, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
+  calendarDays, calendarEvents, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
 } from '../src/following.ts'
 
 test('resource selection is independent of resolution and freezes the chosen score weight', () => {
@@ -75,4 +75,34 @@ test('film is a single dated row even without a schedule or library match', () =
   const film = { ...show, type: 'MOV', season: 0 }
   assert.equal(episodes(film, [], undefined, [], today)[0].state, 'unknown')
   assert.equal(episodes(film, [{ n: 0, date: today, name: '数字发行' }], library, [], today)[0].state, 'have')
+})
+
+test('calendar combines digital releases and individual episodes and applies corrected dates and filters', () => {
+  const film = { type: 'MOV', tmdbid: '11', season: 0, title: 'Film' }
+  const sub = { ...show, start: 3 }
+  const catalog = {
+    events: [
+      { ...film, date: today, n: 0, backdrop: 'art' },
+      { ...show, date: today, n: 2 },
+      { ...show, date: '2026-01-01', n: 3 },
+      { ...show, date: today, n: 4 },
+      { ...show, date: today, season: 3, n: 1 },
+    ],
+    searches: [{ date: today, tmdbid: '11', status: 'unmatched' }],
+  }
+  const scheduled = [
+    { work: sub, ep: { date: today, n: 3, state: 'have' } },
+    { work: film, ep: { date: today, n: 0, state: 'unknown' } },
+  ]
+  const rows = calendarEvents(catalog, scheduled, [film, sub], 'all', false)
+  assert.equal(rows.length, 4)
+  assert.ok(rows.every(r => r.ep.date === today))
+  assert.equal(rows.find(r => r.work.type === 'MOV').work.backdrop, 'art')
+  assert.equal(rows.find(r => r.work.type === 'MOV').status, 'unmatched')
+  assert.equal(rows.find(r => r.ep.n === 3).state, 'have')
+  const filtered = calendarEvents(catalog, scheduled, [sub], 'TV', true)
+  assert.deepEqual(filtered.map(r => r.ep.n), [3, 4])
+  assert.ok(filtered.every(r => !r.status))
+  assert.equal(calendarEvents(catalog, [], [], 'MOV', false).length, 1)
+  assert.equal(calendarEvents(catalog, [], [], 'MOV', true).length, 0)
 })

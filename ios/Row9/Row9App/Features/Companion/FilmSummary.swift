@@ -450,6 +450,10 @@ struct FilmSummary: View {
         return layout {
             DetailCard(cover: cover, columnWidth: sidebar, close: detent == nil ? nil : close) {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let note = film.calendarNote, !film.isTV || number == film.specSeason {
+                        Label(note, systemImage: "calendar")
+                            .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
+                    }
                     if typeSize.isAccessibilitySize { actions }
                     if film.isTV, let seasons = info?.seasons, seasons.count > 1 {
                         Picker("季度", selection: Binding(get: { number }, set: { season = $0 })) {
@@ -874,7 +878,10 @@ struct FilmSummary: View {
                     version = shelfFilters.selection(in: result, film: film, season: requested,
                                                      episode: episode, keeping: target)
                 } else {
-                    if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
+                    if holdings == nil, requested == film.specSeason, let selected = film.spec_episode,
+                       result.episodes[String(selected)]?.isEmpty == false {
+                        episode = selected
+                    } else if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
                     let number = film.isTV ? episode ?? result.episodes.keys.compactMap(Int.init).min() : nil
                     let files = result.files(episode: number)
                     if let key = previous?.file_key?.filmText {

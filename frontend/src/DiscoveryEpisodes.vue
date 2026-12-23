@@ -51,7 +51,7 @@ const failed = computed(() => error.value || seasons.value.some((s) => s.error))
   <section v-if="rows.length || failed" class="next-episodes">
     <div class="block-title">
       <h2>下一集</h2>
-      <RouterLink class="link" to="/following">全部追更 <ChevronRight /></RouterLink>
+      <RouterLink class="link" to="/following">查看日历 <ChevronRight /></RouterLink>
     </div>
     <small>最近订阅的剧集 · TMDB 播出日程</small>
     <button

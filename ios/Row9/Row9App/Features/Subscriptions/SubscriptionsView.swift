@@ -7,8 +7,29 @@ struct SubscriptionsView: View {
     private let companion: CompanionSession?
 
     private let imageBaseURL: URL?
-    @State private var filter = "schedule"
+    @Environment(\.scenePhase) private var phase
     @State private var selectedDay = BroadcastDay.calendar.startOfDay(for: .now)
+    @State private var filter = "schedule"
+    @State private var calendarKind = "all"
+    @State private var subscriptionKind = "all"
+    @State private var onlySubscribed = false
+    @State private var month: CalendarMonth?
+    @State private var loadedMonth = ""
+    @State private var retry = 0
+    @State private var failed = false
+    @State private var busy = false
+    @State private var history = false
+    private var enabled: Bool { companion?.releaseCalendar == true }
+    private var canAdd: Bool { !enabled || companion?.subscriptionSettings == true }
+    private var monthKey: String { String(BroadcastDay.iso(selectedDay).prefix(7)) }
+    private var feed: CalendarMonth? { enabled && loadedMonth == monthKey ? month : nil }
+    private var entries: [CalendarEntry] {
+        CalendarEntry.merge(month: feed, scheduled: store.events, movies: store.movies, shows: store.tvShows,
+                            kind: calendarKind, only: onlySubscribed, digitalOnly: enabled)
+    }
+    private var missing: [SubscriptionItem] {
+        store.tvShows.filter { !$0.upgrading && ($0.missingEpisodes ?? 0) > 0 }
+    }
 
     init(api: SubscriptionsAPI, imageBaseURL: URL? = nil, companion: CompanionSession? = nil) {
         _store = State(initialValue: SubscriptionsStore(api: api))
@@ -19,24 +40,39 @@ struct SubscriptionsView: View {
     var body: some View {
         content
             .task(id: companion?.changes) { await store.load() }
+            .task(id: "\(enabled)-\(monthKey)-\(retry)-\(companion?.changes ?? 0)-\(history)") {
+                await refreshCalendar()
+            }
+            .onChange(of: phase) { _, value in
+                if value == .active { retry += 1 }
+            }
+            .onChange(of: filter) { history = false }
             .sheet(isPresented: $isShowingAddSheet) { addSheet }
             .sheet(item: $detail) { film in
-                if let companion { MovieSheet(session: companion, film: film) }
+                if let companion {
+                    MovieSheet(session: companion, film: film, size: film.calendarNote == nil ? .large : .medium)
+                }
             }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                SectionHeading(title: "追更", eyebrow: "我的订阅", detail: "\(store.movies.count + store.tvShows.count) 部")
-                Button { isShowingAddSheet = true } label: {
-                    Image(systemName: "plus").frame(width: 44, height: 44)
-                        .foregroundStyle(Cinema.paper).background(Cinema.ink, in: Circle())
-                }.accessibilityLabel("添加订阅")
-            }.padding(18)
-            CinemaFilter(items: [("schedule", "日程"), ("all","全部"), ("missing","缺集"), ("tv","剧集"), ("movies","电影")],
+                Text("日历").font(Cinema.heading()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if canAdd {
+                    Button { isShowingAddSheet = true } label: {
+                        Image(systemName: "plus").frame(width: 44, height: 44)
+                            .foregroundStyle(Cinema.paper).background(Cinema.ink, in: Circle())
+                    }.accessibilityLabel("添加订阅")
+                }
+            }.padding(.horizontal, 18).padding(.top, 8)
+            CinemaFilter(items: [("schedule", "日程"), ("all","订阅 \(store.movies.count + store.tvShows.count)"),
+                                 ("missing","缺集 \(missing.reduce(0) { $0 + ($1.missingEpisodes ?? 0) })")],
                          selection: $filter)
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 18).padding(.bottom, 6)
+            Divider().padding(.horizontal, 18)
+            if filter != "missing" { tools }
             if let message = store.errorMessage {
                 HStack {
                     Text(message).foregroundStyle(Cinema.accent)
@@ -46,9 +82,13 @@ struct SubscriptionsView: View {
                 .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 44)
             }
             if filter == "schedule" {
-                SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL,
-                                     add: { isShowingAddSheet = true }, showAll: { filter = "all" },
+                SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries,
+                                     serverDay: feed.flatMap { BroadcastDay.parse($0.today) },
+                                     loading: !onlySubscribed && busy, failed: failed || (!onlySubscribed && feed?.partial == true),
+                                     only: onlySubscribed, refresh: { retry += 1 },
                                      selection: $selectedDay, open: calendarAction)
+            } else if history {
+                historyList
             } else if shows.isEmpty && movies.isEmpty {
                 ScrollView {
                     if store.isLoading {
@@ -57,16 +97,17 @@ struct SubscriptionsView: View {
                         if filter == "missing" {
                             SubscriptionEmpty(title: "没有缺集", symbol: "checkmark.circle", text: "当前没有需要补齐的剧集。")
                         } else {
-                            SubscriptionEmpty(title: filter == "tv" ? "暂无剧集订阅" : filter == "movies" ? "暂无电影订阅" : "暂无订阅",
-                                              symbol: "bookmark", text: "添加想追的电影或剧集。", add: { isShowingAddSheet = true })
+                            SubscriptionEmpty(title: subscriptionKind == "TV" ? "暂无剧集订阅" : subscriptionKind == "MOV" ? "暂无电影订阅" : "暂无订阅",
+                                              symbol: "bookmark", text: canAdd ? "添加想追的电影或剧集。" : "",
+                                              add: canAdd ? { isShowingAddSheet = true } : nil)
                         }
                     }
                 }
                 .refreshable { await store.load(refresh: true) }
             } else {
                 List {
-                    if !shows.isEmpty { rows(shows, kind: .tv) }
                     if !movies.isEmpty { rows(movies, kind: .movie) }
+                    if !shows.isEmpty { rows(shows, kind: .tv) }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
                 .refreshable { await store.load(refresh: true) }
@@ -85,9 +126,106 @@ struct SubscriptionsView: View {
         }
     }
 
-    private var calendarAction: ((SubscriptionItem, SubscriptionSource) -> Void)? {
-        guard companion?.subscriptionSettings == true else { return nil }
-        return { item, source in open(item, source) }
+    private var calendarAction: ((CompanionFilm) -> Void)? {
+        guard enabled || companion?.subscriptionSettings == true else { return nil }
+        return { detail = $0 }
+    }
+
+    private func refreshCalendar() async {
+        guard let companion, enabled else { month = nil; busy = false; failed = false; return }
+        let key = monthKey
+        busy = true
+        failed = false
+        defer { if !Task.isCancelled { busy = false } }
+        do {
+            for _ in 0..<40 {
+                let result: CalendarMonth = try await companion.api.companion(
+                    "following/calendar", query: ["month": key, "history": history ? "1" : "0"])
+                try Task.checkCancellation()
+                guard key == monthKey else { return }
+                loadedMonth = key
+                month = result
+                if !result.pending || history { return }
+                try await Task.sleep(for: .seconds(3))
+            }
+            failed = true
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    private var tools: some View {
+        let schedule = filter == "schedule"
+        let selected = schedule ? $calendarKind : $subscriptionKind
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                if history { Text("执行历史").font(Cinema.heading(21)) } else { types(selected) }
+                Spacer(minLength: 0)
+                toolButton(schedule)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                if !history { types(selected) }
+                toolButton(schedule)
+            }
+        }
+        .padding(.horizontal, 18).padding(.top, 6)
+    }
+
+    private func types(_ selected: Binding<String>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(["all", "MOV", "TV"], id: \.self) { type in
+                Button { selected.wrappedValue = type } label: {
+                    HStack(spacing: 5) {
+                        if type != "all" { CalendarDot(tv: type == "TV") }
+                        Text(type == "all" ? "全部" : type == "MOV" ? "电影" : "剧集")
+                    }
+                    .foregroundStyle(type == selected.wrappedValue ? Cinema.paper : Cinema.quiet)
+                    .font(.footnote.weight(.medium)).padding(.horizontal, 11).frame(height: 30)
+                    .background(type == selected.wrappedValue ? Cinema.ink : .clear, in: Capsule())
+                    .frame(minHeight: 44)
+                }.accessibilityAddTraits(type == selected.wrappedValue ? .isSelected : [])
+            }
+        }
+        .fixedSize().padding(.horizontal, 3)
+        .background { Capsule().fill(Cinema.wash).frame(height: 36) }
+        .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    @ViewBuilder private func toolButton(_ schedule: Bool) -> some View {
+        if enabled && schedule && companion?.can("探索") == true {
+            Button { onlySubscribed.toggle() } label: {
+                Label("只看已订阅", systemImage: onlySubscribed ? "bell.fill" : "bell")
+                    .foregroundStyle(onlySubscribed ? Cinema.accent : Cinema.quiet).font(.footnote).frame(minHeight: 44)
+            }.accessibilityAddTraits(onlySubscribed ? .isSelected : [])
+        } else if enabled && !schedule {
+            Button { history.toggle() } label: {
+                Label(history ? "返回订阅" : "执行历史", systemImage: history ? "chevron.left" : "clock.arrow.circlepath")
+                    .font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
+            }
+        }
+    }
+
+    private var historyList: some View {
+        List {
+            if failed {
+                Button("读取失败，重试") { retry += 1 }
+            } else if busy && month?.history.isEmpty != false {
+                CinemaLoading("正在读取执行历史")
+            } else if month?.history.isEmpty != false {
+                Text("暂无执行记录")
+            }
+            ForEach(month?.history ?? []) { log in
+                HStack(spacing: 12) {
+                    HomeRemoteImage(path: log.image, baseURL: imageBaseURL)
+                        .frame(width: 40, height: 56).clipShape(RoundedRectangle(cornerRadius: 5))
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(log.title).font(.headline).lineLimit(2)
+                        Text(log.label + " · " + log.time).font(.footnote).foregroundStyle(Cinema.quiet)
+                    }
+                    Spacer(minLength: 0)
+                    if let outcome = log.outcome { Text(outcome).font(.footnote).foregroundStyle(Cinema.quiet) }
+                }.listRowBackground(Color.clear)
+            }
+        }.listStyle(.plain).scrollContentBackground(.hidden).background(Cinema.paper)
+            .refreshable { retry += 1 }
     }
 
     private func open(_ item: SubscriptionItem, _ source: SubscriptionSource) {
@@ -95,13 +233,23 @@ struct SubscriptionsView: View {
     }
 
     private var shows: [SubscriptionItem] {
-        if filter == "movies" { return [] }
-        if filter == "missing" { return store.tvShows.filter { !$0.upgrading && ($0.missingEpisodes ?? 0) > 0 } }
+        if filter == "missing" { return missing }
+        if subscriptionKind == "MOV" { return [] }
         return store.tvShows
     }
 
     private var movies: [SubscriptionItem] {
-        filter == "all" || filter == "movies" ? store.movies : []
+        filter == "all" && subscriptionKind != "TV" ? store.movies : []
+    }
+
+    private func release(_ item: SubscriptionItem, movie: Bool) -> String? {
+        guard movie && enabled else { return nil }
+        guard let entry = store.events.first(where: { $0.source.isMovie && $0.item.id == item.id && $0.broadcast.label == "数字发行" }) else {
+            return store.isLoadingSchedule ? nil : "数字发行日期待定"
+        }
+        let date = entry.broadcast.date
+        let status = month?.searches.first { $0.tmdbid == item.tmdbID && $0.date == BroadcastDay.iso(date) }
+        return [BroadcastDay.label(date) + "数字发行", status?.label].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func rows(_ items: [SubscriptionItem], kind: AddSubscriptionRequest.MediaType) -> some View {
@@ -110,11 +258,11 @@ struct SubscriptionsView: View {
                 Group {
                     if companion?.subscriptionSettings == true, let source = SubscriptionSource(item, kind: kind) {
                         Button { open(item, source) } label: {
-                            SubscriptionRow(item: item, imageBaseURL: imageBaseURL)
+                            SubscriptionRow(item: item, imageBaseURL: imageBaseURL, release: release(item, movie: kind == .movie))
                                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     } else {
-                        SubscriptionRow(item: item, imageBaseURL: imageBaseURL)
+                        SubscriptionRow(item: item, imageBaseURL: imageBaseURL, release: release(item, movie: kind == .movie))
                     }
                 }
                     .listRowBackground(Color.clear)
@@ -159,6 +307,7 @@ struct SubscriptionEmpty: View {
 private struct SubscriptionRow: View {
     let item: SubscriptionItem
     let imageBaseURL: URL?
+    let release: String?
 
     var body: some View {
         HStack(spacing: 14) {
@@ -178,7 +327,7 @@ private struct SubscriptionRow: View {
     }
 
     private var subtitle: String {
-        var parts = [item.year].compactMap { $0?.nilIfEmpty }
+        var parts = [release ?? item.year].compactMap { $0?.nilIfEmpty }
         if let season = item.season?.nilIfEmpty {
             parts.append(season.uppercased().hasPrefix("S") ? season : "S" + season)
             if item.firstEpisode > 1 { parts.append("第 \(item.firstEpisode) 集起") }

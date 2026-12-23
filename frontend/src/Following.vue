@@ -11,13 +11,14 @@ import {
   CircleCheck,
   Pause,
   Plus,
+  History,
   RefreshCw,
   X,
 } from '@lucide/vue'
 import { allowed, request, type Film } from './api'
 import DownloadConfirm from './DownloadConfirm.vue'
 import FollowBadge from './FollowBadge.vue'
-import FollowCalendar from './FollowCalendar.vue'
+import FollowAgenda from './FollowAgenda.vue'
 import FollowDetail from './FollowDetail.vue'
 import FollowPicker from './FollowPicker.vue'
 import Notice from './Notice.vue'
@@ -29,7 +30,7 @@ import {
   code,
   dayName,
   key,
-  logs,
+  logLabel,
   ruleLabel,
   seasonLabel,
   shortDay,
@@ -41,6 +42,7 @@ import {
   type Work,
 } from './following'
 import './following.css'
+import './agenda.css'
 
 const emit=defineEmits<{ details: [film: Film];select:[film?:Film] }>()
 const cache = useQueryClient()
@@ -58,7 +60,10 @@ const {
   refetchOnWindowFocus: true,
   refetchInterval: 60000,
 })
-const tabs = ['日程', '缺集', '全部订阅', '历史']
+const tabs = ['日程', '缺集', '订阅']
+const kind = ref<'all' | 'MOV' | 'TV'>('all')
+const only = ref(false)
+const subKind = ref<'all' | 'MOV' | 'TV'>('all')
 const tab = ref(0),
   date = ref(''),
   keyword = ref('')
@@ -98,16 +103,11 @@ const events = computed(() =>
   items.value
     .flatMap((work) =>
       episodes(work)
-        .filter((ep) => ep.date)
+        .filter((ep) => ep.date && (work.type === 'MOV' ? ep.name === '数字发行' : ep.n >= (work.start || 1)))
         .map((ep) => ({ work, ep })),
     )
     .sort((a, b) => a.ep.date.localeCompare(b.ep.date)),
 )
-const counts = computed(() => {
-  const days = new Map<string, number>()
-  for (const { ep } of events.value) days.set(ep.date, (days.get(ep.date) || 0) + 1)
-  return days
-})
 const gaps = computed(() => events.value.filter(({ work, ep }) => work.type === 'TV' && ep.state === 'miss'))
 type Group = { name: string; sub?: string; empty?: string; mode: string; rows: Part[] }
 const groups = computed<Group[]>(() => {
@@ -124,7 +124,8 @@ const groups = computed<Group[]>(() => {
       },
     ]
   if (tab.value === 2)
-    return ['TV', 'MOV']
+    return ['MOV', 'TV']
+      .filter(type => subKind.value === 'all' || type === subKind.value)
       .map((type) => {
         const rows = items.value.filter((s) => s.type === type).map((work) => ({ work }))
         return { name: type === 'TV' ? '剧集' : '电影', sub: rows.length + ' 部', rows, mode: 'all' }
@@ -142,21 +143,7 @@ const groups = computed<Group[]>(() => {
       },
     ]
   }
-  const current = events.value.filter(({ ep }) => ep.date === day.value)
-  const later = events.value.filter(({ ep }) => ep.date > day.value)
-  const out: Group[] = [
-    {
-      name: day.value === today.value ? '今天' : shortDay(day.value),
-      sub: (day.value === today.value ? shortDay(day.value) + ' · ' : '') + '周' + dayName(day.value),
-      rows: current,
-      mode: 'day',
-      empty: '这天没有更新',
-    },
-  ]
-  if (later.length) out.push({ name: '接下来', rows: later.slice(0, 20), mode: 'later' })
-  if (!later.length && !current.length && items.value.length)
-    out.push({ name: '正在追更', rows: items.value.map((work) => ({ work })), mode: 'all' })
-  return out
+  return []
 })
 const rows = computed(() => groups.value.flatMap((g) => g.rows))
 const first = computed(() => rows.value[0])
@@ -177,8 +164,12 @@ const selected = (r: Part) =>
   (tab.value >= 2 || (picked.value ? origin.value : first.value?.ep?.n) === r.ep?.n)
 function subtitle({ work: w, ep: e }: Part, mode: string) {
   const prefix = seasonLabel(w)
-  if (mode === 'all') return prefix + ' · ' + ruleLabel((w as Sub).rules)
-  if (mode === 'log') return prefix + ' · ' + logs[(w as RecordItem).action]
+  if (mode === 'all') {
+    const release = episodes(w).find(entry => entry.name === '数字发行')?.date
+    const when = w.type === 'TV' ? prefix : release ? shortDay(release) + '数字发行' : '数字发行日期待定'
+    return when + ' · ' + ruleLabel((w as Sub).rules)
+  }
+  if (mode === 'log') return prefix + ' · ' + logLabel(w as RecordItem)
   if (!e || !w.season) return ['电影', e?.name].filter(Boolean).join(' · ')
   return [
     code(w, e.n),
@@ -437,20 +428,20 @@ onUnmounted(() => {
     <div v-else v-show="!reviewing" class="follow-body" :class="{ focused }">
       <div class="f-page">
         <div class="f-mast">
-          <h1>追更</h1>
-          <RouterLink to="/subscriptions" class="link">高级追更<ChevronRight/></RouterLink>
+          <h1>日历</h1>
+          <RouterLink to="/subscriptions" class="link" v-show="tab === 2">高级订阅<ChevronRight/></RouterLink>
           <button class="f-primary" v-if="allowed('资源搜索')" :disabled="busy" @click="open('pick')">
-            <Plus />订阅
+            <Plus />添加订阅
           </button>
-          <div class="sections r9-section-tabs" role="group" aria-label="追更视图">
+          <div class="sections r9-section-tabs" role="group" aria-label="日历栏目">
             <button
-              v-for="(label, i) in tabs"
-              :key="label"
-              :aria-pressed="tab === i"
+              v-for="i in [0, 2, 1]"
+              :key="i"
+              :aria-pressed="tab === i || (i === 2 && tab === 3)"
               :disabled="busy"
               @click="switchTab(i)"
             >
-              {{ label }}<span v-if="i === 1 && gaps.length" class="f-count">{{ gaps.length }}</span>
+              {{ tabs[i] }}<span v-if="i === 2 && items.length">{{ items.length }}</span><span v-if="i === 1 && gaps.length" class="f-count">{{ gaps.length }}</span>
             </button>
           </div>
         </div>
@@ -459,15 +450,20 @@ onUnmounted(() => {
           }}<button class="ico" aria-label="关闭提示" @click="notice = ''"><X /></button>
         </div>
         <button class="list-link" v-if="error" @click="refetch()"><RefreshCw />订阅刷新失败，重试</button>
-        <div class="cols">
-          <section class="agenda" aria-label="追更列表">
-            <FollowCalendar
-              v-if="tab === 0"
-              :day="day"
-              :today="today"
-              :counts="counts"
-              @select="chooseDate"
-            />
+        <div v-if="tab >= 2 && (!phone || !focused)" class="calendar-tools">
+          <div class="calendar-types" v-if="tab === 2">
+            <button v-for="k in (['all','MOV','TV'] as const)" :key="k" :aria-pressed="subKind === k"
+              @click="reset(); subKind = k"><i v-if="k !== 'all'" class="cal-dot" :class="{tv:k==='TV'}"></i>{{ { all:'全部', MOV:'电影', TV:'剧集' }[k] }}</button>
+          </div>
+          <button class="cal-link" @click="switchTab(tab === 3 ? 2 : 3)">
+            <History />{{ tab === 3 ? '返回订阅' : '执行历史' }}
+          </button>
+        </div>
+        <FollowAgenda v-if="tab === 0 && !focused" v-model:kind="kind" v-model:only="only"
+          :day="day" :today="today" :narrow="phone" :scheduled="events" :items="items"
+          :loading="loading" :failed="failed" @retry="seasonData.retry" @select="chooseDate" @details="emit('details',$event)" />
+        <div v-else class="cols">
+          <section v-if="tab !== 0" class="agenda" aria-label="订阅列表">
             <template v-for="group in groups" :key="group.name">
               <div class="f-line f-group" :class="{ start: tab !== 0 && group === groups[0] }">
                 <h3>{{ group.name }}</h3>
@@ -513,7 +509,7 @@ onUnmounted(() => {
               </p>
             </template>
           </section>
-          <section class="f-sheet" aria-label="追更详情" ref="sheet" tabindex="-1">
+          <section class="f-sheet" :style="tab === 0 ? { gridColumn: '1 / -1' } : undefined" aria-label="订阅详情" ref="sheet" tabindex="-1">
             <p v-if="warning" class="note" role="alert">{{ warning }}</p>
             <div v-if="pane === 'pick'" class="subpage rise">
               <div class="backbar">

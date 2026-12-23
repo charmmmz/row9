@@ -148,7 +148,7 @@ struct MovieSheet: View {
     let film: CompanionFilm
     var originTaskID: Int?
     var shelfFilters: ShelfFilters?
-    @State private var size = PresentationDetent.large
+    @State var size = PresentationDetent.large
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

@@ -34,6 +34,7 @@ struct CompanionFilm: Decodable, Identifiable {
     let subscriptions: [FilmSubscription]?
     let task: FilmJob?
     let pending: Bool?
+    var calendarNote: String?
     var rating: HomeMediaRating?
     var favoriteKey: String? {
         if let mid = catalogID { return type + ":" + mid }
@@ -84,13 +85,13 @@ struct CompanionFilm: Decodable, Identifiable {
 }
 
 extension CompanionFilm {
-    init(subscription: SubscriptionItem, source: SubscriptionSource) {
+    init(subscription: SubscriptionItem, source: SubscriptionSource, episode: Int? = nil) {
         let kind = source.isMovie ? "MOV" : "TV"
         self.init(
             key: "\(kind):\(source.mediaID):\(source.season)", title: subscription.name, type: kind, role: nil,
-            original_title: nil, image: subscription.posterPath, backdrop: nil, media_server_url: nil,
+            original_title: nil, image: subscription.posterPath, backdrop: subscription.backdropPath, media_server_url: nil,
             item_id: nil, media_server: nil, resolution: nil, effect: nil, sound: nil, carrier: nil,
-            default_audio: nil, best_audio: nil, enhanced: nil, spec_episode: nil,
+            default_audio: nil, best_audio: nil, enhanced: nil, spec_episode: episode,
             year: subscription.year.map(FilmString.init), tmdbid: FilmString(source.mediaID),
             season: source.isMovie ? nil : FilmString(String(source.season)), local: nil,
             subscriptions: nil, task: nil, pending: nil)
@@ -577,6 +578,7 @@ final class CompanionSession {
     private(set) var searchTasks = false
     private(set) var unifiedSearch = false
     private(set) var streamSpecs = false
+    private(set) var releaseCalendar = false
     private(set) var subscriptionSettings = false
     private(set) var activityTools = false
     private(set) var watchableActivity = false
@@ -606,6 +608,7 @@ final class CompanionSession {
             let searchTasks: Bool?
             let unifiedSearch: Bool?
             let streamSpecs: Bool?
+            let releaseCalendar: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
             let watchableActivity: Bool?
@@ -633,6 +636,7 @@ final class CompanionSession {
             searchTasks = access.searchTasks == true
             unifiedSearch = access.unifiedSearch == true
             streamSpecs = access.streamSpecs == true
+            releaseCalendar = access.releaseCalendar == true && can("订阅管理")
             subscriptionSettings = access.subscriptionSettings == true && can("资源搜索") && can("订阅管理")
             legacy = false
             connectionError = nil
@@ -654,6 +658,7 @@ final class CompanionSession {
             searchTasks = false
             unifiedSearch = false
             streamSpecs = false
+            releaseCalendar = false
             subscriptionSettings = false
             permissions = nil
             unread = 0
@@ -663,6 +668,7 @@ final class CompanionSession {
             canWatchLater = false
             subtitleManagement = false
             subtitleCenter = false
+            releaseCalendar = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionError = error.localizedDescription

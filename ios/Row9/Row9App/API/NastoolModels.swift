@@ -2393,6 +2393,7 @@ struct SubscriptionItem: Decodable, Equatable, Hashable, Identifiable {
     let season: String?
     let state: String?
     let posterPath: String?
+    let backdropPath: String?
     let overview: String?
     let totalEpisodes: Int?
     let currentEpisode: Int?
@@ -2424,8 +2425,8 @@ struct SubscriptionItem: Decodable, Equatable, Hashable, Identifiable {
         year = try container.decodeFlexibleStringIfPresent(forKey: .year)
         season = try container.decodeFlexibleStringIfPresent(forKey: .season)
         state = try container.decodeIfPresent(String.self, forKey: .state)
-        posterPath = try container.decodeIfPresent(String.self, forKey: .posterPath)?.nilIfEmpty
-            ?? container.decodeIfPresent(String.self, forKey: .image)
+        backdropPath = try container.decodeIfPresent(String.self, forKey: .image)?.nilIfEmpty
+        posterPath = try container.decodeIfPresent(String.self, forKey: .posterPath)?.nilIfEmpty ?? backdropPath
         overview = try container.decodeIfPresent(String.self, forKey: .overview)
         totalEpisodes = try container.decodeFlexibleIntIfPresent(forKey: .totalEpisodes)
             ?? container.decodeFlexibleIntIfPresent(forKey: .total)

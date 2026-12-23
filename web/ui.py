@@ -583,6 +583,7 @@ def companion_capabilities():
             "subtitleCenter": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
+            "releaseCalendar": FOLLOW in allowed,
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
 
@@ -1022,6 +1023,16 @@ def following_board():
     return follow.board()
 
 
+@ui.get("/api/web/following/calendar")
+@access(FOLLOW, mobile="following/calendar")
+def following_calendar():
+    try:
+        return follow.calendar(request.args.get("month", ""), DISCOVER in permissions(request_user()),
+                               history=request.args.get("history") == "1")
+    except ValueError:
+        return {"msg": "请选择有效的月份"}, 400
+
+
 @ui.get("/api/web/following/options")
 @access(FOLLOW)
 def following_options():
@@ -1036,7 +1047,7 @@ def following_schedule(kind, mid, season):
     except follow.InvalidRule as err:
         return {"msg": str(err)}, 400
     except Exception as err:
-        log.warn(f"【追更】读取播出日期失败：{type(err).__name__}")
+        log.warn(f"【日历】读取播出日期失败：{type(err).__name__}")
         return {"msg": "暂时无法获取播出日期"}, 503
 
 
@@ -1050,7 +1061,7 @@ def following_change():
     except follow.InvalidRule as err:
         return {"msg": str(err)}, 400
     except Exception as err:
-        log.warn(f"【追更】更新订阅失败：{type(err).__name__}")
+        log.warn(f"【日历】更新订阅失败：{type(err).__name__}")
         return {"msg": "未能确认更新结果，请刷新后核对"}, 503
 
 

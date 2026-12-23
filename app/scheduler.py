@@ -13,6 +13,7 @@ from app.activity_monitor import monitor_activity
 from app.activity_titles import refresh_titles
 from app.torrent_metadata import scan_download_metadata
 from app.doubansync import DoubanSync
+from app.digital_release import server_now
 from app.downloader import Downloader
 from app.helper import MetaHelper
 from app.mediaserver import MediaServer
@@ -188,6 +189,7 @@ class Scheduler:
                     self.SCHEDULER.add_job(
                         MediaServer().sync_mediaserver,
                         'interval',
+                        kwargs={"scheduled": True},
                         hours=mediasync_interval
                     )
                     log.info("媒体库同步服务启动")
@@ -208,6 +210,12 @@ class Scheduler:
 
         # RSS队列中检索
         self.SCHEDULER.add_job(Subscribe().subscribe_search, 'interval', seconds=RSS_CHECK_INTERVAL)
+
+        # Same-day catch-up after startup, late metadata and resumed subscriptions.
+        self.SCHEDULER.add_job(Subscribe().subscribe_search_releases, 'interval', minutes=30,
+                               id="digital_release_search", max_instances=1, coalesce=True,
+                               next_run_time=server_now() + datetime.timedelta(minutes=1),
+                               misfire_grace_time=1800)
 
         # 站点数据刷新
         self.SCHEDULER.add_job(Sites().refresh_pt_date_now,

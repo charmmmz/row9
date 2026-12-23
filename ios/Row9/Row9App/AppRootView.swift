@@ -7,7 +7,7 @@ enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .home: "发现"
-        case .subscriptions: "追更"
+        case .subscriptions: "日历"
         case .search: "搜索"
         case .library: "片库"
         case .downloads: "动态"

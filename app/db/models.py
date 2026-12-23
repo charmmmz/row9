@@ -363,6 +363,14 @@ class MOBILENOTIFICATIONEVENT(Base):
     NOTE = Column(Text)
 
 
+class DigitalReleaseSearch(Base):
+    """One durable dispatch per film and digital release day, shared across workers."""
+    __tablename__ = 'DIGITAL_RELEASE_SEARCHES'
+    DAY = Column(Text, primary_key=True)
+    TMDBID = Column(Text, primary_key=True)
+    STATUS = Column(Text, nullable=False)
+
+
 class SubscriptionEvent(Base):
     """Shared subscription operations only. Personal tasks live in ActivityTask."""
     __tablename__ = 'SUBSCRIPTION_EVENTS'

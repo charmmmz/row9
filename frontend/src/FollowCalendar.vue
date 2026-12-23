@@ -1,15 +1,32 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ChevronDown } from '@lucide/vue'
 import { calendarDays, dayName, moveDay, shortDay } from './following'
-const props = defineProps<{ day: string; today: string; counts: Map<string, number> }>()
+const props = defineProps<{ day: string; today: string; narrow: boolean; counts: Map<string, Set<string>> }>()
 const emit = defineEmits<{ select: [day: string] }>()
-const month = ref(false)
+const month = ref(!props.narrow)
+watch(
+  () => props.narrow,
+  (narrow) => {
+    month.value = !narrow
+  },
+)
 const grid = ref<HTMLElement>()
 const days = computed(() => calendarDays(props.day, month.value))
+watch(month, async () => {
+  const element = grid.value
+  if (!element || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const from = element.getBoundingClientRect().height
+  await nextTick()
+  const to = element.scrollHeight
+  element.animate([{ height: from + 'px' }, { height: to + 'px' }], {
+    duration: 220,
+    easing: 'ease-in-out',
+  })
+})
 function choose(d: string) {
   emit('select', d)
-  month.value = false
+  if (props.narrow) month.value = false
 }
 function keys(event: KeyboardEvent) {
   const by: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
@@ -26,7 +43,7 @@ function keys(event: KeyboardEvent) {
   <div class="f-line calhead">
     <button
       class="year inline-toggle"
-      :aria-label="month ? '收起月历' : '展开播出月历'"
+      :aria-label="month ? '收起月历' : '展开月历'"
       :aria-expanded="month"
       @click="month = !month"
     >
@@ -54,7 +71,7 @@ function keys(event: KeyboardEvent) {
     class="days"
     :class="{ month }"
     role="group"
-    aria-label="播出日期"
+    aria-label="日程日期"
     @keydown="keys"
     @keydown.esc.stop="month = false"
   >
@@ -69,12 +86,22 @@ function keys(event: KeyboardEvent) {
       class="day"
       :class="{ today: d === today, other: d.slice(0, 7) !== day.slice(0, 7) }"
       :aria-pressed="d === day"
-      :aria-label="shortDay(d) + ' 星期' + dayName(d) + '，' + (counts.get(d) || 0) + ' 条日程'"
+      :aria-label="
+        shortDay(d) +
+        ' 星期' +
+        dayName(d) +
+        '，' +
+        ([counts.get(d)?.has('MOV') ? '电影' : '', counts.get(d)?.has('TV') ? '剧集' : '']
+          .filter(Boolean)
+          .join('、') || '暂无日程')
+      "
       @click="choose(d)"
     >
       <span v-if="!month">{{ dayName(d) }}</span
       ><strong>{{ Number(d.slice(8)) }}</strong
-      ><span class="f-dots"><i v-for="i in Math.min(counts.get(d) || 0, 3)" :key="i"></i></span>
+      ><span class="f-dots"
+        ><i v-if="counts.get(d)?.has('MOV')"></i><i v-if="counts.get(d)?.has('TV')" class="tv"></i
+      ></span>
     </button>
   </div>
 </template>

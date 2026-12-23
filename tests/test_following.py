@@ -245,3 +245,135 @@ class FollowingTest(TestCase):
             for table in ["RSS_MOVIES","RSS_TVS"]:
                 self.assertEqual(conn.execute(f"SELECT NAME,FILTER_INCLUDE,SELECTION FROM {table}").fetchone(),
                                  ("preserved", None, None))
+
+    def release_service(self, state="R"):
+        with Session(self.engine) as db, db.begin():
+            db.get(RSSMOVIES, 1).STATE = state
+        service = object.__new__(Subscribe)
+        service.dbhelper = self.helper
+        service.sites = service.indexer = Mock()
+        service.sites.get_site_names.return_value = ["A"]
+        service.indexer.get_indexer_names.return_value = ["B"]
+        service.media = Mock()
+        service.media.get_tmdb_movie_release_dates.return_value = {"results": [
+            {"iso_3166_1": "US", "release_dates": [{"type": 3, "release_date": "2026-01-10"},
+                                                    {"type": 4, "release_date": "2026-02-07"}]},
+            {"iso_3166_1": "JP", "release_dates": [{"type": "4", "release_date": "2026-01-27T00:00:00Z"}]},
+        ]}
+        service.searcher = Mock()
+        service.searcher.search_one_media.return_value = (None, {}, 0, 0)
+        service.downloader = Mock()
+        service.downloader.check_exists_medias.return_value = (False, {}, None)
+        service._Subscribe__get_media_info = Mock(return_value=Mock(type=MediaType.MOVIE, tmdb_id="11"))
+        self.replace("app.subscribe.server_day").return_value = "2026-01-27"
+        self.replace("app.helper.db_helper.server_day").return_value = "2026-01-27"
+        return service
+
+    def test_digital_release_dispatch_survives_restart_and_uses_subscription_rules(self):
+        service = self.release_service()
+        self.assertEqual(self.change("edit", self.items()[1], rules=self.rules).status_code, 200)
+        service.subscribe_search_releases()
+        search = service.searcher.search_one_media
+        search.assert_called_once()
+        self.assertEqual(search.call_args.kwargs["filters"]["site"], ["B"])
+        self.assertEqual(search.call_args.kwargs["filters"]["pix"], "4k")
+        self.assertEqual(self.items()[1]["state"], "R")
+        # New worker and fresh scoped session, including a regular RSS search.
+        from app.db.main_db import _Session
+        _Session.remove()
+        fresh = self.release_service()
+        fresh.subscribe_search_movie(state="R")
+        fresh.subscribe_search_releases()
+        fresh.searcher.search_one_media.assert_not_called()
+        data = following.calendar("2026-01", False, history=True)
+        self.assertEqual(data["searches"], [{"tmdbid": "11", "date": "2026-01-27", "status": "unmatched"}])
+        self.assertEqual([log["status"] for log in data["history"] if log["action"] == "digital_search"], ["unmatched"])
+        # Manual resource searches are independent from the automatic dispatch.
+        fresh.subscribe_search_movie(rssid=1)
+        fresh.searcher.search_one_media.assert_called_once()
+
+    def test_pending_search_counts_once_even_if_indexer_raises(self):
+        service = self.release_service("D")
+        service.searcher.search_one_media.side_effect = RuntimeError("unavailable")
+        service.subscribe_search_movie()
+        service.subscribe_search_releases()
+        service.searcher.search_one_media.assert_called_once()
+        self.assertEqual(self.items()[1]["state"], "R")
+        self.assertEqual(following.calendar("2026-01", False)["searches"][0]["status"], "failed")
+
+    def test_paused_unmapped_and_later_regional_releases_never_trigger(self):
+        service = self.release_service("P")
+        service.subscribe_search_releases()
+        service.media.get_tmdb_movie_release_dates.assert_not_called()
+        with Session(self.engine) as db, db.begin():
+            movie = db.get(RSSMOVIES, 1)
+            movie.STATE = "R"
+            movie.TMDBID = "DB:11"
+        service.subscribe_search_releases()
+        service.media.get_tmdb_movie_release_dates.assert_not_called()
+        with Session(self.engine) as db, db.begin():
+            db.get(RSSMOVIES, 1).TMDBID = "11"
+        for day in ("2026-01-10", "2026-02-07"):
+            with patch("app.subscribe.server_day", return_value=day), patch("app.helper.db_helper.server_day", return_value=day):
+                service.subscribe_search_releases()
+        service.media.get_tmdb_movie_release_dates.return_value = {}
+        service.subscribe_search_releases()
+        service.searcher.search_one_media.assert_not_called()
+        self.assertEqual(following.calendar("2026-01", False)["searches"], [])
+
+    def test_release_dispatch_checks_day_and_database_uniqueness(self):
+        service = self.release_service()
+        self.assertTrue(self.helper.claim_rss_search("MOV", 1, self.items()[1]["revision"], digital=True))
+        self.assertFalse(self.helper.start_release_search(1, "11", "2026-01-26"))
+        self.assertTrue(self.helper.start_release_search(1, "11", "2026-01-27"))
+        self.assertFalse(self.helper.start_release_search(1, "11", "2026-01-27"))
+        service.searcher.search_one_media.assert_not_called()
+
+    def test_calendar_access_and_native_parity(self):
+        route = "following/calendar?month=2026-01&history=1"
+        web = "/api/web/" + route
+        public = self.replace("web.backend.calendar_feed.public_month")
+        public.return_value = ([{"type": "MOV", "title": "Public"}], False, False)
+        self.assertEqual(self.client.get("/api/web/following/calendar?month=2026-99").status_code, 400)
+        self.assertEqual(self.client.get(web).json["events"], [])
+        public.assert_not_called()
+        self.login("探索")
+        self.assertEqual(self.client.get(web).status_code, 403)
+        self.login("探索,订阅管理")
+        response = self.client.get(web)
+        self.assertEqual(response.json["events"][0]["title"], "Public")
+        self.assertNotIn("secret", response.text)
+        with patch("web.security.token_user", return_value=self.users.get.return_value):
+            mobile = self.client.get("/api/v1/mobile/companion/" + route, headers={"Authorization": "personal-test"})
+        self.assertEqual(mobile.json, response.json)
+
+    def test_concurrent_calendar_dispatch_uses_a_single_database_marker(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from app.db.main_db import _Session
+
+        self.release_service()
+        self.assertTrue(self.helper.claim_rss_search("MOV", 1, self.items()[1]["revision"], digital=True))
+        ready = Barrier(2)
+
+        def claim():
+            try:
+                ready.wait(timeout=5)
+                return DbHelper().start_release_search(1, "11", "2026-01-27")
+            finally:
+                _Session.remove()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(claim) for _ in range(2)]
+            self.assertCountEqual([f.result(timeout=10) for f in futures], [True, False])
+        self.assertEqual(len(following.calendar("2026-01", False)["searches"]), 1)
+        self.assertEqual(sum(r["action"] == "digital_search" for r in following.board()["history"]), 1)
+
+    def test_already_owned_does_not_consume_a_dispatch(self):
+        service = self.release_service()
+        service.downloader.check_exists_medias.return_value = (True, {}, None)
+        service.finish_rss_subscribe = Mock()
+        service.subscribe_search_releases()
+        service.finish_rss_subscribe.assert_called_once()
+        service.searcher.search_one_media.assert_not_called()
+        self.assertFalse(self.helper.release_dispatched("11", "2026-01-27"))

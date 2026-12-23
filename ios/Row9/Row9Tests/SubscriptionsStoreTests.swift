@@ -278,3 +278,48 @@ private func makeSubscription(id: String, name: String, season: String? = nil, m
     """.utf8)
     return try JSONDecoder().decode(SubscriptionItem.self, from: data)
 }
+
+final class ReleaseCalendarTests: XCTestCase {
+    func testReleaseAndEpisodeShareDayWithoutCollidingOrDoubleCounting() throws {
+        let month = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
+        {"today":"2026-01-27","pending":false,"partial":false,
+         "events":[
+           {"key":"MOV:11","type":"MOV","title":"Film","tmdbid":"11","season":0,"n":0,"date":"2026-01-27"},
+           {"key":"TV:11","type":"TV","title":"Show","tmdbid":"11","season":2,"spec_episode":6,"date":"2026-01-27"},
+           {"key":"TV:11","type":"TV","title":"Show","tmdbid":"11","season":2,"spec_episode":7,"date":"2026-01-25"},
+           {"key":"TV:11","type":"TV","title":"Show","tmdbid":"11","season":3,"spec_episode":1,"date":"2026-01-27"}],
+         "searches":[{"date":"2026-01-27","tmdbid":"11","status":"unmatched"}],
+         "history":[{"key":"log:1","action":"digital_search","title":"Film","time":"2026-01-27 10:05:00"}]}
+        """.utf8))
+        let show = try JSONDecoder().decode(SubscriptionItem.self, from: Data("""
+        {"id":1,"name":"Show","tmdbid":"11","season":"S02","current_ep":7}
+        """.utf8))
+        let day = try XCTUnwrap(BroadcastDay.parse("2026-01-27"))
+        let entry = ScheduledSubscription(item: show, source: try XCTUnwrap(SubscriptionSource(show, kind: .tv)),
+                                          broadcast: Broadcast(date: day, episode: 7, label: "S02E07"))
+        let rows = CalendarEntry.merge(month: month, scheduled: [entry], movies: [], shows: [show],
+                                       kind: "all", only: false, digitalOnly: true)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertTrue(rows.allSatisfy { $0.date == day })
+        XCTAssertEqual(rows.first?.film.spec_episode, 7)
+        XCTAssertEqual(rows.first?.film.specSeason, 2)
+        XCTAssertEqual(rows.first?.status, "已订阅")
+        XCTAssertTrue(rows.first { !$0.film.isTV }?.film.calendarNote?.contains("暂无匹配资源") == true)
+        XCTAssertEqual(month.history.first?.label, "数字发行日自动搜索")
+        XCTAssertEqual(CalendarEntry.merge(month: month, scheduled: [], movies: [], shows: [show],
+                                            kind: "TV", only: true, digitalOnly: true).count, 1)
+    }
+
+    func testTheatricalDateCannotBecomeADigitalRelease() throws {
+        let movie = try JSONDecoder().decode(SubscriptionItem.self, from: Data("""
+        {"id":"9","tmdbid":"DB:1","name":"Film"}
+        """.utf8))
+        let entry = ScheduledSubscription(item: movie, source: try XCTUnwrap(SubscriptionSource(movie, kind: .movie)),
+                                          broadcast: Broadcast(date: .now, episode: nil, label: "上映"))
+        for digitalOnly in [true, false] {
+            let rows = CalendarEntry.merge(month: nil, scheduled: [entry], movies: [movie], shows: [],
+                                           kind: "MOV", only: false, digitalOnly: digitalOnly)
+            XCTAssertEqual(rows.count, digitalOnly ? 0 : 1)
+        }
+    }
+}

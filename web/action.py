@@ -19,6 +19,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
 import log
+from app.digital_release import first_digital_release
 from app.brushtask import BrushTask
 from app.conf import SystemConfig, ModuleConf
 from app.doubansync import DoubanSync
@@ -1969,31 +1970,6 @@ class WebAction:
         return {"code": 0}
 
     @staticmethod
-    def __obj_get(obj, key, default=None):
-        if hasattr(obj, "get"):
-            return obj.get(key, default)
-        return getattr(obj, key, default)
-
-    @classmethod
-    def __tmdb_digital_release_date(cls, release_dates_info):
-        digital_dates = []
-        for country in cls.__obj_get(release_dates_info, "results", []) or []:
-            for release in cls.__obj_get(country, "release_dates", []) or []:
-                try:
-                    release_type = int(cls.__obj_get(release, "type", 0) or 0)
-                except (TypeError, ValueError):
-                    release_type = 0
-                if release_type != 4:
-                    continue
-                release_date = cls.__obj_get(release, "release_date")
-                if not release_date:
-                    continue
-                release_date = str(release_date).split("T", 1)[0]
-                if re.match(r"^\d{4}-\d{2}-\d{2}$", release_date):
-                    digital_dates.append(release_date)
-        return min(digital_dates) if digital_dates else ""
-
-    @staticmethod
     def __movie_calendar_data(data):
         """
         查询电影上映日期
@@ -2040,7 +2016,7 @@ class WebAction:
             title = tmdb_info.get('title')
             vote_average = tmdb_info.get("vote_average")
             release_dates_info = media.get_tmdb_movie_release_dates(tid)
-            release_date = WebAction.__tmdb_digital_release_date(release_dates_info)
+            release_date = first_digital_release(release_dates_info)
             if not release_date:
                 return {"code": 1, "retmsg": "数字发行日期不正确"}
             else:

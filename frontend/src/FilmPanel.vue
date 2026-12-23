@@ -425,6 +425,10 @@ function finishSwipe(e: TouchEvent) {
       <p v-if="searchError || controlError" role="alert" class="fd-warning">
         {{ searchError || controlError }}
       </p>
+      <p v-if="seed.calendarNote && !manage && (half || tab === '概览' || tab === '季集')
+        && (!tv || (season === seed.season && selected === seed.spec_episode))" class="fd-story">
+        {{ seed.calendarNote }}
+      </p>
       <template v-if="half">
         <button v-if="canReadFiles && film.local" class="fd-row" @click="open('版本与文件')">
           <CircleCheck class="fd-green" />

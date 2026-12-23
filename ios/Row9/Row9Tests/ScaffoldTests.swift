@@ -3,7 +3,7 @@ import XCTest
 
 final class ScaffoldTests: XCTestCase {
     func testAppTabContainsExpectedPrimaryTabs() {
-        XCTAssertEqual(AppTab.allCases.map(\.title), ["发现", "追更", "片库", "动态", "搜索"])
+        XCTAssertEqual(AppTab.allCases.map(\.title), ["发现", "日历", "片库", "动态", "搜索"])
     }
 
     func testSearchHistoryRowsUseSwipeIconActionsWithoutTopSearchButton() throws {

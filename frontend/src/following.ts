@@ -20,7 +20,7 @@ export type Work = Film & {
   start?: number
 }
 export type Sub = Work & { rid: number; state: string; revision: string; rules: Rules | null }
-export type RecordItem = Work & { time: string; action: string }
+export type RecordItem = Work & { time: string; action: string; status?: SearchStatus }
 export type Board = { items: Sub[]; history: RecordItem[]; today: string }
 export type Air = { n: number; date: string; name: string }
 export type Episode = Air & { state: 'have' | 'miss' | 'later' | 'job' | 'unknown'; task?: Download }
@@ -32,6 +32,7 @@ export const logs: Record<string, string> = {
   resume: '恢复订阅',
   cancel: '取消订阅',
   search: '开始搜索资源',
+  digital_search: '数字发行日自动搜索',
   watching: '搜索结束，继续订阅',
   finished: '订阅完成',
 }
@@ -161,4 +162,70 @@ export function matchesPart(row: Resource, work: Work, n: number, total: number)
   if (!parts || Number(parts[1]) !== work.season) return false
   if (n) return Number(parts[2]) === n && !parts[3]
   return !parts[2] || (Number(parts[2]) === 1 && Number(parts[3]) === total)
+}
+
+export type CalendarType = 'MOV' | 'TV' | 'all'
+export type SearchStatus = 'searching' | 'matched' | 'unmatched' | 'failed'
+export type CalendarFeed = {
+  events: (Work & Air)[]
+  searches: { tmdbid: string; date: string; status: SearchStatus }[]
+  partial: boolean
+  pending: boolean
+}
+export type CalendarEvent = {
+  id: string
+  work: Work
+  ep: Air
+  sub?: Sub
+  status?: SearchStatus
+  state?: Episode['state']
+}
+export const releaseStatus: Record<SearchStatus, string> = {
+  searching: '正在自动搜索',
+  matched: '自动搜索已匹配',
+  unmatched: '已自动搜索 1 次',
+  failed: '自动搜索失败',
+}
+
+export function logLabel(record: RecordItem) {
+  const outcomes = { searching: '搜索中', matched: '已匹配', unmatched: '暂无匹配', failed: '搜索失败' }
+  return [logs[record.action], record.status && outcomes[record.status]].filter(Boolean).join(' · ')
+}
+
+// A subscribed season wins over the public list, including any corrected air date.
+export function calendarEvents(
+  catalog: CalendarFeed | undefined,
+  scheduled: { work: Sub; ep: Episode }[],
+  items: Sub[],
+  kind: CalendarType,
+  only: boolean,
+) {
+  const merged = new Map<string, CalendarEvent>()
+  const subs = new Map(items.map((s) => [key(s), s]))
+  const searches = new Map(catalog?.searches.map((s) => [s.tmdbid + ':' + s.date, s.status]))
+  function add(work: Work, ep: Air, state?: Episode['state']) {
+    const sub = subs.get(key(work))
+    if (!ep.date || (only && !sub) || (kind !== 'all' && kind !== work.type)) return
+    if (sub && work.type === 'TV' && ep.n < (sub.start || 1)) return
+    const id = key(work) + ':' + ep.n
+    const previous = merged.get(id)?.work
+    const status = work.type === 'MOV' ? searches.get(work.tmdbid + ':' + ep.date) : undefined
+    merged.set(id, {
+      id, ep, sub, state, status,
+      work: {
+        ...previous,
+        ...work,
+        backdrop: previous?.backdrop || work.backdrop,
+        image: work.image || previous?.image,
+      },
+    })
+  }
+  for (const work of catalog?.events || []) add(work, work)
+  for (const { work, ep } of scheduled) add(work, ep, ep.state)
+  return [...merged.values()].sort((a, b) =>
+    a.ep.date.localeCompare(b.ep.date) ||
+    Number(!!b.sub) - Number(!!a.sub) ||
+    a.work.type.localeCompare(b.work.type) ||
+    (key(a.work) === key(b.work) ? a.ep.n - b.ep.n : 0),
+  )
 }

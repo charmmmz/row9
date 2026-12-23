@@ -124,3 +124,117 @@ extension NastoolAPIClient: SubscriptionsAPI {
         }
     }
 }
+
+extension BroadcastDay {
+    static func iso(_ date: Date) -> String {
+        let cal = calendar
+        return String(format: "%04d-%02d-%02d", cal.component(.year, from: date),
+                      cal.component(.month, from: date), cal.component(.day, from: date))
+    }
+}
+
+struct CalendarMonth: Decodable {
+    struct Listing: Decodable {
+        let film: CompanionFilm
+        let date: String
+        private enum CodingKeys: CodingKey { case date }
+
+        init(from decoder: Decoder) throws {
+            film = try CompanionFilm(from: decoder)
+            date = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .date)
+        }
+    }
+
+    struct Search: Decodable {
+        let date, tmdbid, status: String
+        var label: String {
+            switch status {
+            case "matched": "自动搜索已匹配"
+            case "unmatched": "已自动搜索 1 次"
+            case "searching": "正在自动搜索"
+            case "failed": "自动搜索失败"
+            default: ""
+            }
+        }
+    }
+
+    struct Log: Decodable, Identifiable {
+        let key, title, action, time: String
+        let status, image: String?
+        var outcome: String? {
+            ["searching": "搜索中", "matched": "已匹配", "unmatched": "暂无匹配", "failed": "搜索失败"][status ?? ""]
+        }
+        var id: String { key }
+        var label: String {
+            ["added": "新增订阅", "edit": "修改订阅条件", "pause": "暂停订阅", "resume": "恢复订阅",
+             "cancel": "取消订阅", "search": "开始搜索资源", "digital_search": "数字发行日自动搜索",
+             "watching": "搜索结束，继续订阅", "finished": "订阅完成"][action] ?? action
+        }
+    }
+
+    let today: String
+    let pending, partial: Bool
+    let events: [Listing]
+    let searches: [Search]
+    let history: [Log]
+}
+
+struct CalendarEntry: Identifiable {
+    let id: String
+    let date: Date
+    let film: CompanionFilm
+    let label: String
+    let status: String
+    let subscribed: Bool
+    let searched: Bool
+
+    static func merge(month: CalendarMonth?, scheduled: [ScheduledSubscription], movies: [SubscriptionItem],
+                      shows: [SubscriptionItem], kind: String, only: Bool, digitalOnly: Bool) -> [Self] {
+        var subs: [String: SubscriptionItem] = [:]
+        for (type, items) in [(AddSubscriptionRequest.MediaType.movie, movies), (.tv, shows)] {
+            for item in items {
+                guard let source = SubscriptionSource(item, kind: type) else { continue }
+                let key = "\(source.mediaID):\(source.season)"
+                if subs[key]?.isPaused != false { subs[key] = item }
+            }
+        }
+        var merged: [String: Self] = [:]
+        func insert(_ film: CompanionFilm, _ date: Date, _ fallback: String) {
+            guard let mid = film.catalogID, kind == "all" || kind == film.type else { return }
+            let key = "\(mid):\(film.isTV ? film.seasonNumber : 0)"
+            let sub = subs[key]
+            if only && sub == nil { return }
+            if let n = film.spec_episode, n < (sub?.firstEpisode ?? 1) { return }
+            let day = BroadcastDay.iso(date)
+            let id = key + ":" + (film.spec_episode.map(String.init) ?? (film.isTV ? day : "0"))
+            let search = film.isTV ? nil : month?.searches.first { $0.tmdbid == mid && $0.date == day }
+            let label = film.spec_episode.map { "第 \(film.seasonNumber) 季 · 第 \($0) 集" } ?? fallback
+            var status = sub == nil ? "" : "已订阅"
+            if sub?.isPaused == true { status = "订阅已暂停" }
+            else if let search { status = search.label }
+            else if sub != nil, !film.isTV, let month, day > month.today { status = "发行当天自动搜索 1 次" }
+            var detail = merged[id]?.film ?? film
+            let note = !film.isTV && label == "数字发行" ? "全球最早数字发行日" : label
+            let outcome = search?.status == "unmatched" ? "已自动搜索 1 次，暂无匹配资源" : status
+            detail.calendarNote = [note, day, outcome].filter { !$0.isEmpty }.joined(separator: " · ")
+            merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,
+                              subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched")
+        }
+        for entry in month?.events ?? [] {
+            if let date = BroadcastDay.parse(entry.date) { insert(entry.film, date, "数字发行") }
+        }
+        // A corrected subscription schedule replaces the same public episode, even if its day changed.
+        for row in scheduled {
+            if digitalOnly && row.source.isMovie && row.broadcast.label != "数字发行" { continue }
+            insert(CompanionFilm(subscription: row.item, source: row.source, episode: row.broadcast.episode),
+                   row.broadcast.date, row.broadcast.label)
+        }
+        return merged.values.sorted {
+            if $0.date != $1.date { return $0.date < $1.date }
+            if $0.subscribed != $1.subscribed { return $0.subscribed }
+            if $0.film.isTV != $1.film.isTV { return !$0.film.isTV }
+            if $0.film.title != $1.film.title { return $0.film.title < $1.film.title }
+            return ($0.film.spec_episode ?? 0) < ($1.film.spec_episode ?? 0)
+        }
+    }
+}

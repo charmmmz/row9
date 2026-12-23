@@ -235,9 +235,9 @@ function dropDraft(){
 
 <template>
   <section class="r9-main sub-page">
-    <RouterLink class="link" to="/following"><ChevronLeft />追更日程</RouterLink>
+    <RouterLink class="link" to="/following"><ChevronLeft />日历</RouterLink>
     <div class="r9-line sub-heading">
-      <h1>高级追更</h1>
+      <h1>高级订阅</h1>
       <button
         v-if="tab !== 'drafts' && (tab === 'feeds' || allowed('资源搜索'))"
         class="primary"
@@ -246,7 +246,7 @@ function dropDraft(){
         <Plus />新建订阅
       </button>
     </div>
-    <div class="r9-section-tabs" role="group" aria-label="高级追更分类">
+    <div class="r9-section-tabs" role="group" aria-label="高级订阅分类">
       <button v-for="[key, label] of tabs" :key="key" :aria-pressed="tab === key" @click="change(key)">
         {{ label }}
       </button>

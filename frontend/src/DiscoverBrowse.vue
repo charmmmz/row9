@@ -162,7 +162,7 @@ function remind(item: BrowseFilm) {
         <template v-if="upcoming">{{ data?.label ? ' · ' : '' }}可导入日历，提前一天提醒</template>
       </small>
       <RouterLink v-if="upcoming && allowed('订阅管理')" class="link" to="/following"
-        >剧集日程 <ChevronRight
+        >查看日历 <ChevronRight
       /></RouterLink>
       <FilmLayout v-model="list" />
     </div>
