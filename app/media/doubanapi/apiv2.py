@@ -178,12 +178,17 @@ class DoubanApi(object):
     def movie_search(self, keyword, start=0, count=20, ts=datetime.strftime(datetime.now(), '%Y%m%d')):
         return self.__invoke(self._urls["movie_search"], q=keyword, start=start, count=count, _ts=ts)
 
-    def rating_search(self, imdb_id):
-        # Include a 15-minute window in __invoke's bounded cache key. Fetch a
-        # second candidate so callers can reject ambiguous IMDb matches.
+    def _rating_request(self, url, **params):
+        # Keep the process cache bounded in time even for repeated detail lookups.
         window = int(time()) // 900 * 900
-        return self.__invoke(self._urls["movie_search"], q=imdb_id, start=0, count=2,
-                             _ts=window, _timeout=4)
+        return self.__invoke(url, _ts=window, _timeout=4, **params)
+
+    def rating_search(self, imdb_id):
+        # Fetch a second candidate so callers can reject ambiguous IMDb matches.
+        return self._rating_request(self._urls["movie_search"], q=imdb_id, start=0, count=2)
+
+    def rating_detail(self, subject_id, category):
+        return self._rating_request(self._urls[category + "_detail"] + subject_id)
 
     def tv_search(self, keyword, start=0, count=20, ts=datetime.strftime(datetime.now(), '%Y%m%d')):
         return self.__invoke(self._urls["tv_search"], q=keyword, start=start, count=count, _ts=ts)

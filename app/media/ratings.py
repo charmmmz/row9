@@ -301,32 +301,13 @@ def _metacritic_search_url(title, year=None):
 
 
 def fetch_douban_ratings(imdb_id, kind):
-    """Resolve only an unambiguous IMDb lookup. Never guess from the title."""
-    from app.media.doubanapi import DoubanApi
+    from app.media.douban_ratings import douban_ratings
 
-    expected = {"MOV": "movie", "TV": "tv"}.get(kind)
-    if not expected or not re.fullmatch(r"tt[0-9]{7,12}", imdb_id or ""):
+    category = {"MOV": "movie", "TV": "tv"}.get(kind)
+    if not category or not re.fullmatch(r"tt[0-9]{7,12}", imdb_id or ""):
         return []
-    data = DoubanApi().rating_search(imdb_id)
-    if not isinstance(data, dict) or data.get("banned") or data.get("total") != 1:
-        return []
-    items = data.get("items")
-    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
-        return []
-    item = items[0]
-    target = item.get("target")
-    if not isinstance(target, dict) or item.get("target_type") != expected:
-        return []
-    subject = str(target.get("id") or "")
-    if not re.fullmatch(r"[1-9][0-9]{0,15}", subject) or str(item.get("target_id")) != subject:
-        return []
-    if (target.get("imdb_id") or target.get("imdb") or imdb_id) != imdb_id:
-        return []
-    rating = target.get("rating")
-    if not isinstance(rating, dict) or rating.get("max") != 10:
-        return []
-    value, count = rating.get("value"), rating.get("count")
-    if type(value) not in (float, int) or not 0 < value <= 10 or type(count) is not int or count <= 0:
+    subject, value = douban_ratings().get(imdb_id, category)
+    if not subject or value is None:
         return []
     return [build_rating("douban", value, display=f"{value:.1f}",
                          url=f"https://movie.douban.com/subject/{subject}/")]

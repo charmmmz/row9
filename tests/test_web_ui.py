@@ -697,6 +697,29 @@ class WebUiTest(TestCase):
         self.assertEqual(self.client.get(route + "?source=douban").json, {"ratings": []})
         external.assert_not_called()
 
+    @patch("app.media.doubanapi.DoubanApi")
+    def test_web_and_mobile_share_persistent_douban_ratings(self, api):
+        from app.media.douban_ratings import douban_ratings
+
+        self.login()
+        route = "films/TV/ratings/tt0944947?source=douban"
+        target = {"id": "3010671", "rating": {"value": 9.5, "max": 10, "count": 42}}
+        api.return_value.rating_search.return_value = {
+            "total": 1, "items": [{"target_type": "tv", "target_id": target["id"], "target": target}]}
+        with tempfile.TemporaryDirectory() as folder, patch("app.media.douban_ratings.Config") as config:
+            config.return_value.get_config_path.return_value = folder
+            douban_ratings.cache_clear()
+            self.addCleanup(douban_ratings.cache_clear)
+            web = self.client.get("/api/web/" + route)
+            self.assertEqual(web.json["ratings"][0]["display"], "9.5")
+            douban_ratings.cache_clear()
+            with patch("web.security.token_user", return_value=self.user):
+                mobile = self.client.get("/api/v1/mobile/companion/" + route,
+                                         headers={"Authorization": "personal-test"})
+            self.assertEqual(mobile.json, web.json)
+            api.return_value.rating_search.assert_called_once_with("tt0944947")
+            api.return_value.rating_detail.assert_not_called()
+
     @patch("web.ui.fetch_external_ratings")
     def test_film_scores_require_permission_and_valid_provider_identity(self, fetch):
         route = "/api/web/films/TV/ratings/tt1234567"
