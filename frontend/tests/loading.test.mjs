@@ -3,7 +3,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { createSSRApp } from 'vue'
+import { createSSRApp, h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -80,4 +80,24 @@ test('refresh leaves the list and its real title visible', async () => {
   assert.match(html, /Trakt 推荐/)
   assert.match(html, /North by Northwest/)
   assert.doesNotMatch(html, /正在|暂无推荐|role="status"/)
+})
+
+test('film search switches from one submit button to a link for the submitted task', async () => {
+  const { default: Action } = await server.ssrLoadModule('/src/FilmSearchAction.vue')
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/resources/:id', component: Action }],
+  })
+  const action = (props) => renderToString(createSSRApp({
+    render: () => h(Action, { busy: false, ...props }, () => '查找资源'),
+  }).use(router))
+
+  assert.match(await action({}), /<button[^>]*>.*查找资源/)
+  const pending = await action({ busy: true })
+  assert.match(pending, /<button[^>]*disabled/)
+  assert.doesNotMatch(pending, /href=/)
+  const movie = await action({ searchId: 'movie-1' })
+  assert.match(movie, /href="\/resources\/movie-1".*查看结果/)
+  assert.doesNotMatch(movie, /<button|查找资源|已提交后台搜索/)
+  assert.match(await action({ searchId: 'ep-2', resultLabel: '本集结果' }), /href="\/resources\/ep-2".*本集结果/)
 })

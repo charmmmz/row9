@@ -9,7 +9,7 @@ import type { Board, Work, Rules } from './following'
 import './following.css'
 
 const props = defineProps<{ film: ShelfItem; season: number }>()
-const emit = defineEmits<{ close: []; done: [message: string] }>()
+const emit = defineEmits<{ close: [] }>()
 const cache = useQueryClient()
 const busy = ref(false),
   error = ref('')
@@ -41,7 +41,7 @@ async function save(rules: Rules) {
   error.value = ''
   try {
     await request('following/change', undefined, { type: work.type, ...body, rules })
-    emit('done', sub ? '订阅条件已保存' : '已添加共享订阅')
+    emit('close')
     for (const name of ['following', 'film-subscriptions', 'films', 'subscriptions'])
       cache.invalidateQueries({ queryKey: [name] })
   } catch (e) {

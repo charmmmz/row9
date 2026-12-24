@@ -3,24 +3,39 @@ import LoadingStatus from './LoadingStatus.vue'
 import InlineReveal from './InlineReveal.vue'
 import ActivityFormats from './ActivityFormats.vue'
 import { computed, ref } from 'vue'
-import { useInfiniteQuery } from '@tanstack/vue-query'
-import { ChevronDown, ArrowUpRight, ArrowLeft, Play, Pause } from '@lucide/vue'
-import { allowed, request, type Download } from './api'
-import { activityLabel, filmRecords, status, day, time, task, type Inbox } from './activity'
-import { taskLabel } from './filmStatus'
+import { BellRing, ChevronDown, ChevronRight, ArrowUpRight, ArrowLeft, Play, Pause } from '@lucide/vue'
+import type { Download } from './api'
+import { activityLabel, status, day, time, task } from './activity'
+import { seasonNumber, type useFilmRecords } from './filmDetail'
+import { taskLabel, type FilmSubscription } from './filmStatus'
+import { labels, states } from './following'
 import DownloadRing from './DownloadRing.vue'
 import ActivityTimeline from './ActivityTimeline.vue'
 import DeliveryInfo from './DeliveryInfo.vue'
 const props = defineProps<{
-  filmKey: string
+  activity: ReturnType<typeof useFilmRecords>
+  subscriptions: FilmSubscription[]
+  tv: boolean
   originTaskId?: number
   tasks: Download[]
   submitted: ReadonlyMap<string, unknown>
   offline: boolean
   busy: boolean
 }>()
-const emit = defineEmits<{ control: [t: Download]; close: [] }>()
-const canRead = allowed('订阅管理') || allowed('下载管理') || allowed('媒体整理')
+const emit = defineEmits<{ control: [t: Download]; close: []; manage: [season: number] }>()
+const { records, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = props.activity
+const subscriptionRows = computed(() => props.subscriptions.map(sub => {
+  const season = seasonNumber(sub.season)
+  const state = states[sub.state || ''] || '已订阅'
+  const resolution = labels[sub.resolution || ''] || sub.resolution
+  return {
+    id: sub.id,
+    season,
+    title: !props.tv ? '电影订阅' : season ? '第 ' + season + ' 季订阅' : '剧集订阅',
+    detail: [state, resolution, sub.upgrade && '洗版'].filter(Boolean).join(' · '),
+    manageable: !props.tv || !!season,
+  }
+}))
 const selected = ref<number>()
 function selectRecord(id: number) {
   if (id === props.originTaskId) {
@@ -29,26 +44,16 @@ function selectRecord(id: number) {
   }
   selected.value = selected.value === id ? undefined : id
 }
-const { data, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = useInfiniteQuery({
-  queryKey: computed(() => ['activity', 'film', props.filmKey]),
-  enabled: canRead && /^(TV|MOV):[1-9]\d*$/.test(props.filmKey),
-  initialPageParam: 0,
-  queryFn: ({ pageParam, signal }) => {
-    const params = new URLSearchParams({ film: props.filmKey })
-    if (pageParam) params.set('before', String(pageParam))
-    else params.set('history', '1')
-    return request<Inbox>('activity?' + params, signal)
-  },
-  getNextPageParam: (p) => (p.more ? p.items.at(-1)?.revision : undefined),
-  staleTime: 0,
-  refetchInterval: 12000,
-  refetchOnWindowFocus: true,
-})
-const records = computed(() => filmRecords(data.value?.pages))
 const historyLimit = ref(30)
 </script>
 <template>
   <section aria-label="关联任务">
+    <component v-for="sub in subscriptionRows" :key="'sub-' + sub.id" class="fd-row"
+      :is="sub.manageable ? 'button' : 'div'" @click="sub.manageable && emit('manage', sub.season)">
+      <BellRing class="fd-saved" />
+      <span><strong>{{ sub.title }}</strong><small>{{ sub.detail }}</small></span>
+      <ChevronRight v-if="sub.manageable" />
+    </component>
     <div v-for="task of tasks" :key="task.id" class="fd-row" style="--ring-size: 23px">
       <DownloadRing :task="task" />
       <span
@@ -71,11 +76,11 @@ const historyLimit = ref(30)
     <p v-if="error" role="alert">
       {{ error.message }} <button class="fd-link" @click="refetch()">重试</button>
     </p>
-    <p v-else-if="!records.tasks.length && !records.history.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
+    <p v-else-if="!subscriptions.length && !records.tasks.length && !records.history.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
       <LoadingStatus v-if="busy || isFetching" label="正在核对任务" />
       <template v-else>暂无可确认的关联任务</template>
     </p>
-    <div v-if="records.tasks.length && (tasks.length || records.history.length)" class="fd-section-name">我的动态</div>
+    <div v-if="records.tasks.length && (subscriptions.length || tasks.length || records.history.length)" class="fd-section-name">我的动态</div>
     <article v-for="record of records.tasks" :key="record.id">
       <button
         class="fd-row inline-toggle"

@@ -2,6 +2,7 @@
 import { Bell, Search } from '@lucide/vue'
 import { allowed, type Film } from './api'
 import FilmFavorite from './FilmFavorite.vue'
+import FilmSearchAction from './FilmSearchAction.vue'
 import WatchLaterButton from './WatchLaterButton.vue'
 import { showWatchLater } from './watchLater'
 
@@ -11,6 +12,7 @@ defineProps<{
   canFollow: boolean
   subscribed: boolean
   busy: boolean
+  searchId?: string
   episode?: boolean
   season?: number
   number?: number
@@ -22,16 +24,17 @@ defineEmits<{ find: []; subscribe: [] }>()
 <template>
   <div class="film-actions" role="group" aria-label="影片操作">
     <slot />
-    <button
+    <FilmSearchAction
       v-if="canSearch"
-      type="button"
       class="film-find"
-      :disabled="busy"
-      :title="episode ? '查找本集' : film.type === 'TV' ? '查找本季' : '查找版本'"
-      @click="$emit('find')"
+      :search-id="searchId"
+      :result-label="episode ? '本集结果' : film.type === 'TV' ? '本季结果' : undefined"
+      :busy="busy"
+      :hint="episode ? '查找本集' : film.type === 'TV' ? '查找本季' : '查找版本'"
+      @find="$emit('find')"
     >
       <Search aria-hidden="true" />{{ busy ? '提交中…' : episode ? '查找本集' : '查找资源' }}
-    </button>
+    </FilmSearchAction>
     <button
       v-if="canFollow"
       type="button"

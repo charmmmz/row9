@@ -4,6 +4,10 @@ dialog.drawer:has(.film-detail) {
   background: var(--paper);
   overscroll-behavior: contain;
 }
+/* The cover scales with the drawer's content width. The split view scrolls its own columns. */
+dialog.drawer:has(.film-detail):not(:has(.fd-split)) {
+  scrollbar-gutter: stable;
+}
 dialog.drawer:has(.detail-wide) {
   width: min(1240px, 96vw);
   height: fit-content;
@@ -26,6 +30,13 @@ dialog.drawer:has(.detail-wide) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
+}
+.film-detail .fd-search-notice {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .film-detail .fd-hero {
   min-width: 0;

@@ -508,7 +508,7 @@ final class SearchStoreTests: XCTestCase {
         ])
         XCTAssertEqual(api.fetchedSearchResultIDs, [])
         XCTAssertEqual(store.candidates, [])
-        XCTAssertEqual(store.statusMessage, "Search task submitted.")
+        XCTAssertFalse(store.needsHistoryRefresh)
         XCTAssertFalse(store.isSearching)
         XCTAssertNil(store.errorMessage)
     }
@@ -652,7 +652,7 @@ final class SearchStoreTests: XCTestCase {
         XCTAssertEqual(api.searchedRequests, [
             SearchAPISpy.SearchRequest(keyword: "Arrival (2016)", quickMode: true, tmdbID: nil, mediaType: nil, searchID: "search-1")
         ])
-        XCTAssertEqual(store.statusMessage, "Search task submitted.")
+        XCTAssertTrue(store.needsHistoryRefresh)
         XCTAssertEqual(store.query, "manual query")
         XCTAssertFalse(store.isSearching)
         XCTAssertNil(store.errorMessage)
@@ -733,7 +733,7 @@ final class SearchStoreTests: XCTestCase {
         ])
     }
 
-    func testDismissStatusMessageClearsSubmittedSearchToast() async throws {
+    func testLegacySearchOffersHistoryRefreshUntilTaskAppears() async throws {
         let api = SearchAPISpy()
         let store = SearchStore(api: api)
         let history = SearchHistoryItem(
@@ -747,11 +747,22 @@ final class SearchStoreTests: XCTestCase {
         )
 
         await store.searchAgain(from: history)
-        XCTAssertEqual(store.statusMessage, "Search task submitted.")
+        XCTAssertTrue(store.needsHistoryRefresh)
 
-        store.dismissStatusMessage()
+        api.error = URLError(.notConnectedToInternet)
+        await store.loadHistory()
+        XCTAssertNotNil(store.errorMessage)
+        XCTAssertTrue(store.needsHistoryRefresh)
 
-        XCTAssertNil(store.statusMessage)
+        api.error = nil
+        await store.loadHistory()
+        XCTAssertNil(store.errorMessage)
+        XCTAssertTrue(store.needsHistoryRefresh)
+
+        api.histories = SearchHistoryResponse(code: 0, total: 1, result: [history])
+        await store.loadHistory()
+
+        XCTAssertFalse(store.needsHistoryRefresh)
     }
 
     func testDownloadSelectedResultCallsAPI() async throws {
@@ -789,7 +800,7 @@ final class SearchStoreTests: XCTestCase {
             SearchAPISpy.DownloadRequest(id: "202", searchID: nil)
         ])
         XCTAssertEqual(store.errorMessage, "Server returned HTTP 500.")
-        XCTAssertNil(store.statusMessage)
+        XCTAssertFalse(store.needsHistoryRefresh)
     }
 }
 

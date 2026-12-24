@@ -25,40 +25,18 @@ final class ScaffoldTests: XCTestCase {
         XCTAssertFalse(source.contains("\"Query History\""))
     }
 
-    func testSearchStatusUsesContentBannerInsideList() throws {
+    func testSearchListsTasksAndKeepsRefreshAvailableWithoutSuccessBanners() throws {
         let source = try appSource("Features/Search/SearchView.swift")
-        let listBody = try XCTUnwrap(source.slice(from: "List {", to: ".scrollContentBackground"))
+        let list = try XCTUnwrap(source.slice(from: "List {", to: ".scrollContentBackground"))
 
-        XCTAssertTrue(listBody.contains("if let statusToast"))
-        XCTAssertTrue(listBody.contains("SearchStatusBanner(content: statusToast)"))
-        XCTAssertTrue(listBody.contains(".listRowInsets"))
-        XCTAssertFalse(source.contains(".overlay(alignment: .top)"))
-        XCTAssertFalse(source.contains("SearchTopToastHost"))
-        XCTAssertTrue(source.contains("SearchStatusBanner"))
-        XCTAssertTrue(source.contains(".transition(.move(edge: .top).combined(with: .opacity))"))
-    }
-
-    func testSearchSubmittedBannerAutoDismisses() throws {
-        let source = try appSource("Features/Search/SearchView.swift")
-        let bodyShell = try XCTUnwrap(source.slice(from: "var body: some View", to: ".task(id: statusToast)"))
-
-        XCTAssertTrue(bodyShell.contains("SearchStatusBanner(content: statusToast)"))
-        XCTAssertFalse(bodyShell.contains("ZStack(alignment: .top)"))
-        XCTAssertFalse(source.contains(".ignoresSafeArea(.container, edges: .top)"))
-        XCTAssertTrue(source.contains(".task(id: statusToast)"))
-        XCTAssertTrue(source.contains("guard statusToast?.kind == .success else"))
-        XCTAssertTrue(source.contains("try? await Task.sleep(nanoseconds: 2_400_000_000)"))
-        XCTAssertTrue(source.contains("store.dismissStatusMessage()"))
-    }
-
-    func testSearchStatusBannerLivesBeforeOtherListSections() throws {
-        let source = try appSource("Features/Search/SearchView.swift")
-        let listLeadingContent = try XCTUnwrap(source.slice(from: "List {", to: "if !store.candidates.isEmpty"))
-
-        XCTAssertTrue(listLeadingContent.contains("if let statusToast"))
-        XCTAssertTrue(listLeadingContent.contains("SearchStatusBanner(content: statusToast)"))
-        XCTAssertFalse(source.contains("SearchTopToastPlacement"))
-        XCTAssertFalse(source.contains("minimumTopPadding"))
+        XCTAssertTrue(list.contains("CinemaLoading("))
+        XCTAssertTrue(list.contains("store.errorMessage"))
+        XCTAssertTrue(list.contains("store.needsHistoryRefresh"))
+        XCTAssertTrue(list.contains("刷新搜索记录"))
+        XCTAssertTrue(list.contains("await store.loadHistory()"))
+        XCTAssertTrue(list.contains("Button { review = entry }"))
+        XCTAssertFalse(source.contains("statusToast"))
+        XCTAssertFalse(source.contains("SearchStatusBanner"))
     }
 
     func testSearchViewSupportsPullToRefreshHistory() throws {

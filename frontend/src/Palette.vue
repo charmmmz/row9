@@ -3,7 +3,7 @@ import LoadingStatus from './LoadingStatus.vue'
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ArrowUpRight, Command, Search, ArrowUp, ArrowDown, History } from '@lucide/vue'
-import { allowed, request, session, title, validFilmId, type Film } from './api'
+import { allowed, session, title, validFilmId, type Film } from './api'
 import {filmTarget} from './filmCommands'
 import { destinations, filmSearch, resourceHistory, shortcuts, recentPages } from './pages'
 import { useQueue, destination, description, jobTitle } from './queue'
@@ -13,7 +13,7 @@ import FilmListFormats from './FilmListFormats.vue'
 import FilmEntry from './FilmEntry.vue'
 import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
-import ResourceSubmitted from './ResourceSubmitted.vue'
+import { useResourceSearch } from './resourceSearch'
 
 const props = defineProps<{ context?: Film }>()
 const emit = defineEmits<{ close: []; theme: []; details: [item: Film];manage:[item:Film] }>()
@@ -86,21 +86,14 @@ watch([word, source], ([term, provider]) => {
     }
   }, 200)
 })
-const looking=ref(false),findError=ref(''),submittedSearch=ref('')
+
+const searches = useResourceSearch()
+const contextTarget = computed(() => filmTarget(props.context))
+const contextSearch = computed(() => contextTarget.value && searches.state(contextTarget.value))
 onUnmounted(cancel)
-async function find(item:Film){
-  const params=filmTarget(item)
-  if(!canOnline||!params||looking.value)return
-  looking.value=true
-  findError.value=''
-  submittedSearch.value=''
-  try {
-    const result=await request<{search_id:string}>('searches',undefined,params)
-    submittedSearch.value=result.search_id
-  }catch(e){findError.value=(e as Error).message}
-  finally{looking.value=false}
-}
 type Choice = {
+  command?: string
+  disabled?: boolean
   group?: string
   name: string
   sub: string
@@ -113,7 +106,8 @@ type Choice = {
 const choices = computed<Choice[]>(() => {
   const needle = word.value.replace(/^>/, '').trim().toLowerCase()
   const context = props.context
-  const target=filmTarget(context)
+  const target = contextTarget.value
+  const result = contextSearch.value
   const scope=target?[target.title,target.season?'第 '+target.season+' 季':''].filter(Boolean).join(' · '):''
   const jump = (path: string, query?: Record<string, string>) => () => {
     emit('close')
@@ -129,7 +123,13 @@ const choices = computed<Choice[]>(() => {
   const commands: Choice[] = [
     ...(context ? [{ name: '影片详情', sub: title(context), run: () => emit('details', context) }] : []),
     ...(context&&target&&allowed('订阅管理')?[{name:'管理订阅',sub:scope,run:()=>emit('manage',context)}]:[]),
-    ...(context&&target&&canOnline?[{name:'查找资源',sub:scope+(target.episode?' · 第 '+target.episode+' 集':''),run:()=>find(context)}]:[]),
+    ...(target && canOnline ? [{
+      command: '查找资源',
+      name: result?.id ? '查看结果' : result?.busy ? '提交中…' : '查找资源',
+      sub: scope + (target.episode ? ' · 第 ' + target.episode + ' 集' : ''),
+      disabled: result?.busy,
+      run: result?.id ? jump('/resources/' + result.id) : () => searches.find(target),
+    }] : []),
     ...(context?.tmdbid && allowed('资源搜索') && allowed('我的媒体库') && context.local
       ? [{ name: '版本升级', sub: title(context), run: jump('/upgrade', { key: context.key }) }]
       : []),
@@ -186,7 +186,7 @@ const choices = computed<Choice[]>(() => {
   ]
   const filtered = commands.filter(
     (x) =>
-      (x.name + x.sub).toLowerCase().includes(needle) &&
+      ((x.command || '') + x.name + x.sub).toLowerCase().includes(needle) &&
       (x.sub !== '前往页面' || !commands.some((c) => c.name === x.name && c.sub === '最近访问')),
   )
   if (!word.value || word.value.startsWith('>')) return filtered
@@ -288,14 +288,12 @@ function key(e: KeyboardEvent) {
       <button aria-label="关闭搜索" @click="emit('close')"><kbd>esc</kbd></button>
     </div>
     <div class="matches" ref="matches" :class="{ 'film-cards': !list && choices[0]?.item }">
-      <p v-if="looking" class="result-note"><LoadingStatus label="正在提交资源搜索" /></p>
-      <ResourceSubmitted :id="submittedSearch" inline />
-      <p v-if="findError" class="result-note" role="alert">{{findError}}</p>
-      <p v-if="!looking && !pending && !choices.length && !libraryError && !onlineError" class="empty">没有匹配的结果</p>
+      <p v-if="contextSearch?.error" class="result-note" role="alert">{{ contextSearch.error }}</p>
+      <p v-if="!pending && !choices.length && !libraryError && !onlineError" class="empty">没有匹配的结果</p>
       <p v-if="libraryError || searchNotice(library)" class="result-note" role="status">
         {{ libraryError || searchNotice(library) }}
       </p>
-      <template v-for="(choice, n) in choices" :key="choice.item?.key || choice.name">
+      <template v-for="(choice, n) in choices" :key="choice.item?.key || choice.command || choice.name">
         <div v-if="choice.group" class="result-group">
           {{ choice.group }}
           <FilmLayout v-if="n === 0 && choice.item" v-model="list" />
@@ -308,7 +306,7 @@ function key(e: KeyboardEvent) {
             <FilmListFormats :formats="choice.formats" />
           </template>
         </FilmEntry>
-        <button v-else class="hint" :class="{ active: cursor === n }" :data-current="cursor === n || undefined"
+        <button v-else class="hint" :disabled="choice.disabled" :class="{ active: cursor === n }" :data-current="cursor === n || undefined"
           @click="choice.run" @pointermove="cursor = n">
           <Search v-if="choice.search" /><Command v-else />
           <strong>{{ choice.name }}</strong>
@@ -317,7 +315,7 @@ function key(e: KeyboardEvent) {
         </button>
       </template>
       <p v-if="onlineError" class="result-note" role="status">{{ onlineError }}</p>
-      <p v-if="!looking && pending" class="result-note"><LoadingStatus label="正在搜索影片" /></p>
+      <p v-if="pending" class="result-note"><LoadingStatus label="正在搜索影片" /></p>
     </div>
     <div class="shortcuts"><ArrowUp /><ArrowDown /> 选择 <kbd>Enter</kbd> 打开</div>
   </div>

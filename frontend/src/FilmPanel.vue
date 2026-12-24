@@ -9,7 +9,8 @@ import { editionFormats, editionIndex, editionSummary, type Edition } from './li
 import { useQuery } from '@tanstack/vue-query'
 import { detailScores, type Score } from './providerMarks'
 import { computed, ref, watch } from 'vue'
-import ResourceSubmitted from './ResourceSubmitted.vue'
+import FilmSearchAction from './FilmSearchAction.vue'
+import { searchTarget, useResourceSearch } from './resourceSearch'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -36,11 +37,11 @@ import {
   playLink,
   request,
   serverName,
-  title,
   type Film,
 } from './api'
 import {
   useFilmFeed,
+  useFilmRecords,
   episodeTask,
   seasonNumber,
   useFilmDetail,
@@ -99,11 +100,12 @@ const fullInfo = ref(false)
 const allVersions = ref(false)
 const relatedList = useFilmLayout('related', false)
 const selectedFile = ref<Film['initialVersion']>(props.seed.initialVersion)
-const canReadTasks = allowed('订阅管理') || allowed('下载管理') || allowed('媒体整理')
+const canReadActivity = numeric && (allowed('订阅管理') || allowed('下载管理') || allowed('媒体整理'))
 const canReadFiles = allowed('我的媒体库')
-const feed = useFilmFeed(() => canSearch && numeric)
+const canReadQueue = numeric && canSearch && allowed('下载管理')
+const feed = useFilmFeed(() => canReadQueue)
 const { submitted, failure, controlError, waiting, control } = feed
-const tasks = computed(() => [...feed.tasks.values()].filter((t) => t.film_key === key))
+const tasks = computed(() => canReadQueue ? [...feed.tasks.values()].filter((t) => t.film_key === key) : [])
 const active = computed(() => tasks.value.find((t) => !tv || t.season === season.value))
 function useScores(source: 'mdblist' | 'douban') {
   return useQuery({
@@ -139,15 +141,48 @@ const editions = computed(() => {
   }))
 })
 const editionRows = computed(() => [editions.value.slice(0, 2), editions.value.slice(2)].filter(row => row.length))
+const owned = computed(() =>
+  Object.entries(stock.value?.episodes ?? {})
+    .filter(([, files]) => files.length)
+    .map(([number]) => Number(number))
+    .sort((a, b) => a - b),
+)
+const hasFiles = computed(() => canLoad && !!stock.value?.local &&
+  (tv ? owned.value.length > 0 : stock.value.versions.length > 0))
+const incompleteLibrary = computed(() => !!libraryError.value || (stock.value?.local && !stock.value.complete))
+const tab = ref<FilmTab>(props.start || '概览')
+const manage = ref(false)
+const onFiles = computed(() => tab.value === '版本与文件' && !props.half && !manage.value)
+const onTasks = computed(() => tab.value === '任务记录' && !props.half && !manage.value)
+const knownTask = computed(() => subscriptions.value.length > 0 || tasks.value.length > 0)
+const checkingSubscriptions = computed(() => canFollow && subs.isPending.value)
+// Delay the history lookup when a subscription, active download or origin already gives us a tab.
+const activity = useFilmRecords(
+  key,
+  () => canReadActivity && !props.half && !manage.value &&
+    (onTasks.value || (!props.seed.originTaskId && !knownTask.value && !checkingSubscriptions.value)),
+  onTasks,
+)
+const checkingTasks = computed(() =>
+  checkingSubscriptions.value || (canReadQueue && waiting.value) ||
+  (canReadActivity && (activity.isPending.value || activity.isFetching.value)))
+const hasRecords = computed(() => {
+  const { tasks, history } = activity.records.value
+  return canReadActivity && (tasks.length > 0 || history.length > 0 || !!activity.error.value ||
+    (!!props.seed.originTaskId && !activity.isFetchedAfterMount.value))
+})
 const tabs = computed<FilmTab[]>(() => {
   const list: FilmTab[] = ['概览']
   if (tv) list.push('季集')
-  if (canReadFiles) list.push('版本与文件')
-  if (canReadTasks && numeric) list.push('任务记录')
+  // Preserve direct entries while checking them, without flashing empty tabs on overview.
+  const checkingFiles = tab.value === '版本与文件' && (syncing.value || !stock.value)
+  if (canLoad && (hasFiles.value || incompleteLibrary.value || checkingFiles)) list.push('版本与文件')
+  if (knownTask.value || hasRecords.value || (tab.value === '任务记录' && checkingTasks.value)) list.push('任务记录')
   return list
 })
-const tab = ref<FilmTab>(props.start && tabs.value.includes(props.start) ? props.start : '概览')
-const manage = ref(false)
+watch(tabs, available => {
+  if (!available.includes(tab.value)) tab.value = '概览'
+}, { immediate: true })
 watch([film,season,selected],([item,s,e])=>{
   emit('target',tv?{...item,season:s,episode:e?'S'+s+'E'+e:undefined}:item)
 },{immediate:true})
@@ -179,11 +214,6 @@ const seasons = computed(() => {
 })
 const currentSeason = computed(() => catalog.value?.seasons?.find((s) => s.number === season.value))
 const total = computed(() => currentSeason.value?.total || currentSub.value?.total || 0)
-const owned = computed(() =>
-  Object.keys(stock.value?.episodes || {})
-    .map(Number)
-    .sort((a, b) => a - b),
-)
 const numbers = computed(() => {
   const all = new Set(owned.value)
   for (let n = 1; n <= Math.min(9999, total.value); n++) all.add(n)
@@ -209,7 +239,7 @@ const episodes = computed(() =>
   }),
 )
 const gaps = computed(() => episodes.value.filter((e) => e.missing))
-const visible = computed(() => (onlyMissing.value && gaps.value.length ? gaps.value : episodes.value))
+const visible = computed(() => (tab.value === '季集' && onlyMissing.value && gaps.value.length ? gaps.value : episodes.value))
 const picked = computed(
   () =>
     visible.value.find((e) => e.number === selected.value) ||
@@ -233,38 +263,39 @@ const primary = computed(() => {
   if (tv && gaps.value.length) return 'missing'
   if (active.value && tabs.value.includes('任务记录')) return 'task'
   if (canPlay.value) return 'play'
-  if (stock.value?.local && canReadFiles) return 'files'
+  if (hasFiles.value) return 'files'
   return ''
 })
-const onFiles = computed(() => tab.value === '版本与文件' && !props.half && !manage.value)
-const onTasks = computed(() => tab.value === '任务记录' && !props.half && !manage.value)
-const busy = ref(false)
-const searchError = ref('')
-const submittedSearch = ref('')
+const searches = useResourceSearch()
+const targetFor = (ep?: number) => searchTarget(film.value, tv ? season.value : undefined, ep)
+const searchFor = (ep?: number) => searches.state(targetFor(ep))
+const searchError = computed(() => searchFor().error || searchFor(episode.value).error || searchFor(gapToFind.value?.number).error)
+const searchNotice = ref('')
 const inset = ref<HTMLElement>()
-watch([tab, manage, editingRules, split, submittedSearch, searchError], () => {
+// Keep the visible part of the drawer filled when a shorter tab would clamp its scroll position.
+watch([tab, split, () => props.half], () => {
+  const pane = inset.value
+  const drawer = pane?.closest('dialog.drawer')
+  if (!pane || !drawer) return
+  const scrolled = !split.value && !props.half && drawer.scrollTop > 0
+  pane.style.minHeight = scrolled
+    ? `calc(100dvh - ${Math.max(0, pane.getBoundingClientRect().top - drawer.getBoundingClientRect().top)}px)`
+    : ''
+})
+watch([tab, manage, editingRules, split, searchError], () => {
   if (inset.value) inset.value.scrollTop = 0
 }, { flush: 'post' })
 async function find(ep?: number) {
-  if (!canSearch || busy.value) return
-  busy.value = true
-  searchError.value = ''
-  submittedSearch.value = ''
-  try {
-    const result = await request<{ search_id: string }>('searches', undefined, {
-      type: tv ? 'TV' : 'MOV',
-      title: title(film.value),
-      id: String(film.value.tmdbid),
-      ...(tv ? { season: season.value, episode: ep || undefined } : {}),
-    })
-    submittedSearch.value = result.search_id
-  } catch (e) {
-    searchError.value = (e as Error).message
-  } finally {
-    busy.value = false
-  }
+  if (!canSearch) return
+  const target = targetFor(ep)
+  searchNotice.value = ''
+  const keyboard = document.activeElement?.matches('button:focus-visible')
+  const id = await searches.find(target)
+  if (id && !keyboard && target.season === targetFor(ep).season)
+    searchNotice.value = '搜索已提交，' + (tv && ep ? '可查看本集结果' : '可在影片操作中查看结果')
 }
 function open(next: FilmTab) {
+  if (!tabs.value.includes(next)) return
   manage.value = false
   tab.value = next
   if (props.half) emit('expand', true)
@@ -277,6 +308,10 @@ function follow() {
   editingRules.value = false
   manage.value = !manage.value
   if (props.half) emit('expand', true)
+}
+function openSubscription(number: number) {
+  if (tv && number) season.value = number
+  follow()
 }
 async function update() {
   if (await change(film.value, tv ? season.value : undefined, currentSub.value)) manage.value = false
@@ -324,6 +359,7 @@ function finishSwipe(e: TouchEvent) {
 
 <template>
   <div class="fd-layout" :class="{ 'fd-split': split }">
+    <span role="status" class="fd-search-notice">{{ searchNotice }}</span>
     <div class="fd-corners">
       <button v-if="hasBack" class="fd-icon fd-left" aria-label="返回上一部" @click="emit('previous')">
         <ArrowLeft />
@@ -389,7 +425,8 @@ function finishSwipe(e: TouchEvent) {
             :can-follow="canFollow"
             :subscribed="!!currentSub"
             :subscription-error="!!followError"
-            :busy="busy"
+            :busy="!!searchFor().busy"
+            :search-id="searchFor().id"
             @find="find()"
             @subscribe="follow"
           >
@@ -421,7 +458,6 @@ function finishSwipe(e: TouchEvent) {
           </select></label
         >
       </div>
-      <ResourceSubmitted :id="submittedSearch" inline />
       <p v-if="searchError || controlError" role="alert" class="fd-warning">
         {{ searchError || controlError }}
       </p>
@@ -430,7 +466,7 @@ function finishSwipe(e: TouchEvent) {
         {{ seed.calendarNote }}
       </p>
       <template v-if="half">
-        <button v-if="canReadFiles && film.local" class="fd-row" @click="open('版本与文件')">
+        <button v-if="hasFiles" class="fd-row" @click="open('版本与文件')">
           <CircleCheck class="fd-green" />
           <span>
             <FilmListFormats v-if="editions[0]?.formats" :formats="editions[0].formats" />
@@ -585,22 +621,25 @@ function finishSwipe(e: TouchEvent) {
         </template>
         <FilmTasks
           v-else-if="tab === '任务记录'"
-          :film-key="key"
+          :activity="activity"
+          :subscriptions="subscriptions"
+          :tv="tv"
           :origin-task-id="seed.originTaskId"
           :tasks="tasks"
-          :busy="waiting && canSearch && allowed('下载管理')"
+          :busy="checkingTasks"
           :submitted="submitted"
-          :offline="!!failure"
+          :offline="canReadQueue && !!failure"
+          @manage="openSubscription"
           @control="control"
           @close="emit('close')"
         />
         <template v-else>
           <p v-if="syncing && !stock" class="fd-muted"><LoadingStatus label="正在核对馆藏" /></p>
-          <p v-else-if="libraryError || (stock?.local && !stock.complete)" class="fd-muted" role="status">
+          <p v-else-if="incompleteLibrary" class="fd-muted" role="status">
             馆藏信息不完整 <button class="fd-link" @click="library.refetch()"><RefreshCw />重试</button>
           </p>
           <FilmFiles
-            v-if="tab === '版本与文件'"
+            v-if="tab === '版本与文件' && hasFiles"
             :film="film"
             :stock="stock"
             v-model:selection="selectedFile"
@@ -608,7 +647,8 @@ function finishSwipe(e: TouchEvent) {
             :episode="episode"
             :episodes="numbers"
             :task="picked?.task"
-            :busy="busy"
+            :busy="!!searchFor(episode).busy"
+            :search-id="searchFor(episode).id"
             :can-search="canSearch"
             @select="choose"
             @find="find(episode)"
@@ -694,14 +734,16 @@ function finishSwipe(e: TouchEvent) {
               <button v-if="picked.task" class="fd-icon" aria-label="查看本集任务" @click="open('任务记录')">
                 <ChevronRight />
               </button>
-              <button
+              <FilmSearchAction
                 v-else-if="canSearch && !picked.have"
                 class="fd-link"
-                :disabled="busy"
-                @click="find(episode)"
+                :busy="!!searchFor(episode).busy"
+                :search-id="searchFor(episode).id"
+                result-label="本集结果"
+                @find="find(episode)"
               >
                 查找本集
-              </button>
+              </FilmSearchAction>
             </div>
             <p v-else class="fd-muted">暂无可核对的集数</p>
             <div class="fd-bottom">
@@ -710,14 +752,16 @@ function finishSwipe(e: TouchEvent) {
                   currentSub ? '已订阅' : '订阅本季'
                 }}
               </button>
-              <button
+              <FilmSearchAction
                 v-if="gapToFind && gapToFind.number !== episode && canSearch"
-                :disabled="busy"
+                :busy="!!searchFor(gapToFind.number).busy"
+                :search-id="searchFor(gapToFind.number).id"
+                :result-label="'第 ' + gapToFind.number + ' 集结果'"
                 class="fd-link"
-                @click="find(gapToFind.number)"
+                @find="find(gapToFind.number)"
               >
                 查找第 {{ gapToFind.number }} 集 <ArrowUpRight />
-              </button>
+              </FilmSearchAction>
             </div>
           </template>
         </template>

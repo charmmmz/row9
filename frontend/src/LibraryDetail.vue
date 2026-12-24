@@ -26,6 +26,7 @@ import {
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
 import Poster from './Poster.vue'
 import FilmActions from './FilmActions.vue'
+import { searchTarget, type useResourceSearch } from './resourceSearch'
 
 const LibrarySubtitles = defineAsyncComponent(() => import('./LibrarySubtitles.vue'))
 
@@ -34,7 +35,7 @@ const props = defineProps<{
   filters: Filters
   mobile: boolean
   managing: boolean
-  busy: boolean
+  searches: ReturnType<typeof useResourceSearch>
   start?: Choice
   part?: Pick<Choice, 'season' | 'episode'>
   version: number
@@ -44,7 +45,6 @@ const emit = defineEmits<{
   subtitles: []
   more: [event: MouseEvent]
   overview: [film: Film]
-  find: [season: number, episode: number]
   subscribe: [season: number]
   guide: []
   change: [choice: Choice | undefined, version: number]
@@ -102,6 +102,8 @@ function showOverview() {
 }
 const guide = computed(() => active.value ? editionFormats(active.value) : listFormats(preview.value))
 const canSearch = allowed('资源搜索') && canIdentify(props.item)
+const search = computed(() => searchTarget(props.item, season.value, episode.value))
+const searchState = computed(() => props.searches.state(search.value))
 const episodeCount = computed(() => episodes.value.length || props.item.seasons[season.value])
 const meta = computed(() =>
   tv
@@ -217,10 +219,12 @@ watch(
         :subscribed="!!currentSub"
         :subscription-error="!!subs.error.value"
         :episode="tv && !!episode"
-        :busy="busy"
-        @find="emit('find', tv ? season : 0, tv ? episode : 0)"
+        :search-id="searchState.id"
+        :busy="!!searchState.busy"
+        @find="searches.find(search)"
         @subscribe="emit('subscribe', tv ? season : 0)"
       />
+      <p v-if="!managing && searchState.error" class="lib-hint" role="alert">{{ searchState.error }}</p>
       <div class="lib-flex lib-subhead">
         <template v-if="tv">
           <label

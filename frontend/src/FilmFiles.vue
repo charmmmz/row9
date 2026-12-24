@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
 import FilmListFormats from './FilmListFormats.vue'
+import FilmSearchAction from './FilmSearchAction.vue'
 import ProviderMark from './ProviderMark.vue'
 import { editionFormats, editionIndex, editionSubtitles } from './library'
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
@@ -23,6 +24,7 @@ const props = defineProps<{
   task?: Download
   canSearch: boolean
   busy: boolean
+  searchId?: string
 }>()
 const emit = defineEmits<{ select: [n: number]; find: []; tasks: [] }>()
 const tv = computed(() => props.film.type === 'TV')
@@ -62,7 +64,7 @@ function subtitleBack(event: KeyboardEvent) {
 </script>
 <template>
   <section aria-label="版本与文件">
-    <div :class="!tv && current ? 'fd-section-head movie-head' : 'fd-spread'">
+    <div :class="[!tv && current ? 'fd-section-head movie-head' : 'fd-spread', { 'search-head': canSearch }]">
       <h3 v-if="!tv && current" class="fd-heading">
         馆藏版本
         <component :is="playback ? 'a' : 'span'" class="movie-server" :href="playback || undefined"
@@ -85,9 +87,16 @@ function subtitleBack(event: KeyboardEvent) {
           .filter(Boolean)
           .join(' · ')
       }}</small>
-      <button v-if="canSearch" class="fd-link" :disabled="busy" @click="emit('find')">
+      <FilmSearchAction
+        v-if="canSearch && (!searchId || (tv && episode))"
+        class="fd-link"
+        :busy="busy"
+        :search-id="searchId"
+        result-label="本集结果"
+        @find="emit('find')"
+      >
         <Search />{{ tv && episode ? '查找本集' : '查找版本' }}
-      </button>
+      </FilmSearchAction>
     </div>
     <div v-if="current" class="lib fd-library">
       <FilmListFormats v-if="formats" :formats="formats" detail />
@@ -128,6 +137,11 @@ function subtitleBack(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* The movie result lives in the cover. Keep the files still when its shortcut goes away. */
+.search-head { min-height: 40px }
+@media (pointer: coarse) {
+  .search-head { min-height: 44px }
+}
 .film-detail .movie-head { margin-top: 0; gap: 10px; flex-wrap: wrap }
 .movie-head .fd-heading { gap: 10px; white-space: nowrap }
 .movie-head .fd-heading .movie-server {

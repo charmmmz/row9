@@ -39,7 +39,7 @@ final class SearchStore {
     private(set) var isSearching = false
     private(set) var isLoadingHistory = false
     private(set) var downloadingIDs: Set<String> = []
-    private(set) var statusMessage: String?
+    private(set) var needsHistoryRefresh = false
     var errorMessage: String?
     private(set) var activeSearchID: String?
     private var downloadedMediaKeys: Set<SearchDownloadedMediaKey> = []
@@ -57,23 +57,23 @@ final class SearchStore {
         do {
             let response = try await api.fetchSearchHistory()
             savedHistory = response.result
+            // A history refresh can finish before a background search appears in the list.
+            if needsHistoryRefresh {
+                needsHistoryRefresh = activeSearchID.map { id in
+                    !savedHistory.contains { $0.searchID == id }
+                } ?? savedHistory.isEmpty
+            }
             await refreshDownloadedMarkers()
             errorMessage = nil
-            statusMessage = nil
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 
     func showHistory() {
         candidates = []
         activeSearchID = nil
-        statusMessage = nil
-    }
-
-    func dismissStatusMessage() {
-        statusMessage = nil
+        needsHistoryRefresh = false
     }
 
     func submitSearch() async {
@@ -93,13 +93,12 @@ final class SearchStore {
         do {
             let response = try await api.fetchMediaCandidates(keyword: trimmedKeyword, source: "tmdb")
             candidates = response.result
+            needsHistoryRefresh = false
             await refreshDownloadedMarkers()
             activeSearchID = nil
             errorMessage = nil
-            statusMessage = nil
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 
@@ -118,7 +117,6 @@ final class SearchStore {
             )
             guard command.isSuccess else {
                 errorMessage = command.message ?? command.msg ?? command.retmsg ?? "Search failed."
-                statusMessage = nil
                 return
             }
 
@@ -129,10 +127,9 @@ final class SearchStore {
                                                         poster: candidate.posterPath, searchID: id))
             }
             errorMessage = nil
-            statusMessage = command.message ?? command.msg ?? command.retmsg ?? "Search task submitted."
+            needsHistoryRefresh = !submitted.contains { $0.searchID == command.searchID }
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 
@@ -148,11 +145,9 @@ final class SearchStore {
             candidates = []
             activeSearchID = history.searchID
             errorMessage = nil
-            statusMessage = nil
             return response.orderedResults.first
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
             return nil
         }
     }
@@ -165,7 +160,6 @@ final class SearchStore {
             let response = try await api.deleteSearchHistory(searchID: history.searchID)
             guard response.isSuccess else {
                 errorMessage = response.message ?? response.msg ?? response.retmsg ?? "Delete failed."
-                statusMessage = nil
                 return
             }
 
@@ -174,10 +168,8 @@ final class SearchStore {
                 activeSearchID = nil
             }
             errorMessage = nil
-            statusMessage = nil
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 
@@ -199,7 +191,6 @@ final class SearchStore {
             )
             guard command.isSuccess else {
                 errorMessage = command.message ?? command.msg ?? command.retmsg ?? "Search failed."
-                statusMessage = nil
                 return
             }
 
@@ -210,10 +201,9 @@ final class SearchStore {
                                                         poster: history.posterPath, searchID: id))
             }
             errorMessage = nil
-            statusMessage = command.message ?? command.msg ?? command.retmsg ?? "Search task submitted."
+            needsHistoryRefresh = !submitted.contains { $0.searchID == command.searchID }
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 
@@ -233,15 +223,12 @@ final class SearchStore {
             let response = try await api.downloadSearchResult(id: id, searchID: activeSearchID, directory: directory, setting: nil)
             guard response.isSuccess else {
                 errorMessage = response.message ?? response.msg ?? response.retmsg ?? "Download failed."
-                statusMessage = nil
                 return
             }
             errorMessage = nil
-            statusMessage = nil
             await refreshDownloadedMarkers()
         } catch {
             errorMessage = error.localizedDescription
-            statusMessage = nil
         }
     }
 

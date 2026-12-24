@@ -44,16 +44,23 @@ struct SearchView: View {
 
     private var results: some View {
         let recent = store.submitted
-        let empty = !store.isSearching && store.errorMessage == nil && recent.isEmpty
+        let empty = !store.isSearching && !store.needsHistoryRefresh && store.errorMessage == nil && recent.isEmpty
             && store.histories.isEmpty && store.candidates.isEmpty
         let showingHistory = scenePhase == .active && review == nil && store.candidates.isEmpty
         return List {
-            if let statusToast {
-                SearchStatusBanner(content: statusToast)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+            if store.isSearching {
+                CinemaLoading("正在搜索资源").listRowBackground(Color.clear)
+            } else if let error = store.errorMessage {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(.red).listRowBackground(Color.clear)
+            }
+            if !store.isSearching && store.needsHistoryRefresh {
+                // Older servers have no live task row. Keep a way to reach completed results.
+                Button("刷新搜索记录", systemImage: "arrow.clockwise") {
+                    Task { await store.loadHistory() }
+                }
+                .disabled(store.isLoadingHistory)
+                .listRowBackground(Color.clear)
             }
 
             if !store.candidates.isEmpty {
@@ -154,7 +161,6 @@ struct SearchView: View {
         }
         .scrollContentBackground(.hidden)
         .background(.clear)
-        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: statusToast)
         .listStyle(.plain)
         .scrollDismissesKeyboard(.interactively)
         .refreshable {
@@ -172,13 +178,6 @@ struct SearchView: View {
         .task(id: showingHistory ? recent.map(\.id) : nil) {
             guard showingHistory, let reviewSession else { return }
             await watchSearches(in: reviewSession)
-        }
-        .task(id: statusToast) {
-            guard statusToast?.kind == .success else {
-                return
-            }
-            try? await Task.sleep(nanoseconds: 2_400_000_000)
-            store.dismissStatusMessage()
         }
         .fullScreenCover(item: $review, onDismiss: { Task { await store.loadHistory() } }) { entry in
             if let reviewSession { VersionFlow(session: reviewSession, entry: entry) }
@@ -230,74 +229,6 @@ struct SearchView: View {
             return "暂无匹配影片"
         }
         return "暂无搜索记录"
-    }
-
-    private var statusToast: SearchStatusToastContent? {
-        if store.isSearching {
-            return SearchStatusToastContent(kind: .loading, message: "正在搜索资源")
-        }
-
-        if let errorMessage = store.errorMessage {
-            return SearchStatusToastContent(kind: .error, message: errorMessage)
-        }
-
-        if let statusMessage = store.statusMessage {
-            return SearchStatusToastContent(kind: .success, message: statusMessage)
-        }
-
-        return nil
-    }
-}
-
-private struct SearchStatusToastContent: Equatable {
-    enum Kind: Equatable {
-        case loading
-        case success
-        case error
-    }
-
-    let kind: Kind
-    let message: String
-}
-
-private struct SearchStatusBanner: View {
-    let content: SearchStatusToastContent
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if content.kind == .loading {
-                CinemaLoading(content.message)
-            } else {
-                Image(systemName: content.kind == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(tint)
-                Text(content.message)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(.primary)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(tint.opacity(0.28), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
-    }
-
-    private var tint: Color {
-        switch content.kind {
-        case .loading:
-            return Cinema.accent
-        case .success:
-            return .green
-        case .error:
-            return .red
-        }
     }
 }
 

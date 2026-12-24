@@ -1,6 +1,7 @@
 import { computed, ref, inject, provide, watch, type InjectionKey, type Ref } from 'vue'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { allowed, request, session, validFilmId, type Download, type Film } from './api'
+import { filmRecords, type Inbox } from './activity'
 import { createStreamPreferences } from './streamPreferences'
 import { useDownloadFeed } from './downloadFeed'
 import type { FilmSubscription, Specs } from './filmStatus'
@@ -178,22 +179,52 @@ export function useFilmMedia(seed: Film, season: Ref<number>) {
   return { seed, key, kind, id, valid, numeric, canLoad, film, catalog, metadata, logo, info, library }
 }
 
+export function useFilmSubscriptions(film: () => Film | undefined) {
+  return useQuery(() => {
+    const item = film()
+    const kind = item?.type || 'MOV'
+    const id = String(item?.tmdbid || '')
+    return {
+      queryKey: ['film-subscriptions', kind + ':' + id],
+      enabled: validFilmId(id) && allowed('订阅管理'),
+      queryFn: ({ signal }) =>
+        request<{ items: FilmSubscription[]; mid?: string }>('films/' + kind + '/' + id + '/subscriptions', signal),
+      staleTime: 15000,
+    }
+  })
+}
+
 export function useFilmDetail(seed: Film, season: Ref<number>) {
   const media = useFilmMedia(seed, season)
-  const { key, kind, id, valid } = media
+  const { kind, valid } = media
   const canFollow = valid && allowed('订阅管理')
-  const subs = useQuery({
-    queryKey: ['film-subscriptions', key],
-    enabled: canFollow,
-    queryFn: ({ signal }) =>
-      request<{ items: FilmSubscription[]; mid?: string }>('films/' + kind + '/' + id + '/subscriptions', signal),
-    staleTime: 15000,
-  })
-  const subscriptions = computed(() => subs.data.value?.items || [])
+  const subs = useFilmSubscriptions(() => seed)
+  const subscriptions = computed(() => canFollow ? subs.data.value?.items ?? [] : [])
   const currentSub = computed(() =>
     subscriptions.value.find((sub) => kind === 'MOV' || seasonNumber(sub.season) === season.value),
   )
   return { ...media, canFollow, subs, currentSub, subscriptions }
+}
+
+// Use the same first page to decide whether to offer the tab and to render it.
+export function useFilmRecords(key: string, enabled: () => boolean, viewing: Ref<boolean>) {
+  const query = useInfiniteQuery({
+    queryKey: ['activity', 'film', key],
+    enabled: computed(enabled),
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ film: key })
+      if (pageParam) params.set('before', String(pageParam))
+      else params.set('history', '1')
+      return request<Inbox>('activity?' + params, signal)
+    },
+    getNextPageParam: (p) => (p.more ? p.items.at(-1)?.revision : undefined),
+    staleTime: 0,
+    refetchInterval: computed(() => viewing.value ? 12000 : false),
+    refetchOnWindowFocus: viewing,
+  })
+  const records = computed(() => filmRecords(query.data.value?.pages))
+  return { ...query, records }
 }
 
 export function useSubscriptionChange() {

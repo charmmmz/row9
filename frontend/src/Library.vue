@@ -24,7 +24,9 @@ import {
 } from '@lucide/vue'
 import { allowed, request, session, title, type Film } from './api'
 import LoadingStatus from './LoadingStatus.vue'
-import ResourceSubmitted from './ResourceSubmitted.vue'
+import FilmSearchAction from './FilmSearchAction.vue'
+import { seasonNumber, useFilmSubscriptions } from './filmDetail'
+import { searchTarget, useResourceSearch } from './resourceSearch'
 import {
   types,
   sorts,
@@ -393,15 +395,13 @@ function checkSync() {
   syncError.value = ''
   sync.refetch()
 }
-let disposed = false,
-  timer = 0
+let syncTimer = 0
 onMounted(() => {
   media.addEventListener('change', resize)
   document.addEventListener('keydown', keys)
 })
 onBeforeUnmount(() => {
-  disposed = true
-  clearTimeout(timer)
+  clearTimeout(syncTimer)
   media.removeEventListener('change', resize)
   document.removeEventListener('keydown', keys)
   client.setQueryData(['library-view'], {
@@ -410,35 +410,21 @@ onBeforeUnmount(() => {
     filters: { ...ui.filters },
   })
 })
-const busy = ref(false),
-  message = ref('')
-const submittedSearch = ref('')
-function announce(text: string) {
-  submittedSearch.value = ''
-  message.value = text
-  window.clearTimeout(timer)
-  timer = window.setTimeout(() => (message.value = ''), 4200)
-}
-async function find(f: ShelfItem, season = 0, episode = 0) {
-  if (busy.value || !allowed('资源搜索') || !canIdentify(f)) return
-  busy.value = true
-  popup.value = undefined
-  submittedSearch.value = ''
-  message.value = ''
-  try {
-    const res = await request<{ search_id: string }>('searches', undefined, {
-      id: String(f.tmdbid),
-      title: title(f),
-      type: f.type,
-      ...(season ? { season, episode: episode || undefined } : {}),
-    })
-    if (!disposed) submittedSearch.value = res.search_id
-  } catch (e) {
-    if (!disposed) announce((e as Error).message)
-  } finally {
-    busy.value = false
-  }
-}
+const searches = useResourceSearch()
+const quickTarget = computed(() => {
+  const item = target.value
+  if (popup.value !== '快捷操作' || !item || !allowed('资源搜索') || !canIdentify(item)) return
+  return searchTarget(item, choice(item)?.season)
+})
+const quickSearch = computed(() => quickTarget.value && searches.state(quickTarget.value))
+const quickSubs = useFilmSubscriptions(() =>
+  popup.value === '快捷操作' && target.value && canIdentify(target.value) ? target.value : undefined,
+)
+const quickSeason = computed(() => target.value?.type === 'TV' ? choice(target.value)?.season || 1 : 0)
+const quickSubscribed = computed(() =>
+  quickSubs.data.value?.items.some((sub) => !quickSeason.value || seasonNumber(sub.season) === quickSeason.value),
+)
+const syncResult = ref<'done' | 'failed'>()
 
 type Sync = {
   state: 'running' | 'done' | 'idle' | 'failed'
@@ -470,20 +456,29 @@ const exportMissing = computed({
 })
 const syncing = computed(() => starting.value || status.value?.state === 'running')
 watch(status, (value, old) => {
-  if (!value || value.state === 'running') return
+  if (!value) return
+  if (value.state === 'running') {
+    syncResult.value = undefined
+    return
+  }
   if (submitted.value || old?.state === 'running' || (old && value.time !== old.time)) {
     submitted.value = false
     if (value.state === 'done') {
       resetPick()
       for (const k of ['library', 'film-library', 'films', 'discover', 'activity'])
         client.invalidateQueries({ queryKey: [k] })
-      if (!popup.value) announce('片库已同步')
-    } else if (value.state === 'failed' && !popup.value) announce('同步失败，保留上次馆藏')
+    }
+    if (value.state === 'done' || value.state === 'failed') {
+      clearTimeout(syncTimer)
+      syncResult.value = value.state
+      syncTimer = window.setTimeout(() => (syncResult.value = undefined), 4200)
+    }
   }
 })
 async function startSync() {
   if (syncing.value) return
   starting.value = true
+  syncResult.value = undefined
   syncError.value = ''
   try {
     await request('library/sync', undefined, exportMissing.value ? { export_missing: true } : {})
@@ -542,8 +537,10 @@ const options = [
           <small v-if="status?.state === 'running' && status.percent && popup !== '同步片库'" role="progressbar" aria-label="片库同步进度" :aria-valuenow="status.percent">
             {{ status.percent }}%
           </small>
-          <button class="lib-icon" title="同步片库" aria-label="同步片库" @click="popup = '同步片库'">
-            <RefreshCw :class="{ 'lib-spinning': syncing }" />
+          <button class="lib-icon" :title="syncResult === 'done' ? '片库已同步' : '同步片库'"
+            :aria-label="syncResult === 'done' ? '片库已同步，可再次同步' : '同步片库'" @click="popup = '同步片库'">
+            <Check v-if="syncResult === 'done'" aria-hidden="true" />
+            <RefreshCw v-else :class="{ 'lib-spinning': syncing }" />
           </button>
         </div>
         <div class="lib-types r9-section-tabs" role="group" aria-label="片库分类">
@@ -632,7 +629,7 @@ const options = [
           :filters="ui.filters"
           :mobile="mobile"
           :managing="!!editing"
-          :busy="busy"
+          :searches="searches"
           v-model:files="ui.files"
           :version="ui.version"
           :start="live"
@@ -642,14 +639,12 @@ const options = [
           @overview="emit('details', $event)"
           @more="(e) => quick(selected!, e.currentTarget as HTMLElement, e.clientX, e.clientY)"
           @subscribe="(n) => subscribe(selected!, n)"
-          @find="(s, e) => find(selected!, s, e)"
           @guide="popup = '影音规格图例'"
           @change="edition"
         />
       </aside>
     </div>
-    <div v-if="message" class="toast" role="status">{{ message }}</div>
-    <ResourceSubmitted v-else :id="submittedSearch" />
+    <div v-if="syncResult === 'failed' && !popup" class="toast" role="alert">同步失败，保留上次馆藏</div>
     <LibraryDialog
       v-if="popup"
       :key="popup"
@@ -670,20 +665,19 @@ const options = [
         >
           <Captions />字幕管理
         </button>
-        <button
-          class="lib-action"
-          v-if="allowed('资源搜索') && canIdentify(target)"
-          :disabled="busy"
-          @click="find(target, choice(target)?.season)"
-        >
-          <Search />找资源
-        </button>
+        <FilmSearchAction v-if="quickTarget" class="lib-action" :busy="!!quickSearch?.busy"
+          :search-id="quickSearch?.id" :result-label="quickTarget.season ? '本季结果' : undefined"
+          @find="searches.find(quickTarget)">
+          <Search />{{ quickSearch?.busy ? '提交中…' : '找资源' }}
+        </FilmSearchAction>
+        <p v-if="quickSearch?.error" role="alert">{{ quickSearch.error }}</p>
         <button
           class="lib-action"
           v-if="allowed('订阅管理') && canIdentify(target)"
-          @click="subscribe(target, target.type === 'TV' ? choice(target)?.season || 1 : 0)"
+          @click="subscribe(target, quickSeason)"
         >
-          <BookmarkPlus />{{ allowed('资源搜索') ? '订阅' : '订阅条件' }}
+          <Check v-if="quickSubscribed" /><BookmarkPlus v-else />
+          {{ quickSubscribed ? '管理订阅' : quickSubs.error.value ? '核对订阅状态' : allowed('资源搜索') ? '订阅' : '订阅条件' }}
         </button>
       </template>
       <template v-if="popup === '显示设置'">
@@ -821,12 +815,6 @@ const options = [
         :film="target"
         :season="subSeason"
         @close="popup = undefined"
-        @done="
-          (msg) => {
-            popup = undefined
-            announce(msg)
-          }
-        "
       />
     </LibraryDialog>
   </section>
