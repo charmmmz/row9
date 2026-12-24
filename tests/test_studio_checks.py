@@ -159,24 +159,6 @@ class PreviewTests(ReviewFixture):
                 self.assertFalse(self.http.request.call_args.kwargs["allow_redirects"])
         self.assertEqual(self.http.request.call_count, len(fixtures))
 
-    def test_trawl_check_only_reads_health_and_optional_dashboard(self):
-        token = "t" * 32
-        self.cfg.get_config.return_value["trawl"] = {"host": "http://trawl:8191", "token": token}
-        self.response.iter_content.side_effect = [
-            [b'{"status":"ok","pool":{"total":1,"available":1,"busy":0}}'],
-            [b'{"requests":3,"failures":0}'],
-        ]
-        index = next(i for i, c in enumerate(self.cards("indexer")) if c["id"] == "trawl")
-        result = self.check("indexer", index=index)
-        self.assertNotIn(token, str(result))
-        self.assertIn("3 次请求", result["message"])
-        health, metrics = self.http.request.call_args_list
-        self.assertEqual(health.args, ("GET", "http://trawl:8191/health"))
-        self.assertNotIn("headers", health.kwargs)
-        self.assertEqual(metrics.args, ("GET", "http://trawl:8191/dashboard/metrics"))
-        self.assertEqual(metrics.kwargs["headers"], {"Authorization": "Bearer " + token})
-        self.assertFalse(metrics.kwargs["allow_redirects"])
-
     def test_network_checks_bind_only_locally_and_reject_unknown_proxy(self):
         sock = self.mock("web.backend.studio_checks.socket.socket").return_value.__enter__.return_value
         result = self.check("basic", {"app.web_port": "4040"})

@@ -16,7 +16,7 @@ from web.backend.management import ManagementError
 _PORTS = {
     "jellyfin": {8096, 8920}, "emby": {8096, 8920}, "plex": {32400},
     "qbittorrent": {8080}, "transmission": {9091}, "aria2": {6800},
-    "jackett": {9117}, "prowlarr": {9696}, "trawl": {8191},
+    "jackett": {9117}, "prowlarr": {9696},
 }
 _PREFIX = {"qbittorrent": "qb", "transmission": "tr", "aria2": ""}
 _TIMEOUT = (3, 5)
@@ -94,40 +94,6 @@ def _json(client, method, url, **kwargs):
     return obj if isinstance(obj, dict) else {}
 
 
-def validate_trawl(values):
-    host = values.get("trawl.host")
-    web = values.get("trawl.web_host")
-    token = values.get("trawl.token")
-    if not host and (web or token):
-        raise ManagementError("请填写 TRAWL 服务地址，或同时清空面板地址和令牌")
-    if host and _endpoint(host)[3].endswith(("/dashboard", "/health", "/v1", "/scrape")):
-        raise ManagementError("请填写 TRAWL 服务根地址，去掉接口或面板路径")
-    if web:
-        _endpoint(web)
-    if token and not re.fullmatch(r"[!-~]{32,}", token):
-        raise ManagementError("请填写至少 32 位的面板令牌，不要包含空格或换行")
-
-
-def _trawl_status(client, url, token):
-    health = _json(client, "GET", url + "/health")
-    pool = health.get("pool")
-    if (health.get("status") != "ok" or not isinstance(pool, dict)
-            or not all(type(pool.get(k)) is int and pool[k] >= 0 for k in ("total", "available", "busy"))
-            or pool["available"] + pool["busy"] > pool["total"]):
-        raise ManagementError("未读到可用的 TRAWL 浏览器池，请核对服务根地址和启动状态")
-    message = (f"TRAWL 连接正常 · 浏览器 {pool['total']} 个，"
-               f"空闲 {pool['available']} 个，使用中 {pool['busy']} 个")
-    if token:
-        # Only the registered server receives the token. Never forward dashboard data or target domains.
-        metrics = _json(client, "GET", url + "/dashboard/metrics", params={"minutes": 60},
-                        headers={"Authorization": "Bearer " + token})
-        if (not all(type(metrics.get(k)) is int and metrics[k] >= 0 for k in ("requests", "failures"))
-                or metrics["failures"] > metrics["requests"]):
-            raise ManagementError("TRAWL 连接正常，但未读到面板统计，请检查面板设置")
-        message += f" · 近 1 小时 {metrics['requests']} 次请求，{metrics['failures']} 次失败"
-    return {"message": message}
-
-
 def _check(client, kind, url, cfg):
     key = cfg.get("api_key")
     if kind in {"jellyfin", "emby", "jackett", "prowlarr"} and not key:
@@ -200,8 +166,6 @@ def service(card, cfg, patch):
     try:
         with requests.Session() as client:
             client.trust_env = False
-            if kind == "trawl":
-                return _trawl_status(client, url, draft.get("token"))
             ok = _check(client, kind, url, draft)
     except requests.exceptions.SSLError:
         raise ManagementError("TLS 验证失败，请检查证书和域名")

@@ -97,27 +97,6 @@ class StudioTests(ReviewFixture):
         self.post("manage/schedule", {"action": "run", "id": "sync", "confirm": True}, 403)
         self.post("files/locate", {"from": "unknown", "ids": [1]}, 403)
 
-    def test_trawl_keeps_private_listener_settings_and_indexer(self):
-        cfg = self.mock("web.backend.studio.Config").return_value
-        proxy = {"enabled": True, "origin": "http://10.0.0.34:8181"}
-        cfg.get_config.return_value = {
-            "pt": {"search_indexer": "jackett"},
-            "trawl": {"host": "http://trawl:8191", "token": "t" * 32, "render_proxy": proxy},
-        }
-        card = next(c for c in self.cards("indexer") if c["id"] == "trawl")
-        self.assertNotIn("t" * 32, str(card))
-        self.assertNotIn(proxy["origin"], str(card))
-        self.edit("indexer", {"trawl.host": "http://new:8191"}, card, 400)
-        self.edit("indexer", {"trawl.render_proxy.enabled": False}, card, 400)
-        self.edit("indexer", {"pt.search_indexer": "trawl"}, card, 400)
-        cfg.save_config.assert_not_called()
-        result = self.edit("indexer", {"trawl.host": "http://new:8191", "trawl.token": False}, card)
-        saved = cfg.save_config.call_args.args[0]
-        self.assertEqual(saved["trawl"]["render_proxy"], proxy)
-        self.assertEqual(saved["pt"]["search_indexer"], "jackett")
-        self.assertIsNone(saved["trawl"]["token"])
-        self.assertIn("重启", result["message"])
-
     def test_saved_secrets_not_returned_or_transferred(self):
         config = {
             "media": {"media_server": "jellyfin"},
