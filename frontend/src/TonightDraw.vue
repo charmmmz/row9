@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="buttons">
           <button @click="deal([pick])"><RotateCcw />再抽一次</button>
-          <WatchLaterButton v-if="showWatchLater(pick) && pick.item_id" :key="pick.key" :film="pick" on-ticket />
+          <WatchLaterButton v-if="showWatchLater(pick) && pick.item_id" :key="pick.key" :film="pick" placement="tonight" />
           <a v-else-if="playLink(pick)" class="action" :href="playLink(pick)" target="_blank" rel="noopener noreferrer">
             <ArrowUpRight />打开 {{ serverName(pick) }}
           </a>
@@ -308,7 +308,7 @@ progress { width: 100%; height: 5px; accent-color: #a64224; margin-top: 4px }
 .action, .buttons :deep(.film-queue) { color: var(--paper); background: var(--ink) }
 .buttons :deep(.film-queue[aria-pressed=true]) { background: var(--signal) }
 .buttons :deep(.film-queue:disabled) { opacity: .56 }
-.buttons :deep(.queue-toast), .buttons :deep(.fd-warning) {
+.buttons :deep(.fd-warning) {
   position: static; transform: none; width: 100%; justify-content: center; text-align: center;
 }
 .choices { display: grid }

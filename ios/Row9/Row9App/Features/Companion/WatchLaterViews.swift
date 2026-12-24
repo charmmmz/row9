@@ -30,11 +30,12 @@ struct FilmControlLabel: View {
 }
 
 struct WatchLaterButton: View {
+    enum Placement: String { case detail, tonight, festival }
+
     let store: WatchLaterStore
     let target: WatchTarget
     let season: Int
-    @Binding var notice: WatchNotice?
-    var onTicket = false
+    var placement = Placement.detail
     var inProgress = false
     @State private var showing = false
     @State private var pick: WatchRequest?
@@ -53,21 +54,24 @@ struct WatchLaterButton: View {
                 showing = true
             }
         } label: {
-            if onTicket {
-                Label(selected ? "已加入待播" : "加入待播", systemImage: selected ? "checkmark" : "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 18).frame(minHeight: 44)
+            if placement != .detail {
+                let compact = placement == .festival
+                let label = compact ? (selected ? "已待播" : "待播") : (selected ? "已加入待播" : "加入待播")
+                Label(label, systemImage: selected ? "checkmark" : "plus")
+                    .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, compact ? 14 : 18).frame(minHeight: 44)
                     .foregroundStyle(Cinema.paper)
-                    .background(selected ? Cinema.accent : Cinema.ink, in: Capsule())
+                    .background(selected && !compact ? Cinema.accent : Cinema.ink, in: Capsule())
             } else {
                 FilmControlLabel(title: selected ? "已加入" : inProgress ? "续播中" : "待播",
                                  symbol: selected ? "checkmark.circle.fill" : inProgress ? "play.circle" : "text.badge.plus",
                                  selected: selected)
             }
         }
-        .accessibilityIdentifier(onTicket ? "tonight.watchLater" : "detail.watchLater")
+        .accessibilityIdentifier(placement.rawValue + ".watchLater")
+        .accessibilityLabel(store.error != nil ? "重新读取待播" : selected ? "已加入待播" : inProgress ? "续播中" : "待播")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(selected ? "管理待播记录" : "轻点按默认方式加入，长按更换本次待播方式")
+        .accessibilityHint(store.error != nil ? "重试" : selected ? "管理待播记录" : "轻点按默认方式加入，长按更换本次待播方式")
         .disabled(store.busy || (state == nil && store.error == nil))
         .contextMenu {
             if let state {
@@ -90,11 +94,7 @@ struct WatchLaterButton: View {
                     } else {
                         WatchActions(store: store, target: target, choose: choose) { entry, revision in
                             showing = false
-                            Task {
-                                if await store.remove(entry, revision: revision), let new = store.snapshot {
-                                    notice = WatchNotice(message: "已移出待播", undo: nil, revision: new.revision)
-                                }
-                            }
+                            Task { _ = await store.remove(entry, revision: revision) }
                         }
                     }
                 }
@@ -123,42 +123,16 @@ struct WatchLaterButton: View {
 
     private func add(_ request: WatchRequest, episode: WatchEpisode?) {
         showing = false
-        notice = nil
-        Task { notice = await store.add(request, episode: episode) }
+        Task { _ = await store.add(request, episode: episode) }
     }
 }
 
-struct WatchFeedback: View {
+struct WatchLaterError: View {
     let store: WatchLaterStore
-    @Binding var notice: WatchNotice?
 
     var body: some View {
         if let error = store.error {
             WatchRetry(store: store, message: error)
-        } else if let state = store.snapshot, let current = notice, state.revision == current.revision {
-            HStack(spacing: 8) {
-                Label(current.message, systemImage: "checkmark.circle").foregroundStyle(Cinema.ink)
-                Spacer()
-                if let entry = current.undo, state.items.contains(entry), state.allows(entry.mode) {
-                    Button("撤销") {
-                        Task {
-                            if await store.remove(entry, revision: current.revision), let updated = store.snapshot {
-                                notice = WatchNotice(message: "已撤销", undo: nil, revision: updated.revision)
-                            }
-                        }
-                    }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(store.busy)
-                    .accessibilityIdentifier("detail.watchLater.undo")
-                }
-            }
-            .font(.subheadline)
-            .padding(.horizontal, 14).frame(minHeight: 48)
-            .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 12))
-            .task(id: current.message + (current.undo?.entry_id ?? "")) {
-                do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                notice = nil
-            }
         }
     }
 }

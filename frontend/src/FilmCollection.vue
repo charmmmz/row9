@@ -6,6 +6,7 @@ const props = defineProps<{
   items: T[]
   list: boolean
   yearOnly?: boolean
+  inlineProgress?: boolean
   continuous?: boolean
   ranked?: boolean
   offset?: number
@@ -27,7 +28,8 @@ function select(film: T) {
   <div class="film-collection" :class="{ 'film-cards': !list, 'year-cards': yearOnly && !list }">
     <FilmEntry v-for="(film, i) in items" :key="key(film)"
       :film="film" :number="i + 1 + (offset || 0)" :active="selected === key(film)"
-      :cards="!list" :year-only="yearOnly" :summary="summary?.(film)" :ranked="ranked" :continuous="continuous" @click="select(film)">
+      :cards="!list" :year-only="yearOnly" :summary="summary?.(film)" :inline-progress="inlineProgress"
+      :ranked="ranked" :continuous="continuous" @click="select(film)">
       <template v-if="$slots.actions" #actions><slot name="actions" :film="film" /></template>
     </FilmEntry>
   </div>

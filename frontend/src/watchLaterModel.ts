@@ -22,7 +22,6 @@ export type WatchState = {
   available: boolean
   reason: string
   items: WatchEntry[]
-  added?: boolean
 }
 export type EpisodeChoice = {
   item_id: string
@@ -122,17 +121,4 @@ export function addRequest(
     item_id: id,
     ...(move ? { move_entry_id: move.entry_id } : {}),
   }
-}
-export function undoCandidate(before: WatchState, after: WatchState, change: WatchRequest) {
-  if (
-    change.action !== 'add' ||
-    change.move_entry_id ||
-    after.added !== true ||
-    before.revision !== after.revision
-  )
-    return
-  const added = after.items.find(
-    (e) => e.mode === change.mode && identity(e.item_id) === identity(change.item_id),
-  )
-  if (added && !before.items.some((e) => e.entry_id === added.entry_id && e.mode === added.mode)) return added
 }

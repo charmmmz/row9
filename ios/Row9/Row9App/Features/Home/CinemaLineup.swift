@@ -68,16 +68,12 @@ struct CinemaLineup: View {
         let items = store.lineup
         let lineup = visibleLineup(items)
         VStack(alignment: .leading, spacing: 10) {
-            if store.canUndoFeedback {
-                HStack {
-                    Text("已隐藏推荐").font(.subheadline)
-                    Spacer()
-                    Button("撤销") { Task { await store.undoLastFeedback() } }
-                }
-                .padding(12).background(Cinema.wash, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 18)
-            } else if let message = store.errorMessage ?? store.statusMessage {
+            if let message = store.errorMessage {
                 Text(message).font(.footnote).foregroundStyle(Cinema.quiet).padding(.horizontal, 18)
+            }
+            if store.canUndoFeedback {
+                Button("撤销隐藏", systemImage: "arrow.uturn.backward") { Task { await store.undoLastFeedback() } }
+                    .font(.subheadline).frame(minHeight: 44).padding(.horizontal, 18)
             }
             if let active = lineup.current {
                 HStack(spacing: 8) {
@@ -147,14 +143,15 @@ struct CinemaLineup: View {
                 Link(destination: url) { MediaServerBrandLabel(mediaServer: active.mediaServer) }
             }
             if active.mediaServer?.lowercased() == "emby" {
-                Button("加入继续观看", systemImage: "text.badge.plus") {
+                let added = store.isInContinueWatching(active)
+                Button(added ? "已在继续观看" : "加入继续观看", systemImage: added ? "checkmark" : "text.badge.plus") {
                     Task {
                         store.select(active)
                         guard store.currentCard?.item.key == active.key else { return }
                         await store.addCurrentToContinueWatching()
                     }
                 }
-                .disabled(store.isInContinueWatching(active))
+                .disabled(added)
             }
             Button("不感兴趣", systemImage: "hand.thumbsdown") {
                 Task {

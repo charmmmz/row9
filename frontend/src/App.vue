@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onErrorCaptured } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Search, SlidersHorizontal, RotateCcw, CloudOff, LockKeyhole } from '@lucide/vue'
+import { Search, Settings, RotateCcw, CloudOff, LockKeyhole } from '@lucide/vue'
 import { allowed, session, validFilmId, type Film } from './api'
 import { pages } from './pages'
 import { useActivityCount } from './data'
@@ -72,7 +72,7 @@ function expire() {
 const system = matchMedia('(prefers-color-scheme:dark)')
 applyAppearance()
 const { data: activity } = useActivityCount()
-const { notice, undoToken, pending, hide, undo } = useFeedback()
+const { error: feedbackError, undoToken, pending, hide, undo } = useFeedback()
 const panel = ref<'search' | 'detail'>()
 const closing = ref(false)
 const selected = ref<Film>()
@@ -250,7 +250,7 @@ onUnmounted(() => {
           <DownloadFloat v-if="allowed('下载管理')" />
           <DiscoverMenu v-if="discovering" @draw="openTonight" @open="queueOpen = false" />
           <RouterLink v-else class="small" to="/settings" aria-label="设置" title="设置">
-            <SlidersHorizontal />
+            <Settings />
           </RouterLink>
         </div>
       </div>
@@ -278,9 +278,9 @@ onUnmounted(() => {
       </RouterView>
     </main>
     <Transition name="toast">
-      <div v-if="notice" role="status" class="toast">
-        {{ notice }}
-        <button v-if="undoToken" :disabled="pending" @click="undo"><RotateCcw />撤销</button>
+      <div v-if="(undoToken || feedbackError) && panel !== 'detail'" class="toast">
+        <span v-if="feedbackError" role="alert">{{ feedbackError }}</span>
+        <button v-if="undoToken" :disabled="pending" @click="undo"><RotateCcw />撤销隐藏</button>
       </div>
     </Transition>
     <dialog
@@ -305,7 +305,7 @@ onUnmounted(() => {
         :film="selected"
         @target="detailContext=$event"
         :dismissible="!!origin && allowed('探索')"
-        :message="!undoToken ? notice : ''"
+        :message="feedbackError"
         :pending="pending"
         :start="
           route.path === '/following' && selected.type === 'TV'

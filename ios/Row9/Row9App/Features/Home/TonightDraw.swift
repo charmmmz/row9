@@ -326,7 +326,6 @@ private struct TicketResultActions: View {
     let redraw: () -> Void
     let showDetails: (MediaDetailItem) -> Void
     @Environment(CompanionSession.self) private var companion
-    @State private var notice: WatchNotice?
 
     var body: some View {
         let target = companion.canWatchLater ? WatchTarget(movie: item) : nil
@@ -337,7 +336,7 @@ private struct TicketResultActions: View {
                     .accessibilityIdentifier("tonight.redraw")
                 if !stacked { Spacer(minLength: 0) }
                 if let target {
-                    WatchLaterButton(store: companion.watchLater, target: target, season: 1, notice: $notice, onTicket: true)
+                    WatchLaterButton(store: companion.watchLater, target: target, season: 1, placement: .tonight)
                 } else if let url = item.playbackLink {
                     Link(destination: url) {
                         Label("打开 " + item.serverLabel, systemImage: "arrow.up.right")
@@ -349,7 +348,7 @@ private struct TicketResultActions: View {
                 }
             }
             .font(.subheadline.weight(.medium))
-            if target != nil { WatchFeedback(store: companion.watchLater, notice: $notice) }
+            if target != nil { WatchLaterError(store: companion.watchLater) }
         }
         .frame(maxWidth: .infinity)
         .buttonStyle(.plain)

@@ -545,7 +545,6 @@ final class ForYouStore {
         guard !isSendingFeedback, !isAddingToContinue,
               let index = cards.firstIndex(where: { $0.item.key == item.key }) else { return }
         currentIndex = index
-        statusMessage = nil
     }
 
     private(set) var currentIndex = 0
@@ -554,7 +553,6 @@ final class ForYouStore {
     private(set) var isSendingFeedback = false
     private(set) var isAddingToContinue = false
     private(set) var errorMessage: String?
-    private(set) var statusMessage: String?
 
     init(api: ForYouAPI) {
         self.api = api
@@ -619,7 +617,6 @@ final class ForYouStore {
             } else if currentIndex >= cards.count {
                 currentIndex = 0
             }
-            statusMessage = "已减少此类推荐"
             errorMessage = nil
         } catch {
             if error is CancellationError {
@@ -653,7 +650,6 @@ final class ForYouStore {
             cards.insert(hiddenCard.card, at: insertionIndex)
             currentIndex = insertionIndex
             self.hiddenCard = nil
-            statusMessage = "已撤销"
             errorMessage = nil
         } catch {
             if error is CancellationError {
@@ -686,7 +682,6 @@ final class ForYouStore {
                 return
             }
             continueWatchingItemIDs.insert(item.itemID)
-            statusMessage = "已加入继续播放"
             errorMessage = nil
         } catch {
             if error is CancellationError {
@@ -718,7 +713,6 @@ final class ForYouStore {
             cards = ForYouDeckBuilder.cards(from: response.data.sections)
             currentIndex = 0
             hiddenCard = nil
-            statusMessage = nil
             errorMessage = nil
         } catch {
             if error is CancellationError {

@@ -25,6 +25,9 @@
 .db-heading h1 {
   font: 650 clamp(29px, 3.2vw, 41px) / 1.4 var(--serif);
 }
+.db-heading .home-layout {
+  margin-left: auto;
+}
 .db-edit {
   font-size: 14px;
   min-height: 42px;
@@ -204,8 +207,10 @@
 .db-edit svg {
   width: 16px;
 }
-.r9-discover .shelf-tools .link {
-  margin-right: 10px;
+@media (width > 550px) {
+  .r9-discover .shelf-tools .link:has(+ button) {
+    margin-right: 10px;
+  }
 }
 .db-note {
   font-size: 14px;
@@ -258,9 +263,8 @@
   .db-chips button {
     padding-inline: 13px;
   }
-  .r9-discover .shelf-tools .link {
+  .r9-discover .block-title .link {
     font-size: 12px;
-    margin-right: 0;
   }
   .r9-discover .block-title:has(.related-title) h2 {
     flex-shrink: 1;

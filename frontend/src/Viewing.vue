@@ -23,15 +23,8 @@ const jellyfin = computed(
 const { state, readError, refresh, loading, busy } = useWatchLater(jellyfin)
 const editing = ref('')
 const { mobile, expanded } = inject(settingsGroup)!
-const status = ref('')
 function edit() {
   if (state.value?.enabled) editing.value = state.value.revision
-  status.value = ''
-}
-function saved(message: string) {
-  editing.value = ''
-  expanded.value = ''
-  status.value = message
 }
 async function update(enabled?: boolean) {
   if (pending.value) return
@@ -88,7 +81,6 @@ onMounted(() => update())
           start="preference"
           :revision="editing"
           @close="expanded = ''"
-          @done="saved"
         />
       </SettingRow>
       <button
@@ -107,13 +99,11 @@ onMounted(() => update())
       <p v-else-if="state && (!state.enabled || (state.mode === 'plugin' && !state.available))">
         {{ state.reason || '跨端待播暂不可用。' }} <button @click="refresh">重试</button>
       </p>
-      <p v-if="status" role="status">{{ status }}</p>
       <WatchLaterDialog
         v-if="editing && !mobile"
         start="preference"
         :revision="editing"
         @close="editing = ''"
-        @done="saved"
       />
     </template>
     <p v-if="warning" role="alert">{{ warning }}</p>

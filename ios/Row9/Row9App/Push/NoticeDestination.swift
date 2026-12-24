@@ -106,7 +106,7 @@ struct NoticeDestination: View {
         }
     }
 
-    private func addToWatchLater(_ film: CompanionFilm, item: InboxItem) async throws -> String {
+    private func addToWatchLater(_ film: CompanionFilm, item: InboxItem) async throws -> String? {
         let store = session.watchLater
         let holdings = try await session.api.holdings(film, season: film.seasonNumber)
         await store.reload()
@@ -125,6 +125,9 @@ struct NoticeDestination: View {
             episode = match
         }
         try Task.checkCancellation()
-        return await store.add(request, episode: episode)?.message ?? store.error ?? "未能加入待播，请稍后重试。"
+        guard await store.add(request, episode: episode) != nil else {
+            return store.error ?? "未能加入待播，请稍后重试。"
+        }
+        return nil
     }
 }

@@ -4,15 +4,16 @@ import { ArrowLeft, ArrowRight } from '@lucide/vue'
 import { badge, progress, title, type Film, type Section } from './api'
 import Poster from './Poster.vue'
 import FilmCollection from './FilmCollection.vue'
-import FilmLayout from './FilmLayout.vue'
-import { useFilmLayout } from './filmLayout'
 
-const props = defineProps<{ section: Section }>()
+const props = defineProps<{ section: Section; list: boolean }>()
 const emit = defineEmits<{ details: [film: Film] }>()
-const list = useFilmLayout('shelf:' + props.section.id, false)
 const selected = ref('')
 const summary = (film: Film) => [film.year, props.section.id === 'saved' ? (film.type === 'TV' ? '剧集' : '电影') : badge(film)]
   .filter(Boolean).join(' · ')
+function listSummary(film: Film) {
+  if (props.section.id !== 'trending') return summary(film)
+  return [film.year, film.local && (film.progress_percent ?? 0) <= 0 && '已入库'].filter(Boolean).join(' · ')
+}
 const rail = ref<HTMLElement>()
 const canBack = ref(false)
 const canForward = ref(false)
@@ -72,7 +73,6 @@ function focusPoster(index: number) {
       </small>
       <span class="shelf-tools">
         <slot />
-        <FilmLayout v-model="list" />
         <template v-if="!list && (canBack || canForward)">
           <button class="small" aria-label="向前浏览" :disabled="!canBack" @click="turnPage(-1)">
             <ArrowLeft />
@@ -84,7 +84,7 @@ function focusPoster(index: number) {
       </span>
     </div>
     <FilmCollection v-if="list" v-model:selected="selected" :items="section.items" list continuous
-      :summary="summary" @details="emit('details', $event)" />
+      :summary="listSummary" :inline-progress="section.id === 'trending'" @details="emit('details', $event)" />
     <div v-show="!list" ref="rail" class="rail" :class="{ resume: section.id === 'continue' }" @scroll.passive="updateEdges">
       <button
         class="tile"

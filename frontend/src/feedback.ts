@@ -6,24 +6,23 @@ export function useFeedback() {
   const cache = useQueryClient()
   const undoToken = ref('')
   const pending = ref(false)
-  const notice = ref('')
+  const error = ref('')
   let timer: number
-  function notify(message: string, token = '') {
+  function clear() {
     clearTimeout(timer)
-    notice.value = message
-    undoToken.value = token
-    timer = window.setTimeout(
-      () => {
-        notice.value = ''
-        undoToken.value = ''
-      },
-      token ? 10000 : 5000,
-    )
+    error.value = ''
+    undoToken.value = ''
+  }
+  function fail(reason: unknown) {
+    clearTimeout(timer)
+    error.value = (reason as Error).message
+    timer = window.setTimeout(clear, undoToken.value ? 10000 : 5000)
   }
   onUnmounted(() => clearTimeout(timer))
   async function hide(film: Film, section: string) {
     if (pending.value) return false
     pending.value = true
+    error.value = ''
     try {
       const result = await request<{ undo_token: string }>('discover/hide', undefined, {
         section,
@@ -38,10 +37,12 @@ export function useFeedback() {
             sections: data.sections.map((s) => ({ ...s, items: s.items.filter((i) => i.key !== film.key) })),
           },
       )
-      notify('已从推荐中隐藏', result.undo_token)
+      clear()
+      undoToken.value = result.undo_token
+      timer = window.setTimeout(clear, 10000)
       return true
-    } catch (error) {
-      notify((error as Error).message)
+    } catch (reason) {
+      fail(reason)
       return false
     } finally {
       pending.value = false
@@ -50,15 +51,17 @@ export function useFeedback() {
   async function undo() {
     if (!undoToken.value || pending.value) return
     pending.value = true
+    clearTimeout(timer)
+    error.value = ''
     try {
       await request('discover/undo', undefined, { token: undoToken.value })
-      notify('已撤销隐藏')
+      clear()
       await cache.invalidateQueries({ queryKey: ['discover'] })
-    } catch (error) {
-      notify((error as Error).message)
+    } catch (reason) {
+      fail(reason)
     } finally {
       pending.value = false
     }
   }
-  return { notice, undoToken, pending, hide, undo }
+  return { error, undoToken, pending, hide, undo }
 }

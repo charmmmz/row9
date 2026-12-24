@@ -133,20 +133,19 @@ test('festival uses at least three distinct local films with a shared genre and 
   assert.deepEqual(festival(all, new Date(2026, 11, 19)), special)
   assert.notDeepEqual(festival(all, new Date(2026, 11, 21)), special)
 })
-test('the festival window shows three posters, dates and count from the entire program', () => {
+test('the festival starts in the middle and follows the selected film across refreshes, including missing artwork', () => {
   const items = [2015, '1959', 2022, 2025].map((year, n) => ({
     ...film(n + 1), year, image: n === 1 ? '' : 'art-' + n,
   }))
   const row = { ...section('festival', items), subtitle: 'Comedy' }
-  assert.deepEqual(festivalDisplay(row), {
-    label: '喜剧', caption: '1959 – 2025　·　4 部', posters: [items[0], items[2], items[3]],
-  })
+  assert.deepEqual(festivalDisplay(row), { label: '喜剧', index: 1, current: items[1] })
+  const selected = items[3].key
+  assert.equal(festivalDisplay(row, selected).index, 3)
+  assert.equal(festivalDisplay({ ...row, items: [...items].reverse() }, selected).index, 0)
   assert.deepEqual(items.map(item => item.tmdbid), [1, 2, 3, 4])
   const noArt = [1, 2, 3].map(film)
-  const fallback = festivalDisplay({ ...row, items: noArt, subtitle: '黑色电影' })
-  assert.deepEqual(fallback, { label: '类型精选', caption: '3 部', posters: noArt })
-  assert.equal(festivalDisplay({ ...row, items: items.map(f => ({ ...f, year: 2000 })) }).caption, '2000　·　4 部')
-  assert.equal(festivalDisplay({ ...row, items: [...items, { ...film(5), year: '0' }] }).caption, '5 部')
+  const fallback = festivalDisplay({ ...row, items: noArt, subtitle: '黑色电影' }, selected)
+  assert.deepEqual(fallback, { label: '黑色电影', index: 1, current: noArt[1] })
 })
 test('the same six-film fixture as iOS rotates at local Monday midnight', () => {
   const items = [1, 2, 3, 4, 5, 6].map(i => ({ ...film(i), genres: [' Comedy ', 'Drama'] }))

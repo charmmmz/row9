@@ -132,16 +132,13 @@ const genreNames = new Map(Object.entries({
   'Sci-Fi': '科幻', 'TV Movie': '电视电影', Thriller: '惊悚', War: '战争', Western: '西部',
 }))
 
-export function festivalDisplay({ subtitle, items }: Section) {
-  const years = items.map(f => String(f.year ?? '').trim()).filter(y => /^[1-9]\d{3}$/.test(y)).sort()
-  const range = years.length !== items.length ? '' : years[0] === years.at(-1)
-    ? years[0] : years[0] + ' – ' + years.at(-1)
-  // Prefer actual artwork in the window without changing the order of the full program.
-  const posters = [...items.filter(f => f.image), ...items.filter(f => !f.image)].slice(0, 3)
+export function festivalDisplay({ subtitle, items }: Section, selection?: string) {
+  const selected = items.findIndex(film => film.key === selection)
+  const index = selected < 0 ? Math.max(0, Math.floor((items.length - 1) / 2)) : selected
   return {
-    label: genreNames.get(subtitle) || '类型精选',
-    caption: [range, items.length + ' 部'].filter(Boolean).join('　·　'),
-    posters,
+    label: genreNames.get(subtitle) || subtitle,
+    index,
+    current: items[index],
   }
 }
 

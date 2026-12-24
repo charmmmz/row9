@@ -14,6 +14,7 @@ const props = defineProps<{
   active: boolean
   cards?: boolean
   yearOnly?: boolean
+  inlineProgress?: boolean
   summary?: string
   featured?: boolean
   continuous?: boolean
@@ -32,8 +33,13 @@ const runtime = computed(() => props.film.runtime_minutes ? props.film.runtime_m
 const facts = computed(() => props.summary || [props.film.year, props.film.genres?.[0], runtime.value].filter(Boolean).join(' · '))
 const rating = computed(() => isVisibleRating(props.film.rating) ? props.film.rating : undefined)
 const score = computed(() => rating.value ? ratingLabel(rating.value) + ' ' + rating.value.display : '')
-const hint = computed(() => [title(props.film), props.active && score.value].filter(Boolean).join(' · '))
-const label = computed(() => [rank.value, title(props.film), facts.value, score.value,
+const inlineWidth = computed(() => {
+  const percent = props.film.progress_percent ?? 0
+  return props.inlineProgress && percent > 0 ? Math.min(100, percent) + '%' : undefined
+})
+const hint = computed(() => [title(props.film), props.active && !props.inlineProgress && score.value].filter(Boolean).join(' · '))
+const label = computed(() => [rank.value, title(props.film), facts.value,
+  inlineWidth.value && '已看 ' + inlineWidth.value, score.value,
   props.active || props.cards ? '查看详情' : '展开影片'].filter(Boolean).join('，'))
 </script>
 
@@ -53,7 +59,8 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
       <small v-else-if="film.year">{{ film.year }}</small>
       <slot name="marks" />
     </button>
-    <div v-else class="pick" :class="{ active, 'no-art': !still && !film.image }">
+    <div v-else class="pick" :class="{ active, 'no-art': !still && !film.image, 'with-progress': inlineWidth }"
+      :style="{ '--watched': inlineWidth }">
       <span class="still" :class="{ continuous: continuous && still }" aria-hidden="true">
         <FramedStill v-if="still && (active || featured)" :src="still" mode="lineup" :continuous="continuous"
           :priority="active ? 'high' : 'low'" @error="failed = $event" />
@@ -66,16 +73,16 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
         <span class="portrait"><Poster :src="film.image" /></span>
         <span class="names">
           <strong>{{ title(film) }}</strong>
-          <small v-if="summary">{{ [summary, rating?.display].filter(Boolean).join(' · ') }}</small>
+          <small v-if="summary || (inlineProgress && rating)">{{ [summary, rating?.display].filter(Boolean).join(' · ') }}</small>
           <em v-else-if="subtitle(film)">{{ subtitle(film) }}</em>
           <slot name="marks" />
         </span>
         <small class="genre">{{ film.genres?.slice(0, 2).join(' / ') }}</small>
         <small class="runtime">{{ runtime }}</small>
-        <small v-if="!summary" class="year">{{ film.year }}</small>
+        <small v-if="!summary && !inlineProgress" class="year">{{ film.year }}</small>
         <ChevronRight />
       </span>
-      <span v-if="!featured && film.progress_percent" class="film-progress" :style="{width: progress(film.progress_percent) + '%'}"></span>
+      <span v-if="!featured && !inlineProgress && film.progress_percent" class="film-progress" :style="{width: progress(film.progress_percent) + '%'}"></span>
       <div class="pick-layout expanded">
         <div class="names" aria-hidden="true">
           <div class="headline"><strong>{{ title(film) }}</strong><ArrowUpRight /></div>
@@ -131,6 +138,16 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 .marked .pick:not(.active) { height: var(--row-height, 108px) }
 .marked .compact strong { -webkit-line-clamp: 1 }
 .film-progress { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--signal); pointer-events: none }
+.with-progress .names::after {
+  content: '';
+  width: min(104px, 100%);
+  height: 2px;
+  margin-top: 3px;
+  border-radius: 2px;
+  --fill: color-mix(in srgb, var(--signal) 68%, var(--line));
+  background: linear-gradient(to right, var(--fill) max(1px, var(--watched)), var(--line) 0);
+}
+.with-progress .pick-trigger:is(:hover, :focus-visible) ~ .pick-layout .names::after { --fill: var(--signal) }
 .pick-trigger, .poster-card { scroll-margin-block: 110px }
 @container (max-width: 680px) {
   .entry-wrap:not(.featured) .expanded .names { width: 70% }
@@ -279,6 +296,8 @@ const label = computed(() => [rank.value, title(props.film), facts.value, score.
 }
 @container (max-width: 680px) {
   .pick { --expanded: 94px; height: 66px; --rank: 23px; gap: 10px; padding-inline: 0 8px }
+  .with-progress .compact .names { line-height: 1.125; gap: 1px }
+  .with-progress .compact .names::after { margin-top: 2px }
   .portrait { width: 31px; height: 44px }
   .rank { font-size: 19px }
   .genre, .runtime, .featured .names small span { display: none }

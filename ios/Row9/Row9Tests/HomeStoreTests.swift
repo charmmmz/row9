@@ -218,11 +218,14 @@ final class HomeStoreTests: XCTestCase {
         let first = try festival("2026-12-20T15:59:59Z")
         XCTAssertEqual(first.genre, "Comedy")
         XCTAssertEqual(first.label, "喜剧")
-        XCTAssertEqual(first.caption, "1959 – 2025　·　6 部")
         XCTAssertEqual(first.films.map(\.itemID), ["3", "4", "5", "6", "1", "2"])
-        XCTAssertEqual(first.posters.map(\.itemID), ["4", "5", "6"])
+        XCTAssertEqual(first.index(for: nil), 2)
+        XCTAssertEqual(first.initialPosters.map(\.itemID), ["4", "5", "6"])
+        XCTAssertEqual(first.index(for: "local:3"), 0)
+        XCTAssertEqual(first.index(for: "unavailable"), 2)
         let next = try festival("2026-12-20T16:00:00Z")
         XCTAssertEqual(next.genre, "Drama")
+        XCTAssertEqual(next.index(for: "local:3"), 5)
         XCTAssertEqual(next.films.map(\.itemID), ["4", "5", "6", "1", "2", "3"])
     }
 
@@ -249,14 +252,30 @@ final class HomeStoreTests: XCTestCase {
         await store.loadIfNeeded()
         let original = try XCTUnwrap(store.festival)
         XCTAssertEqual(Set(original.films.map(\.key)), ["copy", "b", "c"])
-        XCTAssertEqual(original.posters.count, 3)
-        XCTAssertEqual(original.caption, "3 部")
+        XCTAssertEqual(original.initialPosters.count, 3)
+        XCTAssertEqual(original.index(for: nil), 1)
         store.select(film("c"))
         await store.hideCurrent()
         XCTAssertNil(store.festival)
         await store.undoLastFeedback()
         XCTAssertEqual(store.festival?.films, original.films)
         XCTAssertEqual(api.fetchLimits, [20])
+    }
+
+    func testFestivalKeepsThreeConsecutivePostersAtEveryPosition() {
+        for count in [3, 4, 5, 6, 20] {
+            for focus in 0..<count {
+                let slots = (0..<count).map { FestivalPosterPosition(index: $0, position: CGFloat(focus), count: count) }
+                let center = max(1, min(focus, count - 2))
+                XCTAssertEqual(slots.indices.filter { slots[$0].opacity > 0 }, [center - 1, center, center + 1])
+                XCTAssertEqual(slots[focus].depth, 0)
+                XCTAssertEqual(slots[focus].tilt, 0)
+                if focus == center { XCTAssertEqual(slots[focus].x, 0) }
+            }
+        }
+        XCTAssertEqual(FestivalPosterPosition(index: 0, position: 1.5, count: 6).opacity, 0.5)
+        XCTAssertEqual(FestivalPosterPosition(index: 3, position: 1.5, count: 6).opacity, 0.5)
+        XCTAssertEqual(FestivalPosterPosition(index: 1, position: 1.5, count: 6).x, -0.5)
     }
 
     func testFestivalAndRelatedPostersFitNarrowAndSplitLayoutsWithoutArtwork() throws {
@@ -269,11 +288,15 @@ final class HomeStoreTests: XCTestCase {
         let program = try XCTUnwrap(WeeklyFestival(sections: [section], available: Set(films.map(\.key))))
         XCTAssertEqual(program.label, "科幻")
         for width: CGFloat in [320, 393, 548, 834] {
-            let shelf = FestivalShelf(festival: program, api: api, baseURL: nil, show: { _ in })
+            let shelf = FestivalShelf(festival: program, api: api, baseURL: nil, artwork: LineupArtwork(), show: { _ in })
             for size in [DynamicTypeSize.large, .accessibility2] {
                 let measured = UIHostingController(rootView: shelf.dynamicTypeSize(size))
                     .sizeThatFits(in: CGSize(width: width, height: 1600))
                 XCTAssertEqual(measured.width, width, accuracy: 0.5)
+                if size == .large {
+                    XCTAssertGreaterThanOrEqual(measured.height, 180)
+                    XCTAssertLessThanOrEqual(measured.height, 200)
+                }
             }
             let tileWidth = (width - 60) / 3
             let tile = FilmPosterButton(title: "Full Metal Jacket", year: "1987", image: nil, api: api, baseURL: nil) {}

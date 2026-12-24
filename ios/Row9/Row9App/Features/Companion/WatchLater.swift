@@ -68,7 +68,6 @@ struct WatchSnapshot: Decodable {
     let enabled, available: Bool
     let mode: WatchMode
     let items: [WatchEntry]
-    let added: Bool?
 
     func allows(_ choice: WatchMode) -> Bool {
         enabled && !revision.isEmpty && (choice == .local || available)
@@ -96,12 +95,6 @@ struct WatchRequest: Identifiable {
     let moving: WatchEntry?
     var id: String { target.id }
     var needsEpisode: Bool { target.type == "TV" && mode == .plugin }
-}
-
-struct WatchNotice {
-    let message: String
-    let undo: WatchEntry?
-    let revision: String
 }
 
 // One store per signed-in workspace. A capability loss invalidates in-flight reads and
@@ -185,21 +178,16 @@ final class WatchLaterStore {
         return result.items
     }
 
-    func add(_ request: WatchRequest, episode: WatchEpisode? = nil) async -> WatchNotice? {
-        guard valid(request), let snapshot, request.needsEpisode == (episode != nil),
+    func add(_ request: WatchRequest, episode: WatchEpisode? = nil) async -> WatchEntry? {
+        guard valid(request), request.needsEpisode == (episode != nil),
               episode?.canAdd != false, episode?.item_id != request.target.id else { return nil }
         let item = episode?.item_id ?? request.target.id
-        let present = snapshot.entries(for: request.target).contains { $0.mode == request.mode && sameItem($0.item_id, item) }
         var body = ["action": "add", "revision": request.revision, "mode": request.mode.rawValue, "item_id": item]
         body["move_entry_id"] = request.moving?.entry_id
-        guard let response = await load(body), response.enabled else { return nil }
+        guard let response = await load(body) else { return nil }
         let entry = response.entries(for: request.target).first { $0.mode == request.mode && sameItem($0.item_id, item) }
-        let moved = request.moving.map { previous in !response.items.contains { $0.id == previous.id } } ?? false
-        let added = !present && response.added == true
-        let message = moved ? "已转入跨端待播" : added ? "已加入待播" : response.added == false ? "已在待播中" : "待播已更新"
-        // Undo only the exact new entry. A transfer also changed the original list.
-        return WatchNotice(message: message, undo: added && request.moving == nil ? entry : nil,
-                           revision: response.revision)
+        if entry == nil { error = response.reason.filmText ?? "无法确认待播状态，请刷新后重试。" }
+        return entry
     }
 
     func remove(_ entry: WatchEntry, revision: String) async -> Bool {

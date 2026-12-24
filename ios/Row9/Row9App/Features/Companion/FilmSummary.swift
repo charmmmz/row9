@@ -221,7 +221,6 @@ struct FilmSummary: View {
         guard let libraryInfo else { return online }
         return online?.supplementingLibrary(libraryInfo) ?? libraryInfo
     }
-    @State private var notice: WatchNotice?
     @Environment(\.dynamicTypeSize) private var typeSize
     private var target: WatchTarget? {
         session.canWatchLater ? WatchTarget(film: film, holdings: holdings) : nil
@@ -424,7 +423,6 @@ struct FilmSummary: View {
             }
         }
         .sheet(item: $related) { MovieSheet(session: session, film: $0) }
-        .onChange(of: target) { notice = nil }
         .fullScreenCover(isPresented: $resources) {
             ResourceWorkspace(session: session, film: film)
         }
@@ -743,7 +741,7 @@ struct FilmSummary: View {
             } else {
                 resourceButtons
                 if let target {
-                    WatchLaterButton(store: session.watchLater, target: target, season: number, notice: $notice,
+                    WatchLaterButton(store: session.watchLater, target: target, season: number,
                                      inProgress: home?.inProgress == true && !film.isTV)
                         .id(target)
                 }
@@ -764,7 +762,7 @@ struct FilmSummary: View {
     }
 
     @ViewBuilder private var feedback: some View {
-        if target != nil { WatchFeedback(store: session.watchLater, notice: $notice) }
+        if target != nil { WatchLaterError(store: session.watchLater) }
         if session.canFavorite, film.favoriteKey != nil {
             if let error = session.favorites.error {
                 Text(error).font(.footnote).foregroundStyle(Cinema.accent)

@@ -2,7 +2,6 @@
 import FilmEntry from './FilmEntry.vue'
 import FilmLayout from './FilmLayout.vue'
 import DiscoverSpotlight from './DiscoverSpotlight.vue'
-import { useFilmLayout } from './filmLayout'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Heart, Play } from '@lucide/vue'
 import { playLink, serverName, type Film, type Section } from './api'
@@ -18,7 +17,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [film: Film]; details: [film: Film]; save: [] }>()
 const root = ref<HTMLElement>()
-const list = useFilmLayout('top-picks', false)
+const list = defineModel<boolean>({ required: true })
 const spotlight = computed(() => !props.full && !list.value)
 const narrow = ref<boolean>()
 function measure(width: number) {

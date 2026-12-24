@@ -42,7 +42,7 @@ const custom = computed(() => !props.preview && route.query.customize === '1')
 const mode = computed(() => (props.preview ? undefined : route.query.list))
 const watchList = computed(() => mode.value === 'watch-later' && canUseWatchLater)
 const libraryList = useFilmLayout('personal')
-const resumeList = useFilmLayout('resume', false)
+const homeList = useFilmLayout('top-picks', false)
 const resumeSelection = ref('')
 const home = computed(() => tab.value === 'today' && !custom.value)
 const fullLineup = computed(() => home.value && mode.value === 'top_picks')
@@ -79,7 +79,6 @@ const {
   refresh: retryWatch,
 } = useWatchLater(wantsContinue)
 const managing = ref<{ entry: WatchEntry; film: Film; revision: string }>()
-const watchNotice = ref('')
 const queue = computed(() => {
   const prefs = settings.value
   const state = watchState.value
@@ -100,13 +99,8 @@ const presentation = computed(() => settings.value && {
   ...settings.value,
   queue: queue.value.map(({ film }) => film),
 })
-function watchChanged(message: string) {
-  managing.value = undefined
-  watchNotice.value = message
-}
 watch([mode, () => settings.value?.revision], () => {
   managing.value = undefined
-  watchNotice.value = ''
 })
 const episodes = useQuery({
   enabled: wantsEpisodes,
@@ -238,7 +232,6 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         <p v-else-if="watchState?.enabled && watchState.mode === 'plugin' && !watchState.available" class="db-note">
           {{ watchState.reason || '跨端待播暂不可用。' }} <button class="link" @click="retryWatch">重试</button>
         </p>
-        <p v-if="watchNotice" class="db-note" role="status">{{ watchNotice }}</p>
         <template v-if="queue.length">
           <h2 v-if="!watchList">待播</h2>
           <p class="db-note">手动加入的影片和剧集。移出待播不会改变播放进度。</p>
@@ -252,7 +245,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           <h2 v-if="!watchList">播放记录</h2>
         </template>
         <WatchLaterDialog v-if="managing" v-bind="managing" start="manage"
-          @close="managing = undefined" @done="watchChanged" />
+          @close="managing = undefined" />
         <p v-if="!watchList" class="db-note">仅显示绑定账号的续播记录。移除后保留播放进度，下次进度变化时重新显示。</p>
         <p
           v-if="!watchList && queue.length && !listItems.length && !isFetching && !episodes.isFetching.value"
@@ -296,6 +289,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
       <button v-if="fullLineup" class="link" @click="closeList"><ChevronLeft />返回发现</button>
       <div v-else class="db-heading">
         <h1>发现</h1>
+        <FilmLayout v-if="home && !current && shelves.length" v-model="homeList" class="home-layout" />
         <RouterLink class="db-edit" to="/discover?customize=1"><SlidersHorizontal />定制首页</RouterLink>
       </div>
       <div v-if="!fullLineup" class="db-tabs" aria-label="发现栏目">
@@ -323,6 +317,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <DiscoverLineup
           v-if="main && current"
+          v-model="homeList"
           :section="main"
           :lineup="lineup"
           :full="fullLineup"
@@ -347,12 +342,9 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
               <h2>
                 {{ row.title }} <small>{{ serverName(row.items[0]) }}</small>
               </h2>
-              <span class="shelf-tools">
-                <RouterLink class="link" to="/discover?list=continue">管理 <ChevronRight /></RouterLink>
-                <FilmLayout v-model="resumeList" />
-              </span>
+              <RouterLink class="link" to="/discover?list=continue">管理 <ChevronRight /></RouterLink>
             </div>
-            <FilmCollection v-if="resumeList" v-model:selected="resumeSelection" :items="row.items.slice(0, 3)"
+            <FilmCollection v-if="homeList" v-model:selected="resumeSelection" :items="row.items.slice(0, 3)"
               list continuous :summary="resumeSummary" @details="detailFor($event, row.id)" />
             <div v-else class="db-resume">
               <button v-for="f in row.items.slice(0, 3)" :key="f.key" type="button"
@@ -371,8 +363,10 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
               </button>
             </div>
           </section>
-          <FestivalShelf v-else-if="row.id === 'festival'" :section="row" @details="detailFor($event, row.id)" />
-          <PosterShelf v-else :section="row" @details="detailFor($event, row.id)">
+          <FestivalShelf v-else-if="row.id === 'festival'" :section="row" :list="homeList"
+            :saved="saved" :busy="!settings || busy || refreshing || !!settings.favorites_error || !!prefError"
+            @save="toggle" @details="detailFor($event, row.id)" />
+          <PosterShelf v-else :section="row" :list="homeList" @details="detailFor($event, row.id)">
             <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking" class="link"
               >完整榜单 <ChevronRight
             /></RouterLink>

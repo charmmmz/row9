@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Heart, ListPlus, SlidersHorizontal } from '@lucide/vue'
+import { Heart, ListPlus, Settings } from '@lucide/vue'
 import { canUseWatchLater } from './watchLater'
 
 const emit = defineEmits<{ draw: []; open: [] }>()
@@ -62,7 +62,7 @@ watch(open, (show, _, cleanup) => {
         <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
           <Heart />我的收藏
         </RouterLink>
-        <RouterLink to="/settings"><SlidersHorizontal />设置</RouterLink>
+        <RouterLink to="/settings"><Settings />设置</RouterLink>
       </div>
     </div>
   </div>

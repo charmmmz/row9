@@ -146,7 +146,7 @@ final class WatchLaterTests: XCTestCase {
         XCTAssertEqual(second, .completed)
     }
 
-    @MainActor func testOneOffAddDoesNotChangeDefaultAndUndoTargetsOnlyNewEntry() async throws {
+    @MainActor func testOneOffAddKeepsDefaultAndDuplicateSelectsSameEntryForRemoval() async throws {
         let store = try makeSession().watchLater
         store.setAccess(true)
         respond(snapshot())
@@ -155,11 +155,12 @@ final class WatchLaterTests: XCTestCase {
         let add = ["revision": "rev", "action": "add", "mode": "plugin", "item_id": "m"]
         respond(snapshot(items: movie, added: true), body: add)
         let result = await store.add(request)
-        let entry = try XCTUnwrap(result?.undo)
+        let entry = try XCTUnwrap(result)
         XCTAssertEqual(store.snapshot?.mode, .local)
         respond(snapshot(items: movie), body: add)
         let duplicate = await store.add(request)
-        XCTAssertNil(duplicate?.undo)
+        XCTAssertEqual(duplicate, entry)
+        XCTAssertEqual(store.snapshot?.items, [entry])
         respond(snapshot(), body: ["revision": "rev", "action": "remove", "mode": "plugin",
                                     "item_id": "m", "entry_id": "new"])
         let removed = await store.remove(entry, revision: "rev")
@@ -167,6 +168,21 @@ final class WatchLaterTests: XCTestCase {
         WatchProtocol.handler = nil
         let repeated = await store.remove(entry, revision: "rev")
         XCTAssertFalse(repeated)
+    }
+
+    @MainActor func testAddOnlyConfirmsTheRequestedItemAndMode() async throws {
+        let store = try makeSession().watchLater
+        store.setAccess(true)
+        respond(snapshot())
+        await store.reload()
+        let request = try XCTUnwrap(store.snapshot?.request(target(), once: .plugin))
+        let add = ["revision": "rev", "action": "add", "mode": "plugin", "item_id": "m"]
+        for other in [series, movie.replacingOccurrences(of: "plugin", with: "local")] {
+            respond(snapshot(items: other, added: true), body: add)
+            let entry = await store.add(request)
+            XCTAssertNil(entry)
+            XCTAssertNotNil(store.error)
+        }
     }
 
     @MainActor func testPreferenceDoesNotFallbackOnUnavailablePluginOrStaleRevision() async throws {
@@ -202,13 +218,13 @@ final class WatchLaterTests: XCTestCase {
         let row = movie.replacingOccurrences(of: "plugin", with: "local")
         respond(snapshot("plugin", items: row, available: false, added: true),
                 body: ["action": "add", "revision": "rev", "mode": "local", "item_id": "m"])
-        let notice = await store.add(local)
-        XCTAssertEqual(notice?.undo?.mode, .local)
+        let entry = await store.add(local)
+        XCTAssertEqual(entry?.mode, .local)
         XCTAssertEqual(store.snapshot?.mode, .plugin)
         respond(snapshot("plugin", items: row.replacingOccurrences(of: "new", with: "replacement")))
         await store.reload()
         WatchProtocol.handler = nil
-        let removed = await store.remove(try XCTUnwrap(notice?.undo), revision: "rev")
+        let removed = await store.remove(try XCTUnwrap(entry), revision: "rev")
         XCTAssertFalse(removed)
         XCTAssertEqual(store.snapshot?.items.first?.entry_id, "replacement")
     }
@@ -256,8 +272,8 @@ final class WatchLaterTests: XCTestCase {
         respond(snapshot(items: episode, added: true), body: ["revision": "rev", "action": "add", "mode": "plugin",
                                                              "item_id": "three", "move_entry_id": "local"])
         let moved = await store.add(request, episode: episodes.last)
-        XCTAssertEqual(moved?.message, "已转入跨端待播")
-        XCTAssertNil(moved?.undo)
+        XCTAssertEqual(moved?.mode, .plugin)
+        XCTAssertEqual(store.snapshot?.items, [try XCTUnwrap(moved)])
         XCTAssertEqual(store.snapshot?.entries(for: target).first?.item_id, "three")
         XCTAssertEqual(store.snapshot?.items.first.map { CompanionFilm(watchEntry: $0).item_id }, "series")
     }

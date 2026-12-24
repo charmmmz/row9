@@ -14,7 +14,6 @@ import {
   queuedFor,
   removeRequest,
   sortedEpisodes,
-  undoCandidate,
   type EpisodeChoice,
   type WatchEntry,
   type WatchMode,
@@ -30,7 +29,7 @@ const props = defineProps<{
   season?: number
   number?: number
 }>()
-const emit = defineEmits<{ close: []; done: [message: string, undo?: WatchEntry] }>()
+const emit = defineEmits<{ close: [] }>()
 const { state, busy, error, readError, refresh, submit } = useWatchLater()
 const current = computed(() => (state.value?.revision === props.revision ? state.value : undefined))
 const view = ref(props.start)
@@ -134,14 +133,12 @@ function changeView(next: WatchPanel, transfer?: WatchEntry) {
   error.value = ''
 }
 async function remove(entry: WatchEntry) {
-  if (await submit(removeRequest(entry), props.revision)) emit('done', '已移出待播')
+  if (await submit(removeRequest(entry), props.revision)) emit('close')
 }
 async function apply() {
-  const before = current.value
-  if (!ready.value || !before) return
+  if (!ready.value) return
   if (view.value === 'preference') {
-    if (await submit({ action: 'preference', mode: mode.value }, props.revision))
-      emit('done', '默认待播方式已保存')
+    if (await submit({ action: 'preference', mode: mode.value }, props.revision)) emit('close')
     return
   }
   if (!props.film) return
@@ -150,13 +147,7 @@ async function apply() {
     error.value = '请从片库选择具体版本或单集。'
     return
   }
-  const result = await submit(body, props.revision)
-  if (result)
-    emit(
-      'done',
-      move.value ? '已转入跨端待播' : result.added ? '已加入待播' : '已在待播中',
-      undoCandidate(before, result, body),
-    )
+  if (await submit(body, props.revision)) emit('close')
 }
 function close() {
   if (!busy.value) emit('close')
