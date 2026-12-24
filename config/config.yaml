@@ -262,7 +262,7 @@ trawl:
   web_host:
   # 可选面板令牌，填写后检查连接时一并读取近一小时的请求统计
   token:
-  # 仅用于自有内网 JS 列表，独立端口不对公网发布。修改后重启 Row 9。
+  # Jackett 专用内网端口，不映射到宿主机。修改后重启 Row 9。
   render_proxy:
     enabled: false
     # Row 9 在与 Jackett 共享的私有网络中的 IPv4 地址
@@ -270,9 +270,12 @@ trawl:
     port: 8713
     # 自动核对 jackett.host。可选填 Jackett 的固定内网 IPv4，额外限制来源。
     client:
-    # 固定内网源站根地址和列表加载完成时出现的 CSS 选择器
+    # 自有内网 JS 列表的源站和就绪选择器。只配置下方站点时，这两项留空。
     origin:
     ready_selector:
+    # 可选站点使用 TRAWL 浏览器池，遇到人机验证暂停。需启用 docker/trawl/row9.ts（内网 8193）。
+    # 示例 {1337x: 8714, uindex: 8715, torrentdownload: 8716}
+    indexers: {}
 
 # 【配置qBittorrent下载软件】：pt区的pt_client如配置为qbittorrent则需要同步配置该项
 qbittorrent:

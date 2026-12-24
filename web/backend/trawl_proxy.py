@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import socket
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from threading import BoundedSemaphore, Thread
 from urllib.parse import urlencode, urlsplit
 
@@ -16,6 +16,7 @@ from flask import Flask, Response, abort, request
 from werkzeug.serving import WSGIRequestHandler, make_server
 
 from config import Config
+from web.backend import jackett_sites
 
 _LOCAL = tuple(
     ipaddress.ip_network(s)
@@ -71,7 +72,16 @@ def _root(value, *, service=False):
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _fetch(url, payload=None):
+def _read_body(response):
+    data = bytearray()
+    for chunk in response.iter_content(65536):
+        data.extend(chunk)
+        if len(data) > _MAX_BYTES:
+            abort(502)
+    return bytes(data)
+
+
+def _fetch(url, payload=None, *, check_response=None):
     # Do not forward request headers, cookies, proxy settings or dashboard credentials.
     with requests.Session() as client:
         client.trust_env = False
@@ -79,32 +89,19 @@ def _fetch(url, payload=None):
         with client.request(
             method, url, json=payload, stream=True, allow_redirects=False, timeout=(3, 25)
         ) as response:
+            if check_response is not None:
+                check_response(response, _read_body)
             if response.status_code != 200:
                 abort(502)
-            data = bytearray()
-            for chunk in response.iter_content(65536):
-                data.extend(chunk)
-                if len(data) > _MAX_BYTES:
-                    abort(502)
-            return bytes(data)
+            return _read_body(response)
 
 
-def create_app(config):
+def create_app(config, *, site=None):
     proxy = config["render_proxy"]
     pin = proxy.get("client")
     if pin is not None:
         pin = _private_peer(pin)
-    origin = _root(proxy.get("origin"))
-    service = _root(config.get("host"), service=True)
-    selector = proxy.get("ready_selector")
-    if not isinstance(selector, str) or not selector.strip() or len(selector) > 512:
-        raise ValueError("missing ready selector")
-    try:
-        ready = soupsieve.compile(selector)
-    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError) as exc:
-        raise ValueError("invalid ready selector") from exc
     app = Flask(__name__, static_folder=None)
-    slot = BoundedSemaphore(1)
 
     @app.before_request
     def restrict():
@@ -127,6 +124,27 @@ def create_app(config):
     @app.errorhandler(requests.RequestException)
     def upstream_error(error):
         return Response(status=504 if isinstance(error, requests.Timeout) else 502)
+
+    service = _root(config.get("host"), service=True)
+    if site is not None:
+        if site not in jackett_sites.ORIGINS:
+            raise ValueError("unknown indexer")
+        # The stock /scrape handler may interact with access challenges. Only
+        # the passive browser endpoint may receive an indexer URL.
+        parts = urlsplit(service)
+        browser = f"{parts.scheme}://{parts.hostname}:8193/row9/render"
+        jackett_sites.register(app, site, _fetch, browser)
+        return app
+
+    origin = _root(proxy.get("origin"))
+    selector = proxy.get("ready_selector")
+    if not isinstance(selector, str) or not selector.strip() or len(selector) > 512:
+        raise ValueError("missing ready selector")
+    try:
+        ready = soupsieve.compile(selector)
+    except (soupsieve.SelectorSyntaxError, NotImplementedError, RecursionError) as exc:
+        raise ValueError("invalid ready selector") from exc
+    slot = BoundedSemaphore(1)
 
     @app.get("/search")
     def search():
@@ -186,29 +204,48 @@ class _QuietHandler(WSGIRequestHandler):
         pass
 
 
+def _listeners(config, web_port):
+    proxy = config["render_proxy"]
+    sites = proxy.get("indexers", {})
+    if not isinstance(sites, dict) or set(sites) - jackett_sites.ORIGINS.keys():
+        raise ValueError("invalid indexers")
+    ports = dict(sites)
+    if not sites or proxy.get("origin") or proxy.get("ready_selector"):
+        ports[None] = proxy.get("port", 8713)
+    used = {web_port}
+    for port in ports.values():
+        if type(port) is not int or not 1024 <= port <= 65535 or port in used:
+            raise ValueError("invalid listener port")
+        used.add(port)
+    return {port: create_app(config, site=site) for site, port in ports.items()}
+
+
 @contextmanager
 def serve(config, web_port):
-    """Start and tear down the optional listener with the main Row 9 process."""
+    """Bind all configured Jackett listeners before accepting the first request."""
     proxy = config.get("render_proxy") if isinstance(config, dict) else None
     if not isinstance(proxy, dict) or proxy.get("enabled") is not True:
         yield None
         return
+    resources = ExitStack()
     try:
         bind = _private_peer(proxy.get("bind"))
-        port = proxy.get("port", 8713)
-        if type(port) is not int or not 1024 <= port <= 65535 or port == web_port:
-            raise ValueError("invalid listener port")
-        app = create_app(config)
-        server = make_server(bind, port, app, threaded=True, request_handler=_QuietHandler)
+        apps = _listeners(config, web_port)
+        servers = []
+        for port, app in apps.items():
+            server = make_server(bind, port, app, threaded=True, request_handler=_QuietHandler)
+            servers.append(resources.enter_context(server))
     except (ValueError, OSError):
-        logging.getLogger(__name__).error("TRAWL 内网渲染代理未启动，请检查地址、端口和就绪选择器")
+        resources.close()
+        logging.getLogger(__name__).error(
+            "Jackett 内网代理未启动，请检查站点、地址、端口和就绪选择器"
+        )
         yield None
         return
-    thread = Thread(target=server.serve_forever, name="row9-render-proxy", daemon=True)
-    with server:
-        thread.start()
-        try:
-            yield app
-        finally:
-            server.shutdown()
-            thread.join()
+    with resources:
+        for server in servers:
+            thread = Thread(target=server.serve_forever, name="row9-render-proxy", daemon=True)
+            thread.start()
+            resources.callback(thread.join)
+            resources.callback(server.shutdown)
+        yield next(iter(apps.values()))
