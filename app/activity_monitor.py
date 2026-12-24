@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.activity import ACTIVE, ActivityLog, Event, Task, hash_media, media_fields, optional
+from app.activity import ACTIVE, ActivityLog, Event, Task, can_handle_missing, hash_media, media_fields, optional
 from app.activity_episodes import is_pack, split_episodes
 from app.db.models import DownloadFileIdentity, DownloadOrder, TRANSFERHISTORY
 from app.download_media_identity import info_hash, tmdb_key
@@ -50,9 +50,13 @@ def _snapshot(client, kind, ids):
     return result
 
 
-def _watch_matches(store, source):
+def source_roots(source):
+    source = Path(source)
+    return {str(p) for p in (source, *source.parents) if p.parent != p}
+
+
+def task_matches(store, roots):
     """Match the content path reported by the client, never a guessed release name."""
-    roots = {str(p) for p in (source, *source.parents) if p.parent != p}
     with Session(store.engine) as db:
         jobs = db.query(Task).filter(
             Task.digest.isnot(None), Task.state.in_(ACTIVE + ("complete", "transfer_error", "identify")),
@@ -78,8 +82,13 @@ def _watch_matches(store, source):
                 location = os.path.normpath(row[2])
                 if location in roots:
                     matches.add((location, task.digest))
+    return matches
+
+
+def _watch_matches(store, source):
     from app.torrent_metadata import watch_matches
-    return matches | watch_matches(roots)
+    roots = source_roots(source)
+    return task_matches(store, roots) | watch_matches(roots)
 
 
 @optional
@@ -501,6 +510,28 @@ def _check_sorted(store):
                               "tmdbid": (row.get("ProviderIds") or {}).get("Tmdb"),
                               "versions": [source.get("Path") for source in row.get("MediaSources") or []]})
     _confirm_tasks(store, tasks, server, items)
+
+
+def handle_missing(store, task, downloader):
+    """Acknowledge a missing task without claiming it was removed or completed."""
+    if not can_handle_missing(task):
+        return False
+    client = downloader.activity_client(task.client)
+    if not client:
+        raise ConnectionError("下载器不可用")
+    # A present hash with an unknown state is still a live task.
+    digest = info_hash(task.digest)
+    if digest in _snapshot(client, task.client, [digest]):
+        return False
+    # The monitor can recover the task while the downloader is being queried.
+    with store.writer() as db:
+        current = db.query(Task).filter_by(id=task.id, owner=task.owner, latest=task.latest,
+                                           client=task.client, digest=task.digest, state="missing").first()
+        if not current:
+            return False
+        store.append(db, current, "handled", "手动确认，未改动下载和文件")
+        current.unread, current.read_batch, current.live = 0, None, None
+        return True
 
 
 def control_download(task, client, operation):

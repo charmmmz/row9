@@ -109,6 +109,8 @@ def init_system():
     update_config()
     # 检查配置文件
     check_config()
+    from app.activity_directory import backfill_directory_activity
+    backfill_directory_activity()
 
 
 def start_service():

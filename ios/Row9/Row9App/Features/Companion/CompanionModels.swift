@@ -438,6 +438,7 @@ struct InboxItem: Decodable, Identifiable {
     }
     let id, revision: Int
     let title, state: String
+    let canHandleMissing: Bool?
     let watchable: Bool?
     let delivery, watchUrl: String?
     var watchLink: URL? {
@@ -497,6 +498,7 @@ struct InboxItem: Decodable, Identifiable {
         case "running", "queued": ("pause", "暂停", "下载管理")
         case "paused": ("resume", "继续", "下载管理")
         case "awaiting": ("resume", "开始下载", "下载管理")
+        case "missing" where canHandleMissing == true: ("handle-missing", "标记为已处理", "下载管理")
         case "complete" where delivery == nil: ("organize", "立即整理", "媒体整理")
         case "sorted": ("sync", "同步片库", "我的媒体库")
         case "conflict" where conflict != nil: ("keep", "核对文件", "媒体整理")

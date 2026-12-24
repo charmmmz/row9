@@ -333,6 +333,92 @@ class ActivityTest(TestCase):
         self.assertEqual(self.client.get("/api/web/activity").status_code, 403)
         self.assertEqual(self.post("action", "sync", **record).status_code, 403)
 
+    def test_handle_missing_keeps_the_timeline_and_only_clears_the_selected_alert(self):
+        i = self.create()
+        self.store.observe(i, "missing")
+        self.digest = "b" * 40
+        other = self.create()
+        self.store.observe(other, "missing")
+        target = self.feed("?item=" + str(i))["items"][0]
+        self.assertTrue(target["canHandleMissing"])
+        record = dict(id=i, revision=target["revision"])
+        with patch("web.ui.Downloader") as dl:
+            client = dl.return_value.activity_client.return_value
+            client.get_torrents.return_value = ([], False)
+            self.assertEqual(self.post("action", "handle-missing", **record).json, {"saved": True})
+            self.assertEqual(self.post("action", "handle-missing", **record).status_code, 409)
+            client.get_torrents.assert_called_once_with(ids=["a" * 40])
+            self.assertEqual(len(client.method_calls), 1)
+        issues = self.feed("?tab=issues")
+        self.assertEqual((issues["issues"], issues["unread"]), (1, 1))
+        self.assertEqual([row["id"] for row in issues["items"]], [other])
+        self.assertFalse(self.feed("?tab=completed")["items"])
+        self.store.observe(i, "missing")
+        item = self.feed("?item=" + str(i))["items"][0]
+        self.assertEqual(item["state"], "handled")
+        self.assertFalse(item["unread"])
+        self.assertNotIn("canHandleMissing", item)
+        self.assertNotIn("removal", item)
+        self.assertEqual(item["events"][1:], target["events"])
+
+    def test_handle_missing_checks_scope_rights_and_revision_before_contacting_downloader(self):
+        i = self.create()
+
+        def handle():
+            return self.post("action", "handle-missing", id=i, revision=self.task(i).latest)
+
+        with patch("web.ui.Downloader") as dl:
+            self.assertEqual(handle().status_code, 409)
+            self.store.observe(i, "missing")
+            body = dict(id=i, revision=self.task(i).latest, operation="handle-missing")
+            self.assertEqual(self.client.post("/api/web/activity/action", json=body).status_code, 403)
+            self.assertEqual(self.post("action", "handle-missing", id=i, revision=body["revision"] - 1).status_code, 409)
+            self.user.pris = "订阅管理,媒体整理"
+            self.assertNotIn("canHandleMissing", self.feed()["items"][0])
+            self.assertEqual(handle().status_code, 403)
+            self.user.pris = "下载管理"
+            i = self.create("other")
+            self.store.observe(i, "missing")
+            self.assertEqual(handle().status_code, 409)
+            dl.return_value.activity_client.assert_not_called()
+
+    def test_handle_missing_rechecks_the_queue_and_rejects_concurrent_recovery(self):
+        i = self.create()
+        self.store.observe(i, "missing")
+        record = dict(id=i, revision=self.task(i).latest)
+        with patch("web.ui.Downloader") as dl:
+            client = dl.return_value.activity_client.return_value
+            client.get_torrents.return_value = ([], True)
+            failure = self.post("action", "handle-missing", **record)
+            self.assertEqual(failure.status_code, 503)
+            self.assertIn("核对下载队列", failure.json["msg"])
+            client.get_torrents.return_value = ([{"hash": self.digest, "state": "queuedDL"}], False)
+            self.assertEqual(self.post("action", "handle-missing", **record).status_code, 409)
+            self.assertEqual(self.task(i).state, "missing")
+
+            def recovered(ids):
+                self.store.observe(i, "running")
+                return [], False
+
+            client.get_torrents.side_effect = recovered
+            self.assertEqual(self.post("action", "handle-missing", **record).status_code, 409)
+            self.assertEqual(self.task(i).state, "running")
+
+    def test_personal_mobile_token_can_handle_missing_transmission_task(self):
+        self.kind = DownloaderType.TR.value
+        i = self.create()
+        self.store.observe(i, "missing")
+        with patch("web.security.token_user", return_value=self.user), patch(
+                "web.security.is_api_key_authorized", return_value=False), patch("web.ui.Downloader") as dl:
+            client = dl.return_value.activity_client.return_value
+            client.get_torrents.return_value = ([], False)
+            response = self.client.post("/api/v1/mobile/companion/activity/action",
+                                        json={"operation": "handle-missing", "id": i, "revision": self.task(i).latest},
+                                        headers={"Authorization": "personal"})
+            self.assertEqual(response.status_code, 200)
+            client.get_torrents.assert_called_once_with()
+        self.assertEqual(self.task(i).state, "handled")
+
     def test_snapshot_evidence_and_transfer_before_queue_removal(self):
         i = self.create()
         qb = Mock()

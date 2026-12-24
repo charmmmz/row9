@@ -12,7 +12,7 @@ struct TaskRecord: View {
     @State private var presentedFilm: CompanionFilm?
     @State private var update: InboxItem?
     @State private var message: String?
-    private enum Operation { case update, refresh }
+    private enum Operation { case update, refresh, handleMissing }
     @State private var operation: Operation?
     private var busy: Bool { operation != nil }
     @State private var files = false
@@ -161,12 +161,18 @@ struct TaskRecord: View {
             Group {
                 if let action = item.action, session.can(action.permission),
                    !(action.code == "keep" && session.activityTools && item.review == "conflict") {
-                    Button(submitted == item.revision ? "已提交" : action.name) {
+                    Button {
                         let snapshot = item
                         if action.code == "keep" {
                             conflict = snapshot
                         } else {
                             Task { await submit(action.code, snapshot: snapshot) }
+                        }
+                    } label: {
+                        if operation == .handleMissing {
+                            CinemaLoading("正在核对任务", iconOnly: true, tint: Cinema.paper)
+                        } else {
+                            Text(submitted == item.revision ? "已提交" : action.name)
                         }
                     }.disabled(submitted == item.revision)
                 } else if let url = item.watchLink, session.can("我的媒体库") {
@@ -247,7 +253,8 @@ struct TaskRecord: View {
 
     private func submit(_ operation: String, snapshot: InboxItem) async {
         guard !busy, snapshot.revision == item.revision else { return }
-        self.operation = .update
+        self.operation = operation == "handle-missing" ? .handleMissing : .update
+        message = nil
         defer { self.operation = nil }
         do {
             let _: CompanionReply = try await session.api.companion(
@@ -256,7 +263,7 @@ struct TaskRecord: View {
                     "id": snapshot.id, "revision": snapshot.revision, "operation": operation,
                 ])
             submitted = snapshot.revision
-            message = "已提交，等待服务端确认"
+            message = operation == "handle-missing" ? "已处理" : "已提交，等待服务端确认"
             await refresh()
         } catch {
             await refresh()

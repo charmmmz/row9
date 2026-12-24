@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   ChevronLeft,
+  CircleCheck,
   Copy,
   Files,
   FolderInput,
@@ -22,6 +23,7 @@ import ActivityTimeline from './ActivityTimeline.vue'
 import ActivityQueueLink from './ActivityQueueLink.vue'
 import Poster from './Poster.vue'
 import DownloadRing from './DownloadRing.vue'
+import LoadingStatus from './LoadingStatus.vue'
 
 const props = defineProps<{ item: Activity; marking: boolean; refresh: (item: Activity) => Promise<void> }>()
 defineEmits<{ mark: [operation: string]; back: []; details: [film: Film] }>()
@@ -35,6 +37,9 @@ const kind = ref(props.item.type)
 const tmdbid = ref('')
 const validID = computed(() => /^[1-9][0-9]{0,15}$/.test(tmdbid.value))
 const stage = computed(() => props.item.state)
+const canHandleMissing = computed(() =>
+  stage.value === 'missing' && props.item.canHandleMissing && allowed('下载管理'),
+)
 const indexedAt = computed(() => props.item.events.find((event) => event.kind === 'indexed')?.time ?? props.item.events[0].time)
 const picture = computed(() => !failed.value && imageUrl(props.item.backdrop))
 const action = computed(() => {
@@ -60,6 +65,7 @@ const info = computed(() => {
   if (stage.value === 'complete') return f.delivery === 'save' ? '仅下载，文件保留在下载目录' : f.delivery === 'link' ? '等待自动硬链接到片库' : '等待整理'
   if (stage.value === 'awaiting') return '已添加到下载器，等待开始'
   if (stage.value === 'sorted') return '等待媒体库同步'
+  if (canHandleMissing.value) return '标记后移出「待处理」，保留记录和文件'
   if (stage.value === 'missing') return '任务已离开队列，完成状态待核对'
   if (stage.value === 'unlinked') return '下载器未返回可核对的任务编号'
   if (stage.value === 'download_error') return '请在下载管理核对任务'
@@ -95,12 +101,9 @@ async function send(operation: string) {
       message.value = '已关联影片资料'
     } else {
       await request('activity/action', undefined, { operation, id: item.id, revision: item.revision })
-      message.value =
-        operation === 'sync'
-          ? '已请求同步，等待媒体服务器确认'
-          : operation === 'keep'
-            ? '已保留两个版本'
-            : '已提交，等待状态更新'
+      if (operation === 'sync') message.value = '已请求同步，等待媒体服务器确认'
+      else if (operation === 'keep') message.value = '已保留两个版本'
+      else if (operation !== 'handle-missing') message.value = '已提交，等待状态更新'
     }
     pane.value = 'log'
   } catch (e) {
@@ -177,6 +180,13 @@ async function send(operation: string) {
       <button class="pill" v-else-if="action" :disabled="pending" @click="send(action)">
         <component :is="icons[action]" />{{ stage === 'awaiting' ? '开始下载' : labels[action] }}
       </button>
+      <div v-else-if="canHandleMissing" class="result-actions">
+        <RouterLink class="pill secondary" :to="toolsLink">任务与文件</RouterLink>
+        <button type="button" class="pill" :disabled="pending" @click="send('handle-missing')">
+          <LoadingStatus v-if="pending" label="正在核对" />
+          <template v-else><CircleCheck />标记为已处理</template>
+        </button>
+      </div>
       <button v-else-if="item.conflict && stage === 'conflict'" class="pill" @click="pane = 'review'">
         <Files />核对文件
       </button>
@@ -487,6 +497,10 @@ async function send(operation: string) {
 .pill.secondary {
   background: var(--wash);
   color: var(--ink);
+}
+.pill .loading-status {
+  color: inherit;
+  font: inherit;
 }
 .pill:hover {
   opacity: 0.86;

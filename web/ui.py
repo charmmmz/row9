@@ -18,7 +18,7 @@ import log
 from app import activity_titles, library_search
 from app import row9_discovery
 from app.activity import ActivityLog, Task
-from app.activity_monitor import control_download, keep_both
+from app.activity_monitor import control_download, handle_missing, keep_both
 from app.db.media_db import MediaDb
 from app.db.models import TRANSFERHISTORY
 from app.downloader import Downloader
@@ -1234,11 +1234,12 @@ def library_sync():
 @access(DOWNLOAD, ORGANIZE, LIBRARY, mobile="activity/action", mobile_methods=("POST",))
 def activity_action():
     op, rid, revision = (request.json.get(k) for k in ("operation", "id", "revision"))
-    if op not in ("pause", "resume", "organize", "keep", "sync") or not all(
+    download_actions = ("pause", "resume", "handle-missing")
+    if op not in download_actions + ("organize", "keep", "sync") or not all(
         _activity_number(n) for n in (rid, revision)
     ):
         return {"msg": "无效的任务操作"}, 400
-    required = DOWNLOAD if op in ("pause", "resume") else LIBRARY if op == "sync" else ORGANIZE
+    required = DOWNLOAD if op in download_actions else LIBRARY if op == "sync" else ORGANIZE
     if required not in permissions(request_user()):
         return {"msg": "没有操作权限"}, 403
     store = ActivityLog()
@@ -1248,6 +1249,10 @@ def activity_action():
     if task is None:
         return {"msg": "任务已变更，请刷新动态"}, 409
     try:
+        if op == "handle-missing" and task.state == "missing":
+            if handle_missing(store, task, Downloader()):
+                return {"saved": True}
+            return {"msg": "任务状态已变化，请刷新动态并核对下载队列"}, 409
         if op == "sync" and task.state == "sorted":
             _start_sync(False)
             return {"submitted": True}, 202
@@ -1262,6 +1267,8 @@ def activity_action():
                 return {"submitted": True}, 202
     except Exception as exc:
         log.warn(f"【动态】操作失败：{type(exc).__name__}")
+        if op == "handle-missing" and isinstance(exc, ConnectionError):
+            return {"msg": "暂时无法核对下载队列，请稍后重试"}, 503
         return {"msg": "暂时无法执行，请检查服务或文件状态"}, 503
     return {"msg": "任务或文件已变化，请刷新动态"}, 409
 

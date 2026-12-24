@@ -110,6 +110,26 @@ struct CompanionTests {
         #expect(records.history.isEmpty)
     }
 
+    @Test func handlingMissingDownloadsRequiresServerSupportAndKeepsHistory() throws {
+        func task(_ state: String, _ flag: String) throws -> InboxItem {
+            try JSONDecoder().decode(InboxItem.self, from: Data("""
+                {"id":8,"title":"Hacks","state":"\(state)","revision":7,"unread":false,\(flag)
+                 "events":[{"kind":"\(state)","time":9},{"kind":"queued","time":7}]}
+                """.utf8))
+        }
+        let supported = #""canHandleMissing":true,"#
+        let missing = try task("missing", supported)
+        #expect(missing.action?.code == "handle-missing")
+        #expect(missing.action?.name == "标记为已处理")
+        #expect(missing.action?.permission == "下载管理")
+        #expect(try task("missing", "").action == nil)
+        #expect(try task("missing", #""canHandleMissing":false,"#).action == nil)
+        let handled = try task("handled", supported)
+        #expect(handled.action == nil)
+        #expect(handled.statusTitle == "已处理")
+        #expect(handled.timeline.map(\.title) == ["已处理", "排队中"])
+    }
+
     @Test func watchableActivityRequiresConfirmationAndKeepsTheOriginalMilestones() throws {
         let decoder = JSONDecoder()
         let row = try decoder.decode(InboxItem.self, from: Data("""

@@ -9,6 +9,7 @@ extension InboxItem {
                 progress.map { "\(Int($0))%" },
                 live.map { ByteCountFormatter.string(fromByteCount: Int64($0.speed), countStyle: .file) + "/s" })
         case "awaiting": return "订阅已命中，等待开始下载"
+        case "missing" where canHandleMissing == true: return "标记后移出「待处理」，保留记录和文件"
         case "missing": return "任务已离开队列，完成状态待核对"
         case "unlinked": return "下载器未返回可核对的编号"
         case "complete": return delivery == "save" ? "仅下载，文件保留在下载目录" : "等待整理"

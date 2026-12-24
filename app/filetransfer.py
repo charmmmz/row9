@@ -588,7 +588,9 @@ class FileTransfer:
             if outputs and not subtitles_started:
                 # A later file may have failed after earlier files were already committed.
                 subtitle_automation.transferred(outputs)
-            if in_path:
+            # The watcher records each successful file separately. Do not attach
+            # a mixed batch to a single task using the parent directory.
+            if in_path and not (in_from == SyncType.MON and outputs):
                 transferred(in_path, outputs, duplicates, not status or failed_count > len(duplicates),
                             directory_movie=duplicate_movie, identified=identified, digest=torrent_hash)
             if status:
@@ -970,6 +972,9 @@ class FileTransfer:
                     out_path=new_file if not bluray_disk_dir else None,
                     dest=dist_path,
                     media_info=media)
+                if in_from == SyncType.MON and new_file and not bluray_disk_dir:
+                    from app.activity_directory import directory_transferred
+                    directory_transferred(reg_path, new_file, media)
                 # 未识别手动识别或历史记录重新识别的批处理模式
                 if isinstance(episode[1], bool) and episode[1]:
                     # 未识别手动识别，更改未识别记录为已处理

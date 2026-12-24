@@ -49,6 +49,7 @@ export type DeliveryPlan = {
   destination?: string
 }
 export type Activity = {
+  canHandleMissing?: boolean
   formats?: Pick<Specs, 'resolution' | 'sound' | 'carrier' | 'enhanced'> & { effect?: string }
   plan?: DeliveryPlan
   removal?: { time: number; erase: boolean }

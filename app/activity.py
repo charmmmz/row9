@@ -17,7 +17,7 @@ import log
 from app.db.main_db import _Engine
 from app.db.models import ActivityEvent as Event, ActivityTask as Task, DownloadOrder, DOWNLOADMEDIAIDENTITY, TRANSFERUNKNOWN
 from app.download_media_identity import info_hash, tmdb_key
-from app.utils.types import DownloaderType, MediaType
+from app.utils.types import DownloaderType, MediaType, SyncType
 
 
 SHARED = "shared-subscription"
@@ -26,6 +26,12 @@ ACTIVE = ("submitted", "running", "queued", "paused", "awaiting")
 WORKING = ACTIVE + ("complete", "sorted", "copying")
 ISSUES = ("awaiting", "download_error", "missing", "unlinked", "transfer_error", "conflict", "identify")
 ALERTS = ("match", "ready") + ISSUES
+
+
+def can_handle_missing(task):
+    return (task.state == "missing" and task.owner != DIRECTORY
+            and task.client in (DownloaderType.QB.value, DownloaderType.TR.value)
+            and bool(info_hash(task.digest)))
 
 
 def optional(fn):
@@ -213,10 +219,10 @@ class ActivityLog:
             yield db
 
     @staticmethod
-    def append(db, task, kind, detail="", *, alert=True):
+    def append(db, task, kind, detail="", *, alert=True, at=None):
         if task.state == kind or task.state == "ready":
             return
-        event = Event(task=task.id, kind=kind, detail=detail, time=int(time.time()))
+        event = Event(task=task.id, kind=kind, detail=detail, time=int(time.time()) if at is None else at)
         db.add(event)
         db.flush()
         task.state, task.latest = kind, event.id
@@ -298,24 +304,26 @@ class ActivityLog:
                 return
             if task.state == "identify" and conflict and not json.loads(task.media).get("tmdbid"):
                 return
-            if files:
-                task.files = json.dumps(files, ensure_ascii=False)
-                if identified:
-                    media = json.loads(task.media)
-                    merge_media(media, identified)
-                    task.media = json.dumps(media, ensure_ascii=False)
             if conflict:
                 task.conflict = json.dumps(conflict, ensure_ascii=False)
                 self.append(db, task, "conflict", "目标文件已存在")
             elif failure:
                 self.append(db, task, "transfer_error", failure)
             elif files:
-                unknown = json.loads(task.media).get("_unknown")
-                if unknown:
-                    db.query(TRANSFERUNKNOWN).filter_by(
-                        ID=unknown, PATH=task.source, STATE="N").update({"STATE": "Y"})
-                task.conflict = None
-                self.append(db, task, "sorted", f"{len(files)} 个文件")
+                self.record_files(db, task, files, identified)
+
+    def record_files(self, db, task, files, identified=None, *, at=None):
+        """Finish a matched transfer in the same transaction as the ownership check."""
+        task.files = json.dumps(files, ensure_ascii=False)
+        media = json.loads(task.media)
+        if identified:
+            merge_media(media, identified)
+            task.media = json.dumps(media, ensure_ascii=False)
+        if unknown := media.get("_unknown"):
+            db.query(TRANSFERUNKNOWN).filter_by(
+                ID=unknown, PATH=task.source, STATE="N").update({"STATE": "Y"})
+        task.conflict = None
+        self.append(db, task, "sorted", f"{len(files)} 个文件", at=at)
 
     def ready(self, task_id, version, server, files=None, item_id=None, linked_at=None):
         """Remember early visibility without ending a download or changing its unread revision."""
@@ -347,7 +355,11 @@ class ActivityLog:
                 repeated = task.digest and db.query(Task.id).filter_by(
                     owner=task.owner, client=task.client, digest=task.digest, files=task.files, state="ready"
                 ).first()
-                self.append(db, task, "ready", server, alert=not repeated)
+                # A directory link alone may still point at a growing download.
+                directory_only = task.owner == DIRECTORY and media.get("origin") == SyncType.MON.value and not (
+                    db.query(Event.id).filter_by(task=task.id, kind="complete").first()
+                )
+                self.append(db, task, "ready", server, alert=not repeated and not directory_only)
             return True
 
     @staticmethod
@@ -403,7 +415,7 @@ class ActivityLog:
                 tasks = tasks.filter(Task.state.in_(WORKING), ~((Task.state == "complete") & saved_only))
             elif tab == "watchable":
                 # Also include existing confirmed downloads without rewriting their read state.
-                complete = db.query(Event).filter(Event.task == Task.id, Event.kind == "complete").exists()
+                complete = db.query(Event).filter(Event.task == Task.id, Event.kind == "complete").correlate(Task).exists()
                 tasks = tasks.filter(Task.state == "ready", ~saved_only, complete)
             elif tab == "issues":
                 tasks = tasks.filter(Task.state.in_(ISSUES))
@@ -412,8 +424,17 @@ class ActivityLog:
                 pack = (Task.state == "handled") & func.json_extract(Task.media, "$._episodes").isnot(None)
                 tasks = tasks.filter(Task.client.isnot(None), Task.client != "",
                                      Task.state.in_(("complete", "sorted", "ready", "copying")) | pack)
+            # Late imports retain their original dates. Keep the event ID as the
+            # public cursor and revision, even if the task has since advanced.
+            tasks = tasks.join(Event, Event.id == Task.latest)
             if before:
-                tasks = tasks.filter(Task.latest < before)
+                stamp = (self.scope(db, owner, admin, directory=files, downloads=downloads)
+                         .join(Event, Event.task == Task.id).filter(Event.id == before)
+                         .with_entities(Event.time).scalar())
+                if stamp is None:
+                    tasks = tasks.filter(Task.latest < before)
+                else:
+                    tasks = tasks.filter((Event.time < stamp) | ((Event.time == stamp) & (Task.latest < before)))
             if query:
                 fields = [func.json_extract(Task.media, "$." + key)
                           for key in ("title", "original_title", "year", "episode", "resolution")]
@@ -421,7 +442,7 @@ class ActivityLog:
                 if by_title is not None:
                     matches.append(by_title)
                 tasks = tasks.filter(or_(*matches))
-            rows = tasks.order_by(Task.latest.desc()).limit(limit + 1).all()
+            rows = tasks.order_by(Event.time.desc(), Task.latest.desc()).limit(limit + 1).all()
             result["more"] = len(rows) > limit
             rows = rows[:limit]
             timelines = {r.id: [] for r in rows}
@@ -445,6 +466,8 @@ class ActivityLog:
                         "unread": bool(r.unread), "shared": r.owner == SHARED and media.get("origin") != "下载识别",
                         "state": r.state, "watchable": watchable, "events": events, "client": r.client,
                         "live": json.loads(r.live) if r.live and r.state in ACTIVE else None}
+                if downloads and can_handle_missing(r):
+                    item["canHandleMissing"] = True
                 item["formats"] = {} if r.state == "ready" else declared_formats(media)
                 if library and r.state == "ready" and r.files and media.get("tmdbid"):
                     destinations[r.id] = json.loads(r.files)

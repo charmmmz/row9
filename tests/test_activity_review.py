@@ -203,6 +203,10 @@ class ReviewTest(ReviewFixture):
         with patch("app.filetransfer.Subtitle"):
             self.transfer.transfer_media(SyncType.MON, str(self.source), RmtMode.LINK, target_dir=str(self.library))
         self.assertTrue(self.source.samefile(self.target))
+        row, = self.feed("all")["items"]
+        self.assertEqual((row["state"], row["tmdbid"], row["files"]), ("sorted", "42", [self.target.name]))
+        self.assertTrue(row["directory"])
+        self.assertFalse(row["watchable"])
         notice = self.transfer.mediaserver.refresh_library_by_items.call_args.args[0]
         self.assertEqual([i["directory"] for i in notice], [str(self.target.parent)])
         self.assertEqual([i["filename"] for i in notice], [self.target.name])
