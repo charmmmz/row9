@@ -228,7 +228,7 @@ final class GlobalSearchStore {
             groups[source] = updated
         } catch {
             guard !Task.isCancelled, key == request, groups[source]?.requestID == id else { return }
-            groups[source]?.error = error.localizedDescription
+            if !error.isRequestCancellation { groups[source]?.error = error.displayMessage }
             groups[source]?.failedAppend = more
         }
     }

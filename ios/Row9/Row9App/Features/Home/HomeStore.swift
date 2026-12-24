@@ -625,7 +625,7 @@ final class ForYouStore {
             if error is CancellationError {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -659,7 +659,7 @@ final class ForYouStore {
             if error is CancellationError {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -692,7 +692,7 @@ final class ForYouStore {
             if error is CancellationError {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -704,7 +704,7 @@ final class ForYouStore {
         isLoading = true
         defer {
             loadingFeed = false
-            if Task.isCancelled && sections.isEmpty { didAttemptInitialLoad = false }
+            if sections.isEmpty && (Task.isCancelled || errorMessage != nil) { didAttemptInitialLoad = false }
             isLoading = false
         }
         do {
@@ -727,7 +727,7 @@ final class ForYouStore {
             if let urlError = error as? URLError, urlError.code == .cancelled {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 }
@@ -896,7 +896,7 @@ final class HomeFeaturedStore {
             if error is CancellationError {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -908,6 +908,7 @@ final class HomeFeaturedStore {
         isLoading = true
         isSwitching = movie != nil
         defer {
+            if movie == nil && (Task.isCancelled || errorMessage != nil) { didAttemptInitialLoad = false }
             isLoading = false
             isSwitching = false
         }
@@ -932,7 +933,7 @@ final class HomeFeaturedStore {
             if let urlError = error as? URLError, urlError.code == .cancelled {
                 return
             }
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 }
@@ -1041,6 +1042,7 @@ final class HomeStore {
     private(set) var hasMore = false
     private(set) var isLoading = false
     private(set) var isRefreshingItems = false
+    private(set) var failedLoadingMore = false
     var errorMessage: String?
 
     init(
@@ -1129,6 +1131,8 @@ final class HomeStore {
 
     private func load(page: Int, replacingExistingItems: Bool, generation: Int) async {
         let requested = currentFeedKey
+        errorMessage = nil
+        failedLoadingMore = false
         isLoading = true
         if replacingExistingItems {
             isRefreshingItems = true
@@ -1158,7 +1162,8 @@ final class HomeStore {
             }
 
             guard response.code == 0 else {
-                errorMessage = response.message ?? "Home feed failed."
+                failedLoadingMore = !replacingExistingItems
+                errorMessage = response.message ?? "暂时无法读取片单。"
                 return
             }
 
@@ -1173,24 +1178,12 @@ final class HomeStore {
             items.append(contentsOf: response.data.items.filter { seen.insert($0.exploreKey).inserted })
             errorMessage = nil
         } catch {
-            if Self.isCancellation(error) {
-                return
-            }
+            guard generation == loadGeneration, requested == currentFeedKey,
+                  !Task.isCancelled, !error.isRequestCancellation else { return }
             print("[HomeStore] feed load failed group=\(selectedGroup.rawValue) filter=\(selectedFilter.rawValue) page=\(page) error=\(error.localizedDescription)")
-            errorMessage = error.localizedDescription
+            failedLoadingMore = !replacingExistingItems
+            errorMessage = error.displayMessage
         }
-    }
-
-    private static func isCancellation(_ error: Error) -> Bool {
-        if error is CancellationError {
-            return true
-        }
-
-        if let urlError = error as? URLError {
-            return urlError.code == .cancelled
-        }
-
-        return false
     }
 
     private func defaultFilter(for group: HomeFeedGroup) -> HomeFeedFilter {

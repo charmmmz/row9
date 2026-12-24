@@ -48,7 +48,17 @@ struct HomeView: View {
         return items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: companion.can("我的媒体库")) }
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if let issue = companion?.initialConnectionIssue, store.errorMessage != nil,
+           store.items.isEmpty, forYouStore.lineup.isEmpty, forYouStore.inProgress.isEmpty,
+           forYouStore.festival == nil, featuredStore.movie == nil, playbackStore.sessions.isEmpty {
+            ServerUnavailableView(issue: issue)
+        } else {
+            feed
+        }
+    }
+
+    private var feed: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if !forYouStore.lineup.isEmpty || forYouStore.canUndoFeedback {
@@ -177,11 +187,8 @@ struct HomeView: View {
                        region: store.selectedGroup == .popular ? regionTitle : nil,
                        select: selectFeed, onRegionTap: { isShowingRegionSheet = true })
 
-            if let errorMessage = store.errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if let errorMessage = store.errorMessage, !store.failedLoadingMore {
+                ServerNotice(message: errorMessage) { await store.loadInitial() }
                     .padding(.horizontal)
             }
 
@@ -211,6 +218,10 @@ struct HomeView: View {
                     }
                 )
                 .id(store.loadedFeedKey)
+                if let errorMessage = store.errorMessage, store.failedLoadingMore {
+                    ServerNotice(message: errorMessage) { await store.loadMore() }
+                        .padding()
+                }
             }
         }
     }

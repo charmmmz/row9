@@ -1369,6 +1369,26 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(store.items.map(\.id), ["1", "2"])
     }
 
+    func testOfflineRefreshAndPageRetryPreserveExistingFilms() async {
+        let api = HomeAPISpy()
+        api.pages = [[makeItem(id: "1", title: "First")], [makeItem(id: "2", title: "Second")]]
+        let store = HomeStore(api: api, regionStorage: InMemoryHomeRegionStorage())
+        await store.loadInitial()
+        api.error = URLError(.timedOut)
+        await store.loadInitial()
+        XCTAssertEqual(store.items.map(\.id), ["1"])
+        XCTAssertTrue(store.errorMessage?.contains("连接超时") == true)
+        XCTAssertFalse(store.failedLoadingMore)
+        await store.loadMore()
+        XCTAssertTrue(store.failedLoadingMore)
+        XCTAssertEqual(store.page, 1)
+        api.error = nil
+        await store.loadMore()
+        XCTAssertEqual(store.items.map(\.id), ["1", "2"])
+        XCTAssertNil(store.errorMessage)
+        XCTAssertFalse(store.failedLoadingMore)
+    }
+
     func testCancelledInitialLoadDoesNotSurfaceError() async {
         let api = HomeAPISpy()
         api.error = URLError(.cancelled)

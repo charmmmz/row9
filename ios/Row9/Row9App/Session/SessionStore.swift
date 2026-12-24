@@ -239,7 +239,7 @@ final class SessionStore {
             let response = try await loginHandler(serverURL, username, password, remember)
             guard workspaceID == workspace, !Task.isCancelled else { return }
             guard response.code == 0, response.success else {
-                errorMessage = response.message ?? "Login failed."
+                errorMessage = response.message ?? "登录失败，请检查用户名和密码。"
                 return
             }
 
@@ -268,7 +268,8 @@ final class SessionStore {
                 revoke(replaced)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            guard !Task.isCancelled, !error.isRequestCancellation else { return }
+            errorMessage = error.displayMessage
         }
     }
 

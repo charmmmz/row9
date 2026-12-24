@@ -33,6 +33,7 @@ final class SubscriptionsStore {
     func load(refresh: Bool = false) async {
         revision += 1
         let request = revision
+        errorMessage = nil
         isLoading = true
         isLoadingSchedule = false
         defer {
@@ -52,8 +53,8 @@ final class SubscriptionsStore {
             isLoading = false
             await loadSchedule(refresh: refresh, request: request)
         } catch {
-            guard request == revision, !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
+            guard request == revision, !Task.isCancelled, !error.isRequestCancellation else { return }
+            errorMessage = error.displayMessage
         }
     }
 
@@ -158,7 +159,7 @@ final class SubscriptionsStore {
             errorMessage = nil
             await load()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 

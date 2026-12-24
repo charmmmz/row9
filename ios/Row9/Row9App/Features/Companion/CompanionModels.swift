@@ -588,7 +588,13 @@ final class CompanionSession {
     private(set) var logoPreload = false
     private(set) var subtitleManagement = false
     private(set) var subtitleCenter = false
-    private(set) var connectionError: String?
+    private var connectionFailure: Error?
+    private(set) var isConnecting = false
+    var connectionError: String? { connectionFailure?.displayMessage }
+    var initialConnectionIssue: ServerConnectionIssue? {
+        guard permissions == nil, !legacy, let connectionFailure else { return nil }
+        return ServerConnectionIssue(connectionFailure)
+    }
     private(set) var unread = 0
     private(set) var revision = 0
     private(set) var changes = 0
@@ -600,6 +606,8 @@ final class CompanionSession {
     }
 
     func connect() async {
+        isConnecting = true
+        defer { isConnecting = false }
         struct Access: Decodable {
             let favorites: Bool?
             let watchLater: Bool?
@@ -641,7 +649,7 @@ final class CompanionSession {
             releaseCalendar = access.releaseCalendar == true && can("订阅管理")
             subscriptionSettings = access.subscriptionSettings == true && can("资源搜索") && can("订阅管理")
             legacy = false
-            connectionError = nil
+            connectionFailure = nil
             if !hasInbox { unread = 0 }
         } catch NastoolAPIError.httpStatus(404), NastoolAPIError.httpStatus(405) {
             legacy = true
@@ -664,16 +672,16 @@ final class CompanionSession {
             subscriptionSettings = false
             permissions = nil
             unread = 0
-            connectionError = nil
+            connectionFailure = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !error.isRequestCancellation else { return }
             canWatchLater = false
             subtitleManagement = false
             subtitleCenter = false
             releaseCalendar = false
             subscriptionSettings = false
             watchLater.setAccess(false)
-            connectionError = error.localizedDescription
+            connectionFailure = error
             if case NastoolAPIError.authorizationFailure = error {
                 permissions = nil
                 legacy = false

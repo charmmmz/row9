@@ -3,6 +3,48 @@ import XCTest
 
 @MainActor
 final class SessionStoreTests: XCTestCase {
+    func testConnectionMessagesDistinguishOfflineTimeoutAndSecureConnection() {
+        XCTAssertEqual(ServerConnectionIssue(URLError(.notConnectedToInternet)), .offline)
+        XCTAssertEqual(ServerConnectionIssue(URLError(.cannotFindHost)), .unreachable)
+        XCTAssertEqual(ServerConnectionIssue(URLError(.networkConnectionLost)), .interrupted)
+        XCTAssertEqual(ServerConnectionIssue(URLError(.serverCertificateUntrusted)), .secureConnection)
+        XCTAssertEqual(ServerConnectionIssue(URLError(.timedOut)), .timeout)
+        XCTAssertEqual(ServerConnectionIssue(NastoolAPIError.httpStatus(504)), .timeout)
+        XCTAssertEqual(ServerConnectionIssue(NastoolAPIError.httpStatus(502)), .unavailable)
+        XCTAssertNil(ServerConnectionIssue(NastoolAPIError.httpStatus(401)))
+        XCTAssertNil(ServerConnectionIssue(URLError(.cancelled)))
+        XCTAssertEqual(NastoolAPIError.authorizationFailure("密码错误").displayMessage, "密码错误")
+    }
+
+    func testConnectionFailureKeepsSavedLoginAndCanSwitchServers() async throws {
+        let vault = TestCredentialStore()
+        let url = try XCTUnwrap(ServerAddress.parse("home.example:8443"))
+        try vault.save(StoredCredentials(serverURL: url, token: "saved", apiKey: "", username: "test"))
+        let session = SessionStore(credentialStore: vault, session: sessionForLogout())
+        try session.restore()
+        let companion = CompanionSession(api: try XCTUnwrap(session.apiClient))
+        await companion.connect()
+        XCTAssertEqual(companion.initialConnectionIssue, .offline)
+        XCTAssertFalse(companion.isConnecting)
+        XCTAssertTrue(session.isAuthenticated)
+        try session.disconnect()
+        XCTAssertFalse(session.isAuthenticated)
+        try session.reconnect(url)
+        XCTAssertEqual(session.credentials?.token, "saved")
+    }
+
+    func testLoginNetworkErrorIsReadableAndCancelledRequestIsSilent() async throws {
+        let url = try XCTUnwrap(ServerAddress.parse("home.example:8443"))
+        let sessions = SessionStore(credentialStore: TestCredentialStore()) { _, user, _, _ in
+            throw URLError(user == "first" ? .cannotConnectToHost : .cancelled)
+        }
+        await sessions.login(serverURL: url, username: "first", password: "test")
+        XCTAssertEqual(sessions.errorMessage, "无法连接服务器。请检查网络，并确认服务器正在运行。")
+        await sessions.login(serverURL: url, username: "second", password: "test")
+        XCTAssertNil(sessions.errorMessage)
+        XCTAssertFalse(sessions.isLoading)
+    }
+
     private func sessionForLogout() -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [OfflineLogout.self]

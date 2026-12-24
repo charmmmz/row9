@@ -36,7 +36,7 @@ final class SettingsStore {
                 errorMessage = response.message ?? "无法读取设置，请重试。"
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
         isLoading = false
     }
@@ -48,7 +48,7 @@ final class SettingsStore {
             let response = try await api.testConfig(command: service.testCommand)
             testResults[service.id] = response.isSuccess
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
             testResults[service.id] = false
         }
         testingServiceIDs.remove(service.id)
@@ -60,7 +60,7 @@ final class SettingsStore {
             if result.isSuccess { await load() }
             else { errorMessage = result.message ?? "未能更改默认下载设置。" }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -70,7 +70,7 @@ final class SettingsStore {
             if result.isSuccess { await load() }
             else { errorMessage = result.message ?? "未能更改通知渠道。" }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 
@@ -100,7 +100,7 @@ final class SettingsStore {
                 await load()
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.displayMessage
         }
     }
 }
@@ -393,10 +393,7 @@ struct SettingsView: View {
                 default:
                     if let store {
                         if let error = store.errorMessage {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(error).foregroundStyle(Cinema.accent)
-                                Button("重新读取") { Task { await store.load() } }.disabled(store.isLoading)
-                            }
+                            ServerNotice(message: error) { await store.load() }.disabled(store.isLoading)
                         }
                         if let settings = store.settings {
                             serverPage(page, settings, store)

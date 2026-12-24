@@ -422,11 +422,7 @@ struct ActivityInbox: View {
     }
 
     private func retry(_ text: String, work: @escaping @MainActor () async -> Void) -> some View {
-        HStack {
-            Text(text).font(.footnote).foregroundStyle(Cinema.accent)
-            Spacer()
-            Button("重试") { Task { await work() } }.font(.subheadline)
-        }.padding()
+        ServerNotice(message: text, retry: work).padding()
     }
 
     private func loadFiles() async {
@@ -453,7 +449,7 @@ struct ActivityInbox: View {
             undo = try await session.mark(undo == nil ? "all" : "undo", at: page.revision, batch: undo)
             selected = nil
             await load()
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.displayMessage }
     }
 
     private func load(next: Bool = false, keep: Bool = false, pulled: Bool = false) async {
@@ -484,7 +480,7 @@ struct ActivityInbox: View {
             session.observe(result)
             error = nil
         } catch {
-            if !Task.isCancelled && requestID == id { self.error = error.localizedDescription }
+            if !Task.isCancelled, !error.isRequestCancellation, requestID == id { self.error = error.displayMessage }
         }
     }
 }

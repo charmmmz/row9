@@ -4,6 +4,32 @@ import XCTest
 
 final class NastoolAPIClientTests: XCTestCase {
     @MainActor
+    func testReconnectingRestoresPermissionsAndLaterTimeoutKeepsWorkspace() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let session = CompanionSession(api: api)
+        MockURLProtocol.requestHandler = { request in try authReply(request, 503, "Unavailable") }
+        await session.connect()
+        XCTAssertEqual(session.initialConnectionIssue, .unavailable)
+        MockURLProtocol.requestHandler = { request in try authReply(request, 200, #"{"permissions":["探索"]}"#) }
+        await session.connect()
+        XCTAssertNil(session.connectionError)
+        XCTAssertTrue(session.can("探索"))
+        MockURLProtocol.requestHandler = { _ in throw URLError(.timedOut) }
+        await session.connect()
+        XCTAssertNil(session.initialConnectionIssue)
+        XCTAssertTrue(session.can("探索"))
+        XCTAssertTrue(session.connectionError?.contains("连接超时") == true)
+    }
+
+    @MainActor
     func testDiscoveryPreloadsTaggedArtworkIntoTheFirstDetailPresentation() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

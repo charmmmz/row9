@@ -81,8 +81,7 @@ struct LoginView: View {
                             case let .login(url): loginForm(url)
                             }
                             if let message = validationMessage ?? sessionStore.errorMessage {
-                                Text(message).font(.subheadline).foregroundStyle(Cinema.accent)
-                                    .multilineTextAlignment(.center)
+                                ServerNotice(message: message)
                             }
                         }
                         .disabled(sessionStore.isLoading)
@@ -333,7 +332,7 @@ struct LoginView: View {
             Toggle("记住登录凭证", isOn: $remember)
                 .font(.subheadline).tint(Cinema.vermilion)
             primaryButton("登录", enabled: canSubmit, action: signIn).accessibilityIdentifier("Sign In")
-            if field == nil {
+            if field == nil && sessionStore.errorMessage == nil {
                 Text(remember ? "凭证存入本机钥匙串，连接支持的服务器时自动续期。" : "仅记住服务器和用户名，下次需要重新登录。")
                     .foregroundStyle(Cinema.quiet).multilineTextAlignment(.center).font(.footnote)
             }

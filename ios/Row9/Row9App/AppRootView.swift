@@ -40,8 +40,8 @@ struct AppRootView: View {
                         guard scenePhase == .active else { return }
                         let previous = sessionStore.workspaceID
                         let result: ViewingStatus? = try? await api.postForm(path: "/api/v1/mobile/viewing")
-                        guard !Task.isCancelled, previous == sessionStore.workspaceID else { return }
-                        let version = result?.data.version
+                        guard !Task.isCancelled, previous == sessionStore.workspaceID, let result else { return }
+                        let version = result.data.version
                         if let old = viewingVersion, old != version {
                             sessionStore.refreshWorkspace()
                         }
@@ -131,6 +131,9 @@ private struct CinemaWorkspace: View {
                 guard scenePhase == .active else { return }
                 await companion.connect()
                 if companion.legacy { await inbox.load() }
+            }
+            .task(id: scenePhase == .active && companion.hasInbox) {
+                guard scenePhase == .active else { return }
                 while companion.hasInbox && !Task.isCancelled {
                     await companion.syncBadge()
                     do { try await Task.sleep(for: .seconds(45)) } catch { return }
@@ -224,7 +227,7 @@ private struct CinemaWorkspace: View {
                     } else {
                         ToolbarItem(placement: .topBarLeading) { CinemaLettering(height: 36) }
                     }
-                    if tab == .home {
+                    if tab == .home && companion.initialConnectionIssue == nil {
                         ToolbarItem(placement: .topBarTrailing) {
                             TonightButton(store: recommendations, api: api)
                         }
@@ -274,13 +277,16 @@ private struct CinemaWorkspace: View {
 
     @ViewBuilder private func page(_ tab: AppTab) -> some View {
         if tab != .home && tab != .subscriptions && !companion.legacy && companion.permissions == nil {
-            if let message = companion.connectionError {
+            if let issue = companion.initialConnectionIssue {
+                ServerUnavailableView(issue: issue)
+            } else if let message = companion.connectionError {
                 ContentUnavailableView {
                     Label("无法连接服务", systemImage: "exclamationmark.icloud")
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("重新连接") { Task { await companion.connect(); await companion.syncBadge() } }
+                    Button("重新连接") { Task { await companion.connect() } }
+                        .disabled(companion.isConnecting)
                 }
             } else {
                 CinemaLoading("正在连接服务")

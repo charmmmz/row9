@@ -37,7 +37,16 @@ struct SubscriptionsView: View {
         self.companion = companion
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if let issue = companion?.initialConnectionIssue, store.errorMessage != nil,
+           store.movies.isEmpty, store.tvShows.isEmpty, feed == nil {
+            ServerUnavailableView(issue: issue)
+        } else {
+            calendar
+        }
+    }
+
+    private var calendar: some View {
         content
             .task(id: companion?.changes) { await store.load() }
             .task(id: "\(enabled)-\(monthKey)-\(retry)-\(companion?.changes ?? 0)-\(history)") {
@@ -74,12 +83,8 @@ struct SubscriptionsView: View {
             Divider().padding(.horizontal, 18)
             if filter != "missing" { tools }
             if let message = store.errorMessage {
-                HStack {
-                    Text(message).foregroundStyle(Cinema.accent)
-                    Spacer()
-                    Button("重试") { Task { await store.load(refresh: true) } }.disabled(store.isLoading)
-                }
-                .font(.subheadline).padding(.horizontal, 18).frame(minHeight: 44)
+                ServerNotice(message: message) { await store.load(refresh: true) }
+                    .padding(.horizontal, 18)
             }
             if filter == "schedule" {
                 SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries,

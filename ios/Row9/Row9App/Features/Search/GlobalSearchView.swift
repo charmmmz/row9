@@ -231,10 +231,7 @@ struct GlobalSearchView: View {
                 }
             }.padding(.horizontal, 10)
             if let error = group.error {
-                VStack(spacing: 6) {
-                    Text(error).font(.footnote).foregroundStyle(Cinema.quiet)
-                    Button("重新加载") { Task { await store.load(source, more: group.failedAppend) } }
-                }.frame(maxWidth: .infinity).padding()
+                ServerNotice(message: error) { await store.load(source, more: group.failedAppend) }.padding()
             } else if group.loading == .more {
                 CinemaLoading("正在加载更多").frame(maxWidth: .infinity).padding()
             } else if !section.showAll && group.cursor != nil {

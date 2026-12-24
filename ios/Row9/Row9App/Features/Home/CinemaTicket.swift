@@ -43,7 +43,7 @@ private enum TicketInk {
                                       startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
-private struct PerforatedPaper: ViewModifier {
+struct PerforatedPaper: ViewModifier {
     let vertical: Bool
     let fold: CGFloat
     let radius: CGFloat

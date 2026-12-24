@@ -2,6 +2,22 @@ import XCTest
 
 @MainActor
 final class LoginSmokeUITests: XCTestCase {
+    func testOfflineLaunchCanRetryAndReturnToSavedServers() {
+        let app = XCUIApplication()
+        app.launchEnvironment["ROW9_UI_TESTING"] = "1"
+        app.launchEnvironment["ROW9_TEST_OFFLINE"] = "1"
+        app.launch()
+        let title = app.staticTexts["无法连接服务器"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "无法连接服务器").count, 1)
+        XCTAssertFalse(app.staticTexts["暂无影片"].exists)
+        app.buttons["重新连接"].tap()
+        XCTAssertTrue(app.buttons["重新连接"].waitForExistence(timeout: 5))
+        app.buttons["切换服务器"].tap()
+        XCTAssertTrue(app.staticTexts["已保存的服务器"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "home.example.com")).firstMatch.exists)
+    }
+
     func testSavedServerSelectionAndRemoval() {
         let app = XCUIApplication()
         app.launchEnvironment["ROW9_UI_TESTING"] = "1"

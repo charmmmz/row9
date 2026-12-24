@@ -229,10 +229,7 @@ struct FilmBrowser: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
         }
         if let message = group.message {
-            VStack {
-                Text(message).font(.footnote).foregroundStyle(Cinema.accent)
-                Button("重新加载") { Task { await fetch(group, local: local) } }
-            }.padding()
+            ServerNotice(message: message) { await fetch(group, local: local) }.padding()
         }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(films) { film in
@@ -299,7 +296,9 @@ struct FilmBrowser: View {
                 }
             }
         } catch {
-            if !Task.isCancelled, id == group.requestID, term == query { group.message = error.localizedDescription }
+            if !Task.isCancelled, !error.isRequestCancellation, id == group.requestID, term == query {
+                group.message = error.displayMessage
+            }
         }
     }
 }
