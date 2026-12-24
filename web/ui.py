@@ -721,7 +721,8 @@ def film_info(kind, mid):
     if kind not in ("MOV", "TV") or not re.fullmatch(r"(DB:)?[1-9][0-9]{0,15}", mid):
         return {"msg": "无效的影片编号"}, 400
     try:
-        data = catalog(kind, mid, portraits=request.endpoint == "ui.film_info" or request.args.get("portraits") == "1")
+        data = catalog(kind, mid, portraits=request.endpoint == "ui.film_info" or request.args.get("portraits") == "1",
+                       logo_only=request.args.get("fields") == "logo")
         if data:
             return data
     except Exception as err:
@@ -758,7 +759,7 @@ def film_library(kind, mid):
     try:
         return holdings(kind, mid, item, int(season), ORGANIZE in permissions(request_user()),
                         LIBRARY_TYPES["movie" if kind == "MOV" else "series"],
-                        metadata=request.args.get("metadata") == "1")
+                        metadata=request.args.get("metadata") == "1", logo_only=request.args.get("fields") == "logo")
     except Exception as err:
         log.warn(f"【影片详情】无法核对馆藏：{type(err).__name__}")
         return {"msg": "无法核对馆藏，请稍后重试"}, 503

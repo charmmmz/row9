@@ -167,10 +167,10 @@ struct TransferDetail: View {
         let movie = record.flatMap(CompanionFilm.init(task:)) ?? job.task.mediaDetailItem.map(CompanionFilm.init(home:))
         let formats = job.advertisedFormats(record: record)
         let year = job.task.year?.filmText ?? record?.year ?? ""
-        let cover = FilmBanner(api: session.api, image: job.task.imagePath?.filmText ?? record?.image,
+        let episode = job.info?.episode?.filmText ?? record?.episode
+        let cover = FilmBanner(session: session, film: movie, image: job.task.imagePath?.filmText ?? record?.image,
                                backdrop: job.info?.backdrop?.filmText ?? record?.backdrop, original: record?.original_title,
-                               title: job.title, subtitle: year, kind: movie?.kind, formats: formats,
-                               showsDetailLink: movie != nil)
+                               title: job.task.displayTitle, subtitle: filmLine(year, episode), formats: formats)
         return Group {
             if let movie {
                 Button { film = movie } label: { cover.contentShape(Rectangle()) }

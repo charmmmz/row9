@@ -21,6 +21,7 @@ import { activityFilm } from './filmCommands'
 import { activityLabel, status, task, day, labels, volume, toolsLink, type Activity } from './activity'
 import ActivityTimeline from './ActivityTimeline.vue'
 import ActivityQueueLink from './ActivityQueueLink.vue'
+import TaskHeading from './TaskHeading.vue'
 import Poster from './Poster.vue'
 import DownloadRing from './DownloadRing.vue'
 import LoadingStatus from './LoadingStatus.vue'
@@ -137,7 +138,7 @@ async function send(operation: string) {
         <Poster class="art-print" :src="item.image" />
       </template>
       <div class="caption">
-        <em v-if="item.original_title && item.original_title !== item.title">{{ item.original_title }}</em>
+        <em v-if="!film && item.original_title && item.original_title !== item.title">{{ item.original_title }}</em>
         <h2>
           <button
             v-if="film"
@@ -146,7 +147,10 @@ async function send(operation: string) {
             aria-haspopup="dialog"
             :aria-label="item.title + ' 影片详情'"
             @click="$emit('details', film)"
-          >{{ item.title }} <ArrowUpRight aria-hidden="true" /></button>
+          >
+            <TaskHeading :key="film.type + ':' + film.tmdbid" :film="film" />
+            <ArrowUpRight aria-hidden="true" />
+          </button>
           <template v-else>{{ item.title }}</template>
         </h2>
         <div class="film-spec">
@@ -373,7 +377,11 @@ async function send(operation: string) {
   color: inherit;
   font: inherit;
   text-align: left;
-  display: inline;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 6px;
+  max-width: 100%;
   overflow-wrap: anywhere;
   text-shadow: inherit;
   transform: none;
@@ -394,7 +402,8 @@ async function send(operation: string) {
   outline-offset: -4px;
 }
 .film-link svg {
-  vertical-align: middle;
+  flex: none;
+  margin-bottom: .2em;
   width: 0.55em;
   height: 0.55em;
 }

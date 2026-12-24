@@ -51,6 +51,77 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testTaskBannerPrefersLibraryArtAndFallsBackWithoutReadingEpisodes() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data(
+            #"{"key":"TV:42","title":"Example","tmdbid":"42","type":"TV","season":3}"#.utf8))
+        let target = try XCTUnwrap(FilmLogoTarget(film, library: true))
+        let restricted = try XCTUnwrap(FilmLogoTarget(film, library: false))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 60)).pngData { context in
+            context.fill(CGRect(x: 4, y: 4, width: 192, height: 52))
+        }
+        let session = CompanionSession(api: api)
+        let cache = session.filmLogos
+        func bannerSizes() -> [CGSize] {
+            [320, 390, 480, 768].flatMap { width in
+                [ColorScheme.light, .dark].map { scheme in
+                    let banner = FilmBanner(session: session, film: film, image: "/poster", backdrop: nil,
+                                            original: "Original series title", title: film.title, subtitle: "2021 · S03E04")
+                    return UIHostingController(rootView: banner.environment(\.colorScheme, scheme))
+                        .sizeThatFits(in: CGSize(width: width, height: 900))
+                }
+            }
+        }
+        let before = bannerSizes()
+        var paths: [String] = []
+        var missing = false
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            paths.append(url.lastPathComponent)
+            switch url.path {
+            case "/api/v1/mobile/companion/films/TV/42/library":
+                XCTAssertTrue(url.query?.contains("fields=logo") == true)
+                return try authReply(request, 200, #"{"metadata":{"logo":"/mediaserver/image?item_id=series&image_type=Logo&tag=one"}}"#)
+            case "/api/v1/mobile/companion/films/TV/42/info":
+                XCTAssertEqual(url.query, "fields=logo")
+                return try authReply(request, 200, #"{"logo":"/tmdb/logo?kind=TV&id=42&original=en&lang=zh"}"#)
+            case "/mediaserver/image", "/tmdb/logo":
+                if missing && url.path == "/mediaserver/image" { return try authReply(request, 204, "") }
+                return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                     headerFields: ["Content-Type": "image/png"])), png)
+            default:
+                XCTFail("Unexpected request \(url.path)")
+                return try authReply(request, 404, "")
+            }
+        }
+        let local = await cache.taskLogo(target, using: api)
+        XCTAssertNotNil(local)
+        let repeated = await cache.taskLogo(target, using: api)
+        XCTAssertTrue(repeated === local)
+        XCTAssertEqual(paths, ["library", "image"])
+        paths.removeAll()
+        let online = await cache.taskLogo(restricted, using: api)
+        XCTAssertNotNil(online)
+        XCTAssertEqual(paths, ["info", "logo"])
+        XCTAssertEqual(bannerSizes(), before)
+        cache.forget(target.key)
+        missing = true
+        paths.removeAll()
+        let fallback = await cache.taskLogo(target, using: api)
+        XCTAssertNotNil(fallback)
+        XCTAssertEqual(paths, ["library", "image", "info", "logo"])
+    }
+
+    @MainActor
     func testFilmTasksRequestHistoryAndRenderWithoutPersonalActivity() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

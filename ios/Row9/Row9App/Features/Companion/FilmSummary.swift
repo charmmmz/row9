@@ -8,7 +8,8 @@ extension CompanionFilm {
 
 struct FilmLogoTarget: Hashable, Sendable {
     let key: String
-    let fields: [String]
+    let kind, mid, item: String
+    var fields: [String] { [kind, mid, item] }
     let library: Bool
 
     init?(_ film: CompanionFilm, library: Bool) {
@@ -19,7 +20,9 @@ struct FilmLogoTarget: Hashable, Sendable {
               item.isEmpty || item.wholeMatch(of: /[A-Za-z0-9-]{1,128}/) != nil else { return nil }
         self.library = library
         key = film.logoKey(library: library, legacy: false)
-        fields = [film.type, mid, item]
+        kind = film.type
+        self.mid = mid
+        self.item = item
     }
 
     func url(_ path: String, baseURL: URL) -> URL? {
@@ -28,11 +31,11 @@ struct FilmLogoTarget: Hashable, Sendable {
               let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         if path.hasPrefix("/mediaserver/") {
             guard query.contains(where: { $0.name == "tag" && $0.value?.isEmpty == false }),
-                  fields[2].isEmpty || query.contains(URLQueryItem(name: "item_id", value: fields[2]))
+                  item.isEmpty || query.contains(URLQueryItem(name: "item_id", value: item))
             else { return nil }
         } else {
-            guard query.contains(URLQueryItem(name: "kind", value: fields[0])),
-                  query.contains(URLQueryItem(name: "id", value: fields[1])) else { return nil }
+            guard query.contains(URLQueryItem(name: "kind", value: kind)),
+                  query.contains(URLQueryItem(name: "id", value: mid)) else { return nil }
         }
         return url
     }
@@ -97,6 +100,29 @@ final class FilmLogoCache {
         guard let active = pending[key] else { return nil }
         let image = await active.task.value
         return pending[key]?.task == active.task ? image : cached(key)
+    }
+
+    func taskLogo(_ target: FilmLogoTarget, using api: NastoolAPIClient) async -> UIImage? {
+        struct Artwork: Decodable { let logo: String? }
+        struct Library: Decodable { let metadata: Artwork? }
+        let kind = target.kind, mid = target.mid
+        guard !mid.isEmpty, kind == "MOV" || kind == "TV" else { return nil }
+        if let image = await pendingImage(target.key) { return image }
+        guard !Task.isCancelled else { return nil }
+        let base = "films/\(kind)/\(mid)"
+        if target.library {
+            var query = ["metadata": "1", "fields": "logo"]
+            query["item"] = target.item.filmText
+            let result: Library? = try? await api.companion(base + "/library", query: query)
+            if !Task.isCancelled, let path = result?.metadata?.logo, path.hasPrefix("/mediaserver/"),
+               let url = target.url(path, baseURL: api.baseURL),
+               let image = await load(url, for: target.key, using: api) { return image }
+        }
+        guard !Task.isCancelled else { return nil }
+        let result: Artwork? = try? await api.companion(base + "/info", query: ["fields": "logo"])
+        guard !Task.isCancelled, let path = result?.logo, path.hasPrefix("/tmdb/"),
+              let url = target.url(path, baseURL: api.baseURL) else { return nil }
+        return await load(url, for: target.key, using: api)
     }
 
     func load(_ url: URL, for key: String, using api: NastoolAPIClient, background: Bool = false) async -> UIImage? {

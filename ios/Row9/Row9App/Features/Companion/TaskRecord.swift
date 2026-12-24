@@ -122,9 +122,8 @@ struct TaskRecord: View {
     @ViewBuilder private var cover: some View {
         let film = CompanionFilm(task: item)
         let banner = FilmBanner(
-            api: session.api, image: item.image, backdrop: item.backdrop,
-            original: item.original_title, title: item.title, subtitle: item.subtitle,
-            kind: film?.kind, showsDetailLink: film != nil)
+            session: session, film: film, image: item.image, backdrop: item.backdrop,
+            original: item.original_title, title: item.title, subtitle: item.subtitle)
         if let film {
             let returnsToFilm = parentFilm?.type == film.type && parentFilm?.catalogID == film.catalogID
             Button {

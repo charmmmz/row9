@@ -2,13 +2,67 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { effectScope, ref } from 'vue'
-import { createLogoCache, logoKey, preloadLogos, useTitleLogo } from '../src/titleLogo.ts'
+import { createLogoCache, logoKey, preloadLogos, useTaskLogo, useTitleLogo } from '../src/titleLogo.ts'
 
 const local = '/mediaserver/image?item_id=copy&image_type=Logo&tag=one'
 const online = '/tmdb/logo?kind=MOV&id=550&original=en&lang=zh'
 const film = 'scope:MOV:550:copy'
 const ready = { local, online, pending: false }
 const preload = async src => ({ src })
+
+test('activity and transfer covers share the selected logo while keeping restricted accounts separate', async t => {
+  const item = { type: 'MOV', tmdbid: 550 }
+  const requests = []
+  const store = createLogoCache(preload)
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  async function lookup(path) {
+    requests.push(path)
+    return path.includes('/library') ? { metadata: { logo: local } } : { logo: online }
+  }
+  const open = (library, film = item) => scope.run(() => useTaskLogo(film, 'viewer', library, lookup, store))
+  for (const tmdbid of [undefined, 'DB:550', '0', '1/2']) assert.equal(open(true, { ...item, tmdbid }).value, null)
+  const first = open(true)
+  await flush()
+  assert.equal(first.value.src, local)
+  assert.equal(open(true).value, first.value)
+  assert.deepEqual(requests, ['films/MOV/550/library?metadata=1&fields=logo'])
+  const restricted = open(false)
+  await flush()
+  assert.equal(restricted.value.src, online)
+  assert.deepEqual(requests.slice(1), ['films/MOV/550/info?fields=logo'])
+})
+
+test('task headings fall back on broken library art and reject the wrong online work', async t => {
+  const scope = effectScope()
+  t.after(() => scope.stop())
+  const calls = []
+  const store = createLogoCache(async url => { calls.push(url); return url === local ? null : preload(url) })
+  const lookup = async () => ({ metadata: { logo: local }, logo: online })
+  const open = type => scope.run(() => useTaskLogo({ type, tmdbid: 550 }, 'viewer', true, lookup, store))
+  const movie = open('MOV')
+  await flush()
+  assert.equal(movie.value.src, online)
+  const series = open('TV')
+  await flush()
+  assert.equal(series.value, null)
+  assert.deepEqual(calls, [local, online, local])
+})
+
+test('leaving a task while waiting for its library metadata cancels fallback and artwork', async () => {
+  const scope = effectScope()
+  const store = createLogoCache(assert.fail)
+  let signal
+  const lookup = async (path, current) => {
+    assert.equal(path, 'films/MOV/550/library?metadata=1&fields=logo')
+    signal = current
+    return { metadata: { logo: local } }
+  }
+  scope.run(() => useTaskLogo({ type: 'MOV', tmdbid: 550 }, 'viewer', true, lookup, store))
+  scope.stop()
+  await flush()
+  assert.equal(signal.aborted, true)
+})
 
 test('recommended titles open with a decoded logo before any detail metadata', async t => {
   const item = { type: 'MOV', tmdbid: 550, item_id: 'copy' }

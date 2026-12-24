@@ -50,6 +50,7 @@ import QueueTransfer from './QueueTransfer.vue'
 import QueueDialog from './QueueDialog.vue'
 import Notice from './Notice.vue'
 import Art from './Art.vue'
+import TaskHeading from './TaskHeading.vue'
 import FilmListFormats from './FilmListFormats.vue'
 defineProps<{ extraIssues: number }>()
 const emit = defineEmits<{ details: [film: Film] }>()
@@ -492,7 +493,11 @@ async function removed() {
         <Art :key="current.id" :item="{ ...current, key: current.id, title: jobTitle(current) }" />
         <div>
           <h2>
-            <button v-if="film" @click="emit('details', film)">{{ film.title }} <ArrowUpRight /></button>
+            <button v-if="film" type="button" aria-haspopup="dialog"
+              :aria-label="film.title + ' 影片详情'" @click="emit('details', film)">
+              <TaskHeading :key="film.type + ':' + film.tmdbid" :film="film" />
+              <ArrowUpRight aria-hidden="true" />
+            </button>
             <template v-else>{{ jobTitle(current) }}</template>
           </h2>
           <div v-if="current.type || current.year || current.episode || formats" class="dq-marks">

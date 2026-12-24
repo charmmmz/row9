@@ -471,20 +471,24 @@ struct FilmServerLink: View {
 
 struct FilmBanner: View {
     static let inset: CGFloat = 18
-    let api: NastoolAPIClient
+    let session: CompanionSession
+    let film: CompanionFilm?
     let image: String?
     let backdrop: String?
     let original: String?
     let title: String
     let subtitle: String
-    var kind: String? = nil
     var formats: FilmFormats?
-    var showsDetailLink = false
     var onBackdropFailure: (() -> Void)? = nil
     var fallbackPoster: String? = nil
+    private var api: NastoolAPIClient { session.api }
+    private var target: FilmLogoTarget? {
+        guard !session.legacy, let film, film.mediaID != nil else { return nil }
+        return FilmLogoTarget(film, library: session.can("我的媒体库"))
+    }
 
     @ViewBuilder private var byline: some View {
-        if let kind {
+        if let kind = film?.kind {
             FilmByline(kind: kind, metadata: subtitle)
         } else if !subtitle.isEmpty {
             Text(subtitle).font(.caption).padding(.top, 3)
@@ -495,17 +499,8 @@ struct FilmBanner: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 5) {
                 Spacer(minLength: 42)
-                if let original = original?.filmText, original != title {
-                    Text(original).font(.system(.callout, design: .serif).italic()).lineLimit(2)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(title).font(Cinema.heading(36))
-                        .lineLimit(2).minimumScaleFactor(0.8)
-                        .accessibilityAddTraits(.isHeader)
-                    if showsDetailLink {
-                        Image(systemName: "arrow.up.right").font(.headline.bold()).accessibilityHidden(true)
-                    }
-                }
+                TaskBannerTitle(session: session, target: target, original: original, title: title, linked: film != nil)
+                    .id(target)
                 if let formats, !formats.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
@@ -539,6 +534,71 @@ struct FilmBanner: View {
             .blur(radius: backdrop?.filmText == nil ? 18 : 0)
             .overlay(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
         }.background(.black).clipped()
+    }
+}
+
+// The text reserves the same space through an artwork load, including on a narrow sheet.
+private struct TaskBannerTitle: View {
+    let session: CompanionSession
+    let target: FilmLogoTarget?
+    let original: String?
+    let title: String
+    let linked: Bool
+    @State private var choice: FilmLogoChoice?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var image: UIImage? {
+        // A late result may warm the cache but cannot replace this opening's text.
+        if let choice { return choice.image }
+        return target.flatMap { session.filmLogos.cached($0.key) }
+    }
+
+    @ViewBuilder private var arrow: some View {
+        if linked {
+            Image(systemName: "arrow.up.right").font(.headline.bold()).accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        let image = self.image
+        VStack(alignment: .leading, spacing: 5) {
+            if let original = original?.filmText, original != title {
+                Text(original).font(.system(.callout, design: .serif).italic()).lineLimit(2)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title).font(Cinema.heading(36)).lineLimit(2).minimumScaleFactor(0.8)
+                arrow
+            }
+        }
+        .opacity(target == nil || (choice?.ready == true && image == nil) ? 1 : 0)
+        .frame(maxWidth: .infinity, minHeight: target == nil ? nil : 68, alignment: .bottomLeading)
+        .overlay(alignment: .bottomLeading) {
+            if let image {
+                HStack(alignment: .bottom, spacing: 6) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                    arrow
+                }
+                .frame(maxWidth: 320, maxHeight: 80, alignment: .bottomLeading)
+                .transition(.opacity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(.isHeader)
+        .task {
+            guard let target, choice?.ready != true else { return }
+            let initial = FilmLogoChoice(key: target.key, cached: session.filmLogos.cached(target.key))
+            choice = initial
+            guard !initial.ready else { return }
+            let result = await session.filmLogos.taskLogo(target, using: session.api)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { choice?.finish(result) }
+        }
+        .task(id: choice?.deadline) {
+            guard let choice, !choice.ready else { return }
+            do { try await Task.sleep(until: choice.deadline, clock: .continuous) } catch { return }
+            self.choice?.finish(nil)
+        }
     }
 }
 

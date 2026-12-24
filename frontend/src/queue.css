@@ -228,6 +228,7 @@
   cursor: default;
 }
 .dq-hero {
+  container-type: inline-size;
   border-radius: 17px;
   overflow: hidden;
   position: relative;
@@ -252,12 +253,17 @@
   overflow: hidden;
 }
 .dq-hero h2 button {
-  display: inline;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 6px;
+  max-width: 100%;
   text-align: left;
   font: inherit;
 }
 .dq-hero h2 button svg {
-  display: inline-block;
+  flex: none;
+  margin-bottom: .2em;
   width: .55em;
   height: .55em;
 }

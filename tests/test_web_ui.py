@@ -796,6 +796,37 @@ class WebUiTest(TestCase):
 
     @patch("web.backend.film_detail.MediaDb")
     @patch("web.backend.film_detail.MediaServer")
+    def test_task_cover_only_reads_the_selected_series_logo(self, server, db):
+        self.login()
+        path = "/films/TV/42/library?metadata=1&fields=logo"
+        self.user.pris = "下载管理"
+        self.assertEqual(self.client.get("/api/web" + path).status_code, 403)
+        server.assert_not_called()
+        with patch("web.backend.film_detail.Media") as media:
+            media.return_value.get_tmdb_info.return_value = {"id": 42, "original_language": "ja"}
+            media.return_value.tmdb.language = "zh-CN"
+            self.assertEqual(self.client.get("/api/web/films/TV/42/info?fields=logo").json,
+                             {"logo": "/tmdb/logo?kind=TV&id=42&original=ja&lang=zh"})
+        self.user.pris = "我的媒体库"
+        db.return_value.film_rows.return_value = [SimpleNamespace(ITEM_ID="series"), SimpleNamespace(ITEM_ID="other")]
+        ms = server.return_value
+        ms.get_type.return_value.value = "Jellyfin"
+        ms.get_web_item_url.return_value = "https://library.test/series"
+        ms.get_iteminfo.return_value = {"Id": "series", "Type": "Series", "Name": "private",
+                                        "ProviderIds": {"Tmdb": "42"}, "ImageTags": {"Logo": "L1"}}
+        expected = {"metadata": {"logo": "/mediaserver/image?item_id=series&image_type=Logo&tag=L1"}}
+        with patch("web.backend.film_detail._episode_items") as episodes:
+            self.assertEqual(self.client.get("/api/web" + path).json, expected)
+            ms.get_iteminfo.assert_called_once_with("series")
+            with patch("web.security.token_user", return_value=self.user):
+                response = self.client.get("/api/v1/mobile/companion" + path, headers={"Authorization": "personal-test"})
+                self.assertEqual(response.json, expected)
+            ms.get_iteminfo.return_value["ProviderIds"]["Tmdb"] = "43"
+            self.assertEqual(self.client.get("/api/web" + path).json, {"metadata": {}})
+            episodes.assert_not_called()
+
+    @patch("web.backend.film_detail.MediaDb")
+    @patch("web.backend.film_detail.MediaServer")
     def test_jellyfin_metadata_reuses_movie_request_and_is_scoped_to_selected_version(self, server, db):
         self.login()
         path = "/films/MOV/42/library?item=b&metadata=1"

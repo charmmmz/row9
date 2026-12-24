@@ -67,9 +67,11 @@ def _credit(person, role, portraits):
     return entry
 
 
-def catalog(kind, mid, *, portraits=False):
+def catalog(kind, mid, *, portraits=False, logo_only=False):
     media_type = MediaType.MOVIE if kind == "MOV" else MediaType.TV
     if mid.startswith("DB:"):
+        if logo_only:
+            return {"logo": None}
         info = DouBan().get_douban_detail(doubanid=mid[3:], mtype=media_type)
         if not info:
             return None
@@ -84,6 +86,9 @@ def catalog(kind, mid, *, portraits=False):
     info = media.get_tmdb_info(mtype=media_type, tmdbid=mid, append_to_response=FILM_EXTRAS)
     if not info or str(info.get("id")) != mid:
         return None
+    logo = tmdb_logo_path(kind, mid, info.get("original_language"), media.tmdb.language)
+    if logo_only:
+        return {"logo": logo}
     imdb_id = (info.get("external_ids") or {}).get("imdb_id") or info.get("imdb_id")
     credits = info.get("credits") or {}
     creators = info.get("created_by") or [r for r in credits.get("crew") or [] if r.get("job") == "Director"]
@@ -111,7 +116,7 @@ def catalog(kind, mid, *, portraits=False):
         "cast": _names(credits.get("cast"), 5), "seasons": seasons, "people": people,
         "last_aired": {"season": last.get("season_number"), "episode": last.get("episode_number")} if last else None,
         "image": _art(info.get("poster_path")), "backdrop": _art(info.get("backdrop_path"), "w1280"),
-        "logo": tmdb_logo_path(kind, mid, info.get("original_language"), media.tmdb.language),
+        "logo": logo,
         "related": _related(info, kind, mid),
     }
 
@@ -279,14 +284,23 @@ def subscription_inventory(kind, mid, types):
     return owned
 
 
-def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False):
+def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False, logo_only=False):
     media = MediaServer()
     server = media.get_type()
+    if logo_only and (not server or server.value != "Jellyfin"):
+        return {"metadata": {}}
     if not server:
         raise RuntimeError("未配置媒体服务器")
     matches = MediaDb().film_rows(server.value, types, tmdbid=mid if mid.isdigit() else None, item_id=item_id)
     matches.sort(key=lambda r: r.ITEM_ID != item_id)
     ids = {r.ITEM_ID for r in matches if re.fullmatch(r"[a-zA-Z0-9-]{1,128}", r.ITEM_ID or "")}
+    # A task cover only needs the selected movie or series, never its files or episodes.
+    source = item_id or (matches[0].ITEM_ID if matches else None)
+    if logo_only:
+        if source not in ids:
+            return {"metadata": {}}
+        details = film_metadata(media.get_iteminfo(source), source, kind, mid, media.get_web_item_url(source))
+        return {"metadata": {"logo": details["logo"]} if details and details.get("logo") else {}}
     # Never redirect an action for a removed edition to another copy with the same TMDB ID.
     selected = item_id if item_id in ids else ""
     if not item_id and len(ids) == 1:
@@ -295,9 +309,6 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False)
               "versions": [], "episodes": {}, "local": bool(matches),
               "url": "", "complete": bool(matches) and server.value in _FILE_SERVERS}
     can_probe = server.value in ("Emby", "Jellyfin") and shutil.which("mediainfo")
-    # With no explicit selection use the same first copy as the file list.
-    # Never mix fields from different copies or follow a removed selection.
-    source = item_id or (matches[0].ITEM_ID if matches else None)
     # The synchronized database can contain several copies in different libraries.
     for row in matches:
         if not re.fullmatch(r"[a-zA-Z0-9-]+", row.ITEM_ID or ""):
