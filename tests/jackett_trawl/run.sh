@@ -28,9 +28,11 @@ lab=$(docker run -d --network "$network" --network-alias row9lab --user 65534:65
     -v "$root/db_scripts:/nas-tools/db_scripts:ro" \
     --entrypoint sleep "${ROW9_IMAGE:-ghcr.io/charmmmz/row9:5.0.0}" 600)
 # Offline GeoIP database key only. No network route or public IP lookup.
-trawl=$(docker run -d --network "container:$lab" --shm-size=1g \
+trawl=$(docker run -d --network "$network" --network-alias trawl --shm-size=1g \
+    -e ROW9_RENDER_CLIENT=row9lab -v "$root/docker/trawl/row9.ts:/app/apps/api/src/row9.ts:ro" \
+    -v "$PWD/browser.ts:/app/apps/api/src/fixture.ts:ro" -v "$PWD/rows.json:/lab/rows.json:ro" \
     -e BROWSER_GEOIP_IP=8.8.8.8 -e BROWSER_POOL_SIZE=1 -e SESSION_CACHE_DRIVER=memory \
-    -e MCP_ENABLED=false -e MITM_ENABLED=false ghcr.io/germondai/trawl:2.0.1)
+    -e MCP_ENABLED=false -e MITM_ENABLED=false ghcr.io/germondai/trawl:2.0.1 bun run apps/api/src/fixture.ts)
 jackett=$(docker run -d --network "$network" --network-alias jackett --user 911:1001 \
     --tmpfs /config:uid=911,gid=1001 -e TMPDIR=/tmp -e HOME=/tmp \
     -v "$PWD:/lab:ro" --entrypoint /bin/sh lscr.io/linuxserver/jackett:v0.25.66-ls52 \
@@ -43,6 +45,9 @@ jackett=$(docker run -d --network "$network" --network-alias jackett --user 911:
     cp /lab/ServerConfig.json /config/Jackett/
     echo "[{\"id\":\"sitelink\",\"value\":\"http://row9lab:8712/\"}]" > /config/Jackett/Indexers/row9lab.json
     echo "[{\"id\":\"sitelink\",\"value\":\"http://row9lab:8713/\"}]" > /config/Jackett/Indexers/row9proxy.json
+    for pair in 1337x:8714 uindex:8715 torrentdownload:8716; do
+        echo "[{\"id\":\"sitelink\",\"value\":\"http://row9lab:${pair#*:}/\"}]" > "/config/Jackett/Indexers/${pair%:*}.json"
+    done
     exec /app/Jackett/jackett --NoUpdates --ListenPublic
     ')
 docker exec "$lab" python3 -B /lab/configure.py
@@ -60,6 +65,9 @@ check_links() {
                         test "$actual" = "$(printf "List %s item %02d" "$1" "$((i+1))")"
                     done
                 ' sh "${line#DETAILS }" || return 1 ;;
+            SITE\ *)
+                actual=$(docker exec "$jackett" curl -fsS --max-time 5 "${line#SITE }") || return 1
+                case "$actual" in *"<p>fixture detail</p>"*) ;; *) return 1 ;; esac ;;
             PASS:*) passed=true ;;
         esac
     done
@@ -78,4 +86,29 @@ docker logs "$trawl" 2>&1 | awk '
         print ""
     }
     END { if (count != 3) exit 1 }
+'
+if ! docker exec "$lab" python3 -Bu /lab/sites.py | check_links; then
+    docker exec "$lab" tail -15 /tmp/row9.log >&2
+    docker logs --tail 16 "$jackett" >&2
+    docker logs --tail 26 "$trawl" >&2
+    exit 1
+fi
+docker exec "$jackett" sh -ec '
+    for i in 1 2; do
+        result=$(curl -sS --max-time 8 -w " %{http_code}" "http://row9lab:8715/search.php?search=hold&c=0")
+        case "$result" in *manual_verification_required*" 428") ;; *) echo "$result"; exit 1 ;; esac
+    done
+    test "$(curl -sS --max-time 5 -o /dev/null -w "%{http_code}" -X POST http://trawl:8193/row9/render)" = 403
+'
+docker logs "$trawl" 2>&1 | awk '
+    /row9-fixture document/ { docs++ }
+    /row9-fixture data/ { data++ }
+    /row9-fixture unexpected/ { bad++ }
+    /row9-fixture hold/ { hold++ }
+    /row9.*browser .* 428 manual_verification_required/ { stop++ }
+    /row9.*browser .* 200/ { ok++ }
+    END {
+        print "Browser documents:", docs, "JS data:", data, "successes:", ok, "challenge:", hold, "stops:", stop
+        if (docs != 9 || data != 6 || ok != 9 || hold != 2 || stop != 2 || bad != 0) exit 1
+    }
 '

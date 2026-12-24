@@ -1,0 +1,5 @@
+{
+  "1337x": "<table><tbody><tr><td class=\"coll-1\"><a href=\"/sub/1/\">Movies</a>\n        <a href=\"/torrent/123/demo/\">row9 demo</a></td><td class=\"coll-2\">10</td>\n        <td class=\"coll-3\">1</td><td class=\"coll-4\">1 GB</td>\n        <td class=\"coll-5\">lab</td><td class=\"coll-date\">12:30pm</td></tr></tbody></table>",
+  "uindex": "<table class=\"sr-table\"><tbody><tr><td><a href=\"/search.php?c=1\">Movies</a>\n        <a href=\"/details.php?id=123\">row9 demo</a>\n        <a href=\"magnet:?xt=urn:btih:0000000000000000000000000000000000000000\">fixture</a></td>\n        <td class=\"sr-col-uploaded\">2025-01-01</td><td class=\"sr-col-size\">1 GB</td>\n        <td class=\"sr-col-seeders\">10</td><td class=\"sr-col-leechers\">1</td></tr></tbody></table>",
+  "torrentdownload": "<table class=\"table2\"><tbody><tr><td><div class=\"tt-name\">\n        <span class=\"smallish\">Movies</span><a href=\"/sample/demo-123\">row9 demo</a>\n        </div></td><td>1 day ago</td><td>1 GB</td><td class=\"tdseed\">10</td>\n        <td class=\"tdleech\">1</td></tr></tbody></table>"
+}

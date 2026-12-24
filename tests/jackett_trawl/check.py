@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import urlopen
 
 PROXY = "http://row9lab:8713"
-TRAWL = "http://127.0.0.1:8191"
+TRAWL = "http://trawl:8191"
 LAB_CONFIG = json.loads(Path(__file__).with_name("ServerConfig.json").read_text())
 TORZNAB = (
     "http://jackett:9117/api/v2.0/indexers/{indexer}/results/torznab/api"
