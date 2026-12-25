@@ -5,17 +5,21 @@ struct HomeFilmStrip<Item: Identifiable, Card: View>: View {
     let items: [Item]
     let density: HomeDensity?
     @ViewBuilder let card: (Item) -> Card
-    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var metrics = HomePosterMetrics()
 
     var body: some View {
         if let density {
+            let width = min(220, metrics.width(density.width))
             ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(items) { item in
-                        card(item).frame(width: min(220, density.width * scale))
-                    }
+                let cards = ForEach(items) { item in card(item).frame(width: width) }
+                // LazyHStack takes its height from the first card. Unrestricted titles
+                // at accessibility sizes need the height of the tallest card instead.
+                if typeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: 12) { cards }.scrollTargetLayout()
+                } else {
+                    LazyHStack(alignment: .top, spacing: 12) { cards }.scrollTargetLayout()
                 }
-                .scrollTargetLayout()
             }
             .contentMargins(.horizontal, 18, for: .scrollContent)
             .scrollIndicators(.hidden)
@@ -51,7 +55,8 @@ struct HomeRecommendationShelf: View {
                 }.padding(.horizontal, 18).frame(minHeight: 44)
                 HomeFilmStrip(items: items, density: density) { item in
                     FilmPosterButton(title: item.headline, year: filmLine(item.year, item.local ? "已入库" : nil),
-                                     image: item.imagePath, api: api, baseURL: baseURL, list: density == nil) {
+                                     image: item.imagePath, api: api, baseURL: baseURL,
+                                     layout: density == nil ? .list : .strip) {
                         show(item.resumeDetailItem)
                     }
                 }
@@ -74,7 +79,8 @@ struct HomeFavoritesShelf: View {
                     .padding(.horizontal, 18)
                 HomeFilmStrip(items: Array(favorites.items.prefix(10)), density: density) { film in
                     FilmPosterButton(title: film.title, year: filmLine(film.released, film.kind), image: film.image,
-                                     api: session.api, baseURL: session.api.baseURL, list: density == nil) {
+                                     api: session.api, baseURL: session.api.baseURL,
+                                     layout: density == nil ? .list : .strip) {
                         selected = film
                     }
                 }

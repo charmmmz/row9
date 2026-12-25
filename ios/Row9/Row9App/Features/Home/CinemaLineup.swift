@@ -27,6 +27,8 @@ extension ForYouItem {
         return [duration, visibleRating?.displayText.nilIfEmpty].compactMap { $0 }.joined(separator: " · ")
     }
 
+    var posterFacts: String { filmLine(year?.nilIfEmpty, visibleRating?.displayText.nilIfEmpty) }
+
     var programFacts: String {
         let minutes = runtimeMinutes > 0 ? "\(runtimeMinutes) 分钟" : nil
         return [
@@ -91,11 +93,13 @@ struct CinemaLineup: View {
                 .padding(.leading, 18).padding(.trailing, 6)
                 if let posterDensity {
                     HomeFilmStrip(items: items, density: posterDensity) { item in
-                        FilmPosterButton(title: item.headline, year: item.programFacts, image: item.imagePath,
-                                         api: api, baseURL: baseURL) { show(item) }
+                        FilmPosterButton(title: item.headline, year: item.posterFacts, image: item.imagePath,
+                                         api: api, baseURL: baseURL, layout: .strip) { show(item) }
+                            .accessibilityLabel(filmLine(item.headline, item.programFacts))
                             .overlay(alignment: .topTrailing) {
                                 controls(item)
-                                    .background(.black.opacity(0.65), in: Circle().inset(by: 6))
+                                    .font(.caption.bold()).dynamicTypeSize(...DynamicTypeSize.xLarge)
+                                    .background(.black.opacity(0.65), in: Circle().inset(by: 10))
                             }
                     }
                 } else {

@@ -37,7 +37,10 @@ class IOSAppearanceSourceTest(TestCase):
         home = (APP / "Features/Home/HomeView.swift").read_text()
         lineup = (APP / "Features/Home/CinemaLineup.swift").read_text()
         self.assertIn("CinemaLineup(store: forYouStore", home)
-        self.assertIn("ContinueRail(items: forYouStore.inProgress", home)
+        resume = home.split("case .resume:", 1)[1].split("case .", 1)[0]
+        self.assertIn("let items = forYouStore.inProgress", resume)
+        self.assertIn("ContinueRail(items: items", resume)
+        self.assertIn("HomeSectionFilms(source: .continueWatching(items)", resume)
         self.assertIn("backdropPath?.nilIfEmpty", lineup)
         self.assertIn("path: item.heroPath", lineup)
         self.assertIn("fallbackPath: item.imagePath", lineup)

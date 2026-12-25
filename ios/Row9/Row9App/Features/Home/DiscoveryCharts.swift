@@ -309,9 +309,9 @@ struct DiscoveryCharts: View {
     @State private var selected: CompanionFilm?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    private var metrics = HomePosterMetrics()
     private var posterWidth: CGFloat {
-        (openAll == nil ? 108 : (homeDensity?.width ?? 108)) * scale
+        metrics.width(openAll == nil ? 108 : (homeDensity?.width ?? 108))
     }
 
     private var query: DiscoveryChartStore.Query { selection.query(region: home.effectiveRegion) }
@@ -352,7 +352,8 @@ struct DiscoveryCharts: View {
                         let caption = filmLine(film.weekday, film.released, film.kind, film.rating?.displayText,
                                                film.local == true ? "已入库" : nil)
                         FilmPosterButton(title: film.title, year: caption, image: film.image,
-                                         api: session.api, baseURL: session.api.baseURL, list: !posters) { open(film) }
+                                         api: session.api, baseURL: session.api.baseURL,
+                                         layout: posters ? .grid : .list) { open(film) }
                             .overlay(alignment: .topLeading) {
                                 if selection.ranked {
                                     Text(String(format: "%02d", index + 1))

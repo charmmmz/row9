@@ -54,6 +54,15 @@ enum HomeDensity: String, CaseIterable {
     }
 }
 
+struct HomePosterMetrics: DynamicProperty {
+    // SwiftUI rounds scaled lengths to pixels. Scaling a single point loses precision.
+    @ScaledMetric(relativeTo: .subheadline) private var standardWidth = HomeDensity.standard.width
+
+    func width(_ base: CGFloat) -> CGFloat {
+        base * max(1, standardWidth / HomeDensity.standard.width)
+    }
+}
+
 @MainActor @Observable
 final class HomeLayoutStore {
     private let api: NastoolAPIClient

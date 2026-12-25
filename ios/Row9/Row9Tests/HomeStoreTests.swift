@@ -52,6 +52,45 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(store.homeItems(.recent), [local])
     }
 
+    func testHomeStripKeepsSelectedWidthAtSmallTextSizesAndGrowsForLargeText() {
+        let film = makeForYouItem(id: "1", title: "鸟人")
+        for density in HomeDensity.allCases {
+            // A square card exposes the width inside the horizontal scroll view as its height.
+            func width(_ size: DynamicTypeSize) -> CGFloat {
+                let strip = HomeFilmStrip(items: [film], density: density) { _ in
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                }.dynamicTypeSize(size).fixedSize(horizontal: false, vertical: true)
+                return UIHostingController(rootView: strip)
+                    .sizeThatFits(in: CGSize(width: 402, height: 1000)).height
+            }
+            XCTAssertEqual(width(.xSmall), density.width, accuracy: 0.5)
+            XCTAssertEqual(width(.large), density.width, accuracy: 0.5)
+            XCTAssertGreaterThan(width(.xLarge), density.width)
+            XCTAssertLessThanOrEqual(width(.accessibility5), 220)
+        }
+    }
+
+    func testHomeStripHeightDoesNotDependOnWhichFilmComesFirst() throws {
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://example.invalid")))
+        let short = ForYouItem(key: "1", local: true, itemID: "1", tmdbID: "", title: "鸟人")
+        let long = makeForYouItem(id: "2", title: "Rise of the Planet of the Apes",
+                                  rating: .init(source: "imdb", label: "IMDb", displayText: "7.6"))
+        for density in HomeDensity.allCases {
+            func height(_ films: [ForYouItem], _ size: DynamicTypeSize) -> CGFloat {
+                let strip = HomeFilmStrip(items: films, density: density) { film in
+                    FilmPosterButton(title: film.headline, year: film.posterFacts, image: nil,
+                                     api: api, baseURL: nil, layout: .strip) {}
+                }.dynamicTypeSize(size).fixedSize(horizontal: false, vertical: true)
+                return UIHostingController(rootView: strip)
+                    .sizeThatFits(in: CGSize(width: 402, height: 1000)).height
+            }
+            for size in [DynamicTypeSize.xSmall, .large, .accessibility2] {
+                XCTAssertEqual(height([short, long], size), height([long, short], size), accuracy: 0.5)
+            }
+            XCTAssertGreaterThan(height([short, long], .accessibility2), height([short], .accessibility2))
+        }
+    }
+
     func testLocalOnlyMetadataKeepsLibraryRatingWithoutInventingTMDBLink() throws {
         let local = try JSONDecoder().decode(CompanionFilm.self, from: Data(
             #"{"key":"library:m","title":"Local","type":"MOV","item_id":"m","media_server":"jellyfin"}"#.utf8))
@@ -968,6 +1007,7 @@ final class HomeStoreTests: XCTestCase {
         let hidden = makeForYouItem(id: "278", title: "Rated", runtimeMinutes: 120,
                                     rating: .init(source: "mdblist", label: "MDB", displayText: "78%"))
         XCTAssertEqual(hidden.lineupNote, "120 分钟")
+        XCTAssertEqual(hidden.posterFacts, "1993")
         XCTAssertEqual(hidden.programFacts, "1993  ·  120 分钟")
         let detail = try XCTUnwrap(hidden.mediaDetailItem)
         XCTAssertNil(detail.voteText)
@@ -976,8 +1016,16 @@ final class HomeStoreTests: XCTestCase {
         let visible = makeForYouItem(id: "279", title: "Rated", runtimeMinutes: 120,
                                      rating: .init(source: "imdb", label: "IMDb", displayText: "7.8"))
         XCTAssertEqual(visible.lineupNote, "120 分钟 · 7.8")
+        XCTAssertEqual(visible.posterFacts, "1993 · 7.8")
         XCTAssertTrue(visible.programFacts.hasSuffix("7.8"))
         XCTAssertEqual(visible.mediaDetailItem?.ratings.first?.source, "imdb")
+    }
+
+    func testLineupPosterOmitsRuntimeAndGenresEvenWithoutYearOrRating() {
+        let film = ForYouItem(key: "local:1", local: true, itemID: "1", tmdbID: "", title: "本地电影",
+                              genres: ["Crime", "Drama"], runtimeMinutes: 237)
+        XCTAssertTrue(film.posterFacts.isEmpty)
+        XCTAssertEqual(film.programFacts, "237 分钟  ·  Crime / Drama")
     }
 
     func testHomeDetailRatingDoesNotBuildSearchFallbackURLsForExternalRatings() {

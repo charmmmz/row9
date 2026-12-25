@@ -855,11 +855,13 @@ struct HomeFilmList: View {
     @State private var expanded: String?
     @State private var visible = Set<Int>()
     @Environment(\.displayScale) private var scale
+    private var metrics = HomePosterMetrics()
 
     var body: some View {
         Group {
             if let posterDensity {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: posterDensity.width), spacing: 12, alignment: .top)],
+                let width = metrics.width(posterDensity.width)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: 12, alignment: .top)],
                           spacing: 18) {
                     ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
                         FilmPosterButton(title: item.title, year: filmLine(item.year, item.voteText),
