@@ -10,6 +10,7 @@ private enum HomeDestination: Hashable {
     case festival(start: String)
     case playback
     case explore
+    case saved
 }
 
 struct HomeSectionTitle: View {
@@ -43,6 +44,7 @@ struct HomeSectionButton: View {
 struct HomeView: View {
     @Environment(CompanionSession.self) private var companion: CompanionSession?
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var phase
     @State private var store: HomeStore
     @State private var charts = DiscoveryChartStore()
     @State private var featuredStore: HomeFeaturedStore
@@ -51,6 +53,15 @@ struct HomeView: View {
     @State private var pullingToRefresh = false
     @State private var selectedItem: MediaDetailItem?
     @State private var destination: HomeDestination?
+    @State private var customizing = false
+    @AppStorage("discovery.home.posters") private var posters = true
+    @AppStorage("discovery.home.density") private var density = HomeDensity.standard
+    private var posterDensity: HomeDensity? { posters ? density : nil }
+    private var shelves: [HomeShelf] { companion?.homeLayout.layout.visible ?? HomeShelf.allCases }
+    private var shouldLoadFavorites: Bool {
+        guard let companion, companion.canFavorite, shelves.contains(.saved) else { return false }
+        return !companion.canSyncHome || companion.homeLayout.layout.revision != nil || companion.homeLayout.loadFailed
+    }
     private var lineupArtwork: LineupArtwork { forYouStore.artwork }
     @State private var sectionDetail: MediaDetailItem?
     @State private var selectedDetailDetent: PresentationDetent = .medium
@@ -78,8 +89,10 @@ struct HomeView: View {
         guard let companion, companion.logoPreload, !companion.legacy else { return [] }
         var items = forYouStore.lineup.prefix(5).compactMap(\.mediaDetailItem)
         if items.isEmpty, let movie = featuredStore.movie { items.append(movie.mediaDetailItem) }
-        items += forYouStore.inProgress.prefix(3).map(\.resumeDetailItem)
-        if let festival = forYouStore.festival { items += festival.initialPosters.map(\.resumeDetailItem) }
+        if shelves.contains(.resume) { items += forYouStore.inProgress.prefix(3).map(\.resumeDetailItem) }
+        if shelves.contains(.festival), let festival = forYouStore.festival {
+            items += festival.initialPosters.map(\.resumeDetailItem)
+        }
         let library = companion.can("我的媒体库")
         var targets = items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: library) }
         if !companion.charts.isEmpty {
@@ -103,9 +116,11 @@ struct HomeView: View {
     private var feed: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                homeControls
                 if !forYouStore.lineup.isEmpty || forYouStore.canUndoFeedback {
                     CinemaLineup(store: forYouStore, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                                 display: .preview { destination = .lineup(start: $0) }, artwork: lineupArtwork, show: openFilm)
+                                 display: .preview { destination = .lineup(start: $0) }, artwork: lineupArtwork,
+                                 posterDensity: posterDensity, show: openFilm)
                 } else if forYouStore.isLoading {
                     LineupPlaceholder()
                 } else if featuredStore.movie != nil || featuredStore.isLoading {
@@ -142,15 +157,7 @@ struct HomeView: View {
                     .padding(.horizontal)
                 }
 
-                if !forYouStore.inProgress.isEmpty {
-                    ContinueRail(items: forYouStore.inProgress, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                                 openAll: { destination = .continueWatching }, show: showDetail)
-                }
-                if let festival = forYouStore.festival {
-                    FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                                  artwork: lineupArtwork, openAll: { destination = .festival(start: $0) },
-                                  show: { showDetail($0.resumeDetailItem) })
-                }
+                ForEach(shelves, id: \.self) { shelf in homeShelf(shelf) }
                 if !playbackStore.sessions.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         HomeSectionButton(title: "正在播放") { destination = .playback }
@@ -170,13 +177,25 @@ struct HomeView: View {
         .background(.clear)
         .background(Cinema.paper)
         .foregroundStyle(Cinema.ink)
+        .sheet(isPresented: $customizing) {
+            if let companion {
+                HomeCustomization(store: companion.homeLayout, sync: companion.canSyncHome, density: $density)
+            }
+        }
+        .task(id: companion?.canSyncHome) { await refreshLayout() }
+        .onChange(of: phase) {
+            if phase == .active && !customizing { Task { await refreshLayout() } }
+        }
+        .task(id: shouldLoadFavorites) { await refreshFavorites() }
         .refreshable {
             pullingToRefresh = true
             defer { pullingToRefresh = false }
+            async let preferences: Void = refreshPreferences()
             await forYouStore.reload()
             if forYouStore.lineup.isEmpty { await featuredStore.reloadCurrent() }
             if usesLegacyExplore { await store.loadInitial() } else { await refreshCharts() }
             await playbackStore.load()
+            await preferences
         }
         .task(id: logoTargets, priority: .utility) {
             let targets = logoTargets
@@ -193,7 +212,9 @@ struct HomeView: View {
         }
         .navigationDestination(item: $destination) { section in
             Group {
-                if section == .explore && companion?.charts.isEmpty == false {
+                if section == .saved, let companion, companion.canFavorite {
+                    FavoritesPage(session: companion)
+                } else if section == .explore && companion?.charts.isEmpty == false {
                     sectionScroll(section).refreshable { await refreshCharts() }
                 } else {
                     sectionScroll(section)
@@ -206,6 +227,83 @@ struct HomeView: View {
             .sheet(item: $sectionDetail, content: filmDetail)
         }
         .sheet(item: $selectedItem, content: filmDetail)
+    }
+
+    private var homeControls: some View {
+        CompanionHeader(title: "发现") {
+            if let companion {
+                Button { customizing = true } label: {
+                    Label("定制首页", systemImage: "slider.horizontal.3")
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+                .disabled(companion.permissions == nil && !companion.legacy)
+                .accessibilityIdentifier("home.customize")
+            }
+            Button { posters.toggle() } label: {
+                Image(systemName: posters ? "list.bullet" : "square.grid.2x2")
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(posters ? "首页切换到列表" : "首页切换到海报墙")
+            .accessibilityIdentifier("home.layout")
+        }
+    }
+
+    private func refreshLayout() async {
+        if let companion, companion.canSyncHome { await companion.homeLayout.load() }
+    }
+
+    private func refreshPreferences() async {
+        let alreadyVisible = shouldLoadFavorites
+        await refreshLayout()
+        // A newly visible favorites shelf starts its own request.
+        if alreadyVisible { await refreshFavorites() }
+    }
+
+    private func refreshFavorites() async {
+        if let companion, shouldLoadFavorites, !companion.favorites.loading {
+            await companion.favorites.reload(companion.api)
+        }
+    }
+
+    @ViewBuilder private func homeShelf(_ shelf: HomeShelf) -> some View {
+        switch shelf {
+        case .resume:
+            let items = forYouStore.inProgress
+            if !items.isEmpty {
+                if posters {
+                    ContinueRail(items: items, density: density, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                 openAll: { destination = .continueWatching }, show: showDetail)
+                } else {
+                    HomeSectionButton(title: shelf.title) { destination = .continueWatching }
+                        .accessibilityIdentifier("continue.all").padding(.horizontal, 18)
+                    HomeSectionFilms(source: .continueWatching(items), preview: true,
+                                     api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                     artwork: lineupArtwork, show: showDetail)
+                }
+            }
+        case .festival:
+            if let festival = forYouStore.festival {
+                if posters {
+                    FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                  artwork: lineupArtwork, openAll: { destination = .festival(start: $0) },
+                                  show: { showDetail($0.resumeDetailItem) })
+                } else {
+                    let start = festival.films[festival.index(for: nil)].key
+                    HomeSectionButton(title: shelf.title) { destination = .festival(start: start) }
+                        .padding(.horizontal, 18)
+                    HomeSectionFilms(source: .festival(festival, start: start),
+                                     api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                     artwork: lineupArtwork, show: showDetail)
+                }
+            }
+        case .saved:
+            if let companion, companion.canFavorite {
+                HomeFavoritesShelf(session: companion, density: posterDensity) { destination = .saved }
+            }
+        case .recent, .trending, .similar, .rated:
+            HomeRecommendationShelf(shelf: shelf, store: forYouStore, api: authenticatedImageAPI,
+                                    baseURL: imageBaseURL, density: posterDensity, show: showDetail)
+        }
     }
 
     private func sectionScroll(_ section: HomeDestination) -> some View {
@@ -246,6 +344,8 @@ struct HomeView: View {
                 .padding(.horizontal)
         case .explore:
             exploreSection(openAll: nil)
+        case .saved:
+            EmptyView()
         }
     }
 
@@ -263,7 +363,7 @@ struct HomeView: View {
     @ViewBuilder private func exploreSection(openAll: (() -> Void)?) -> some View {
         if let companion, let selection = charts.current(in: companion.charts) {
             DiscoveryCharts(session: companion, store: charts, selection: selection, home: store,
-                            artwork: lineupArtwork, openAll: openAll)
+                            artwork: lineupArtwork, openAll: openAll, homeDensity: posterDensity)
         } else if usesLegacyExplore {
             legacyExplore(openAll: openAll).task { await store.loadIfNeeded() }
         }
@@ -295,6 +395,7 @@ struct HomeView: View {
                         itemCount: store.items.count
                     ),
                     imageBaseURL: imageBaseURL, api: authenticatedImageAPI, artwork: lineupArtwork,
+                    posterDensity: openAll == nil ? nil : posterDensity,
                     onSelect: { showDetail($0.mediaDetailItem) },
                     onLastItemAppear: {
                         Task {
@@ -897,6 +998,7 @@ struct HomeFilmList: View {
     let imageBaseURL: URL?
     let api: any AuthenticatedImageAPI
     let artwork: LineupArtwork
+    var posterDensity: HomeDensity?
     let onSelect: (HomePosterItem) -> Void
     let onLastItemAppear: () -> Void
     var ranked = true
@@ -906,6 +1008,32 @@ struct HomeFilmList: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
+        Group {
+            if let posterDensity {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: posterDensity.width), spacing: 12, alignment: .top)],
+                          spacing: 18) {
+                    ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
+                        FilmPosterButton(title: item.title, year: filmLine(item.year, item.voteText),
+                                         image: item.posterPath, api: api, baseURL: imageBaseURL) { onSelect(item) }
+                            .onAppear { if index == items.count - 1 { onLastItemAppear() } }
+                    }
+                }.padding(.horizontal, 18).padding(.top, 8)
+            } else {
+                rows
+            }
+        }
+        .opacity(isRefreshing ? 0.46 : 1)
+        .allowsHitTesting(!isRefreshing)
+        .overlay(alignment: .top) {
+            if isRefreshing {
+                CinemaLoading("正在刷新影片", iconOnly: true).padding(12)
+                    .background(Cinema.surface, in: Circle())
+                    .padding(.top, 12)
+            }
+        }
+    }
+
+    private var rows: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
                 LineupPreviewRow(item: .explore(item, source: ratingSource), number: ranked ? index + 1 : nil,
@@ -931,15 +1059,6 @@ struct HomeFilmList: View {
                 let url = HomeImageURLResolver.resolvedURL(path: item.backdropPath, baseURL: imageBaseURL)
                 let poster = HomeImageURLResolver.resolvedURL(path: item.posterPath, baseURL: imageBaseURL)
                 _ = await artwork.backdrop(url, poster: poster, scale: scale, api: api)
-            }
-        }
-        .opacity(isRefreshing ? 0.46 : 1)
-        .allowsHitTesting(!isRefreshing)
-        .overlay(alignment: .top) {
-            if isRefreshing {
-                CinemaLoading("正在刷新影片", iconOnly: true).padding(12)
-                    .background(Cinema.surface, in: Circle())
-                    .padding(.top, 12)
             }
         }
     }

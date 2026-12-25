@@ -5,6 +5,53 @@ import XCTest
 
 @MainActor
 final class HomeStoreTests: XCTestCase {
+    func testHomeLayoutCachesByAccountAndServerAndNeverReusesRevision() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func store(_ user: String, host: String = "library.example") -> HomeLayoutStore {
+            HomeLayoutStore(api: NastoolAPIClient(baseURL: URL(string: "https://" + host)!,
+                                                  accountName: user), defaults: defaults)
+        }
+        var layout = HomeLayout()
+        XCTAssertEqual(layout.order.map(\.rawValue),
+                       ["continue", "festival", "recent", "trending", "because_watched", "high_rated", "saved"])
+        layout.move(.resume, by: -1)
+        layout.move(.saved, by: 1)
+        XCTAssertEqual(layout, HomeLayout())
+        layout.move(.recent, by: -1)
+        layout.hidden.insert(.resume)
+        layout.revision = "expired"
+        try await store("me").save(layout, sync: false)
+        let next = store("me").layout
+        XCTAssertEqual(next.visible.first, .recent)
+        XCTAssertFalse(next.visible.contains(.resume))
+        XCTAssertNil(next.revision)
+        XCTAssertEqual(store("someone").layout, HomeLayout())
+        XCTAssertEqual(store("me", host: "other.example").layout, HomeLayout())
+    }
+
+    func testConfigurableShelvesDoNotBecomeFixedPicksOrDropOnlineFilms() async {
+        let api = ForYouAPISpy()
+        let online = ForYouItem(key: "MOV:123", local: false, itemID: "", tmdbID: "123", title: "Online")
+        let local = makeForYouItem(id: "1", title: "Local")
+        let sections = [ForYouSection(id: "recent", title: "", subtitle: nil, items: [local]),
+                        ForYouSection(id: "trending", title: "", subtitle: nil, items: [online, online, local])]
+        api.response = ForYouResponse(code: 0, success: true, message: nil,
+                                      data: ForYouPayload(personalized: false, sections: sections))
+        let store = ForYouStore(api: api)
+        await store.loadIfNeeded()
+        XCTAssertTrue(store.lineup.isEmpty)
+        XCTAssertEqual(store.homeItems(.recent), [local])
+        XCTAssertEqual(store.homeItems(.trending), [online, local])
+        store.select(local)
+        await store.hideCurrent()
+        XCTAssertTrue(store.homeItems(.recent).isEmpty)
+        XCTAssertEqual(store.homeItems(.trending), [online])
+        await store.undoLastFeedback()
+        XCTAssertEqual(store.homeItems(.recent), [local])
+    }
+
     func testLocalOnlyMetadataKeepsLibraryRatingWithoutInventingTMDBLink() throws {
         let local = try JSONDecoder().decode(CompanionFilm.self, from: Data(
             #"{"key":"library:m","title":"Local","type":"MOV","item_id":"m","media_server":"jellyfin"}"#.utf8))

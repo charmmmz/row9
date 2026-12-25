@@ -141,7 +141,7 @@ struct DiscoveryChartControls: View {
                 Spacer(minLength: 0)
                 chartMenu.fixedSize()
                 filters.fixedSize()
-                layoutButton
+                if openAll == nil { layoutButton }
             }
             compact
         }
@@ -156,12 +156,10 @@ struct DiscoveryChartControls: View {
                     title.fixedSize()
                     sources.fixedSize()
                     Spacer(minLength: 0)
-                    layoutButton
+                    if openAll == nil { layoutButton }
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    if openAll != nil {
-                        HStack { title; Spacer(); layoutButton }
-                    }
+                    if openAll != nil { title }
                     HStack {
                         ViewThatFits(in: .horizontal) {
                             sources.fixedSize()
@@ -304,12 +302,17 @@ struct DiscoveryCharts: View {
     let artwork: LineupArtwork
     let openAll: (() -> Void)?
 
-    @AppStorage("discovery.chart.posters") private var posters = false
+    var homeDensity: HomeDensity?
+    @AppStorage("discovery.chart.posters") private var chartPosters = false
+    private var posters: Bool { openAll == nil ? chartPosters : homeDensity != nil }
     @State private var showRegion = false
     @State private var selected: CompanionFilm?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .subheadline) private var posterWidth: CGFloat = 108
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
+    private var posterWidth: CGFloat {
+        (openAll == nil ? 108 : (homeDensity?.width ?? 108)) * scale
+    }
 
     private var query: DiscoveryChartStore.Query { selection.query(region: home.effectiveRegion) }
     private var region: String {
@@ -322,7 +325,7 @@ struct DiscoveryCharts: View {
         VStack(alignment: .leading, spacing: 0) {
             DiscoveryChartControls(options: session.charts,
                                    selection: Binding(get: { selection }, set: { store.selection = $0 }),
-                                   posters: $posters, region: region,
+                                   posters: $chartPosters, region: region,
                                    chooseRegion: { showRegion = true }, openAll: openAll)
             if request != store.query || (store.page == 0 && store.failure == nil) {
                 CinemaLoading("正在获取片单").frame(maxWidth: .infinity).padding(.vertical, 40)

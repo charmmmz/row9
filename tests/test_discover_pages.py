@@ -31,6 +31,32 @@ class DiscoveryPagesTest(TestCase):
         self.get = lambda path: self.web.client.get("/api/web/discover/" + path)
         self.post = lambda body: self.web.post("discover/preferences", body)
 
+    def test_mobile_layout_shares_web_shelves_but_preserves_density_and_favorites(self):
+        path = "/api/v1/mobile/companion/discover/layout"
+        client = self.web.client
+        headers = {"Authorization": "personal-test"}
+        revision = self.get("preferences").get_json()["revision"]
+        layout = dict(discover_pages.DEFAULT, density="compact", hidden=["festival"])
+        self.post(dict(action="layout", layout=layout, revision=revision))
+        self.assertEqual(client.get(path).get_json()["error"], "invalid_session")
+        with patch("web.security.token_user", return_value=self.web.user), \
+                patch.object(discover_pages, "FavoriteShelf") as favorites:
+            initial = client.get(path, headers=headers).get_json()
+            self.assertEqual(initial, dict(order=layout["order"], hidden=["festival"], revision=revision))
+            updated = dict(initial, order=initial["order"][::-1], hidden=["recent", "saved"])
+            for invalid in (dict(updated, hidden=["bad"]), dict(updated, order=updated["order"][:-1]),
+                            dict(updated, density="standard"), dict(updated, hidden=["saved", "saved"])):
+                self.assertEqual(client.post(path, headers=headers, json=invalid).status_code, 400)
+            self.assertEqual(client.post(path, headers=headers, json=dict(updated, revision="old")).status_code, 409)
+            self.assertEqual(client.post(path, headers=headers, json=updated).get_json(), updated)
+            self.web.user.pris = "我的媒体库"
+            self.assertEqual(client.get(path, headers=headers).status_code, 403)
+            self.assertEqual(client.post(path, headers=headers, json=initial).status_code, 403)
+            self.web.user.pris = "探索"
+            favorites.assert_not_called()
+        self.assertEqual(self.get("preferences").get_json()["layout"],
+                         dict(layout, order=updated["order"], hidden=updated["hidden"]))
+
     def test_account_settings_and_binding_scoped_lists(self):
         prefs = self.get("preferences").get_json()
         self.assertEqual(prefs["layout"], discover_pages.DEFAULT)

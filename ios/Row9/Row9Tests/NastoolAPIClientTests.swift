@@ -1129,6 +1129,69 @@ final class NastoolAPIClientTests: XCTestCase {
         XCTAssertNil(search.groups[.library])
     }
 
+    @MainActor
+    func testHomeLayoutSyncRequiresAccessAndDoesNotChangeDensityOrWriteThroughOnFailure() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":[],"homeLayout":true}"#) }
+        await session.connect()
+        XCTAssertFalse(session.canSyncHome)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":["探索"]}"#) }
+        await session.connect()
+        XCTAssertFalse(session.canSyncHome)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":["探索"],"homeLayout":true}"#) }
+        await session.connect()
+        XCTAssertTrue(session.canSyncHome)
+        let store = session.homeLayout
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/mobile/companion/discover/layout")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            if request.httpMethod == "GET" {
+                return try authReply(request, 200, """
+                    {"order":["recent","continue","festival","trending","because_watched","high_rated","saved"],
+                     "hidden":["festival"],"revision":"viewer"}
+                    """)
+            }
+            let data = try requestBodyData(from: request)
+            let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(Set(body.keys), ["order", "hidden", "revision"])
+            XCTAssertEqual(body["revision"] as? String, "viewer")
+            XCTAssertEqual(body["hidden"] as? [String], ["festival", "saved"])
+            XCTAssertEqual((body["order"] as? [String])?.first, "continue")
+            return try authReply(request, 200, String(decoding: data, as: UTF8.self))
+        }
+        await store.load()
+        XCTAssertEqual(store.layout.visible.first, .recent)
+        XCTAssertFalse(store.layout.visible.contains(.festival))
+        var draft = store.layout
+        draft.move(.resume, by: -1)
+        draft.hidden.insert(.saved)
+        try await store.save(draft, sync: true)
+        XCTAssertEqual(store.layout, draft)
+        MockURLProtocol.requestHandler = { try authReply($0, 409, "{}") }
+        do {
+            try await store.save(HomeLayout(), sync: true)
+            XCTFail("A rejected layout must not be applied")
+        } catch {}
+        XCTAssertEqual(store.layout, draft)
+        await store.load()
+        XCTAssertTrue(store.loadFailed)
+        XCTAssertEqual(store.layout, draft)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"order":["saved"],"hidden":[],"revision":"viewer"}"#) }
+        await store.load()
+        XCTAssertTrue(store.loadFailed)
+        XCTAssertEqual(store.layout, draft)
+    }
+
     func testShelfFiltersAreSentOnEveryPageAndNeverLeakIntoOnlineSearch() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

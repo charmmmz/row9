@@ -514,7 +514,8 @@ final class ForYouStore {
         let candidates = sections.filter { section in
             section.id != "continue" && section.items.contains { available.contains($0.key) }
         }
-        return candidates.first { $0.id == "top_picks" } ?? candidates.first
+        // A configurable shelf must not reappear in the fixed slot when top picks are absent.
+        return candidates.first { $0.id == "top_picks" } ?? candidates.first { HomeShelf(rawValue: $0.id) == nil }
     }
 
     var lineupTitle: String {
@@ -529,6 +530,15 @@ final class ForYouStore {
 
     var inProgress: [ForYouItem] {
         sections.first { $0.id == "continue" }?.items ?? []
+    }
+
+    func homeItems(_ shelf: HomeShelf) -> [ForYouItem] {
+        guard let source = sections.first(where: { $0.id == shelf.rawValue }) else { return [] }
+        var seen = Set<String>()
+        let available = Set(cards.map(\.item.key))
+        return Array(source.items.filter {
+            (!$0.local || available.contains($0.key)) && seen.insert($0.key).inserted
+        }.prefix(10))
     }
 
     var localPicks: [ForYouItem] {

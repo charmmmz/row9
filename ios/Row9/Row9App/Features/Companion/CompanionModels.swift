@@ -686,6 +686,8 @@ final class CompanionSession {
     let filmLogos = FilmLogoCache()
     private(set) var canWatchLater = false
     let favorites = FilmFavorites()
+    let homeLayout: HomeLayoutStore
+    private(set) var canSyncHome = false
     private(set) var supportsFavorites = false
     var canFavorite: Bool { supportsFavorites && can("探索") }
     private var supportsFilmography = false
@@ -724,12 +726,14 @@ final class CompanionSession {
     init(api: NastoolAPIClient) {
         self.api = api
         watchLater = WatchLaterStore(api: api)
+        homeLayout = HomeLayoutStore(api: api)
     }
 
     func connect() async {
         isConnecting = true
         defer { isConnecting = false }
         struct Access: Decodable {
+            let homeLayout: Bool?
             let favorites: Bool?
             let watchLater: Bool?
             let filmography: Bool?
@@ -761,6 +765,7 @@ final class CompanionSession {
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
             charts = can("探索") ? DiscoveryChart.available(access.charts ?? []) : []
+            canSyncHome = can("探索") && access.homeLayout == true
             subtitleManagement = access.subtitleManagement == true && can("我的媒体库")
             subtitleCenter = subtitleManagement && access.subtitleCenter == true
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
@@ -786,6 +791,7 @@ final class CompanionSession {
             libraryMetadata = false
             logoPreload = false
             charts = []
+            canSyncHome = false
             subtitleManagement = false
             subtitleCenter = false
             canWatchLater = false
@@ -817,6 +823,7 @@ final class CompanionSession {
                 permissions = nil
                 sharedDownloads = false
                 charts = []
+                canSyncHome = false
                 legacy = false
                 unread = 0
             }

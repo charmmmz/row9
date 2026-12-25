@@ -582,7 +582,7 @@ def companion_capabilities():
     jellyfin = server == "jellyfin"
     return {"permissions": sorted(allowed), "resourceReview": True, "logoPreload": DISCOVER in allowed,
             "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
-            "sharedDownloads": DOWNLOAD in allowed,
+            "homeLayout": DISCOVER in allowed, "sharedDownloads": DOWNLOAD in allowed,
             "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "subtitleCenter": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,

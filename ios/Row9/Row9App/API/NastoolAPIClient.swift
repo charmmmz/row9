@@ -14,9 +14,17 @@ final class NastoolAPIClient: @unchecked Sendable {
     let baseURL: URL
     private let accountName: String?
 
+    var homeLayoutKey: String? {
+        accountScope().map { "discovery.layout." + $0 }
+    }
+
     func notificationScope(deviceID: String) -> String? {
+        accountScope(deviceID: deviceID)
+    }
+
+    private func accountScope(deviceID: String? = nil) -> String? {
         guard let accountName else { return nil }
-        let value = [baseURL.absoluteString, accountName, deviceID].joined(separator: "\n")
+        let value = [baseURL.absoluteString, accountName, deviceID].compactMap { $0 }.joined(separator: "\n")
         return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

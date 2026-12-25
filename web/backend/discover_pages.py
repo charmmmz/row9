@@ -126,9 +126,13 @@ def _queue_card(profiles, owner, item_id):
     }, "local:" + item_id)
 
 
-def _preferences(db, owner, revision):
+def _account_layout(db, owner):
     prefs = db.get(DiscoveryOption, (owner, "account", "layout"))
-    layout = json.loads(prefs.VALUE) if prefs else DEFAULT
+    return json.loads(prefs.VALUE) if prefs else DEFAULT
+
+
+def _preferences(db, owner, revision):
+    layout = _account_layout(db, owner)
     marks = db.query(DiscoveryOption).filter_by(ACCOUNT=owner, SCOPE=revision).order_by(DiscoveryOption.UPDATED.desc())
     saved, removed, queue = [], {}, []
     for mark in marks:
@@ -373,6 +377,24 @@ def register(ui, access):
         except Exception as exc:
             log.warn(f"【发现】读取剧集续播失败：{type(exc).__name__}")
             return {"msg": "暂时无法读取剧集续播记录"}, 503
+
+    @access("探索", mobile="discover/layout", mobile_methods=("GET", "POST"))
+    def discovery_layout():
+        # Layout is account-wide. Do not load Jellyfin favorites or overwrite the Web density.
+        owner = account_key()
+        profiles = ViewingProfiles()
+        with favorite_lock(owner), Session(profiles.engine) as db, db.begin():
+            revision = profiles.revision(owner)
+            layout = _account_layout(db, owner)
+            if request.method == "POST":
+                data = request.json
+                if data.get("revision") != revision:
+                    return {"msg": "观看账号已变更，请刷新后重试"}, 409
+                layout = dict(layout, order=data.get("order"), hidden=data.get("hidden"))
+                if set(data) != {"order", "hidden", "revision"} or not _layout(layout):
+                    return {"msg": "首页栏目设置无效"}, 400
+                _put(db, owner, "account", "layout", layout)
+            return {"order": layout["order"], "hidden": layout["hidden"], "revision": revision}
 
     @ui.route("/api/web/discover/preferences", methods=["GET", "POST"])
     @access("探索", mobile="favorites", mobile_methods=("GET", "POST"))

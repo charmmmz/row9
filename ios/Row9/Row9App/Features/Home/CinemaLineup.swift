@@ -61,6 +61,7 @@ struct CinemaLineup: View {
     let baseURL: URL?
     let display: Display
     let artwork: LineupArtwork
+    var posterDensity: HomeDensity?
     let show: (ForYouItem) -> Void
     @State private var selection: String?
 
@@ -85,11 +86,22 @@ struct CinemaLineup: View {
                             .font(.subheadline).foregroundStyle(Cinema.quiet)
                     }
                     Spacer(minLength: 4)
-                    controls(active)
+                    if posterDensity == nil { controls(active) }
                 }
                 .padding(.leading, 18).padding(.trailing, 6)
-                LineupRows(lineup: lineup, selection: $selection, api: api, baseURL: baseURL,
-                           artwork: artwork, identifier: "cinema", show: show)
+                if let posterDensity {
+                    HomeFilmStrip(items: items, density: posterDensity) { item in
+                        FilmPosterButton(title: item.headline, year: item.programFacts, image: item.imagePath,
+                                         api: api, baseURL: baseURL) { show(item) }
+                            .overlay(alignment: .topTrailing) {
+                                controls(item)
+                                    .background(.black.opacity(0.65), in: Circle().inset(by: 6))
+                            }
+                    }
+                } else {
+                    LineupRows(lineup: lineup, selection: $selection, api: api, baseURL: baseURL,
+                               artwork: artwork, identifier: "cinema", show: show)
+                }
             } else if !store.canUndoFeedback {
                 ContentUnavailableView("暂无推荐影片", systemImage: "film")
             }
@@ -152,7 +164,7 @@ struct CinemaLineup: View {
         }
         .accessibilityLabel("影片操作，\(active.headline)")
         .disabled(store.isSendingFeedback || store.isAddingToContinue || store.isLoading)
-        .foregroundStyle(Cinema.quiet)
+        .foregroundStyle(posterDensity == nil ? Cinema.quiet : .white)
     }
 }
 
@@ -161,10 +173,10 @@ struct HomeSectionFilms: View {
         case continueWatching([ForYouItem])
         case festival(WeeklyFestival, start: String)
 
-        func lineup(selection: String?) -> LineupSelection {
+        func lineup(selection: String?, preview: Bool = false) -> LineupSelection {
             switch self {
             case .continueWatching(let items):
-                LineupSelection(items: items, selection: selection, full: true)
+                LineupSelection(items: items, selection: selection, full: !preview)
             case .festival(let festival, let start):
                 LineupSelection(items: festival.films, selection: selection ?? start, full: true)
             }
@@ -172,6 +184,7 @@ struct HomeSectionFilms: View {
     }
 
     let source: Source
+    var preview = false
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
     let artwork: LineupArtwork
@@ -179,13 +192,15 @@ struct HomeSectionFilms: View {
     @State private var selection: String?
 
     var body: some View {
-        let lineup = source.lineup(selection: selection)
+        let lineup = source.lineup(selection: selection, preview: preview)
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                if case .festival(let festival, _) = source { Text(festival.label) }
-                Text("共 \(lineup.visible.count) 部")
+            if !preview {
+                HStack {
+                    if case .festival(let festival, _) = source { Text(festival.label) }
+                    Text("共 \(lineup.visible.count) 部")
+                }
+                .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.horizontal, 18)
             }
-            .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.horizontal, 18)
             LineupRows(lineup: lineup, selection: $selection, api: api, baseURL: baseURL,
                        artwork: artwork, identifier: showsProgress ? "continue" : "festival",
                        showsProgress: showsProgress, show: { show($0.resumeDetailItem) })
@@ -590,12 +605,14 @@ struct LineupRow: View {
 
 struct ContinueRail: View {
     let items: [ForYouItem]
+    var density = HomeDensity.standard
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
     let openAll: () -> Void
     let show: (MediaDetailItem) -> Void
 
     var body: some View {
+        let width = (density.width * 1.7).rounded()
         VStack(alignment: .leading, spacing: 12) {
             HomeSectionButton(title: "继续观看", action: openAll)
                 .accessibilityIdentifier("continue.all")
@@ -611,13 +628,13 @@ struct ContinueRail: View {
                                     path: item.heroPath, baseURL: baseURL, api: api,
                                     fallbackPath: item.imagePath
                                 )
-                                .frame(width: 190, height: 108).clipShape(RoundedRectangle(cornerRadius: 10))
+                                .frame(width: width, height: width * 9 / 16).clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(alignment: .bottom) {
                                     ProgressView(value: min(100, max(0, item.progressPercent)), total: 100)
                                         .tint(Cinema.vermilion).padding(.horizontal, 10).padding(.bottom, 7)
                                 }
                                 Text(item.headline).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            }.frame(width: 190, alignment: .leading)
+                            }.frame(width: width, alignment: .leading)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("查看影片详情")
