@@ -1046,14 +1046,20 @@ class Media:
         return self.__dict_tmdbinfos(self.movie.upcoming(page), MediaType.MOVIE)
 
     def get_tmdb_trending_all_week(self, page=1):
-        """
-        获取即将上映电影
-        :param page: 第几页
-        :return: TMDB信息列表
-        """
-        if not self.movie:
-            return []
-        return self.__dict_tmdbinfos(self.trending.all_week(page=page))
+        return self.get_tmdb_trending_page("week", page)[0]
+
+    def get_tmdb_trending_page(self, time_window, page=1):
+        """Use the upstream page size before dropping people from the combined chart."""
+        if not self.trending:
+            return [], False
+        feed = self.trending.all_day if time_window == "day" else self.trending.all_week
+        rows = feed(page=page) or []
+        titles = [row for row in rows if row.get("media_type") in ("movie", "tv")]
+        return self.__dict_tmdbinfos(titles), len(rows) >= 20
+
+    def get_tmdb_top_rated(self, mtype, page=1):
+        client = self.movie if mtype == MediaType.MOVIE else self.tv
+        return self.__dict_tmdbinfos(client.top_rated(page), mtype) if client else []
 
     def get_tmdb_trending(self, mtype, time_window, page=1):
         """

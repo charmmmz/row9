@@ -47,7 +47,17 @@ export type Download = {
 }
 export type Feed = { cursor: string; reset: boolean; changed: Download[]; removed: string[] }
 
+export type DiscoveryChart = {
+  id: string
+  provider: string
+  title: string
+  kinds: ('MOV' | 'TV' | 'all')[]
+  regional: boolean
+  interleave: boolean
+}
+
 export const session: {
+  charts: DiscoveryChart[]
   logoPreload?: boolean
   subtitleCenter?: boolean
   permissions: string[]

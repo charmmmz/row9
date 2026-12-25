@@ -187,6 +187,36 @@ class PublicArtTest(TestCase):
             self.assertEqual(background.result()["results"][0]["id"], 11)
         self.assertEqual(self.cache.feed(*args, slow)["results"][0]["id"], 11)
 
+    def test_douban_charts_roll_over_without_restarting_the_server(self):
+        from app.media.doubanapi import DoubanApi
+        api = DoubanApi()
+        with patch.object(api, "_DoubanApi__invoke") as invoke, patch("app.media.doubanapi.apiv2.datetime") as clock:
+            clock.now.return_value.strftime.side_effect = ["20261224", "20261225"]
+            api.movie_top250(start=20)
+            api.movie_top250(start=20)
+            api.tv_hot(ts="20261223")
+            self.assertEqual([call.kwargs["_ts"] for call in invoke.call_args_list],
+                             ["20261224", "20261225", "20261223"])
+
+    def test_browse_charts_share_a_daily_tmdb_cache_separated_by_language(self):
+        from app.media.tmdbv3api import Movie, TV
+        for client, methods in ((Movie, ("popular", "top_rated", "now_playing", "upcoming")),
+                                (TV, ("popular", "top_rated", "on_the_air"))):
+            for method in methods:
+                feed = client(language="en-US")
+                with self.subTest(method=method), patch.object(feed, "public_feed", return_value={"results": []}) as read:
+                    getattr(feed, method)(page=2)
+                    read.assert_called_once_with(feed._urls[method], "page=2")
+        load = Mock(return_value={"results": [{"id": 8}]})
+        args = ("https://example.org", "/movie/popular", "page=1")
+        self.cache.feed(*args, "en-US", load)
+        self.cache.feed(*args, "en-US", load)
+        self.cache.feed(*args, "zh-CN", load)
+        self.assertEqual(load.call_count, 2)
+        self.now += DAY
+        self.cache.feed(*args, "en-US", load)
+        self.assertEqual(load.call_count, 3)
+
     def test_raw_tmdb_response_isolated_from_account_decoration(self):
         from app.media.media import Media
         from app.utils.types import MediaType

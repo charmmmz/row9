@@ -147,6 +147,31 @@ class Trakt:
                                           params=params,
                                           normalizer=self.normalize_show)
 
+    def get_chart(self, chart, kind, page=1):
+        paths = {"trending": "trending", "popular": "popular", "watched": "watched/weekly"}
+        if chart not in paths or kind not in ("movie", "show") or not 1 <= page <= 500:
+            raise ValueError("Invalid Trakt chart")
+        if not self.is_configured():
+            raise RuntimeError("Trakt is not configured")
+        # Public charts must never inherit the operator's OAuth token or viewing history.
+        response = self.__request().get_res(
+            url=f"{self._base_url}/{kind}s/{paths[chart]}",
+            params={"page": page, "limit": self._page_num, "extended": "full"},
+        )
+        if response is None or response.status_code != 200:
+            raise RuntimeError("Trakt chart unavailable")
+        rows = response.json()
+        normalize = self.normalize_movie if kind == "movie" else self.normalize_show
+        items = []
+        for row in rows:
+            item = normalize(row if chart == "popular" else row.get(kind))
+            if item:
+                items.append(item)
+        # A result with no TMDB identity is skipped without hiding the next page.
+        pages = response.headers.get("X-Pagination-Page-Count", "")
+        more = page < int(pages) if pages.isdecimal() else len(rows) >= self._page_num
+        return items, more
+
     def __get_recommendations(self, kind, page, params, normalizer):
         if not self.__ensure_authorized():
             return []

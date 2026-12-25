@@ -34,6 +34,37 @@ class FakeRequest:
 
 
 class TraktClientTest(TestCase):
+    def test_public_chart_shapes_pagination_and_no_personal_credentials(self):
+        for kind, code in (("movie", "MOV"), ("show", "TV")):
+            for chart, path in (("popular", "popular"), ("trending", "trending"), ("watched", "watched/weekly")):
+                with self.subTest(kind=kind, chart=chart):
+                    items = [{"title": "A", "ids": {}}, {"title": "B", "ids": {"tmdb": 90}}]
+                    payload = items if chart == "popular" else [{kind: item} for item in items]
+                    response = FakeResponse(payload=payload)
+                    response.headers = {"X-Pagination-Page-Count": "3"}
+                    client = Trakt(config={"client_id": "public", "access_token": "private"})
+                    with patch("app.media.trakt.RequestUtils") as http:
+                        http.return_value.get_res.return_value = response
+                        cards, more = client.get_chart(chart, kind, 2)
+                        headers = http.call_args.kwargs["headers"]
+                        self.assertNotIn("Authorization", headers)
+                        self.assertEqual(headers["trakt-api-key"], "public")
+                        http.return_value.get_res.assert_called_once_with(
+                            url=f"https://api.trakt.tv/{kind}s/{path}",
+                            params={"page": 2, "limit": 20, "extended": "full"})
+                        self.assertEqual([(c["id"], c["type"]) for c in cards], [(90, code)])
+                        self.assertTrue(more)
+                        self.assertFalse(client.get_chart(chart, kind, 3)[1])
+
+    def test_public_charts_reject_unknown_paths_and_report_provider_errors(self):
+        request = FakeRequest(get_response=FakeResponse(status_code=503))
+        client = Trakt(config={"client_id": "client"}, request=request)
+        for args in (("../", "movie"), ("watched", "user"), ("trending", "show", 501)):
+            self.assertRaises(ValueError, client.get_chart, *args)
+        self.assertFalse(request.gets)
+        self.assertRaises(RuntimeError, client.get_chart, "trending", "movie")
+        self.assertEqual(len(request.gets), 1)
+
     def test_normalize_movie_with_tmdb_id(self):
         movie = Trakt.normalize_movie({
             "title": "Dune: Part Two",

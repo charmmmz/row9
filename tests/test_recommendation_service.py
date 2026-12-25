@@ -104,6 +104,44 @@ class FakeTrakt:
 
 
 class RecommendationServiceTest(TestCase):
+    def test_tmdb_combined_chart_keeps_movie_and_show_order_and_drops_people(self):
+        from app.media.media import Media
+        media = Media.__new__(Media)
+        media.trending = Mock()
+        media.trending.all_day.return_value = [
+            {"id": 8, "media_type": "tv", "name": "Show"},
+            {"id": 9, "media_type": "person", "name": "Actor"},
+            {"id": 8, "media_type": "movie", "title": "Movie"},
+        ]
+        media.trending.movie_week.return_value = [{"id": 7, "title": "Film"}]
+        media.tv = Mock()
+        media.tv.top_rated.return_value = [{"id": 6, "name": "Series"}]
+        service = RecommendationService(media_factory=lambda: media, filetransfer_factory=FakeFileTransfer)
+        items = service.get_recommend({"type": "TRENDING", "window": "day", "subtype": "all", "page": 2})["Items"]
+        self.assertEqual([(row["type"], row["title"]) for row in items], [("TV", "Show"), ("MOV", "Movie")])
+        media.trending.all_day.assert_called_once_with(page=2)
+        media.trending.all_week.return_value = media.trending.all_day.return_value + [
+            {"id": i, "media_type": "movie", "title": str(i)} for i in range(10, 27)]
+        page = service.get_recommend({"type": "TRENDING", "subtype": "all"})
+        self.assertEqual(len(page["Items"]), 19)
+        self.assertTrue(page["more"])
+        self.assertEqual(service.get_recommend({"type": "TRENDING", "subtype": "MOV"})["Items"][0]["id"], 7)
+        media.trending.movie_week.assert_called_once_with(page=1)
+        self.assertEqual(service.get_recommend({"type": "TV", "subtype": "top"})["Items"][0]["type"], "TV")
+
+    def test_trakt_chart_uses_shared_posters_and_library_state_without_personal_recommendations(self):
+        trakt = Mock()
+        trakt.get_chart.return_value = ([{"id": 10, "type": "TV", "title": "Show", "vote": 8.2}], True)
+        service = RecommendationService(media_factory=FakeMedia, trakt_factory=lambda: trakt,
+                                        filetransfer_factory=FakeFileTransfer, poster_cache=MemoryPosterCache())
+        result = service.get_recommend({"type": "TRAKT", "chart": "watched", "subtype": "show", "page": 7})
+        trakt.get_chart.assert_called_once_with("watched", "show", 7)
+        trakt.get_show_recommendations.assert_not_called()
+        self.assertTrue(result["more"])
+        item = result["Items"][0]
+        self.assertEqual((item["source"], item["tmdbid"], item["fav"]), ("trakt", 10, "exists-10"))
+        self.assertTrue(item["image"].endswith("poster-10.jpg"))
+
     def test_search_reports_library_state_even_for_subscribed_titles(self):
         transfer = Mock()
         transfer.get_media_exists_flag.side_effect = [("1", "subscription"), ("0", "")]

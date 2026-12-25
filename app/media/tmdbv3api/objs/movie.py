@@ -194,7 +194,7 @@ class Movie(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["now_playing"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["now_playing"], "page=" + str(page)))
 
     def top_rated(self, page=1):
         """
@@ -202,7 +202,7 @@ class Movie(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["top_rated"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["top_rated"], "page=" + str(page)))
 
     def upcoming(self, page=1):
         """
@@ -210,7 +210,7 @@ class Movie(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["upcoming"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["upcoming"], "page=" + str(page)))
 
     def popular(self, page=1):
         """
@@ -218,7 +218,7 @@ class Movie(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["popular"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["popular"], "page=" + str(page)))
 
     def search(self, term, page=1):
         """

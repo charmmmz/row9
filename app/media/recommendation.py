@@ -24,6 +24,15 @@ __DOUBAN_IMAGE_PROXY_PATH = "/douban/image"
 _POSTER_CACHE_TYPE = "RecommendationPosterCache"
 
 
+def regional_chart_params(chart, region):
+    """Keep the Web charts and the mobile Explore feeds on the same TMDB filters."""
+    if chart == "streaming":
+        return {"sort_by": "popularity.desc", "watch_region": region, "with_watch_monetization_types": "flatrate"}
+    if chart == "theaters":
+        return {"sort_by": "popularity.desc", "region": region, "with_release_type": "2|3"}
+    raise ValueError("Unknown regional chart")
+
+
 class RecommendationPosterCache:
     def __init__(self, dict_helper=None):
         if dict_helper:
@@ -112,13 +121,13 @@ class RecommendationService:
         recommend_type = data.get("type")
         subtype = data.get("subtype")
         page = int(data.get("page") or 1)
-        items, source = self.__fetch_items(data=data,
-                                           recommend_type=recommend_type,
-                                           subtype=subtype,
-                                           page=page)
+        items, source, more = self.__fetch_items(data, recommend_type, subtype, page)
         items = self.normalize_items(items, source=source)
         self.__append_library_state(items, fallback_type=recommend_type)
-        return {"code": 0, "Items": items}
+        result = {"code": 0, "Items": items}
+        if more is not None:
+            result["more"] = more
+        return result
 
     def normalize_items(self, items, source=""):
         source = (source or "").lower()
@@ -133,6 +142,7 @@ class RecommendationService:
     def __fetch_items(self, data, recommend_type, subtype, page):
         poster_source = ""
         result = []
+        more = None
         media = self._media_factory()
         if recommend_type in ["MOV", "TV"]:
             result, poster_source = self.__fetch_movie_tv_items(media=media,
@@ -147,7 +157,14 @@ class RecommendationService:
             if self._downloaded_provider:
                 result = self._downloaded_provider(page) or []
         elif recommend_type == "TRENDING":
-            result = media.get_tmdb_trending_all_week(page=page)
+            kind = {"MOV": MediaType.MOVIE, "TV": MediaType.TV}.get(subtype)
+            window = "day" if data.get("window") == "day" else "week"
+            if kind:
+                result = media.get_tmdb_trending(kind, window, page=page)
+            elif subtype == "all":
+                result, more = media.get_tmdb_trending_page(window, page)
+            else:
+                result = media.get_tmdb_trending_all_week(page=page)
         elif recommend_type == "DISCOVER":
             mtype = MediaType.MOVIE if subtype in ["MOV", MediaType.MOVIE.value] else MediaType.TV
             result = media.get_tmdb_discover(mtype=mtype,
@@ -166,12 +183,14 @@ class RecommendationService:
         elif recommend_type == "TRAKT":
             params = data.get("params") or {}
             trakt = self._trakt_factory()
-            if subtype == "movie":
+            if data.get("chart"):
+                result, more = trakt.get_chart(data["chart"], subtype, page)
+            elif subtype == "movie":
                 result = trakt.get_movie_recommendations(page=page, params=params)
             elif subtype == "show":
                 result = trakt.get_show_recommendations(page=page, params=params)
             poster_source = "trakt"
-        return result or [], poster_source
+        return result or [], poster_source, more
 
     def __fetch_movie_tv_items(self, media, subtype, page, data):
         douban = None
@@ -184,6 +203,11 @@ class RecommendationService:
             return media.get_tmdb_new_movies(page), source
         if subtype == "nt":
             return media.get_tmdb_new_tvs(page), source
+        if subtype == "upcoming":
+            return media.get_tmdb_upcoming_movies(page), source
+        if subtype == "top":
+            kind = MediaType.TV if data.get("type") == "TV" else MediaType.MOVIE
+            return media.get_tmdb_top_rated(kind, page), source
         if subtype == "sim":
             tmdbid = data.get("tmdbid")
             if not tmdbid:

@@ -2,6 +2,7 @@
 import json
 import re
 import time
+from dataclasses import dataclass
 from itertools import zip_longest
 from urllib.parse import unquote
 
@@ -14,6 +15,7 @@ from app.db.media_db import MediaDb
 from app.db.models import DiscoveryOption
 from app.film_favorites import BindingChanged, FavoriteShelf, favorite_lock
 from app.media import Media
+from app.media.recommendation import regional_chart_params
 from app.media.upnext import UP_NEXT_DAY_OPTIONS, UP_NEXT_REGIONS
 from app.mediaserver import MediaServer
 from app.viewing_profiles import ViewingProfiles
@@ -24,15 +26,60 @@ from web.security import account_key, is_admin, request_user
 
 SHELVES = ["continue", "festival", "recent", "trending", "because_watched", "high_rated", "saved"]
 DEFAULT = {"order": SHELVES, "hidden": [], "density": "standard"}
+PROVIDERS = {"tmdb": "TMDB", "douban": "豆瓣", "trakt": "Trakt", "bangumi": "Bangumi"}
+
+
+@dataclass(frozen=True)
+class Chart:
+    provider: str
+    title: str
+    kinds: tuple[str, ...]
+    subtype: str = ""
+    regional: bool = False
+
+    @property
+    def label(self):
+        return f"{PROVIDERS[self.provider]} · {self.title}"
+
+
+# Stable source IDs are shared by bookmarks, the browser catalog and the request allowlist.
+BOTH = ("MOV", "TV")
+TRENDING = ("all", *BOTH)
+MIXABLE = (*BOTH, "all")
 SOURCES = {
-    "tmdb": ("tmdb", "TMDB", "TMDB · 热门"),
-    "douban": ("douban", "豆瓣", "豆瓣 · 热门"),
-    "trakt": ("trakt", "Trakt", "Trakt · 个人推荐"),
-    "bangumi": ("bangumi", "Bangumi", "Bangumi · 放送表"),
-    "week": ("tmdb", "TMDB", "TMDB · 本周趋势"),
-    "top250": ("douban", "豆瓣", "豆瓣 · 电影 Top 250"),
-    "upcoming": ("tmdb", "TMDB", "TMDB · 上映日历"),
+    "week": Chart("tmdb", "本周趋势", TRENDING),
+    "day": Chart("tmdb", "今日趋势", TRENDING),
+    "tmdb": Chart("tmdb", "热门", MIXABLE),
+    "top-rated": Chart("tmdb", "高分榜", BOTH, "top"),
+    "streaming": Chart("tmdb", "流媒体热门", BOTH, regional=True),
+    "theaters": Chart("tmdb", "院线热门", ("MOV",), regional=True),
+    "now-playing": Chart("tmdb", "正在热映", ("MOV",), "nm"),
+    "on-air": Chart("tmdb", "正在播出", ("TV",), "nt"),
+    "soon": Chart("tmdb", "即将上映", ("MOV",), "upcoming"),
+    "top250": Chart("douban", "电影 Top 250", ("MOV",), "dbtop"),
+    "douban": Chart("douban", "热门", MIXABLE),
+    "chinese-weekly": Chart("douban", "华语剧集口碑周榜", ("TV",), "dbct"),
+    "global-weekly": Chart("douban", "全球剧集口碑周榜", ("TV",), "dbgt"),
+    "anime": Chart("douban", "热门动画", ("TV",), "dbdh"),
+    "variety": Chart("douban", "热门综艺", ("TV",), "dbzy"),
+    "showing": Chart("douban", "正在热映", ("MOV",), "dbom"),
+    "douban-soon": Chart("douban", "即将上映", ("MOV",), "dbnm"),
+    "trakt-trending": Chart("trakt", "实时热看", BOTH, "trending"),
+    "trakt-popular": Chart("trakt", "人气榜", BOTH, "popular"),
+    "trakt-watched": Chart("trakt", "本周观看榜", BOTH, "watched"),
+    "trakt": Chart("trakt", "个人推荐", MIXABLE),
+    "bangumi": Chart("bangumi", "放送表", ("TV",)),
+    "upcoming": Chart("tmdb", "上映日历", ("MOV",)),
 }
+
+
+def chart_options(admin):
+    return [
+        {"id": key, "provider": PROVIDERS[chart.provider], "title": chart.title,
+         "kinds": chart.kinds, "regional": chart.regional, "interleave": chart.kinds == MIXABLE}
+        for key, chart in SOURCES.items()
+        if key != "upcoming" and (admin or chart.provider != "trakt")
+    ]
 
 
 def _layout(data):
@@ -181,7 +228,8 @@ def _update(db, owner, revision, data, profiles, favorites):
 def _card(row, source, fallback):
     if not row.get("title"):
         return None
-    provider, label, _ = SOURCES[source]
+    provider = SOURCES[source].provider
+    label = PROVIDERS[provider]
     kind = row.get("type") if row.get("type") in ("MOV", "TV") else fallback
     mid = str(row.get("tmdbid") or row.get("id") or "")
     if not re.fullmatch(r"(?:DB:|BG:)?[1-9]\d{0,15}", mid):
@@ -203,26 +251,31 @@ def _card(row, source, fallback):
 
 
 def _browse(source, kind, page, region, days, weekday):
+    chart = SOURCES[source]
     if source == "upcoming":
         return WebAction.get_up_next({"region": region, "days": days, "limit": 60})
-    if source == "week":
-        return WebAction().get_recommend({"type": "TRENDING", "page": page})
+    if source in ("week", "day"):
+        return WebAction().get_recommend({"type": "TRENDING", "window": source, "subtype": kind, "page": page})
     if source == "bangumi":
         return WebAction().get_recommend({"type": "TV", "subtype": "bangumi", "page": page,
                                           "week": weekday or None})
-    if source == "top250":
-        return WebAction().get_recommend({"type": "MOV", "subtype": "dbtop", "page": page})
     if kind == "all":
-        pages = [_browse(source, media_type, page, region, days, weekday) for media_type in ("MOV", "TV")]
+        pages = [_browse(source, media_type, page, region, days, weekday) for media_type in BOTH]
         for response in pages:
             if response.get("code") != 0:
                 return response
         mixed = zip_longest(*(p.get("Items") or [] for p in pages))
-        return {"code": 0, "Items": [item for pair in mixed for item in pair if item]}
-    movie = kind == "MOV"
-    if source == "trakt":
-        return WebAction().get_recommend({"type": "TRAKT", "subtype": "movie" if movie else "show", "page": page})
-    subtype = ("db" if source == "douban" else "") + ("hm" if movie else "ht")
+        return {"code": 0, "Items": [item for pair in mixed for item in pair if item],
+                "more": any(len(p.get("Items") or []) >= 20 for p in pages)}
+    if chart.regional:
+        return WebAction().get_recommend({"type": "DISCOVER", "subtype": kind, "page": page,
+                                          "params": regional_chart_params(source, region)})
+    if chart.provider == "trakt":
+        options = {"type": "TRAKT", "subtype": "movie" if kind == "MOV" else "show", "page": page}
+        if chart.subtype:
+            options["chart"] = chart.subtype
+        return WebAction().get_recommend(options)
+    subtype = chart.subtype or ("db" if source == "douban" else "") + ("hm" if kind == "MOV" else "ht")
     return WebAction().get_recommend({"type": kind, "subtype": subtype, "page": page})
 
 
@@ -386,20 +439,27 @@ def register(ui, access):
         return {"added": bool(result.get("added")), "already": bool(result.get("already"))}
 
     @ui.get("/api/web/discover/browse")
-    @access("探索")
+    @access("探索", mobile="discover/browse")
     def discovery_browse():
         source = request.args.get("source", "week")
         if source not in SOURCES:
             return {"msg": "不支持的来源"}, 400
-        if source == "trakt" and not is_admin():
-            return {"msg": "只有管理员可查看 Trakt 个人推荐"}, 403
-        kind = request.args.get("kind", "MOV")
+        chart = SOURCES[source]
+        if chart.provider == "trakt" and not is_admin():
+            return {"msg": "只有管理员可查看 Trakt 榜单"}, 403
+        kind = request.args.get("kind", chart.kinds[0])
+        # Previous Web versions always sent MOV for the Bangumi calendar.
+        if source == "bangumi" and kind == "MOV":
+            kind = "TV"
         page = _number("page", 1)
         region = request.args.get("region", "US")
+        # Native discovery also accepts the device's two-letter region, as in mobile/home.
+        native_region = (chart.regional and request.endpoint == "ui.companion_discovery_browse"
+                         and re.fullmatch(r"[A-Z]{2}", region))
         days = _number("days", 45)
         weekday = _number("weekday", 0)
-        if (kind not in ("all", "MOV", "TV") or not 1 <= page <= 500
-                or region not in UP_NEXT_REGIONS or days not in UP_NEXT_DAY_OPTIONS
+        if (kind not in chart.kinds or not 1 <= page <= 500
+                or (region not in UP_NEXT_REGIONS and not native_region) or days not in UP_NEXT_DAY_OPTIONS
                 or weekday not in range(8)):
             return {"msg": "筛选条件无效"}, 400
         try:
@@ -411,12 +471,14 @@ def register(ui, access):
             if source == "upcoming":
                 items.sort(key=lambda t: t.get("event_date", ""))
                 return {"items": items[(page-1)*20:page*20], "more": page*20 < len(items),
-                        "label": SOURCES[source][2], "region": region, "days": days}
+                        "label": chart.label, "region": region, "days": days}
             max_pages = {"trakt": 5, "top250": 13}.get(source, 500)
             page_size = 30 if source == "bangumi" else 20
+            if kind == "all" and chart.kinds == MIXABLE:
+                page_size *= 2
             return {"items": items[:page_size] if source == "bangumi" else items,
-                    "more": len(result.get("Items") or []) >= page_size and page < max_pages,
-                    "offset": (page - 1) * page_size, "label": SOURCES[source][2]}
+                    "more": result.get("more", len(result.get("Items") or []) >= page_size) and page < max_pages,
+                    "offset": (page - 1) * page_size, "label": chart.label}
         except Exception as exc:
             log.warn(f"【发现】读取 {source} 失败：{type(exc).__name__}")
             return {"msg": "暂时无法读取该来源"}, 503

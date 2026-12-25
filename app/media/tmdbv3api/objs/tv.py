@@ -89,7 +89,7 @@ class TV(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["popular"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["popular"], "page=" + str(page)))
 
     def top_rated(self, page=1):
         """
@@ -97,7 +97,7 @@ class TV(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["top_rated"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["top_rated"], "page=" + str(page)))
 
     def recommendations(self, tv_id, page=1):
         """
@@ -138,7 +138,7 @@ class TV(TMDb):
         :param page:
         :return:
         """
-        return self._get_obj(self._call(self._urls["on_the_air"], "page=" + str(page)))
+        return self._get_obj(self.public_feed(self._urls["on_the_air"], "page=" + str(page)))
 
     def screened_theatrically(self, tv_id):
         """

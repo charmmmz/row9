@@ -42,7 +42,7 @@ from app.helper.progress_helper import search_progress_for
 from web.backend.logo_warmup import warm_logos
 from web.security import account_key, is_admin, request_user
 from app import row9_discovery
-from app.media.recommendation import RecommendationService
+from app.media.recommendation import RecommendationService, regional_chart_params
 from app.media.tmdb_release_cache import TMDBReleaseDatesCache
 from app.media.upnext import UpNextService
 from app.library_subtitle import LibrarySubtitleService
@@ -2563,9 +2563,12 @@ class WebAction:
         return {"code": 0, "info": ruleinfo}
 
     def get_recommend(self, data):
-        if (data or {}).get("type") == "TRAKT" and has_request_context() and not is_admin():
-            return {"code": 403, "msg": "仅管理员可访问个人 Trakt 推荐"}
+        options = data or {}
+        trakt = options.get("type") == "TRAKT"
+        if trakt and has_request_context() and not is_admin():
+            return {"code": 403, "msg": "仅管理员可访问 Trakt 榜单和个人推荐"}
         result = RecommendationService(
+            hydrate_external_ratings=not (trakt and options.get("chart")),
             search_provider=lambda keyword, source, page: [
                 media.to_dict() for media in WebUtils.search_media_infos(
                     keyword=keyword,
@@ -2575,10 +2578,9 @@ class WebAction:
             ],
             downloaded_provider=lambda page: self.get_downloaded({"page": page}).get("Items")
         ).get_recommend(data)
-        options = data or {}
         if str(options.get("page") or 1) == "1" and (
                 options.get("type") in ("TRENDING", "TRAKT", "DISCOVER")
-                or options.get("subtype") in ("hm", "ht")):
+                or options.get("subtype") in ("hm", "ht", "top", "nm", "nt", "upcoming")):
             _warm_discovery_logos((result.get("Items") or [])[:20])
         return result
 
@@ -2659,11 +2661,7 @@ class WebAction:
             log_step("interleave", step_started_at, " items=%s" % len(items))
         elif filter_key == "streaming":
             region = region or "US"
-            params = {
-                "sort_by": "popularity.desc",
-                "watch_region": region,
-                "with_watch_monetization_types": "flatrate"
-            }
+            params = regional_chart_params(filter_key, region)
             step_started_at = time.time()
             movie_items = media.get_tmdb_discover(MediaType.MOVIE, params=dict(params), page=page)
             log_step("popular streaming movie fetch", step_started_at, " items=%s" % len(movie_items or []))
@@ -2675,11 +2673,7 @@ class WebAction:
             log_step("interleave", step_started_at, " items=%s" % len(items))
         else:
             region = region or "US"
-            params = {
-                "sort_by": "popularity.desc",
-                "region": region,
-                "with_release_type": "2|3"
-            }
+            params = regional_chart_params(filter_key, region)
             step_started_at = time.time()
             items = media.get_tmdb_discover(MediaType.MOVIE, params=params, page=page)
             log_step("popular theaters movie fetch", step_started_at, " items=%s" % len(items or []))

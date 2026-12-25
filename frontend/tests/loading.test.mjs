@@ -21,7 +21,14 @@ const server = await createServer({
       enforce: 'pre',
       load(id) {
         if (id.endsWith('/src/api.ts')) return `
-          export const session = { admin: true }, allowed = () => false, imageUrl = () => ''
+          export const session = { admin: true, charts: [
+            { id: 'week', title: '本周趋势', provider: 'TMDB', kinds: ['all', 'MOV', 'TV'] },
+            { id: 'streaming', title: '流媒体热门', provider: 'TMDB', regional: true, kinds: ['MOV', 'TV'] },
+            { id: 'top250', title: '电影 Top 250', provider: '豆瓣', kinds: ['MOV'] },
+            { id: 'douban', title: '热门', provider: '豆瓣', interleave: true, kinds: ['MOV', 'TV', 'all'] },
+            { id: 'trakt', title: '个人推荐', provider: 'Trakt', interleave: true, kinds: ['MOV', 'TV', 'all'] },
+            { id: 'bangumi', title: '放送表', provider: 'Bangumi', kinds: ['TV'] },
+          ] }, allowed = () => false, imageUrl = () => ''
           export const title = film => film.title, subtitle = () => '', request = () => { throw Error('unexpected request') }
         `
       },
@@ -31,7 +38,7 @@ const server = await createServer({
 after(() => server.close())
 const { default: Browse } = await server.ssrLoadModule('/src/DiscoverBrowse.vue')
 
-async function render({ data, isFetching, error = null }, tab = 'ranking') {
+async function render({ data, isFetching, error = null }, tab = 'ranking', search = 'source=trakt') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { enabled: false, queryKeyHashFn: key => key[0] } },
   })
@@ -46,9 +53,29 @@ async function render({ data, isFetching, error = null }, tab = 'ranking') {
     fetchStatus: isFetching ? 'fetching' : 'idle',
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/discover', component: Browse }] })
-  await router.push('/discover?source=trakt')
+  await router.push('/discover?' + search)
   return renderToString(createSSRApp(Browse, { tab }).use(router).use(VueQueryPlugin, { queryClient }))
 }
+
+test('only applicable chart controls are shown, including old source bookmarks', async () => {
+  const browse = query => render({ isFetching: true }, 'ranking', query)
+  const week = await browse('tab=ranking')
+  assert.match(week, /aria-label="具体榜单".*本周趋势.*流媒体热门/s)
+  assert.match(week, /aria-pressed="true"[^>]*>全部</)
+  assert.doesNotMatch(week, /电影 Top 250|榜单地区|放送日|混排/)
+  const streaming = await browse('tab=ranking&source=streaming&region=JP&kind=TV')
+  assert.match(streaming, /aria-label="榜单地区"/)
+  assert.match(streaming, /aria-pressed="true"[^>]*>剧集</)
+  assert.doesNotMatch(streaming, /混排|>全部</)
+  const top = await browse('tab=ranking&source=top250&kind=TV')
+  assert.match(top, /电影 Top 250/)
+  assert.doesNotMatch(top, /影视类型|榜单地区|放送日/)
+  const old = await browse('tab=sources&source=douban')
+  assert.match(old, /aria-pressed="true"[^>]*>混排</)
+  const calendar = await browse('tab=sources&source=bangumi&weekday=4')
+  assert.match(calendar, /aria-label="放送日"/)
+  assert.doesNotMatch(calendar, /具体榜单|影视类型|榜单地区/)
+})
 
 test('the list name and the status never both announce the same wait', async () => {
   const html = await render({ isFetching: true })
@@ -56,9 +83,6 @@ test('the list name and the status never both announce the same wait', async () 
   assert.equal(html.match(/正在/g)?.length, 1)
   assert.equal(html.match(/role="status"/g)?.length, 1)
   assert.doesNotMatch(html, /暂无推荐|刷新/)
-  const upcoming = await render({ isFetching: true }, 'upcoming')
-  assert.match(upcoming, /正在获取上映日程…/)
-  assert.doesNotMatch(upcoming, /正在获取片单|正在加载/)
 })
 
 test('errors, retry and empty results replace the previous status', async () => {
@@ -80,6 +104,9 @@ test('refresh leaves the list and its real title visible', async () => {
   assert.match(html, /Trakt 推荐/)
   assert.match(html, /North by Northwest/)
   assert.doesNotMatch(html, /正在|暂无推荐|role="status"/)
+  const failed = await render({ data, error: new Error('更新失败') })
+  assert.match(failed, /更新失败.*重试.*North by Northwest/s)
+  assert.doesNotMatch(failed, /正在|暂无推荐|role="status"/)
 })
 
 test('calendar keeps saved days during refresh and separates first load, errors and empty filters', async () => {

@@ -34,10 +34,13 @@ const emit = defineEmits<{ details: [film: Film, section: string]; select: [film
 const props = defineProps<{ preview?: boolean }>()
 const route = useRoute(),
   router = useRouter()
-const tabs = { today: '今日', ranking: '榜单', sources: '来源' }
-const tab = computed(() =>
-  !props.preview && Object.hasOwn(tabs, String(route.query.tab)) ? String(route.query.tab) : 'today',
-)
+const tabs = { today: '今日', ranking: '榜单' }
+const tab = computed(() => {
+  if (props.preview) return 'today'
+  const key = route.query.tab
+  if (key === 'sources') return 'ranking'
+  return typeof key === 'string' && Object.hasOwn(tabs, key) ? key : 'today'
+})
 const custom = computed(() => !props.preview && route.query.customize === '1')
 const mode = computed(() => (props.preview ? undefined : route.query.list))
 const watchList = computed(() => mode.value === 'watch-later' && canUseWatchLater)
@@ -303,7 +306,6 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
       </div>
       <DiscoverBrowse
         v-if="!home"
-        :tab="tab"
         @select="emit('select', $event)"
         @details="detailFor($event, 'browse')"
       />
@@ -367,7 +369,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
             :saved="saved" :busy="!settings || busy || refreshing || !!settings.favorites_error || !!prefError"
             @save="toggle" @details="detailFor($event, row.id)" />
           <PosterShelf v-else :section="row" :list="homeList" @details="detailFor($event, row.id)">
-            <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking" class="link"
+            <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking&source=week&kind=MOV" class="link"
               >完整榜单 <ChevronRight
             /></RouterLink>
             <RouterLink v-else-if="row.id === 'recent' && allowed('我的媒体库')" to="/library" class="link"

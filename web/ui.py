@@ -143,6 +143,7 @@ def index(resource_id=None):
             "permissions": sorted(allowed),
             "csrf": session["_ui_csrf"],
             "source": source,
+            "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
             "logoPreload": True,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
@@ -580,14 +581,15 @@ def companion_capabilities():
     server = ViewingProfiles().kind
     jellyfin = server == "jellyfin"
     return {"permissions": sorted(allowed), "resourceReview": True, "logoPreload": DISCOVER in allowed,
+            "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
             "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "subtitleCenter": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "releaseCalendar": FOLLOW in allowed,
+            "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
-            "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
 
 @ui.get("/api/v1/mobile/companion/locations")
 @token_required
@@ -1026,8 +1028,6 @@ def following_board():
     return follow.board()
 
 
-@ui.get("/api/web/following/calendar")
-@access(FOLLOW, mobile="following/calendar")
 @ui.get("/api/web/following/agenda")
 @access(FOLLOW, DISCOVER, mobile="following/agenda")
 def following_agenda():
@@ -1049,6 +1049,8 @@ def following_agenda():
     return data
 
 
+@ui.get("/api/web/following/calendar")
+@access(FOLLOW, mobile="following/calendar")
 def following_calendar():
     try:
         return follow.calendar(request.args.get("month", ""), DISCOVER in permissions(request_user()),

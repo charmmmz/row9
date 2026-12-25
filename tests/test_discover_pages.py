@@ -239,6 +239,115 @@ class DiscoveryPagesTest(TestCase):
         self.assertEqual(self.web.post("discover/resume", dict(payload, revision=revision)).status_code, 422)
 
     @patch.object(discover_pages, "WebAction")
+    def test_native_charts_follow_personal_access_and_device_region(self, action):
+        prefix = "/api/v1/mobile/companion/"
+        path = "discover/browse?"
+        self.assertNotIn("items", self.web.client.get(prefix + path).json)
+        with patch("web.security.is_api_key_authorized", return_value=False), \
+                patch("web.security.token_user", return_value=self.web.user):
+            def phone(endpoint):
+                return self.web.client.get(prefix + endpoint, headers={"Authorization": "phone"})
+
+            self.web.user.pris = "我的媒体库"
+            self.assertEqual(phone("capabilities").json["charts"], [])
+            self.assertEqual(phone(path).status_code, 403)
+            self.web.user.pris = "探索"
+            expected = [o["id"] for o in discover_pages.chart_options(False)]
+            self.assertEqual([o["id"] for o in phone("capabilities").json["charts"]], expected)
+            self.assertEqual(phone(path + "source=trakt-watched").status_code, 403)
+            self.assertEqual(phone(path + "source=streaming&region=ABC").status_code, 400)
+            self.assertEqual(phone(path + "source=upcoming&region=ES").status_code, 400)
+            self.assertEqual(action.mock_calls, [])
+            fetch = action.return_value.get_recommend
+            fetch.return_value = {"code": 0, "Items": [{"id": 12, "title": "TV"}]}
+            response = phone(path + "source=streaming&kind=TV&region=ES")
+            self.assertEqual(response.json["items"][0]["key"], "TV:12")
+            self.assertEqual(fetch.call_args.args[0]["params"]["watch_region"], "ES")
+            self.web.user.id = 0
+            self.assertIn("trakt-watched", [o["id"] for o in phone("capabilities").json["charts"]])
+            self.assertEqual(phone(path + "source=trakt-watched&kind=TV").status_code, 200)
+            self.assertEqual(fetch.call_args.args[0]["chart"], "watched")
+
+    @patch.object(discover_pages, "WebAction")
+    def test_chart_catalog_and_permissions_share_the_same_allowlist(self, action):
+        options = discover_pages.chart_options(False)
+        self.assertEqual({item["provider"] for item in options}, {"TMDB", "豆瓣", "Bangumi"})
+        admin = discover_pages.chart_options(True)
+        self.assertEqual({item["id"] for item in admin}, set(discover_pages.SOURCES) - {"upcoming"})
+        for item in admin:
+            if item["provider"] == "Trakt":
+                self.assertEqual(self.get("browse?source=" + item["id"]).status_code, 403)
+        for query in ("source=top250&kind=TV", "source=anime&kind=MOV", "source=theaters&kind=TV",
+                      "source=streaming&region=ZZ", "source=top-rated&kind=all", "source=trakt-unknown"):
+            with self.subTest(query=query):
+                self.assertEqual(self.get("browse?" + query).status_code, 400)
+        self.assertEqual(action.mock_calls, [])
+        self.web.user.id = 0
+        self.web.login()
+        request = action.return_value.get_recommend
+        request.return_value = {"code": 0, "Items": [{"id": 12, "title": "Test"}]}
+        for item in admin:
+            for kind in item["kinds"]:
+                with self.subTest(chart=item["id"], kind=kind):
+                    result = self.get(f"browse?source={item['id']}&kind={kind}")
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json["label"], item["provider"] + " · " + item["title"])
+                    if kind != "all":
+                        self.assertEqual(result.json["items"][0]["type"], kind)
+
+    @patch.object(discover_pages, "WebAction")
+    def test_charts_forward_only_the_selected_filters(self, action):
+        request = action.return_value.get_recommend
+        request.return_value = {"code": 0, "Items": []}
+        for source, subtype, kind in (
+            ("tmdb", "hm", "MOV"), ("tmdb", "ht", "TV"), ("top-rated", "top", "TV"),
+            ("now-playing", "nm", "MOV"), ("on-air", "nt", "TV"), ("soon", "upcoming", "MOV"),
+            ("top250", "dbtop", "MOV"), ("douban", "dbhm", "MOV"), ("douban", "dbht", "TV"),
+            ("chinese-weekly", "dbct", "TV"), ("global-weekly", "dbgt", "TV"), ("anime", "dbdh", "TV"),
+            ("variety", "dbzy", "TV"), ("showing", "dbom", "MOV"), ("douban-soon", "dbnm", "MOV"),
+        ):
+            with self.subTest(source=source, kind=kind):
+                self.get(f"browse?source={source}&kind={kind}&page=2&subtype=sim")
+                self.assertEqual(request.call_args.args[0], {"type": kind, "subtype": subtype, "page": 2})
+        for window, kind in (("week", "all"), ("week", "MOV"), ("day", "TV")):
+            self.get(f"browse?source={window}&kind={kind}")
+            self.assertEqual(request.call_args.args[0],
+                             {"type": "TRENDING", "subtype": kind, "window": window, "page": 1})
+        self.get("browse?source=streaming&kind=TV&region=JP&sort_by=foo")
+        self.assertEqual(request.call_args.args[0], {
+            "type": "DISCOVER", "subtype": "TV", "page": 1,
+            "params": {"watch_region": "JP", "with_watch_monetization_types": "flatrate", "sort_by": "popularity.desc"},
+        })
+        self.get("browse?source=theaters&region=HK")
+        self.assertEqual(request.call_args.args[0]["params"],
+                         {"region": "HK", "with_release_type": "2|3", "sort_by": "popularity.desc"})
+        self.web.user.id = 0
+        self.web.login()
+        for chart in ("trending", "popular", "watched"):
+            request.return_value = {"code": 0, "Items": [{"id": 2, "title": "X"}], "more": True}
+            result = self.get(f"browse?source=trakt-{chart}&kind=TV&page=6&chart=bad")
+            self.assertEqual(request.call_args.args[0],
+                             {"type": "TRAKT", "subtype": "show", "chart": chart, "page": 6})
+            self.assertTrue(result.json["more"])
+            self.assertEqual(result.json["offset"], 100)
+        result = self.get("browse?source=trakt&kind=MOV&page=5")
+        self.assertFalse(result.json["more"])
+        self.assertEqual(request.call_args.args[0], {"type": "TRAKT", "subtype": "movie", "page": 5})
+
+    @patch.object(discover_pages, "WebAction")
+    def test_mixed_browse_paginates_two_feeds_without_an_extra_page(self, action):
+        request = action.return_value.get_recommend
+        def response(kind, size):
+            return {"code": 0, "Items": [{"id": i + 1, "type": kind, "title": "Title"} for i in range(size)]}
+        request.side_effect = [response("MOV", 20), response("TV", 20), response("MOV", 10), response("TV", 10)]
+        first = self.get("browse?source=tmdb&kind=all").json
+        self.assertTrue(first["more"])
+        self.assertEqual([item["key"] for item in first["items"][:2]], ["MOV:1", "TV:1"])
+        second = self.get("browse?source=tmdb&kind=all&page=2").json
+        self.assertFalse(second["more"])
+        self.assertEqual(second["offset"], 40)
+
+    @patch.object(discover_pages, "WebAction")
     def test_provider_cards_filters_and_calendar(self, action):
         request = action.return_value.get_recommend
         request.side_effect = lambda data: {"code": 0, "Items": [
