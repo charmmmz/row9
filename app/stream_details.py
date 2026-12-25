@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+from bisect import bisect_left
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
@@ -141,8 +142,8 @@ def _codec(value):
     return _CODECS.get(text, text)
 
 
-def stream_fields(streams, size, tracks=()):
-    """Join by container stream index, before grouping or ranking the server's audio rows."""
+def _matched_tracks(streams, tracks):
+    """Resolve one numbering scheme for the file, without changing server indices."""
     indexed = {}
     for track in tracks:
         if not isinstance(track, dict) or track.get("@type") not in ("Audio", "Video"):
@@ -152,16 +153,45 @@ def stream_fields(streams, size, tracks=()):
             key = (track["@type"], int(order))
             indexed[key] = None if key in indexed else track
 
-    counts = Counter(s["Index"] for s in streams or [] if type(s.get("Index")) is int and not s.get("IsExternal"))
+    if not indexed:
+        return {}
+    counts = Counter(s["Index"] for s in streams if type(s.get("Index")) is int and s["Index"] >= 0)
+    external = sorted(s["Index"] for s in streams if s.get("IsExternal") is True
+                      and type(s.get("Index")) is int and s["Index"] >= 0 and counts[s["Index"]] == 1)
+
+    def matches(excluded):
+        result = {}
+        for s in streams:
+            index = s.get("Index")
+            if s.get("IsExternal") or type(index) is not int or counts[index] != 1 or not s.get("Codec"):
+                continue
+            order = index - bisect_left(excluded, index)
+            t = indexed.get((s.get("Type"), order))
+            if t and _codec(s["Codec"]) in (_codec(t.get("Format")), _codec(t.get("CodecID"))):
+                result[index] = t
+        return result
+
+    # Jellyfin can number sidecars alongside embedded streams. Never fall back
+    # per row: adjacent tracks may have the same codec but different mixes.
+    direct = matches([])
+    if not external:
+        return direct
+    embedded = matches(external)
+    if embedded.keys() > direct.keys():
+        return embedded
+    if direct.keys() > embedded.keys():
+        return direct
+    # Tied or conflicting evidence: only keep unambiguous pairs.
+    return {i: t for i, t in direct.items() if embedded.get(i) is t}
+
+
+def stream_fields(streams, size, tracks=()):
+    """Join by container stream index, before grouping or ranking the server's audio rows."""
+    matched = _matched_tracks(streams or [], tracks)
 
     def match(s):
         index = s.get("Index")
-        if s.get("IsExternal") or type(index) is not int or counts[index] != 1:
-            return {}
-        t = indexed.get((s.get("Type"), index))
-        if not t or not s.get("Codec") or _codec(s["Codec"]) not in (_codec(t.get("Format")), _codec(t.get("CodecID"))):
-            return {}
-        return t
+        return matched.get(index, {}) if type(index) is int else {}
 
     video = _primary(streams)
     audio = [s for s in streams or [] if s.get("Type") == "Audio"]
@@ -174,8 +204,9 @@ def stream_key(file_key, streams):
     keys = ("Type", "Index", "Codec", "Language", "IsExternal", "IsAttachedPic", "Channels", "Title",
             "BitRate", "SampleRate", "BitDepth", "Width", "Height", "RealFrameRate", "AverageFrameRate",
             "Profile", "AspectRatio", "PixelFormat", "ColorPrimaries", "ColorTransfer", "IsLossless")
-    return digest((file_key, [tuple(s.get(k) for k in keys) for s in streams or []
-                              if s.get("Type") in ("Video", "Audio")]))
+    # A sidecar can change the correspondence even if all A/V fields are identical.
+    return digest((file_key, [tuple(s.get(k) for k in keys) if s.get("Type") in ("Video", "Audio")
+                              else (s.get("Type"), s.get("Index"), s.get("IsExternal")) for s in streams or []]))
 
 
 _probe_lock = threading.Lock()
@@ -207,7 +238,7 @@ def probe_fields(kind, remote, streams, size, key):
         if not file or (size and number(size) != file.stat().st_size):
             return None
         before = fingerprint(file)
-        cache_key = digest((1, key, before, Path(executable).stat().st_mtime_ns))
+        cache_key = digest((2, key, before, Path(executable).stat().st_mtime_ns))
         fields = _cache(cache_key)
         if fields is not None:
             return fields

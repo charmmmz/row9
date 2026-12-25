@@ -345,6 +345,23 @@ struct VersionTests {
         #expect(mixes.last?.originalTitle == "Restored Mono Mix")
     }
 
+    @Test func sidecarShiftedStreamIndicesKeepDTSXDetailsOnTheMainMix() throws {
+        let file = try JSONDecoder().decode(FilmHoldings.Version.self, from: Data("""
+          {"audio_tracks":[
+            {"id":0,"index":2,"label":"DTS:X","title":"DTS-HD MA 7.1","codec":"DTS-HD MA","spatial":"DTS:X"},
+            {"id":1,"index":3,"label":"Commentary","codec":"Dolby Digital","commentary":true}]}
+          """.utf8))
+        let result = try JSONDecoder().decode(FilmHoldings.Version.Inspection.self, from: Data("""
+          {"key":"file","details":{"video":[],"audio":{
+            "0":[{"label":"高度声道","value":"4","unit":"个"},{"label":"基础编码","value":"DTS-HD MA"}],
+            "1":[{"label":"码率","value":"192","unit":"kbps"}]}}}
+          """.utf8))
+        let rows = FilmAudioGroups(file).sections.flatMap(\.rows)
+        #expect(rows.map { $0.fields(result.details).map(\.value) } == [["4", "DTS-HD MA"], ["192"]])
+        #expect(rows.first?.track.mark == .dtsx)
+        #expect(rows.first?.originalTitle == "DTS-HD MA 7.1")
+    }
+
     @Test func packLinksUseTheServerPlanWithoutSubmittingDerivedFields() throws {
         let preview = try JSONDecoder().decode(DownloadPreview.self, from: Data("""
             {"reference":"r","size":128,"profiles":[{"id":"p","label":"Test"}],"setting":"p",

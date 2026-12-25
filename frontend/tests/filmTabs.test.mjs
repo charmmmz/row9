@@ -71,6 +71,23 @@ test('files require actual versions for the movie or current season', async () =
   assert.doesNotMatch(await render({ local: true, versions: [version], permissions: [] }), /版本与文件/)
 })
 
+test('sidecar-shifted stream indices keep DTS:X details on the main mix', async () => {
+  const { default: Streams } = await server.ssrLoadModule('/src/LibraryStreams.vue')
+  const probe = { kind: 'MOV', item: '42', season: 0, key: 'file' }
+  const version = { stream_probe: probe, audio_tracks: [
+    { id: 0, index: 2, title: 'DTS-HD MA 7.1', codec: 'DTS-HD MA', spatial: 'DTS:X' },
+    { id: 1, index: 3, codec: 'Dolby Digital', commentary: true },
+  ] }
+  const queryClient = new QueryClient()
+  queryClient.setQueryData(['stream-details', probe], { video: [], audio: {
+    0: [{ label: '高度声道', value: '4', unit: '个' }, { label: '基础编码', value: 'DTS-HD MA' }],
+    1: [{ label: '码率', value: '192', unit: 'kbps' }],
+  } })
+  const html = await renderToString(createSSRApp(Streams, { version, canManage: false })
+    .use(VueQueryPlugin, { queryClient }))
+  assert.match(html, /高度声道.*4.*基础编码.*DTS-HD MA.*评论音轨.*192 kbps/s)
+})
+
 test('subscriptions are visible before a download and show the subscribed season', async () => {
   const subs = [{ id: 17, season: 'S02', state: 'P', resolution: '4k' }]
   const html = await render({ start: '任务记录', tv: true, subs })

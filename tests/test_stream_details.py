@@ -59,6 +59,49 @@ class StreamDetailTest(TestCase):
         track["ChannelLayout"] = "Object Based"
         self.assertNotIn("高度声道", fields(stream_fields([dts], None, [track])["audio"]["0"]))
 
+    def test_external_subtitle_shifts_jellyfin_indices_but_not_file_orders_or_audio_ids(self):
+        subtitle = {"Type": "Subtitle", "IsExternal": True, "Index": 0}
+        streams = [subtitle, dict(self.video, Index=1),
+                   {"Type": "Audio", "Index": 2, "Codec": "dts", "AudioSpatialFormat": "DTSX",
+                    "Profile": "DTS-HD MA + DTS:X", "Title": "DTS-HD MA 7.1", "Channels": 8,
+                    "BitRate": 5553891, "SampleRate": 48000},
+                   {"Type": "Audio", "Index": 3, "Codec": "ac3", "IsCommentary": True}]
+        tracks = [self.tracks[2],
+                  {"@type": "Audio", "StreamOrder": "1", "Format": "DTS", "Format_AdditionalFeatures": "XLL X",
+                   "Channels": "12", "ChannelLayout": "C L R LFE Lb Rb Lss Rss Tfl Tfr Tbl Tbr",
+                   "BitDepth": "24", "Compression_Mode": "Lossless", "BitRate_Mode": "VBR"},
+                  {"@type": "Audio", "StreamOrder": "2", "Format": "AC-3", "BitRate": "192000"}]
+        result = stream_fields(streams, None, tracks)
+        self.assertEqual(fields(result["video"])["平均码率"], ("51.16", "Mbps"))
+        self.assertEqual(fields(result["audio"]["0"]), {
+            "平均码率": ("5.55", "Mbps"), "采样率": ("48", "kHz"), "高度声道": ("4", "个"),
+            "基础编码": ("DTS-HD MA", None), "位深": ("24", "bit"), "总声道数": ("12", "个")})
+        self.assertEqual(fields(result["audio"]["1"]), {"码率": ("192", "kbps")})
+        version = next(_versions({"MediaStreams": streams}, "/x/Test.mkv", "", False))
+        self.assertEqual([(a["id"], a["index"]) for a in version["audio_tracks"]], [(0, 2), (1, 3)])
+        self.assertEqual(version["audio_tracks"][0]["title"], "DTS-HD MA 7.1")
+
+    def test_repeated_codecs_use_one_mapping_even_when_a_direct_index_also_matches(self):
+        external = {"Type": "Subtitle", "Index": 2, "IsExternal": True}
+        audio = {"Type": "Audio", "Codec": "flac", "Language": "eng"}
+        # Embedded subtitle at 1 consumes a file slot. The sidecars at 2 and 5 do not.
+        streams = [dict(audio, Index=4), dict(external, Index=5), self.video,
+                   {"Type": "Subtitle", "Index": 1}, dict(audio, Index=3), external, dict(audio, Index=6)]
+        tracks = [dict(self.tracks[3], StreamOrder=str(i), BitDepth=str(depth))
+                  for i, depth in [(3, 24), (2, 16), (4, 20)]]
+        result = stream_fields(streams, None, tracks)
+        self.assertEqual([fields(row)["位深"][0] for row in result["audio"].values()], ["24", "16", "20"])
+
+    def test_external_indices_must_not_force_a_shift_or_break_ties(self):
+        streams = [{"Type": "Subtitle", "Index": 0, "IsExternal": True},
+                   {"Type": "Audio", "Index": 2, "Codec": "flac"}]
+        raw = dict(self.tracks[3], StreamOrder="2", BitDepth="24")
+        self.assertEqual(fields(stream_fields(streams, None, [raw])["audio"]["0"])["位深"], ("24", "bit"))
+        self.assertEqual(stream_fields(streams, None, [raw, self.tracks[3]])["audio"]["0"], [])
+        self.assertEqual(stream_fields(streams, None, self.tracks[3:] * 2)["audio"]["0"], [])
+        self.assertNotEqual(stream_key("movie", streams), stream_key("movie", streams[1:]))
+        self.assertNotEqual(stream_key("movie", streams), stream_key("movie", [dict(streams[0], Index=4), streams[1]]))
+
     def test_unverified_and_external_tracks_never_borrow_objects(self):
         internal = self.streams[-1]
         for track in (dict(internal, IsExternal=True), dict(internal, Index=6), dict(internal, Codec="flac"),
