@@ -37,7 +37,7 @@ from web import security
 from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
-from web.backend import calendar_feed, subscription_settings
+from web.backend import calendar_feed, release_alerts, subscription_settings
 from web.backend.library import library_poster, search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
 from web.backend.film_detail import catalog, holdings, inspect_streams, search_release_movies
@@ -57,6 +57,7 @@ FOLLOW = "订阅管理"
 DOWNLOAD = "下载管理"
 ORGANIZE = "媒体整理"
 SEARCH = "资源搜索"
+RELEASE_RIGHTS = {DISCOVER, FOLLOW, SEARCH}
 PAGE_PERMISSIONS = {DISCOVER, LIBRARY, FOLLOW, DOWNLOAD, ORGANIZE, SEARCH}
 UI_ENTRY_PERMISSIONS = PAGE_PERMISSIONS | {"站点管理", "服务", "系统设置"}
 TITLE_DEFAULTS = {"desktop": "release", "mobile": "specs"}
@@ -147,6 +148,7 @@ def index(resource_id=None):
             "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
             "logoPreload": True,
             "movieReleases": True,
+            "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
     )
@@ -602,6 +604,7 @@ def companion_capabilities():
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "releaseCalendar": FOLLOW in allowed,
             "movieReleases": True,
+            "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
@@ -1207,6 +1210,19 @@ def _activity_matches(query, rights):
         return [], pending, {"fallback": True}
 
 
+@ui.route("/api/web/activity/releases", methods=["GET", "POST"])
+@access(FOLLOW, mobile="activity/releases", mobile_methods=("GET", "POST"))
+def release_preferences():
+    owner = account_key()
+    if not owner or not RELEASE_RIGHTS <= permissions(request_user()):
+        return {"msg": "没有热门上线提醒权限"}, 403
+    changes = request.json if request.method == "POST" else None
+    if changes is not None and (len(changes) != 1 or not changes.keys() <= {"MOV", "TV"}
+                                or type(next(iter(changes.values()))) is not bool):
+        return {"msg": "无效的热门上线提醒设置"}, 400
+    return release_alerts.preferences(ActivityLog().engine, owner, changes)
+
+
 @ui.get("/api/web/activity")
 @access(DOWNLOAD, ORGANIZE, FOLLOW, mobile="activity")
 def activity():
@@ -1230,7 +1246,8 @@ def activity():
     library_keys, pending, notice = _activity_matches(query, rights)
     queue = (bool(query) and tab in ("completed", "issues") and request.args.get("queue") == "1"
              and {DOWNLOAD, LIBRARY, SEARCH} <= rights)
-    result = ActivityLog().inbox(
+    store = ActivityLog()
+    result = store.inbox(
         account_key(), is_admin(), tab=tab, before=int(before) if before else None,
         limit=8 if tab == "completed" else 50,
         query=query, film_keys=library_keys + pending, queue=queue, count_only=count_only,
@@ -1244,6 +1261,15 @@ def activity():
     # Pending titles are private: only the scoped inbox may contribute those IDs.
     if queue:
         result["queueKeys"] = sorted(set(library_keys).union(result.get("queueKeys", ())))
+    if request.args.get("alerts") == "1" and RELEASE_RIGHTS <= rights and account_key() and not film:
+        alerts = release_alerts.inbox(store.engine, account_key(), LIBRARY in rights)
+        unread = [row["id"] for row in alerts if row["unread"]]
+        result["unread"] += len(unread)
+        if not count_only and not item:
+            result["releaseUnread"] = unread
+            if tab in ("all", "unread") and not before:
+                result["releases"] = [r for r in alerts if (tab == "all" or r["unread"])
+                                      and (not query or release_alerts.matches(r, query))]
     return {**result, **notice}
 
 
@@ -1255,15 +1281,29 @@ def _activity_number(value):
 @access(DOWNLOAD, ORGANIZE, FOLLOW, mobile="activity/read", mobile_methods=("POST",))
 def activity_read():
     op, rid, revision, batch = (request.json.get(k) for k in ("operation", "id", "revision", "batch"))
-    if op == "undo":
+    keys = request.json.get("releases", [])
+    rights = permissions(request_user())
+    if (not isinstance(keys, list) or len(keys) > release_alerts.DAYS * release_alerts.PER_DAY
+            or not all(isinstance(k, str) and re.fullmatch(r"(?:TV|MOV):[1-9][0-9]{0,15}:[0-9]{1,3}", k) for k in keys)):
+        return {"msg": "无效的提醒编号"}, 400
+    if keys and (not account_key() or not RELEASE_RIGHTS <= rights or op not in ("release", "all")):
+        return {"msg": "没有操作权限"}, 403
+    if op == "release":
+        valid = len(keys) == 1
+    elif op == "undo":
         valid = isinstance(batch, str) and re.fullmatch("[a-f0-9]{32}", batch)
+    elif op == "all":
+        valid = _activity_number(revision) or (bool(keys) and type(revision) is int and revision == 0)
     else:
-        valid = _activity_number(revision) and (op == "all" or (op in ("read", "unread") and _activity_number(rid)))
+        valid = op in ("read", "unread") and _activity_number(revision) and _activity_number(rid)
     if not valid:
         return {"msg": "无效的已读操作"}, 400
-    rights = permissions(request_user())
-    saved = ActivityLog().mark(account_key(), is_admin(), op, revision, rid, batch,
-                               directory=ORGANIZE in rights, downloads=DOWNLOAD in rights)
+    store = ActivityLog()
+    if keys:
+        visible = {r["id"] for r in release_alerts.inbox(store.engine, account_key(), LIBRARY in rights)}
+        keys = visible.intersection(keys)
+    saved = store.mark(account_key(), is_admin(), op, revision, rid, batch,
+                       directory=ORGANIZE in rights, downloads=DOWNLOAD in rights, releases=keys)
     return saved if saved else ({"msg": "动态已更新，请重新查看"}, 409)
 
 

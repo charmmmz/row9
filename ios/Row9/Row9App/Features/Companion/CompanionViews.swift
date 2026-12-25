@@ -4,6 +4,7 @@ struct CompanionColumns<Item: Identifiable, Master: View, Detail: View>: View {
     let items: [Item]
     @Binding var selected: Item.ID?
     var compactSheet = false
+    var fullWidthWhenEmpty = false
     @ViewBuilder let master: (Item.ID?) -> Master
     @ViewBuilder let detail: (Item, Bool) -> Detail
     @Environment(\.horizontalSizeClass) private var size
@@ -12,6 +13,7 @@ struct CompanionColumns<Item: Identifiable, Master: View, Detail: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let wide = size == .regular && geometry.size.width >= 680 && !typeSize.isAccessibilitySize
+                && !(fullWidthWhenEmpty && items.isEmpty)
             let active = items.first { $0.id == selected } ?? (wide ? items.first : nil)
             let useSheet = compactSheet && !wide
             let inline = useSheet ? nil : active

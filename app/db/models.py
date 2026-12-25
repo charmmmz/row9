@@ -377,6 +377,22 @@ class CalendarSnapshot(Base):
     SCHEDULES = Column(Text)
 
 
+class ReleaseAlertPreference(Base):
+    """Each opt-in starts on a server-local calendar day. Null means muted."""
+    __tablename__ = 'RELEASE_ALERT_PREFERENCES'
+    ACCOUNT = Column(Text, primary_key=True)
+    MOV = Column(Text)
+    TV = Column(Text)
+
+
+class ReleaseAlertRead(Base):
+    """A movie or season keeps its read state across date corrections and languages."""
+    __tablename__ = 'RELEASE_ALERT_READS'
+    ACCOUNT = Column(Text, primary_key=True)
+    RELEASE = Column(Text, primary_key=True)
+    BATCH = Column(Text)
+
+
 class DigitalReleaseSearch(Base):
     """One durable dispatch per film and digital release day, shared across workers."""
     __tablename__ = 'DIGITAL_RELEASE_SEARCHES'

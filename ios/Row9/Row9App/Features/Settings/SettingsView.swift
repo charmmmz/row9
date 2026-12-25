@@ -227,6 +227,7 @@ private struct SettingsPresentation: PresentationSizing {
 
 struct SettingsView: View {
     @Environment(SessionStore.self) private var sessionStore
+    @Environment(CompanionSession.self) private var companion: CompanionSession?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -391,6 +392,9 @@ struct SettingsView: View {
                     }
                 case .account: accountSection
                 default:
+                    if page == .notifications, let companion, companion.releaseAlerts {
+                        ReleaseAlertSettings(session: companion).id(sessionStore.workspaceID)
+                    }
                     if let store {
                         if let error = store.errorMessage {
                             ServerNotice(message: error) { await store.load() }.disabled(store.isLoading)
@@ -654,6 +658,62 @@ struct SettingsView: View {
         }
     }
 
+}
+
+struct ReleaseAlertSettings: View {
+    let session: CompanionSession
+    private struct Preferences: Decodable {
+        let MOV, TV: Bool
+    }
+    @State private var values: Preferences?
+    @State private var pending: (kind: String, value: Bool)?
+    @State private var failure: String?
+
+    var body: some View {
+        DetailSection("热门上线提醒") {
+            VStack(alignment: .leading, spacing: 0) {
+                if let values {
+                    toggle("热门电影数字发行", "MOV", values.MOV)
+                    toggle("热门剧集新季开播", "TV", values.TV)
+                    Text("从开启当天起，按 TMDB 热度每天最多推荐 3 部，保留 7 天。电影以全球最早数字发行日为准，剧集每季只提醒一次。")
+                        .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 12)
+                    Text("仅显示在「动态」，可直接发起订阅。设置随当前账号同步。")
+                        .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 8)
+                } else if failure == nil {
+                    CinemaLoading("正在读取提醒设置")
+                }
+                if let failure {
+                    ServerNotice(message: failure) { await load() }.padding(.top, 10)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func toggle(_ title: String, _ kind: String, _ value: Bool) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { pending?.kind == kind ? pending?.value ?? value : value },
+            set: { enabled in
+                guard pending == nil else { return }
+                pending = (kind, enabled)
+                Task { await load(change: [kind: enabled]) }
+            }
+        )).disabled(pending != nil).settingsRow()
+    }
+
+    private func load(change: [String: Bool]? = nil) async {
+        failure = nil
+        defer { pending = nil }
+        do {
+            values = try await session.api.companion("activity/releases", body: change)
+            if change != nil {
+                session.changed()
+                await session.syncBadge()
+            }
+        } catch {
+            if !Task.isCancelled { failure = error.displayMessage }
+        }
+    }
 }
 
 private struct AccountTicket: View {

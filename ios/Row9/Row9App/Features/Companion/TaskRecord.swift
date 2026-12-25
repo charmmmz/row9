@@ -220,7 +220,7 @@ struct TaskRecord: View {
 
     private func refresh() async {
         do {
-            let page: InboxPage = try await session.api.companion("activity", query: ["item": String(item.id)])
+            let page: InboxPage = try await session.api.companion("activity", query: session.activityQuery(["item": String(item.id)]))
             guard !Task.isCancelled, let latest = page.items.first, latest.id == item.id,
                 latest.revision >= item.revision
             else { return }

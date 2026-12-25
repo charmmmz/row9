@@ -555,8 +555,23 @@ extension CompanionFilm {
     }
 }
 
+struct ReleaseAlert: Identifiable, Decodable {
+    let id: String
+    let date: String
+    let film: CompanionFilm
+    let unread: Bool
+
+    var subtitle: String {
+        let day = BroadcastDay.parse(date).map(BroadcastDay.label) ?? date
+        let event = film.isTV ? "第 \(film.seasonNumber) 季开播" : "数字发行"
+        return "\(day) · \(event)"
+    }
+}
+
 struct InboxPage: Decodable {
     let items: [InboxItem]
+    let releases: [ReleaseAlert]?
+    let releaseUnread: [String]?
     let history: [InboxItem.Event]?
     let revision, issues, unread: Int
     let more: Bool
@@ -706,6 +721,7 @@ final class CompanionSession {
     private(set) var releaseCalendar = false
     private(set) var calendarSnapshot = false
     private(set) var movieReleases = false
+    private(set) var releaseAlerts = false
     private(set) var subscriptionSettings = false
     private(set) var activityTools = false
     private(set) var sharedDownloads = false
@@ -751,6 +767,7 @@ final class CompanionSession {
             let releaseCalendar: Bool?
             let calendarSnapshot: Bool?
             let movieReleases: Bool?
+            let releaseAlerts: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
             let sharedDownloads: Bool?
@@ -787,6 +804,7 @@ final class CompanionSession {
             movieReleases = access.movieReleases == true
             calendarSnapshot = access.calendarSnapshot == true && (can("订阅管理") || can("探索"))
             subscriptionSettings = access.subscriptionSettings == true && can("资源搜索") && can("订阅管理")
+            releaseAlerts = access.releaseAlerts == true && subscriptionSettings && can("探索")
             legacy = false
             connectionFailure = nil
             if !hasInbox { unread = 0 }
@@ -813,6 +831,7 @@ final class CompanionSession {
             releaseCalendar = false
             calendarSnapshot = false
             movieReleases = false
+            releaseAlerts = false
             subscriptionSettings = false
             permissions = nil
             unread = 0
@@ -825,6 +844,7 @@ final class CompanionSession {
             releaseCalendar = false
             calendarSnapshot = false
             movieReleases = false
+            releaseAlerts = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionFailure = error
@@ -839,10 +859,16 @@ final class CompanionSession {
         }
     }
 
+    func activityQuery(_ fields: [String: String]) -> [String: String] {
+        var query = fields
+        if releaseAlerts { query["alerts"] = "1" }
+        return query
+    }
+
     func syncBadge() async {
         struct Count: Decodable { let unread: Int }
         let version = revision
-        guard hasInbox, let response: Count = try? await api.companion("activity", query: ["count": "1"]),
+        guard hasInbox, let response: Count = try? await api.companion("activity", query: activityQuery(["count": "1"])),
             !Task.isCancelled, version == revision
         else { return }
         unread = response.unread
@@ -851,13 +877,15 @@ final class CompanionSession {
     func observe(_ page: InboxPage) { unread = page.unread }
     func changed() { changes += 1 }
 
-    func mark(_ operation: String, item: InboxItem? = nil, at: Int? = nil, batch: String? = nil) async throws
+    func mark(_ operation: String, item: InboxItem? = nil, at: Int? = nil, batch: String? = nil,
+              releases: [String]? = nil) async throws
         -> String?
     {
         var body: [String: any Sendable] = ["operation": operation]
         body["id"] = item?.id
         body["revision"] = item?.revision ?? at
         body["batch"] = batch
+        body["releases"] = releases
         let result: CompanionReply = try await api.companion("activity/read", body: body)
         revision += 1
         await syncBadge()

@@ -16,6 +16,7 @@ import {
   Send,
 } from '@lucide/vue'
 import type { Specs } from './library'
+import type { Film } from './api'
 import type { Download } from './api'
 import { formatBytes } from './fileSize.ts'
 
@@ -95,7 +96,10 @@ export function reviewLabel(result: ReviewOutcome) {
   if (result.state === 'copying') return '已提交复制'
   return result.both ? '已保留两版' : '已整理'
 }
+export type ReleaseAlert = { id: string; date: string; film: Film; unread: boolean }
 export type Inbox = {
+  releases?: ReleaseAlert[]
+  releaseUnread?: string[]
   items: Activity[]
   history?: Activity['events']
   queueKeys?: string[]

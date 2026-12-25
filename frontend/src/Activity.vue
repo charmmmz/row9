@@ -5,10 +5,12 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Bell,
   CheckCheck,
   BookmarkCheck,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   ListChecks,
   Search,
   X,
@@ -35,9 +37,12 @@ import {
   type ReviewOutcome,
   type Activity,
   type Inbox,
+  type ReleaseAlert,
   type Tab,
 } from './activity'
 import ActivityDetail from './ActivityDetail.vue'
+import InlineReveal from './InlineReveal.vue'
+import { shortDay } from './following'
 import FileReview from './FileReview.vue'
 import ActivityTools from './ActivityTools.vue'
 import Poster from './Poster.vue'
@@ -45,7 +50,7 @@ import Notice from './Notice.vue'
 import DownloadRing from './DownloadRing.vue'
 import { reviewFilename, reviewRef, reviewSelection, reviewQuery } from './reviewSelection'
 
-const emit = defineEmits<{ details: [film: Film] }>()
+const emit = defineEmits<{ details: [film: Film]; manage: [film: Film] }>()
 const route = useRoute()
 const router = useRouter()
 const cache = useQueryClient()
@@ -104,6 +109,7 @@ const results = useInfiniteQuery({
   enabled: computed(() => !tools.value),
   queryFn: ({ signal, pageParam, queryKey }) => {
     const params = new URLSearchParams({ tab: queryKey[1], q: queryKey[2] })
+    if (session.releaseAlerts) params.set('alerts', '1')
     if (queryKey[1] === 'issues' && queryKey[2] && downloads && allowed('资源搜索') && allowed('我的媒体库'))
       params.set('queue', '1')
     if (pageParam) params.set('before', String(pageParam))
@@ -115,6 +121,14 @@ const results = useInfiniteQuery({
   staleTime: 0,
 })
 const summary = computed(() => results.data.value?.pages[0])
+const releases = computed(() => summary.value?.releases ?? [])
+const showReleases = ref(false)
+function openRelease(item: ReleaseAlert, subscribe = false) {
+  if (item.unread) void mark('release', undefined, item.id)
+  const film: Film = { ...item.film, initialTab: '概览' }
+  if (subscribe) emit('manage', film)
+  else openDetails(film)
+}
 // The server total is independent of the active filter and search.
 const taskIssues = ref(0)
 const issueCount = computed(() => taskIssues.value + extraIssues.value)
@@ -208,6 +222,7 @@ watch(query, (value) => {
 })
 onUnmounted(() => clearTimeout(timer))
 watch([filter, search], () => {
+  showReleases.value = false
   checked.value=[]
   selected.value = undefined
   message.value = ''
@@ -260,7 +275,7 @@ async function refresh() {
   await cache.invalidateQueries({ queryKey: ['activity'] })
   await cache.invalidateQueries({ queryKey: ['activityCount'] })
 }
-async function mark(operation: string, item?: Activity) {
+async function mark(operation: string, item?: Activity, release?: string) {
   if (marking.value) return
   marking.value = true
   message.value = ''
@@ -270,6 +285,7 @@ async function mark(operation: string, item?: Activity) {
       id: item?.id,
       revision: item?.revision ?? summary.value?.revision,
       batch: undo.value,
+      releases: release ? [release] : operation === 'all' ? summary.value?.releaseUnread : undefined,
     })
     undo.value = result.batch || ''
     if (item && selected.value?.id === item.id) selected.value = { ...item, unread: operation === 'unread' }
@@ -380,7 +396,7 @@ async function advance(item: Activity, outcome?: ReviewOutcome) {
     wrapping.value = false
   }
 }
-const empty = computed(() => !rows.value.length && !shownFailures.value.length && !shownFiles.value.length)
+const empty = computed(() => !rows.value.length && !releases.value.length && !shownFailures.value.length && !shownFiles.value.length)
 const hasOutstanding = computed(() => issueCount.value > 0 || waiting.value || !!loadError.value)
 const laterItems = computed(() => rows.value.filter((r) => deferred.value.includes(r.id)))
 const remaining = computed(() => rows.value.find((r) => r.review && !deferred.value.includes(r.id)))
@@ -402,12 +418,15 @@ const reviewed = computed(() =>
     <div
       v-else
       class="feed"
-      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping, 'issues-only': issueTab && !current && !finished && !wrapping }"
+      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping,
+        'list-only': (issueTab || releases.length) && !current && !finished && !wrapping }"
       @keydown.esc="!$event.isComposing && (phoneDetail ? back() : finding && toggleSearch())"
     >
       <section class="entries" aria-label="我的动态">
         <div class="heading">
           <h1>动态</h1>
+          <RouterLink v-if="session.releaseAlerts" class="tool" to="/settings?section=notifications"
+            aria-label="热门上线提醒设置" title="热门上线提醒设置"><Bell /></RouterLink>
           <button
             v-if="filter !== 'issues'"
             class="mark-all"
@@ -489,6 +508,26 @@ const reviewed = computed(() =>
             >{{allowed('下载管理')?'下载管理':'整理记录'}} <ChevronRight
           /></RouterLink>
         </div>
+        <section v-if="releases.length" class="group" aria-label="热门上线">
+          <h3>热门上线</h3>
+          <template v-for="(part, index) in [releases.slice(0, 3), releases.slice(3)]" :key="index">
+            <button v-if="index && part.length" class="inline-toggle release-more" :aria-expanded="showReleases"
+              @click="showReleases = !showReleases">{{ showReleases ? '收起' : '查看其余 ' + part.length + ' 部' }}<ChevronDown /></button>
+            <InlineReveal :open="!index || showReleases">
+              <div v-for="item in part" :key="item.id" class="release-row">
+                <button class="entry-row" @click="openRelease(item)">
+                  <span v-if="item.unread" class="dot" role="img" aria-label="未读" />
+                  <Poster :src="item.film.image" />
+                  <span class="copy">
+                    <span class="name"><strong>{{ item.film.title }}</strong></span>
+                    <small>{{ shortDay(item.date) }} · {{ item.film.type === 'TV' ? '第 ' + item.film.season + ' 季开播' : '数字发行' }}</small>
+                  </span>
+                </button>
+                <button class="link subscribe" :aria-label="'订阅' + item.film.title" @click="openRelease(item, true)">订阅</button>
+              </div>
+            </InlineReveal>
+          </template>
+        </section>
         <section v-if="shownFailures.length" class="group">
           <h3>下载异常</h3>
           <RouterLink v-for="job in shownFailures" :key="job.identity || job.id" class="entry-row" :to="destination(job)">
@@ -664,7 +703,7 @@ const reviewed = computed(() =>
   align-items: start;
   gap: clamp(32px, 5vw, 85px);
 }
-.feed.issues-only {
+.feed.list-only {
   grid-template-columns: minmax(0, 720px);
 }
 .heading,
@@ -730,6 +769,15 @@ const reviewed = computed(() =>
   border-top: 1px solid var(--line);
   margin-top: 13px;
 }
+.release-row { display: flex; align-items: center; gap: 10px; }
+.release-row .entry-row {
+  grid-template-columns: clamp(36px, 3vw, 46px) minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  margin-inline: 0;
+  padding-left: 12px;
+}
+.release-row .subscribe, .release-more { color: var(--signal); font-size: 14px; min-width: 44px; min-height: 44px; }
 .entry-row {
   display: grid;
   grid-template-columns: clamp(36px, 3vw, 46px) minmax(0, 1fr) auto;

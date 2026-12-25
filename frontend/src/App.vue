@@ -308,13 +308,13 @@ onUnmounted(() => {
         :message="feedbackError"
         :pending="pending"
         :start="
-          route.path === '/following' && selected.type === 'TV'
+          selected.initialTab ?? (route.path === '/following' && selected.type === 'TV'
             ? '季集'
             : route.path === '/library'
               ? '版本与文件'
               : inActivity && !selected.originTaskId
                 ? '任务记录'
-                : '概览'
+                : '概览')
         "
         @close="close"
         @dismiss="dismissFilm"

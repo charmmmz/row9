@@ -516,6 +516,68 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testReleaseAlertsArePersonalAndKeepThePremiereSeason() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let companion = CompanionSession(api: api)
+        let page = """
+        {"items":[],"revision":0,"unread":1,"issues":0,"more":false,"releaseUnread":["TV:41:3"],
+         "releases":[{"id":"TV:41:3","date":"2026-12-26","unread":true,
+         "film":{"type":"TV","tmdbid":"41","key":"TV:41","title":"Show","season":3}}]}
+        """
+        let preferences = expectation(description: "Reads personal opt-ins")
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            switch url.lastPathComponent {
+            case "capabilities":
+                return try authReply(request, 200, """
+                    {"permissions":["订阅管理","资源搜索","探索"],"subscriptionSettings":true,"releaseAlerts":true}
+                    """)
+            case "releases":
+                XCTAssertEqual(request.httpMethod, "GET")
+                preferences.fulfill()
+                return try authReply(request, 200, #"{"MOV":false,"TV":true}"#)
+            case "activity":
+                XCTAssertTrue(url.query?.contains("alerts=1") == true)
+                return try authReply(request, 200, url.query?.contains("count=1") == true ? #"{"unread":0}"# : page)
+            case "read":
+                XCTAssertEqual(request.httpMethod, "POST")
+                return try authReply(request, 200, #"{"batch":"test"}"#)
+            default:
+                XCTFail("Unexpected request \(url.path)")
+                return try authReply(request, 404, "{}")
+            }
+        }
+        XCTAssertNil(companion.activityQuery([:])["alerts"])
+        await companion.connect()
+        XCTAssertTrue(companion.releaseAlerts)
+        let result: InboxPage = try await api.companion("activity", query: companion.activityQuery(["tab": "all"]))
+        companion.observe(result)
+        XCTAssertEqual(companion.unread, 1)
+        let alert = try XCTUnwrap(result.releases?.first)
+        XCTAssertEqual(alert.subtitle, "12 月 26 日 · 第 3 季开播")
+        let subscription = SubscriptionRequest(film: alert.film, mediaID: try XCTUnwrap(alert.film.mediaID),
+                                               season: alert.film.seasonNumber)
+        XCTAssertEqual(subscription.season, 3)
+        XCTAssertEqual(subscription.endpoint, "films/TV/41/subscription-settings")
+        let batch = try await companion.mark("all", at: result.revision, releases: result.releaseUnread)
+        XCTAssertEqual(batch, "test")
+        XCTAssertEqual(companion.unread, 0)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.rootViewController = UIHostingController(rootView: ReleaseAlertSettings(session: companion))
+        window.isHidden = false
+        let loaded = await XCTWaiter.fulfillment(of: [preferences], timeout: 4)
+        XCTAssertEqual(loaded, .completed)
+    }
+
+    @MainActor
     func testSubscriptionEditorLoadsWithPersonalTokenWithoutWriting() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

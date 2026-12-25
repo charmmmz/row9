@@ -11,11 +11,13 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from sqlalchemy import Text, func, or_, select, text
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 import log
 from app.db.main_db import _Engine
 from app.db.models import ActivityEvent as Event, ActivityTask as Task, DownloadOrder, DOWNLOADMEDIAIDENTITY, TRANSFERUNKNOWN
+from app.db.models import ReleaseAlertRead
 from app.download_media_identity import info_hash, tmdb_key
 from app.utils.types import DownloaderType, MediaType, SyncType
 
@@ -499,15 +501,22 @@ class ActivityLog:
         return {**result, "items": items}
 
     def mark(self, owner, admin, operation, revision=None, task_id=None, batch=None, *, directory=False,
-             downloads=False):
+             downloads=False, releases=()):
         with self.writer() as db:
             tasks = self.scope(db, owner, admin, directory=directory, downloads=downloads)
+            token = uuid4().hex if operation == "all" else None
+            if releases:
+                # Undo only the unread notices consumed by this exact batch.
+                db.execute(insert(ReleaseAlertRead).on_conflict_do_nothing(),
+                           [dict(ACCOUNT=owner, RELEASE=key, BATCH=token) for key in releases])
+            if operation == "release":
+                return {"saved": True}
             if operation == "all":
-                token = uuid4().hex
                 tasks.filter(Task.unread == 1, Task.latest <= revision).update(
                     {Task.unread: 0, Task.read_batch: token}, synchronize_session=False)
                 return {"batch": token}
             if operation == "undo":
+                db.query(ReleaseAlertRead).filter_by(ACCOUNT=owner, BATCH=batch).delete(synchronize_session=False)
                 tasks.filter(Task.read_batch == batch).update(
                     {Task.unread: 1, Task.read_batch: None}, synchronize_session=False)
             else:

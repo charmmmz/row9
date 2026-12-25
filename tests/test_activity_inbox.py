@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
@@ -19,12 +20,14 @@ from app.activity import ActivityLog, SHARED, Task, torrent_digest
 from app.activity_monitor import completed, confirm_library, monitor_client, transferred, library_synced, monitor_activity
 from app.db import ensure_account_schema
 from app.db.models import Base, DOWNLOADHISTORY, DOWNLOADMEDIAIDENTITY, TRANSFERHISTORY
+from app.db.models import CalendarSnapshot, RSSMOVIES, RSSTVS
 from app.downloader import Downloader
 from app.helper import DbHelper
 from app.mediaserver.client.jellyfin import Jellyfin
 from app.subscribe import Subscribe
 from app.utils.types import DownloaderType, MediaServerType, MediaType
 from web.backend.user import User
+from web.backend import calendar_feed, release_alerts
 from web.main import App
 
 
@@ -70,6 +73,104 @@ class ActivityTest(TestCase):
     def post(self, url, operation, **kw):
         return self.client.post("/api/web/activity/" + url, json={"operation": operation, **kw},
                                 headers={"X-UI-CSRF": "csrf"})
+
+    def release_fixture(self):
+        self.user.pris = "探索,订阅管理,资源搜索,下载管理"
+        clock = patch("web.backend.release_alerts.server_now")
+        self.addCleanup(clock.stop)
+        now = clock.start()
+        now.return_value = datetime(2026, 2, 1, 15)
+        movie = dict(type="MOV", tmdbid="32", name="数字发行", title="Movie", region="GLOBAL",
+                     date="2026-02-01", popularity=101, season=0, n=0, secret="hidden")
+        tv = dict(type="TV", tmdbid="32", title="Show", date=movie["date"], season=2, n=1, popularity=99)
+        events = [movie, movie, tv, dict(movie, tmdbid="1", region="FR"),
+                  dict(movie, tmdbid="2", name="影院上映"), dict(movie, tmdbid="3", name="实体发行"),
+                  dict(movie, tmdbid="4", date="2026-01-31"), dict(movie, tmdbid="5", date="2026-02-02"),
+                  dict(movie, tmdbid="6", popularity=0), dict(tv, tmdbid="7", n=2), dict(tv, tmdbid="8", season=0)]
+        with Session(self.engine) as db, db.begin():
+            db.add(CalendarSnapshot(LANGUAGE=calendar_feed.language(), PUBLIC=json.dumps({"events": events})))
+        return now
+
+    def test_release_alerts_are_opt_in_account_scoped_and_shared_with_mobile(self):
+        endpoint = "/api/web/activity/releases"
+        headers = {"X-UI-CSRF": "csrf"}
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+        now = self.release_fixture()
+        self.assertEqual(self.client.get(endpoint).json, {"MOV": False, "TV": False})
+        self.assertFalse(self.feed("?alerts=1")["releases"])
+        self.assertEqual(self.client.post(endpoint, json={"MOV": True}).status_code, 403)
+        for body in ({"MOV": 1}, {"TV": "false"}, {"MOV": True, "account": "other"}, {}, {"bad": False}):
+            self.assertEqual(self.client.post(endpoint, json=body, headers=headers).status_code, 400)
+        self.assertEqual(self.client.post(endpoint, json={"MOV": True}, headers=headers).json, {"MOV": True, "TV": False})
+        self.assertEqual(self.feed("?alerts=1")["releaseUnread"], ["MOV:32:0"])
+        self.assertEqual(self.feed("?count=1"), {"unread": 0})
+        self.assertEqual(self.feed("?count=1&alerts=1"), {"unread": 1})
+        with patch("web.security.token_user", return_value=self.user):
+            url = "/api/v1/mobile/companion/activity"
+            self.assertEqual(self.client.post(url + "/releases", json={"TV": True}).json, {"MOV": True, "TV": True})
+            self.assertEqual(self.client.get(url + "?alerts=1").json, self.feed("?alerts=1"))
+        result = self.feed("?alerts=1")
+        self.assertEqual(result["releaseUnread"], ["MOV:32:0", "TV:32:2"])
+        self.assertNotIn("secret", str(result))
+        self.assertEqual(result["items"], [])
+        self.assertFalse(release_alerts.inbox(self.engine, "other", False))
+        self.assertNotIn("releases", self.feed("?tab=issues&alerts=1"))
+        self.assertNotIn("releases", self.feed("?film=MOV:32&alerts=1"))
+        self.assertEqual(len(self.feed("?alerts=1&q=show")["releases"]), 1)
+        now.return_value = datetime(2026, 2, 2)
+        self.client.post(endpoint, json={"MOV": True}, headers=headers)
+        self.assertEqual(self.feed("?alerts=1")["unread"], 3)
+        self.client.post(endpoint, json={"MOV": False}, headers=headers)
+        self.assertEqual(self.feed("?alerts=1")["releaseUnread"], ["TV:32:2"])
+        now.return_value = datetime(2026, 2, 9)
+        self.assertEqual(self.feed("?alerts=1")["unread"], 0)
+
+    def test_release_alert_daily_limit_is_ranked_and_does_not_refill_after_subscribing(self):
+        self.release_fixture()
+        release_alerts.preferences(self.engine, "viewer", {"MOV": True})
+        with Session(self.engine) as db, db.begin():
+            row = db.get(CalendarSnapshot, calendar_feed.language())
+            sample = json.loads(row.PUBLIC)["events"][0]
+            row.PUBLIC = json.dumps({"events": [dict(sample, tmdbid=str(n), popularity=n)
+                                               for n in (10, 55, 33, 11, 33, 21)]})
+        self.assertEqual(self.feed("?alerts=1")["releaseUnread"], ["MOV:55:0", "MOV:33:0", "MOV:21:0"])
+        with Session(self.engine) as db, db.begin():
+            db.add(RSSMOVIES(TMDBID="33", NAME="New"))
+        self.assertEqual(self.feed("?alerts=1")["releaseUnread"], ["MOV:55:0", "MOV:21:0"])
+        self.user.pris = "下载管理"
+        self.assertNotIn("releases", self.feed("?alerts=1"))
+        self.assertEqual(self.post("read", "release", releases=["MOV:55:0"]).status_code, 403)
+
+    def test_release_alert_read_undo_and_subscription_filter(self):
+        self.release_fixture()
+        for kind in ("MOV", "TV"):
+            release_alerts.preferences(self.engine, "viewer", {kind: True})
+        first = self.feed("?alerts=1")
+        self.assertEqual(first["revision"], 0)
+        self.assertEqual(self.post("read", "release", releases=["MOV:32:0"]).status_code, 200)
+        self.assertEqual([r["id"] for r in self.feed("?alerts=1&tab=unread")["releases"]], ["TV:32:2"])
+        batch = self.post("read", "all", revision=0, releases=first["releaseUnread"]).json["batch"]
+        self.assertEqual(self.feed("?count=1&alerts=1")["unread"], 0)
+        self.post("read", "undo", batch=batch)
+        self.assertEqual(self.feed("?alerts=1")["releaseUnread"], ["TV:32:2"])
+        own = self.create()
+        page = self.feed("?alerts=1")
+        batch = self.post("read", "all", revision=page["revision"], releases=page["releaseUnread"]).json["batch"]
+        self.assertEqual(self.feed("?alerts=1")["unread"], 0)
+        self.post("read", "undo", batch=batch)
+        self.assertTrue(self.task(own).unread)
+        self.assertEqual(self.feed("?alerts=1")["unread"], 2)
+        with patch("web.backend.release_alerts.MediaServer") as server, patch("web.backend.release_alerts.MediaDb") as media:
+            server.return_value.get_type.return_value = MediaServerType.JELLYFIN
+            media.calendar_movies.return_value = {"32"}
+            self.assertEqual([a["id"] for a in release_alerts.inbox(self.engine, "viewer", True)], ["TV:32:2"])
+        with Session(self.engine) as db, db.begin():
+            db.add(RSSMOVIES(TMDBID="32", NAME="Movie"))
+            db.add(RSSTVS(TMDBID="32", SEASON="S01", NAME="Show"))
+        self.assertEqual([a["id"] for a in self.feed("?alerts=1")["releases"]], ["TV:32:2"])
+        with Session(self.engine) as db, db.begin():
+            db.add(RSSTVS(TMDBID="32", SEASON="S02", NAME="Show"))
+        self.assertFalse(self.feed("?alerts=1")["releases"])
 
     def test_film_filter_respects_account_and_distinguishes_tv_from_movie(self):
         movie = self.create()

@@ -1,5 +1,6 @@
 export type ReleaseDates = Record<string, Record<string, string>>
 export type Film = {
+  initialTab?: import('./filmDetail').FilmTab
   calendarNote?: string
   releaseSchedule?: { dates: ReleaseDates; region: string; today: string; status?: string; subscribed?: boolean }
   key: string
@@ -62,6 +63,7 @@ export const session: {
   charts: DiscoveryChart[]
   logoPreload?: boolean
   movieReleases?: boolean
+  releaseAlerts?: boolean
   subtitleCenter?: boolean
   permissions: string[]
   csrf: string

@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   Sun,
   Clapperboard,
+  Bell,
   Radio,
   Captions,
   ArrowDown,
@@ -39,6 +40,7 @@ import Viewing from './Viewing.vue'
 import ResourceProfile from './ResourceProfile.vue'
 import ResourceModal from './ResourceModal.vue'
 import SubtitlePreferences from './SubtitlePreferences.vue'
+import ReleasePreferences from './ReleasePreferences.vue'
 const AppearancePreview = defineAsyncComponent(() => import('./AppearancePreview.vue'))
 const preview = ref(false)
 const undoAppearance = ref<() => void>()
@@ -140,6 +142,7 @@ const canCheck = session.admin || allowed('服务')
 const sections = [
   { id: 'appearance', label: '外观与交互', icon: Sun },
   { id: 'viewing', label: '观看与推荐', icon: Clapperboard },
+  { id: 'notifications', label: '通知', icon: Bell, hidden: !session.releaseAlerts },
   { id: 'subtitles', label: '字幕偏好', icon: Captions, hidden: !allowed('我的媒体库') },
   {
     id: 'downloads',
@@ -342,6 +345,7 @@ const {
         <h3>会话</h3>
         <button class="r9-entry accent" @click="logout = true"><LogOut />退出登录</button>
       </template>
+      <ReleasePreferences v-else-if="current.id === 'notifications'" />
       <template v-else-if="current.id === 'subtitles'">
         <h3>手动字幕搜索</h3>
         <SubtitlePreferences profile />

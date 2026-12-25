@@ -43,6 +43,10 @@ struct ActivityInbox: View {
     @State private var downloadTab = DownloadTab.queue
     @State private var adding = false
     @State private var page: InboxPage?
+    @State private var releases: [ReleaseAlert] = []
+    @State private var showReleaseSettings = false
+    @State private var releaseDetail: CompanionFilm?
+    @State private var releaseSubscription: SubscriptionRequest?
     @State private var items: [InboxItem] = []
     @State private var selected: InboxEntry.ID?
     @State private var selectedByCover = false
@@ -118,6 +122,27 @@ struct ActivityInbox: View {
                 }
             }
         }
+        // Keep sheets alive when reading the last notice removes it from the unread list.
+        .sheet(item: $releaseDetail) { MovieSheet(session: session, film: $0) }
+        .sheet(item: $releaseSubscription) { request in
+            SubscriptionEditor(session: session, request: request, wide: false) {
+                releaseSubscription = nil
+                session.changed()
+            }
+        }
+        .sheet(isPresented: $showReleaseSettings) {
+            NavigationStack {
+                ScrollView {
+                    ReleaseAlertSettings(session: session).padding(20)
+                }
+                .background(Cinema.paper)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showReleaseSettings = false }
+                    }
+                }
+            }.presentationDetents([.medium, .large])
+        }
         .onChange(of: session.sharedDownloads) {
             if !session.sharedDownloads { downloadTab = .queue; adding = false }
         }
@@ -141,7 +166,8 @@ struct ActivityInbox: View {
     private var inbox: some View {
         let jobs = transfers
         let entries = entries(for: jobs)
-        return CompanionColumns(items: entries, selected: $selected, compactSheet: true) { current in
+        return CompanionColumns(items: entries, selected: $selected, compactSheet: true,
+                                fullWidthWhenEmpty: !releases.isEmpty) { current in
             VStack(spacing: 0) {
                 navigation
                 ScrollView {
@@ -151,9 +177,14 @@ struct ActivityInbox: View {
                             Text(notice).font(.footnote).foregroundStyle(Cinema.quiet).padding(.horizontal, 14)
                         }
                         if section != .recent && downloads { queueRows(jobs, current: current) }
+                        if section == .recent, session.releaseAlerts, !releases.isEmpty {
+                            ReleaseAlertList(session: session, alerts: releases, open: openRelease)
+                                .id(query)
+                            if let first = items.first { heading(day(first)) }
+                        }
                         records(current)
                         if section == .issues && organize { fileRows(current) }
-                        if entries.isEmpty { feedback }
+                        if entries.isEmpty && releases.isEmpty { feedback }
                     }.padding(.horizontal, 6).padding(.bottom, 16)
                 }
                 .id(section)
@@ -171,8 +202,9 @@ struct ActivityInbox: View {
                 content.detailSheet()
             }
         }
-        .task(id: query + [String(session.activityTools)]) {
+        .task(id: query + [String(session.activityTools), String(session.releaseAlerts)]) {
             page = nil
+            releases = []
             items = []
             error = nil
             requestID = UUID()
@@ -253,6 +285,11 @@ struct ActivityInbox: View {
     private var header: some View {
         VStack(spacing: 0) {
             CompanionHeader(title: "动态") {
+                if section == .recent && session.releaseAlerts {
+                    Button { showReleaseSettings = true } label: {
+                        Image(systemName: "bell").frame(width: 44, height: 44)
+                    }.accessibilityLabel("热门上线提醒设置")
+                }
                 if section == .downloads && session.sharedDownloads && !queue.readOnly {
                     Button { adding = true } label: {
                         Image(systemName: "plus").frame(width: 44, height: 44)
@@ -497,12 +534,27 @@ struct ActivityInbox: View {
         await tools
     }
 
+    private func openRelease(_ alert: ReleaseAlert, subscribe: Bool) {
+        let film = alert.film
+        if subscribe, let mid = film.mediaID {
+            releaseSubscription = SubscriptionRequest(film: film, mediaID: mid, season: film.seasonNumber)
+        } else {
+            releaseDetail = film
+        }
+        guard alert.unread else { return }
+        Task {
+            do { _ = try await session.mark("release", releases: [alert.id]) }
+            catch { self.error = error.displayMessage }
+        }
+    }
+
     private func markAll() async {
         guard let page, !updating else { return }
         updating = true
         defer { updating = false }
         do {
-            undo = try await session.mark(undo == nil ? "all" : "undo", at: page.revision, batch: undo)
+            undo = try await session.mark(undo == nil ? "all" : "undo", at: page.revision, batch: undo,
+                                          releases: undo == nil ? page.releaseUnread : nil)
             selected = nil
             await load()
         } catch { self.error = error.displayMessage }
@@ -521,7 +573,7 @@ struct ActivityInbox: View {
         defer { if requestID == id { loading = nil } }
         if section == .downloads && (!session.activityTools || !downloads) { return }
         do {
-            let result: InboxPage = try await session.api.companion("activity", query: fields)
+            let result: InboxPage = try await session.api.companion("activity", query: session.activityQuery(fields))
             guard !Task.isCancelled, requestID == id, key == query else { return }
             var updated = next ? items : []
             var keys = Set(updated.map(\.id))
@@ -531,6 +583,7 @@ struct ActivityInbox: View {
                 updated.insert(item, at: 0)
             }
             items = updated
+            if !next { releases = result.releases ?? [] }
             page = result
             issues = result.issues
             session.observe(result)
@@ -539,6 +592,59 @@ struct ActivityInbox: View {
             if !Task.isCancelled, !error.isRequestCancellation, requestID == id { self.error = error.displayMessage }
         }
     }
+}
+
+private struct ReleaseAlertList: View {
+    let session: CompanionSession
+    let alerts: [ReleaseAlert]
+    let open: (ReleaseAlert, Bool) -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("热门上线").font(Cinema.heading(21)).accessibilityAddTraits(.isHeader)
+                .padding(.top, 17).padding(.bottom, 5)
+            ForEach(alerts.prefix(3)) { row($0) }
+            if alerts.count > 3 {
+                CinemaDisclosureButton(expanded: $expanded, title: expanded ? "收起" : "查看其余 \(alerts.count - 3) 部",
+                                       alignment: .leading)
+                VStack(spacing: 0) {
+                    ForEach(alerts.dropFirst(3)) { row($0) }
+                }.cinemaReveal(expanded)
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func row(_ alert: ReleaseAlert) -> some View {
+        let film = alert.film
+        return HStack(spacing: 10) {
+            Button {
+                open(alert, false)
+            } label: {
+                HStack(spacing: 12) {
+                    ActivityPoster(api: session.api, path: film.image, width: 40)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(film.title).font(.headline)
+                        Text(alert.subtitle).font(.subheadline).foregroundStyle(Cinema.quiet)
+                    }.multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .overlay(alignment: .leading) {
+                    if alert.unread { Circle().fill(Cinema.vermilion).frame(width: 6, height: 6).offset(x: -11) }
+                }
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityValue(alert.unread ? "未读" : "已读")
+            if film.mediaID != nil {
+                Button {
+                    open(alert, true)
+                } label: {
+                    Text("订阅").font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+                }.foregroundStyle(Cinema.accent).accessibilityLabel("订阅" + film.title)
+            }
+        }.padding(.vertical, 10)
+    }
+
 }
 
 struct QueueMenus: View {

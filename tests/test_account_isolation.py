@@ -9,11 +9,12 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from sqlalchemy import create_engine
-from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.orm import Session, scoped_session, sessionmaker
 from werkzeug.security import generate_password_hash
 
 from app.db import ensure_account_schema
 from app.db.models import ApiSession, Base, MobileSession, SEARCHRESULTINFO
+from app.db.models import ReleaseAlertPreference, ReleaseAlertRead
 from app.helper import DbHelper
 from app.helper.progress_helper import ProgressHelper, search_progress_for
 from app.media.for_you import ForYouService, ForYouStore
@@ -340,6 +341,15 @@ class AccountIsolation(TestCase):
     def bind(self):
         self.profiles.assign(self.a.account_key, "a")
         self.profiles.assign(self.b.account_key, "b")
+
+    def test_delete_user_removes_only_their_release_alert_settings_and_reads(self):
+        with Session(self.engine) as db, db.begin():
+            for owner in (self.b.account_key, self.guest.account_key):
+                db.add(ReleaseAlertPreference(ACCOUNT=owner, TV="2026-12-01"))
+                db.add(ReleaseAlertRead(ACCOUNT=owner, RELEASE="TV:12:3"))
+        self.assertTrue(self.db.delete_user("viewer"))
+        for model in (ReleaseAlertPreference, ReleaseAlertRead):
+            self.assertEqual(self.sessions.query(model.ACCOUNT).all(), [(self.guest.account_key,)])
 
     def test_resource_titles_follow_account_and_layout_independently(self):
         path = "/api/web/resource-titles"
