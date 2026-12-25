@@ -82,7 +82,9 @@ struct CinemaLineup: View {
                 HStack(spacing: 8) {
                     switch display {
                     case .preview(let open):
-                        heading(items.count) { open(active.key) }
+                        HomeSectionButton(title: store.lineupTitle) { open(active.key) }
+                            .accessibilityLabel("\(store.lineupTitle)，查看全部 \(items.count) 部电影")
+                            .accessibilityIdentifier("cinema.all")
                     case .full:
                         Text("电影  ·  共 \(items.count) 部")
                             .font(.subheadline).foregroundStyle(Cinema.quiet)
@@ -119,25 +121,6 @@ struct CinemaLineup: View {
         case .full(let start):
             LineupSelection(items: items, selection: selection ?? start, full: true)
         }
-    }
-
-    private func heading(_ count: Int, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 10) {
-                    Text("电影")
-                    Rectangle().frame(width: 24, height: 1)
-                    Text("共 \(count) 部").monospacedDigit()
-                }
-                .font(.caption.weight(.semibold)).tracking(1.4).foregroundStyle(Cinema.accent)
-                HomeSectionTitle(title: store.lineupTitle)
-                    .font(Cinema.heading()).foregroundStyle(Cinema.ink)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(store.lineupTitle)，查看全部 \(count) 部电影")
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("cinema.all")
     }
 
     private func controls(_ active: ForYouItem) -> some View {
@@ -552,7 +535,7 @@ final class LineupArtwork {
 struct LineupPlaceholder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeading(title: "片库精选", eyebrow: "电影")
+            HomeSectionTitle(title: "片库精选").frame(minHeight: 44)
             VStack(spacing: 0) {
                 ForEach(0..<5) { index in
                     HStack(spacing: 12) {

@@ -14,15 +14,9 @@ private enum HomeDestination: Hashable {
 
 struct HomeSectionTitle: View {
     let title: String
-    var compact = false
 
     var body: some View {
-        HStack(spacing: compact ? 3 : 6) {
-            Text(title)
-            Image(systemName: "chevron.right")
-                .font(compact ? .caption2.weight(.semibold) : .body.weight(.semibold))
-                .accessibilityHidden(true)
-        }
+        Text(title).font(Cinema.heading(23))
     }
 }
 
@@ -32,8 +26,13 @@ struct HomeSectionButton: View {
 
     var body: some View {
         Button(action: action) {
-            HomeSectionTitle(title: title).font(Cinema.heading(23))
-                .frame(minHeight: 44).contentShape(Rectangle())
+            HStack(spacing: 6) {
+                HomeSectionTitle(title: title)
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isHeader)

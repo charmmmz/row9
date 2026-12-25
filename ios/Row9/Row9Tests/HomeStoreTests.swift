@@ -52,6 +52,34 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(store.homeItems(.recent), [local])
     }
 
+    func testLineupPreviewUsesTheSameSingleHeaderRowAsRecent() async throws {
+        let films = (1...10).map { makeForYouItem(id: "movie-\($0)", title: "电影 \($0)") }
+        let feed = ForYouAPISpy()
+        feed.response = ForYouResponse(code: 0, success: true, message: nil, data: ForYouPayload(
+            personalized: false, sections: [
+                ForYouSection(id: "top_picks", title: "片库精选", subtitle: nil, items: films),
+                ForYouSection(id: "recent", title: "最近入库", subtitle: nil, items: films)
+            ]))
+        let store = ForYouStore(api: feed)
+        await store.loadIfNeeded()
+        XCTAssertEqual(store.lineup.count, 10)
+        XCTAssertEqual(store.homeItems(.recent), store.lineup)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://example.invalid")))
+        let lineup = CinemaLineup(store: store, api: api, baseURL: nil, display: .preview { _ in },
+                                  artwork: LineupArtwork(), posterDensity: .standard, show: { _ in })
+        let recent = HomeRecommendationShelf(shelf: .recent, store: store, api: api, baseURL: nil,
+                                             density: .standard, show: { _ in })
+        for width: CGFloat in [320, 402, 834] {
+            for size in [DynamicTypeSize.xSmall, .large, .xxxLarge] {
+                func height(_ shelf: some View) -> CGFloat {
+                    let view = shelf.dynamicTypeSize(size).fixedSize(horizontal: false, vertical: true)
+                    return UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: 1200)).height
+                }
+                XCTAssertEqual(height(lineup), height(recent), accuracy: 0.5, "\(width) / \(size)")
+            }
+        }
+    }
+
     func testHomeStripKeepsSelectedWidthAtSmallTextSizesAndGrowsForLargeText() {
         let film = makeForYouItem(id: "1", title: "鸟人")
         for density in HomeDensity.allCases {

@@ -174,22 +174,11 @@ struct FestivalShelf: View {
         let duration = item.runtimeMinutes > 0 ? "\(item.runtimeMinutes) 分钟" : nil
         let note = wide ? item.secondTitle ?? duration ?? "已入库" : "已入库"
         return VStack(alignment: .leading, spacing: 0) {
-            Button { openAll(item.key) } label: {
-                HStack(spacing: wide ? 10 : 5) {
-                    Cinema.accent.frame(width: wide ? 23 : 12, height: 2)
-                    HomeSectionTitle(title: "本周影展", compact: true)
-                        .font(.footnote.weight(.semibold)).tracking(0.6).layoutPriority(1)
-                    Rectangle().fill(.white.opacity(0.4)).frame(width: 1, height: 12)
-                    Text(festival.label).font(.caption).opacity(0.9)
-                }
+            HomeSectionButton(title: HomeShelf.festival.title) { openAll(item.key) }
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityLabel("本周影展，\(festival.label)")
-            .accessibilityIdentifier("festival.all")
+                .accessibilityLabel("\(HomeShelf.festival.title)，\(festival.label)")
+                .accessibilityIdentifier("festival.all")
             Spacer(minLength: 4)
             Button { show(item) } label: {
                 Text(item.headline)
@@ -202,7 +191,7 @@ struct FestivalShelf: View {
             .buttonStyle(.plain)
             .accessibilityHint("查看影片详情")
             .accessibilityIdentifier("festival.details")
-            Text(filmLine(item.year, typeSize.isAccessibilitySize && item.year?.nilIfEmpty != nil ? nil : note))
+            Text(filmLine(item.year, festival.label, typeSize.isAccessibilitySize ? nil : note))
                 .font(wide ? .subheadline : .caption).lineLimit(1).minimumScaleFactor(0.8)
                 .opacity(0.88).padding(.top, 4)
             if wide, !typeSize.isAccessibilitySize, let overview = item.overview?.filmText {

@@ -48,7 +48,7 @@ struct HomeRecommendationShelf: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(shelf.title).font(Cinema.heading(23)).accessibilityAddTraits(.isHeader)
+                    HomeSectionTitle(title: shelf.title).accessibilityAddTraits(.isHeader)
                     if let note = store.sections.first(where: { $0.id == shelf.rawValue })?.subtitle?.filmText {
                         Text(note).font(.caption).foregroundStyle(Cinema.quiet).lineLimit(2)
                     }
