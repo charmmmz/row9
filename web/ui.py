@@ -582,6 +582,7 @@ def companion_capabilities():
     jellyfin = server == "jellyfin"
     return {"permissions": sorted(allowed), "resourceReview": True, "logoPreload": DISCOVER in allowed,
             "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
+            "sharedDownloads": DOWNLOAD in allowed,
             "subtitleManagement": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "subtitleCenter": LIBRARY in allowed and server in ("jellyfin", "emby"),
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
@@ -1469,8 +1470,14 @@ def download_manager_list():
         return {"msg": "请重新登录"}, 401
     try:
         rights = permissions(request_user())
+        mobile = request.endpoint == "ui.companion_download_manager_list"
+        seeds = mobile and request.args.get("view") == "seed"
+        page = request.args.get("page", 1, type=int)
+        if mobile and (request.args.get("view", "queue") not in ("queue", "seed") or not 1 <= page <= 10000):
+            return {"msg": "无效的下载视图或页码"}, 400
         return download_manager.queue(Downloader(), request.args.get("client"), account_key(), is_admin(),
-                                      SEARCH in rights, transfers_only=request.endpoint == "ui.companion_download_manager_list")
+                                      SEARCH in rights, transfers_only=mobile and not seeds,
+                                      seed_page=page if seeds else None)
     except ReviewError as error:
         return {"msg": str(error)}, error.status
     except Exception as error:
@@ -1479,7 +1486,7 @@ def download_manager_list():
 
 
 @ui.get("/api/web/downloads/history")
-@access(DOWNLOAD)
+@access(DOWNLOAD, mobile="downloads/history")
 def download_manager_history():
     include_media = {LIBRARY, SEARCH} <= permissions(request_user())
     if request.args.get("scope") == "tasks":
@@ -1505,9 +1512,11 @@ def download_manager_operation(operation):
     if not owner:
         return {"msg": "请重新登录"}, 401
     if request.endpoint == "ui.companion_download_manager_operation":
-        if (operation not in ("pause", "resume", "retry", "review-remove", "remove")
+        if (operation not in ("pause", "resume", "retry", "review-remove", "remove", "choices", "review-add", "add")
                 and operation not in download_manager.QUEUE_CONTROLS):
             return {"msg": "不支持此下载操作"}, 400
+        if operation == "add" and not request.json.get("ticket"):
+            return {"msg": "请先预览并确认下载任务"}, 400
         if operation in ("review-remove", "remove") and request.json.get("erase") is not False:
             return {"msg": "移动端移除任务时必须保留文件"}, 400
         signer = _personal_signer("download-manager", owner)
@@ -1515,7 +1524,7 @@ def download_manager_operation(operation):
         signer = URLSafeTimedSerializer(current_app.secret_key, salt="download-manager:" + session["_ui_csrf"])
     try:
         if operation in ("choices", "review-add", "add"):
-            return download_manager.add(Downloader(), owner, ORGANIZE in permissions(current_user),
+            return download_manager.add(Downloader(), owner, ORGANIZE in permissions(request_user()),
                                         operation, request.json, signer)
         return download_manager.operate(Downloader(), owner, operation, request.json, signer)
     except ReviewError as error:

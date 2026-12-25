@@ -35,12 +35,14 @@ struct TransferRow: View {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(job.title).font(.body.weight(.semibold)).lineLimit(2)
                                 Spacer(minLength: 2)
-                                if let progress = job.progress {
+                                if job.seeding, let amount = job.amount {
+                                    Text(amount).font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                                } else if let progress = job.progress {
                                     Text("\(Int(progress))%").font(.footnote.monospacedDigit())
                                         .foregroundStyle(Cinema.quiet).fixedSize()
                                 }
                             }
-                            if let progress = job.progress, !job.failed {
+                            if let progress = job.progress, !job.failed, !job.seeding {
                                 ProgressView(value: progress, total: 100)
                                     .tint(job.paused ? Cinema.quiet : Cinema.vermilion).accessibilityHidden(true)
                             }
@@ -186,7 +188,7 @@ struct TransferDetail: View {
         let manage = job.manageable && !queue.readOnly
         let toggle = manage && job.action != nil
         let schedule = manage && !job.controls.isEmpty
-        let followable = tracking || (!job.failed && job.progress != nil)
+        let followable = !job.seeding && (tracking || (!job.failed && job.progress != nil))
         let remove = manage && job.info != nil
         let pending = queue.pending[id]
         let disabled = queue.error != nil
@@ -305,6 +307,11 @@ struct TransferDetail: View {
             Divider()
             VStack(spacing: 12) {
                 if !job.queueLabel.isEmpty { fact("下载队列", job.queueLabel) }
+                if job.seeding {
+                    if let speed = job.uploadSpeed { fact("上传速度", speed) }
+                    if let uploaded = job.info?.uploaded { fact("已上传", QueueTransfer.bytes(uploaded)) }
+                    if let ratio = job.info?.ratio { fact("分享率", String(ratio)) }
+                }
                 if added > 0 {
                     let date = Date(timeIntervalSince1970: Double(added))
                     let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())

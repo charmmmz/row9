@@ -221,10 +221,15 @@ def associations(store, owner, admin, kind, rows, include_media):
     return result
 
 
-def queue(dl, name, owner, admin, include_media=False, *, transfers_only=False):
+def queue(dl, name, owner, admin, include_media=False, *, transfers_only=False, seed_page=None):
     kind, client = choose(dl, name)
     rows = read_client(dl, kind, client)
-    if transfers_only:
+    if seed_page is not None:
+        seeds = sorted((row for row in rows if row["complete"]),
+                       key=lambda row: (-row["added"], row["id"]))
+        end = seed_page * 30
+        rows = seeds[end - 30:end]
+    elif transfers_only:
         # Avoid transferring or enriching a NAS's entire seeding list on each mobile refresh.
         rows = [dict(row, trackingID=row.get("_tracking_id", row["id"])) for row in rows if not row["complete"]]
     links = (
@@ -235,6 +240,7 @@ def queue(dl, name, owner, admin, include_media=False, *, transfers_only=False):
     return {
         "client": kind.value,
         "read_only": kind not in LABELS,
+        **({"more": len(seeds) > end} if seed_page is not None else {}),
         "clients": [{"id": k.value, "label": LABELS.get(k, k.value)} for k in clients(dl)],
         "items": [
             {**{k: v for k, v in t.items() if not k.startswith("_")}, **links.get(t["id"], {})} for t in rows

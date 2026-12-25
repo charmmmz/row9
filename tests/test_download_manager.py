@@ -82,6 +82,52 @@ class QueueTest(ReviewFixture):
         self.assertEqual(self.client.get(url, headers=headers).status_code, 403)
         self.assertEqual(send("pause", body).status_code, 403)
 
+    def test_mobile_seeds_paged_separately_from_live_queue(self):
+        url = "/api/v1/mobile/companion/downloads/manager"
+        self.mock("web.security.token_user").return_value = self.user
+        headers = {"Authorization": "personal-1"}
+        seeds = [dict(self.row, hash=f"{n:040x}", progress=1, state="uploading", upspeed=n)
+                 for n in range(31)]
+        self.client_api.get_torrents.return_value = ([self.row, *seeds], False)
+        self.assertEqual(len(self.client.get(url, headers=headers).json["items"]), 1)
+        first = self.client.get(url + "?view=seed", headers=headers).json
+        last = self.client.get(url + "?view=seed&page=2", headers=headers).json
+        self.assertTrue(first["more"])
+        self.assertFalse(last["more"])
+        self.assertEqual(len(first["items"]), 30)
+        self.assertEqual([i["up"] for i in first["items"] + last["items"]], list(range(31)))
+        self.assertTrue(all(i["complete"] and "_dir" not in i for i in first["items"]))
+        self.assertEqual(len(self.client.get(self.path).json["items"]), 32)
+        self.assertEqual(self.client.get(url + "?view=seed&page=-1", headers=headers).status_code, 400)
+
+    def test_mobile_manual_confirmation_and_scoped_history(self):
+        self.mock("web.security.token_user").return_value = self.user
+        url = "/api/v1/mobile/companion/downloads/"
+        headers = {"Authorization": "personal-1"}
+
+        def send(action, body, token=headers):
+            return self.client.post(url + "manager/" + action, headers=token, json=body)
+
+        self.assertEqual(send("choices", {}).json["setting"], "a")
+        source = dict(self.source, paused=True, category="TV", setting="a")
+        preview = send("review-add", source)
+        self.assertEqual(preview.json["title"], "Test")
+        body = dict(source, ticket=preview.json["ticket"])
+        self.assertEqual(send("add", dict(body, category="MOV")).status_code, 409)
+        self.assertEqual(send("add", body, {"Authorization": "personal-2"}).status_code, 409)
+        self.client_api.add_torrent.assert_not_called()
+        reply = send("add", body)
+        self.assertTrue(reply.json["submitted"])
+        self.assertTrue(self.client_api.add_torrent.call_args.kwargs["is_paused"])
+        self.assertEqual(send("add", body).status_code, 409)
+        self.client_api.add_torrent.assert_called_once()
+        tasks = self.client.get(url + "history?scope=tasks", headers=headers).json
+        self.assertEqual(tasks["items"][0]["activity"], reply.json["activity"])
+        self.assertEqual(self.client.get(url + "history?page=1", headers=headers).status_code, 200)
+        self.user.pris = "订阅管理"
+        self.assertEqual(send("choices", {}).status_code, 403)
+        self.assertEqual(self.client.get(url + "history", headers=headers).status_code, 403)
+
     def test_recent_downloads_only_include_confirmed_personal_transfers(self):
         self.mock("web.security.token_user").return_value = self.user
         for kind, owner in [("submitted", self.user.account_key), ("complete", self.user.account_key),

@@ -585,6 +585,7 @@ final class CompanionSession {
     private(set) var calendarSnapshot = false
     private(set) var subscriptionSettings = false
     private(set) var activityTools = false
+    private(set) var sharedDownloads = false
     private(set) var watchableActivity = false
     private(set) var libraryMetadata = false
     private(set) var logoPreload = false
@@ -625,6 +626,7 @@ final class CompanionSession {
             let calendarSnapshot: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
+            let sharedDownloads: Bool?
             let watchableActivity: Bool?
             let libraryMetadata: Bool?
             let logoPreload: Bool?
@@ -637,6 +639,7 @@ final class CompanionSession {
             try Task.checkCancellation()
             permissions = access.permissions
             activityTools = access.activityTools == true
+            sharedDownloads = activityTools && can("下载管理") && access.sharedDownloads == true
             watchableActivity = access.watchableActivity == true
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
@@ -661,6 +664,7 @@ final class CompanionSession {
         } catch NastoolAPIError.httpStatus(404), NastoolAPIError.httpStatus(405) {
             legacy = true
             activityTools = false
+            sharedDownloads = false
             watchableActivity = false
             libraryMetadata = false
             logoPreload = false
@@ -694,6 +698,7 @@ final class CompanionSession {
             connectionFailure = error
             if case NastoolAPIError.authorizationFailure = error {
                 permissions = nil
+                sharedDownloads = false
                 charts = []
                 legacy = false
                 unread = 0

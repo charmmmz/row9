@@ -76,6 +76,7 @@
 		81C4500431A7D888AAD99FFD /* VersionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CD6E9D636FA5496C260B5D /* VersionPanel.swift */; };
 		826D5605AC722FCA950A0CE6 /* NastoolAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 284D1A2AF82C8FE4C9FD7319 /* NastoolAPIClient.swift */; };
 		82F4B59A9255964F7779BE83 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D3E3C8DEA8118F4329B1D2 /* NotificationViewController.swift */; };
+		84D7905B2CB030FEC2869413 /* SharedDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F71FFE245E3EAE10FBBAC2B /* SharedDownloads.swift */; };
 		862490C25F38ACB8F3B9193D /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBB5E17638BD408024DA421 /* SessionStore.swift */; };
 		8635A58B36E6F24D61EF98C4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C0E2084A939A84DD65D2DD2D /* Assets.xcassets */; };
 		865B13DF75086CDE57CBAEDB /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EF8F9D41533FF718D993CA6 /* UserNotifications.framework */; };
@@ -132,6 +133,7 @@
 		E486634E75396496D3D88D9B /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A225068ADA9C47AF211EC57 /* Notice.swift */; };
 		E4B02AF722DE1D60881D2553 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4F1622C69BEEDB13E838F5 /* LoginView.swift */; };
 		E4F8056B9CE282F772D113C6 /* FilmSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B98E41AF1D945E3D721487B /* FilmSummary.swift */; };
+		E7038810109BE5E7E543A902 /* ManualDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = B177E547E6FA42AE651DF3E6 /* ManualDownload.swift */; };
 		EFE26CDFD38FC0FA901199F3 /* TaskRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE9FE51B657D772E3AF83E0B /* TaskRecord.swift */; };
 		F067171F28679517279B7371 /* WatchLaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A1BFC99A7FDC1926540387 /* WatchLaterTests.swift */; };
 		F0EBBE1EBDB3B998A25601EA /* Row9Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74D0FE3A74DEAB06005EFB6 /* Row9Widgets.swift */; };
@@ -243,6 +245,7 @@
 		61CFE3EAEC58A319184B2BDB /* VersionFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionFlow.swift; sourceTree = "<group>"; };
 		67036EE395356BC12E451AEB /* ActivityInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityInbox.swift; sourceTree = "<group>"; };
 		69F2D6ADA4323EFAFAA9A3B1 /* TicketViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TicketViews.swift; sourceTree = "<group>"; };
+		6F71FFE245E3EAE10FBBAC2B /* SharedDownloads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedDownloads.swift; sourceTree = "<group>"; };
 		734E65B9E99F6CB9B7020DC5 /* DownloadTicket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadTicket.swift; sourceTree = "<group>"; };
 		74FFC0000ACA6A1190FFD1E8 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		77ACF4E0F88B01DBC0A49CE1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -285,6 +288,7 @@
 		AE9FE51B657D772E3AF83E0B /* TaskRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskRecord.swift; sourceTree = "<group>"; };
 		B08252A991874FD3EE761452 /* SubscriptionSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionSchedule.swift; sourceTree = "<group>"; };
 		B0C409B5E4FAC77129E4E956 /* FilmOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmOverview.swift; sourceTree = "<group>"; };
+		B177E547E6FA42AE651DF3E6 /* ManualDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualDownload.swift; sourceTree = "<group>"; };
 		B1C91AAE83B87289A1947D5A /* SmartFraming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartFraming.swift; sourceTree = "<group>"; };
 		B25DA8C00427C55C6D7E162B /* SubscriptionEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionEditor.swift; sourceTree = "<group>"; };
 		B30B04B2E1260BFDCA430005 /* SessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStoreTests.swift; sourceTree = "<group>"; };
@@ -467,6 +471,8 @@
 				B0C409B5E4FAC77129E4E956 /* FilmOverview.swift */,
 				0B98E41AF1D945E3D721487B /* FilmSummary.swift */,
 				8102F7ECCF412D8C612B5ED9 /* FilmTracks.swift */,
+				B177E547E6FA42AE651DF3E6 /* ManualDownload.swift */,
+				6F71FFE245E3EAE10FBBAC2B /* SharedDownloads.swift */,
 				3A76ED69A92FCF3313F3519E /* SubscriptionDraft.swift */,
 				B25DA8C00427C55C6D7E162B /* SubscriptionEditor.swift */,
 				AE9FE51B657D772E3AF83E0B /* TaskRecord.swift */,
@@ -962,6 +968,7 @@
 				A20347945B92E95503453BE0 /* LibraryShelf.swift in Sources */,
 				5CD7951C47DADD367DD6FB91 /* LiveActivityController.swift in Sources */,
 				E4B02AF722DE1D60881D2553 /* LoginView.swift in Sources */,
+				E7038810109BE5E7E543A902 /* ManualDownload.swift in Sources */,
 				7AC3F67E50F6A40CEDDC3174 /* MobilePushRegistrar.swift in Sources */,
 				826D5605AC722FCA950A0CE6 /* NastoolAPIClient.swift in Sources */,
 				91E1822494D8316FB216D2A8 /* NastoolModels.swift in Sources */,
@@ -980,6 +987,7 @@
 				B02170F71F208D21254F2FBF /* SessionStoreFactory.swift in Sources */,
 				E40645D6721197E7AB146F32 /* SettingsPreview.swift in Sources */,
 				47E22DEFC3633EDB70C09B3D /* SettingsView.swift in Sources */,
+				84D7905B2CB030FEC2869413 /* SharedDownloads.swift in Sources */,
 				DD8422887D55C914144EB5B0 /* SubtitleAutomation.swift in Sources */,
 				0A7C754BA0B37751456CDE74 /* SubtitleCenter.swift in Sources */,
 				AE36BC5B16F966A2AE52AEDE /* SubtitleCenterStore.swift in Sources */,

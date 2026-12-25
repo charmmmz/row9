@@ -40,6 +40,8 @@ struct ActivityInbox: View {
     @State private var queue = ActivityQueue()
     @State private var queueFilter = QueueFilter()
     @State private var section = InboxSection.recent
+    @State private var downloadTab = DownloadTab.queue
+    @State private var adding = false
     @State private var page: InboxPage?
     @State private var items: [InboxItem] = []
     @State private var selected: InboxEntry.ID?
@@ -59,6 +61,7 @@ struct ActivityInbox: View {
     private var organize: Bool { session.can("媒体整理") }
     private var searchTerm: String { term.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchPrompt: String {
+        if browsingArchive { return downloadTab == .seed ? "搜索本页做种任务" : "搜索已加载的记录" }
         let aliases = session.can("我的媒体库") && (section != .downloads || session.can("资源搜索"))
         if section == .issues { return aliases ? "片名、别名或文件名" : "片名或文件名" }
         return aliases ? "片名、别名、年份或集数" : "片名、年份或集数"
@@ -87,13 +90,60 @@ struct ActivityInbox: View {
         return jobs + records + (section == .issues ? files.map(InboxEntry.file) : [])
     }
 
+    private var browsingArchive: Bool {
+        section == .downloads && session.sharedDownloads && downloadTab != .queue
+    }
+
     var body: some View {
+        Group {
+            if browsingArchive {
+                SharedDownloads(session: session, tab: downloadTab, client: queue.client, term: searchTerm) {
+                    navigation
+                }
+            } else {
+                inbox
+            }
+        }
+        .sheet(isPresented: $adding) {
+            if session.sharedDownloads {
+                ManualDownload(session: session) { client in
+                    adding = false
+                    downloadTab = .queue
+                    queueFilter = QueueFilter()
+                    find = false
+                    term = ""
+                    selected = nil
+                    if queue.client != client { queue = ActivityQueue(client: client) }
+                    Task { await queue.refresh(session) }
+                }
+            }
+        }
+        .onChange(of: session.sharedDownloads) {
+            if !session.sharedDownloads { downloadTab = .queue; adding = false }
+        }
+        .onChange(of: downloadTab) {
+            selected = nil
+            find = false
+            term = ""
+        }
+    }
+
+    @ViewBuilder private var navigation: some View {
+        header
+        sections
+        if section == .downloads && session.sharedDownloads {
+            FilmFilters(entries: DownloadTab.allCases.map { ($0.rawValue, $0.rawValue) },
+                        selection: Binding(get: { downloadTab.rawValue },
+                                           set: { downloadTab = DownloadTab(rawValue: $0) ?? .queue }))
+        }
+    }
+
+    private var inbox: some View {
         let jobs = transfers
         let entries = entries(for: jobs)
-        CompanionColumns(items: entries, selected: $selected, compactSheet: true) { current in
+        return CompanionColumns(items: entries, selected: $selected, compactSheet: true) { current in
             VStack(spacing: 0) {
-                header
-                sections
+                navigation
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if section == .recent { recentFilter }
@@ -203,7 +253,12 @@ struct ActivityInbox: View {
     private var header: some View {
         VStack(spacing: 0) {
             CompanionHeader(title: "动态") {
-                if section == .downloads && downloads {
+                if section == .downloads && session.sharedDownloads && !queue.readOnly {
+                    Button { adding = true } label: {
+                        Image(systemName: "plus").frame(width: 44, height: 44)
+                    }.accessibilityLabel("添加下载任务").disabled(!queue.busy.isEmpty)
+                }
+                if section == .downloads && downloads && !browsingArchive {
                     QueueMenus(filter: $queueFilter, rows: queue.entries, managed: session.activityTools,
                                sortable: !queue.readOnly)
                 }
@@ -249,6 +304,7 @@ struct ActivityInbox: View {
         selected = job.map { .transfer($0.id) }
         selectedByCover = false
         section = value
+        downloadTab = .queue
         items = []
         page = nil
         find = false

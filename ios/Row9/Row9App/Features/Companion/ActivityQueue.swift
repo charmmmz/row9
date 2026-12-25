@@ -88,7 +88,9 @@ struct QueueTransfer: Decodable, Identifiable {
     struct Details: Decodable {
         let client, identity, episode, backdrop, resolution, failure, trackingID: String?
         let activity, eta, queuePosition: Int?
-        let size, down, added: Int64?
+        let size, down, added, up, uploaded: Int64?
+        let ratio: Double?
+        let stage, date: String?
         let noprogress, retry, nomenu, issue, forced, complete: Bool?
         let controls: [String]?
         let site: String?
@@ -143,6 +145,7 @@ struct QueueTransfer: Decodable, Identifiable {
         return Self.speed(down)
     }
     var failed: Bool { task.state == "Error" }
+    var seeding: Bool { info?.complete == true }
     var paused: Bool { !task.isDownloading }
     var manageable: Bool { info == nil || (info?.nomenu != true && info?.identity?.filmText != nil) }
     var controls: [TransferControl] {
@@ -163,12 +166,14 @@ struct QueueTransfer: Decodable, Identifiable {
     }
     var actionTitle: String {
         if failed { return "重试" }
+        if seeding { return paused ? "继续做种" : "暂停做种" }
         return paused ? "继续下载" : "暂停下载"
     }
     var stateText: String {
         if paused { return "已暂停" }
         switch task.state {
-        case "Error": return "下载异常"
+        case "Error": return seeding ? "做种异常" : "下载异常"
+        case "Seeding": return "做种中"
         case "Checking": return "正在校验"
         case "Queued": return "排队中"
         case "Metadata": return "正在获取元数据"
@@ -181,6 +186,7 @@ struct QueueTransfer: Decodable, Identifiable {
     static func speed(_ n: Int64) -> String { bytes(n) + "/s" }
     var amount: String? {
         guard let size = info?.size, size > 0 else { return nil }
+        if seeding { return Self.bytes(size) }
         guard let progress else { return Self.bytes(size) }
         let done = progress >= 100 ? size : Int64(Double(size) * (progress / 100))
         return "\(Self.bytes(done)) / \(Self.bytes(size))"
@@ -193,11 +199,18 @@ struct QueueTransfer: Decodable, Identifiable {
         return "\(mins / 60) 小时" + (mins % 60 == 0 ? "" : " \(mins % 60) 分")
     }
     var summary: String {
+        if seeding {
+            return filmLine(stateText, uploadSpeed, info?.ratio.map { "分享率 \($0)" })
+        }
         if paused { return filmLine(stateText, amount) }
         if failed { return info?.failure?.filmText ?? stateText }
         if info == nil { return task.speedText.filmText ?? stateText }
         guard task.state == "Downloading", let speed = info?.down else { return stateText }
         return filmLine(Self.speed(speed), remaining.map { "剩余 " + $0 })
+    }
+    var uploadSpeed: String? {
+        guard seeding, task.state == "Seeding", let up = info?.up, up >= 0 else { return nil }
+        return "↑ " + Self.speed(up)
     }
     func matches(_ text: String, filmKeys: Set<String> = []) -> Bool {
         if text.isEmpty || filmLine(title, task.name, task.year, info?.resolution, stateText, info?.client, info?.site)
@@ -237,10 +250,10 @@ final class ActivityQueue {
         let items: [QueueTransfer]
         let client: String?
         let clients: [Client]?
-        let readOnly: Bool?
+        let readOnly, more: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case items, client, clients
+            case items, client, clients, more
             case readOnly = "read_only"
         }
     }
@@ -257,6 +270,16 @@ final class ActivityQueue {
     private(set) var error: String?
     private(set) var operationErrors: [String: String] = [:]
     private var generation = 0
+
+    let seeding: Bool
+    private(set) var page = 1
+    private(set) var more = false
+
+    init(client: String = "", seeding: Bool = false) {
+        self.client = client
+        self.seeding = seeding
+    }
+
     var totalSpeed: Int64 {
         entries.reduce(0) { $0 + ($1.task.state == "Downloading" ? max(0, $1.info?.down ?? 0) : 0) }
     }
@@ -264,6 +287,8 @@ final class ActivityQueue {
 
     func clear() {
         generation += 1
+        page = 1
+        more = false
         entries = []
         client = ""
         clients = []
@@ -276,6 +301,8 @@ final class ActivityQueue {
 
     func selectClient(_ id: String, session: CompanionSession) async {
         guard id != client, clients.contains(where: { $0.id == id }), busy.isEmpty else { return }
+        page = 1
+        more = false
         client = id
         readOnly = false
         entries = []
@@ -285,8 +312,8 @@ final class ActivityQueue {
         await refresh(session)
     }
 
-    func refresh(_ session: CompanionSession) async {
-        guard session.can("下载管理") else { clear(); return }
+    func refresh(_ session: CompanionSession, page requested: Int? = nil) async {
+        guard session.can("下载管理"), !seeding || session.sharedDownloads else { clear(); return }
         generation += 1
         let version = generation
         fetching = true
@@ -294,13 +321,20 @@ final class ActivityQueue {
         do {
             let rows: [QueueTransfer]
             if session.activityTools {
-                let result: Snapshot = try await session.api.companion(
-                    "downloads/manager", query: client.isEmpty ? [:] : ["client": client])
+                var query = client.isEmpty ? [:] : ["client": client]
+                let target = max(1, requested ?? page)
+                if seeding {
+                    query["view"] = "seed"
+                    query["page"] = String(target)
+                }
+                let result: Snapshot = try await session.api.companion("downloads/manager", query: query)
                 guard !Task.isCancelled, generation == version, session.can("下载管理") else { return }
+                page = target
+                more = result.more == true
                 clients = result.clients ?? []
                 client = result.client ?? ""
                 readOnly = result.readOnly == true
-                rows = result.items
+                rows = result.items.filter { $0.seeding == seeding }
             } else {
                 clients = []
                 client = ""

@@ -4,6 +4,128 @@ import XCTest
 
 final class NastoolAPIClientTests: XCTestCase {
     @MainActor
+    func testSharedDownloadsKeepSeedsHistoryAndConfirmedAddsSeparate() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        let live = #"{"id":"a","name":"One","state":"Downloading","complete":false}"#
+        let seed = #"{"id":"b","identity":"v1","client":"Qbittorrent","name":"Two","progress":100,"state":"Seeding","complete":true,"up":1234,"ratio":2.1}"#
+        let magnet = "magnet:?xt=urn:btih:" + String(repeating: "a", count: 40)
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            let url = try XCTUnwrap(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let reply: String
+            switch url.lastPathComponent {
+            case "capabilities":
+                reply = #"{"permissions":["下载管理"],"activityTools":true,"sharedDownloads":true}"#
+            case "manager":
+                if query.contains(URLQueryItem(name: "view", value: "seed")) {
+                    XCTAssertTrue(query.contains(URLQueryItem(name: "page", value: "1")))
+                    reply = #"{"items":[\#(seed)],"more":true}"#
+                } else {
+                    XCTAssertTrue(query.isEmpty)
+                    reply = #"{"items":[\#(live)]}"#
+                }
+            case "history":
+                if query.contains(URLQueryItem(name: "scope", value: "tasks")) {
+                    reply = query.contains(URLQueryItem(name: "before", value: "52"))
+                        ? #"{"items":[{"id":"activity-41","activity":41,"stage":"complete"}],"more":false}"#
+                        : #"{"items":[{"id":"activity-52","activity":52,"stage":"ready"}],"more":true}"#
+                } else {
+                    XCTAssertEqual(query, [URLQueryItem(name: "page", value: "1")])
+                    reply = #"{"items":[{"id":"1","title":"Film","year":1994,"site":"Local"}],"more":false}"#
+                }
+            case "choices":
+                reply = #"{"setting":"qb","profiles":[{"id":"qb","label":"QB"}],"disks":[{"id":"d","label":"NAS","free":400,"used":500,"total":1000}]}"#
+            case "review-add", "add":
+                let data = try requestBodyData(from: request)
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertEqual(fields["disk"] as? String, "d")
+                XCTAssertEqual(fields["magnet"] as? String, magnet)
+                XCTAssertNil(fields["torrent"])
+                XCTAssertEqual(fields["paused"] as? Bool, true)
+                if url.lastPathComponent == "review-add" {
+                    XCTAssertNil(fields["ticket"])
+                    reply = #"{"title":"Film","size":null,"ticket":"verified","disk":"NAS","client":"QB","paused":true}"#
+                } else {
+                    XCTAssertEqual(fields["ticket"] as? String, "verified")
+                    reply = #"{"submitted":true,"client":"Qbittorrent"}"#
+                }
+            default:
+                XCTFail("Unexpected path \(url.path)")
+                return try authReply(request, 404, "")
+            }
+            return try authReply(request, 200, reply)
+        }
+        await session.connect()
+        XCTAssertTrue(session.sharedDownloads)
+        let queue = ActivityQueue()
+        let seeds = ActivityQueue(seeding: true)
+        await queue.refresh(session)
+        XCTAssertEqual(queue.entries.map(\.id), ["a"])
+        await seeds.refresh(session)
+        let row = try XCTUnwrap(seeds.entries.first)
+        XCTAssertEqual(row.stateText, "做种中")
+        XCTAssertEqual(row.actionTitle, "暂停做种")
+        XCTAssertEqual(row.info?.ratio, 2.1)
+        XCTAssertTrue(seeds.more)
+        let history = DownloadHistory()
+        await history.load(session, scope: .tasks)
+        await history.load(session, scope: .tasks, next: true)
+        XCTAssertEqual(history.items.compactMap { $0.info?.activity }, [52, 41])
+        await history.load(session, scope: .submissions)
+        XCTAssertEqual(history.items.map(\.title), ["Film"])
+        let form = ManualDownloadStore()
+        await form.load(session)
+        form.magnet = " \(magnet)\n"
+        form.paused = true
+        let premature = await form.submit(session)
+        XCTAssertNil(premature)
+        await form.preview(session)
+        XCTAssertEqual(form.review?.title, "Film")
+        form.edit()
+        let abandoned = await form.submit(session)
+        XCTAssertNil(abandoned)
+        await form.preview(session)
+        let submitted = await form.submit(session)
+        XCTAssertEqual(submitted, "Qbittorrent")
+        let repeatSubmit = await form.submit(session)
+        XCTAssertNil(repeatSubmit)
+
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "capabilities")
+            return try authReply(request, 200, #"{"permissions":["下载管理"],"activityTools":true}"#)
+        }
+        await session.connect()
+        XCTAssertFalse(session.sharedDownloads)
+        await seeds.refresh(session)
+        XCTAssertTrue(seeds.entries.isEmpty)
+        await form.preview(session)
+    }
+
+    func testTorrentAttachmentIsSizeBounded() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".torrent")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let bytes = Data("torrent".utf8)
+        try bytes.write(to: url)
+        let file = try await ManualDownloadStore.Torrent.read(url)
+        XCTAssertEqual(file.base64, bytes.base64EncodedString())
+        try Data(repeating: 1, count: 3 * 1024 * 1024 + 1).write(to: url)
+        do {
+            _ = try await ManualDownloadStore.Torrent.read(url)
+            XCTFail("Oversized attachment accepted")
+        } catch NastoolAPIError.serverMessage { }
+    }
+
+    @MainActor
     func testPersonalChartCatalogAndLegacyFallback() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
