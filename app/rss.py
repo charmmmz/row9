@@ -10,7 +10,8 @@ from app.helper import DbHelper
 from app.media import Media
 from app.media.meta import MetaInfo
 from app.sites import Sites
-from app.subscribe import Subscribe, season_need
+from app.subscribe import Subscribe
+from app.subscription_queue import pending_episodes
 from app.utils import DomUtils, RequestUtils, StringUtils, ExceptionUtils, RssTitleUtils
 from app.utils.types import MediaType, SearchType
 
@@ -235,13 +236,20 @@ class Rss:
                             if media_info.type != MediaType.MOVIE:
                                 rid = match_info["id"]
                                 season = int(str(match_info.get("season") or 1).replace("S", ""))
-                                need = season_need(media_info.tmdb_id, season, match_info.get("total"),
-                                                   match_info.get("current_ep"),
-                                                   self.subscribe.get_subscribe_tv_episodes(rid), library_no_exists,
-                                                   tv_info=None if match_info.get("over_edition") else media_info.tmdb_info)
+                                media_info._check_subscription_queue = not match_info.get("over_edition") and not floor
+                                if rid not in needs_by_subscription:
+                                    needs_by_subscription[rid], _ = self.subscribe.tv_search_need(
+                                        match_info, media_info, season, library_no_exists,
+                                        upgrading=not media_info._check_subscription_queue)
+                                need = needs_by_subscription[rid]
                                 if not need:
                                     continue
-                                needs_by_subscription[rid] = need
+                                scope = need[media_info.tmdb_id][0]
+                                # Do not mark a blocked single as consumed in the RSS feed.
+                                if (media_info._check_subscription_queue and scope["episodes"]
+                                        and media_info.get_episode_list()
+                                        and not set(scope["episodes"]).intersection(media_info.get_episode_list())):
+                                    continue
 
                         # 设置种子信息
                         media_info._activity_subscription = match_info.get("_owner")
@@ -604,6 +612,8 @@ class Rss:
         rss_download_torrents = self.subscribe.current_rss_matches(rss_download_torrents)
         if not rss_download_torrents:
             return
+        # batch_download consumes the needs dict in place.
+        scope = next(iter(rss_no_exists.values()))[0] if rss_no_exists else None
         download_items, left_medias = self.downloader.batch_download(SearchType.RSS,
                                                                      rss_download_torrents,
                                                                      rss_no_exists)
@@ -617,9 +627,15 @@ class Rss:
                         __update_tv_rss(item, left_medias[item.tmdb_id])
                     else:
                         __update_over_edition(item)
+                elif scope and item.rssid in updated_rss_torrents:
+                    continue
                 elif not left_medias or not left_medias.get(item.tmdb_id):
-                    # 删除电视剧订阅
-                    __finish_rss(item)
+                    if (scope and getattr(item, "_check_subscription_queue", False)
+                            and pending_episodes(item.tmdb_id, scope["season"], scope["total_episodes"])):
+                        updated_rss_torrents.append(item.rssid)
+                        self.subscribe.wait_for_library(item.rssid)
+                    else:
+                        __finish_rss(item)
                 else:
                     # 更新电视剧缺失剧集
                     __update_tv_rss(item, left_medias.get(item.tmdb_id))

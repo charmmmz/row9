@@ -16,6 +16,7 @@ from app.searcher import Searcher
 from app.sites import Sites
 from app.indexer import Indexer
 from app.subscription_selection import season_finished, stored_selection
+from app.subscription_queue import exclude_pending, pending_episodes
 from app.subscription_filters import normalize_filter_values, subscription_revision
 from app.utils.types import MediaType, SearchType
 from web.backend.web_utils import WebUtils
@@ -795,6 +796,33 @@ class Subscribe:
         else:
             self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
 
+    def tv_search_need(self, row, media, season, library, *, upgrading=False):
+        """Return the uncovered range and whether any missing episodes are in flight."""
+        mid, rid = media.tmdb_id, row["id"]
+        total, start = int(row.get("total") or 0), int(row.get("current_ep") or 1)
+        cached = self.get_subscribe_tv_episodes(rid)
+        if upgrading or not total:
+            return season_need(mid, season, total, start, cached, library), False
+
+        # The saved list was reduced when downloads were submitted. A fresh
+        # inventory can recover gaps even for tasks removed before this upgrade.
+        checked = any(s["season"] == season for s in (library or {}).get(mid, []))
+        missing = season_need(mid, season, total, start, None if checked else cached, library,
+                              tv_info=media.tmdb_info)
+        if not missing:
+            return {}, False
+        missing, waiting = exclude_pending(missing)
+        remaining = (missing[mid][0]["episodes"] or list(range(1, total + 1))) if missing else []
+        if checked and (row.get("lack") != len(remaining) or
+                        (cached is not None and sorted(cached) != remaining)):
+            self.dbhelper.update_rss_tv_lack(rssid=rid, lack_episodes=remaining)
+        return missing, waiting
+
+    def wait_for_library(self, rssid):
+        # Keep the subscription and its rules until the library confirms delivery.
+        self.dbhelper.update_rss_tv_lack(rssid=rssid, lack_episodes=[])
+        self.dbhelper.update_rss_tv_state(rssid=rssid, state="R")
+
     def subscribe_search_tv(self, rssid=None, state="D"):
         """
         检索电视剧RSS
@@ -842,8 +870,6 @@ class Subscribe:
             current_ep = rss_info.get("current_ep")
             # 自定义搜索词
             media_info.keyword = keyword
-            # 表中记录的剩余订阅集数
-            episodes = self.get_subscribe_tv_episodes(rss_info.get("id"))
             library_no_exists = None
             floor = 0
             if not over_edition:
@@ -870,11 +896,13 @@ class Subscribe:
                 media_info.res_order = self.dbhelper.get_rss_overedition_order(rtype=MediaType.TV,
                                                                                rssid=rssid)
 
-            rss_no_exists = season_need(media_info.tmdb_id, season, total_ep, current_ep,
-                                        episodes, library_no_exists,
-                                        tv_info=None if over_edition else media_info.tmdb_info)
+            rss_no_exists, waiting = self.tv_search_need(
+                rss_info, media_info, season, library_no_exists, upgrading=over_edition or floor)
             if not rss_no_exists:
-                if total_ep and not over_edition:
+                if waiting:
+                    log.info(f"【Subscribe】{name} S{season:02} 缺集已在下载队列或等待入库，跳过检索")
+                    self.dbhelper.update_rss_tv_state(rssid=rssid, state="R")
+                elif total_ep and not over_edition:
                     self.finish_rss_subscribe(rssid=rssid, media=media_info)
                 else:
                     self.dbhelper.update_rss_tv_state(rssid=rssid, state="R")
@@ -910,6 +938,8 @@ class Subscribe:
                     self.update_subscribe_over_edition(rtype=media_info.type,
                                                        rssid=rssid,
                                                        media=search_result)
+                elif not floor and (waiting or pending_episodes(media_info.tmdb_id, season, total_ep)):
+                    self.wait_for_library(rssid)
                 else:
                     # 完成订阅
                     self.finish_rss_subscribe(rssid=rssid, media=media_info)

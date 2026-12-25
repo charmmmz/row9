@@ -1190,7 +1190,7 @@ class DbHelper:
             return []
         ret = self._db.query(RSSTVEPISODES.EPISODES).filter(RSSTVEPISODES.RSSID == rid).first()
         if ret:
-            return [int(epi) for epi in str(ret[0]).split(',')]
+            return [int(epi) for epi in (ret[0] or "").split(',') if epi]
         else:
             return None
 

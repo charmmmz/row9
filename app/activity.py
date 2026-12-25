@@ -183,6 +183,7 @@ def _watchable(task, media, events, library):
     index = media.pop("_index", None)
     media.pop("_episodes", None)
     media.pop("_selected", None)
+    media.pop("_requestedEpisodes", None)
     if (task.state != "ready" or media.get("delivery") == "save"
             or not any(event["kind"] == "complete" for event in events)):
         return False
@@ -290,6 +291,9 @@ class ActivityLog:
             else:
                 detail = task.client
             self.append(db, task, state, detail)
+            if state == "missing":
+                from app.subscription_queue import restore_removed
+                restore_removed(db, json.loads(task.media))
 
     def transfer(self, task_id, files=None, failure=None, conflict=None, identified=None):
         with self.writer() as db:
@@ -519,7 +523,11 @@ def begin_download(media):
     subscription = hasattr(media, "_activity_subscription")
     owner = (media._activity_subscription or SHARED) if subscription else request_account()
     if owner and isinstance(owner, str):
-        return ActivityLog().create(owner, media_fields(media, subscription))
+        fields = media_fields(media, subscription)
+        requested = getattr(media, "_requested_episodes", None)
+        if isinstance(requested, (list, set, tuple)):
+            fields["_requestedEpisodes"] = sorted(requested)
+        return ActivityLog().create(owner, fields)
 
 
 @optional

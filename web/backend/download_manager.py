@@ -21,6 +21,7 @@ from app.db.models import DownloadOrder, DOWNLOADMEDIAIDENTITY
 from app.download_media_identity import tmdb_key
 from app.download_state import torrent_state
 from app.search_audio import get_search_audio_tags
+from app.subscription_queue import restore_removed
 from app.utils.types import DownloaderType, MediaType
 from app.version_specs import release_specs
 from config import Config, PT_TAG
@@ -426,6 +427,7 @@ def operate(dl, owner, action, data, signer):
                     task.media = json.dumps(media, ensure_ascii=False)
                     if task.state in ACTIVE + ("download_error", "missing"):
                         store.append(db, task, "handled", "已移除任务" + ("和下载文件" if erase else "，下载文件保留"))
+                        restore_removed(db, media)
                     task.live = None
     else:
         raise ReviewError("无效操作", 400)

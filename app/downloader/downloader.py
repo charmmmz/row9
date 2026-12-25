@@ -14,6 +14,7 @@ from app.mediaserver import MediaServer
 from app.message import Message
 from app.sites import Sites
 from app.subscription_selection import SeasonPack, priority_number, score_release, valid_selection
+from app.subscription_queue import exclude_pending
 from app.subtitle import Subtitle
 from app.conf import SystemConfig
 from app.utils import Torrent, StringUtils, SystemUtils, ExceptionUtils, PathUtils
@@ -573,6 +574,14 @@ class Downloader:
 
         # 已下载的项目
         return_items = []
+        # A manual or RSS job may have started while the indexers were running.
+        # Never reinterpret a fully covered range as an unrestricted download.
+        if (in_from == SearchType.RSS and need_tvs and len(need_tvs) == 1
+                and len(next(iter(need_tvs.values()))) == 1
+                and any(getattr(item, "_check_subscription_queue", False) for item in media_list)):
+            need_tvs, _ = exclude_pending(need_tvs)
+            if not need_tvs:
+                return [], {}
         pack = SeasonPack.from_needs(need_tvs) if in_from == SearchType.RSS else None
         download_list = self.get_download_list(media_list, pack=pack)
         # Resolve target-quality episodes before considering a fallback season pack.
@@ -771,13 +780,14 @@ class Downloader:
                                 and item.get_season_list()[0] == need_season:
                             # 检查种子看是否有需要的集
                             torrent_episodes, torrent_path = self.get_torrent_episodes(
-                                url=item.enclosure,
-                                page_url=item.page_url)
+                                url=item.enclosure, page_url=item.page_url, season=need_season)
                             selected_episodes = set(torrent_episodes).intersection(set(need_episodes))
                             if not selected_episodes:
-                                log.info("【Downloader】%s 没有需要的集，跳过..." % item.org_string)
+                                reason = "没有需要的集" if torrent_episodes else "无法核对包内集号，不能选集"
+                                log.info(f"【Downloader】{item.org_string} {reason}，跳过...")
                                 continue
                             # 添加下载并暂停
+                            item._requested_episodes = sorted(selected_episodes)
                             torrent_tag = "NT" + StringUtils.generate_random_str(5)
                             ret = __download(download_item=item,
                                              torrent_file=torrent_path,

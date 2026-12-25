@@ -5,6 +5,7 @@ from bencode import bencode
 from sqlalchemy.orm import Session
 
 from app.activity import Task
+from app.db.models import RSSTVEPISODES, RSSTVS
 from app.utils.types import DownloaderType
 from tests.test_activity_review import ReviewFixture
 from web.backend.download_manager import QB, TR, normalize
@@ -336,6 +337,29 @@ class QueueTest(ReviewFixture):
         self.assertEqual(self.client.get(url + "&before=-1").status_code, 400)
         self.user.pris = "媒体整理"
         self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_removal_restores_only_uncovered_episodes_after_downloader_accepts(self):
+        with self.store.writer() as db:
+            db.add(RSSTVS(ID=4, TMDBID="124101", SEASON="S04", CURRENT_EP=3, TOTAL=10, LACK=1, STATE="R"))
+            db.add(RSSTVEPISODES(RSSID="4", EPISODES="8"))
+        for code, digest in (("S04E02-E05", self.row["hash"]), ("S04E04", "b" * 40)):
+            key = self.store.create(self.user.account_key, dict(
+                type="TV", tmdbid="124101", episode=code, title="Hacks", subscription=True))
+            self.store.bind(key, QB.value, digest)
+            self.store.submitted(key, True)
+        body = dict(self.payload(), erase=False)
+        body["ticket"] = self.post("review-remove", body)["ticket"]
+        self.client_api.delete_torrents.return_value = False
+        self.post("remove", body, 503)
+        with Session(self.engine) as db:
+            self.assertEqual(db.query(RSSTVEPISODES).one().EPISODES, "8")
+        self.client_api.delete_torrents.return_value = True
+        self.post("remove", body)
+        with Session(self.engine) as db:
+            row = db.get(RSSTVS, 4)
+            self.assertEqual((row.LACK, row.STATE), (3, "R"))
+            self.assertEqual(db.query(RSSTVEPISODES).one().EPISODES, "3,5,8")
+            self.assertEqual(db.query(Task).filter_by(digest=self.row["hash"]).one().state, "handled")
 
     def test_keep_data_recheck_and_unauthorized_erase(self):
         t = self.payload()

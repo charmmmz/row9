@@ -9,6 +9,7 @@ from app.version_specs import release_specs
 
 WEIGHTS = (5, 10, 15, 20)
 DEFAULT_WEIGHT = 15
+SPLIT_SEASON = re.compile(r"\b(?:part|pt|vol(?:ume)?)[ ._-]*(?:\d+|[ivx]+)\b|[上下]半季", re.I)
 
 
 def season_finished(info, season, total):
@@ -63,9 +64,7 @@ class SeasonPack:
             return self.covers(episodes)
         # The title parser defaults an unspecified season to S01. Neither that
         # default nor an explicitly split season is evidence of a whole pack.
-        return (getattr(item, "begin_season", self.season) is not None
-                and not re.search(r"(?i)\b(?:part|pt|vol(?:ume)?)[ ._-]*(?:\d+|[ivx]+)\b|[上下]半季",
-                                  item.org_string or ""))
+        return getattr(item, "begin_season", self.season) is not None and not SPLIT_SEASON.search(item.org_string or "")
 
 
 def valid_selection(value):

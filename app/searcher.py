@@ -176,6 +176,8 @@ class Searcher:
                 for item in media_list:
                     item._activity_subscription = getattr(media_info, "_activity_subscription", None)
                     item._subscription_selection = selection
+                    item._check_subscription_queue = (hasattr(media_info, "_activity_subscription")
+                                                      and not media_info.over_edition and not floor)
             download_items, left_medias = self.downloader.batch_download(in_from=in_from,
                                                                          media_list=media_list,
                                                                          need_tvs=no_exists,
