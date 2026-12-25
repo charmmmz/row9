@@ -72,7 +72,6 @@ struct FavoriteHeart: View {
     let session: CompanionSession
     let film: CompanionFilm
     var compact = false
-    var inChart = false
     @Environment(\.scenePhase) private var phase
     private var store: FilmFavorites { session.favorites }
 
@@ -85,11 +84,7 @@ struct FavoriteHeart: View {
             }
         } label: {
             let symbol = store.error != nil ? "arrow.clockwise" : selected ? "heart.fill" : "heart"
-            if inChart {
-                Image(systemName: symbol).font(.body)
-                    .foregroundStyle(selected ? Cinema.accent : Cinema.ink)
-                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            } else if compact {
+            if compact {
                 Image(systemName: symbol).font(.body)
                     .foregroundStyle(selected ? Cinema.accent : Cinema.ink)
                     .frame(width: 44, height: 44)
@@ -103,10 +98,10 @@ struct FavoriteHeart: View {
         .disabled(store.loading || store.saving || (!store.ready && store.error == nil))
         .accessibilityLabel(store.error != nil ? "重新读取收藏" : selected ? "取消收藏" : "收藏")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier(inChart ? "charts.favorite.\(film.key)" : compact ? "festival.favorite" : "detail.favorite")
+        .accessibilityIdentifier(compact ? "festival.favorite" : "detail.favorite")
         // The shelf shares one snapshot across all selections.
-        .task(id: compact ? nil : film.key) { if !inChart { await store.reload(session.api) } }
-        .onChange(of: phase) { if !inChart && phase == .active { Task { await store.reload(session.api) } } }
+        .task(id: compact ? nil : film.key) { await store.reload(session.api) }
+        .onChange(of: phase) { if phase == .active { Task { await store.reload(session.api) } } }
     }
 }
 

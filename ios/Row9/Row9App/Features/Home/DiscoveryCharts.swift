@@ -308,7 +308,6 @@ struct DiscoveryCharts: View {
     @State private var showRegion = false
     @State private var selected: CompanionFilm?
     @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var posterWidth: CGFloat = 108
 
@@ -325,9 +324,6 @@ struct DiscoveryCharts: View {
                                    selection: Binding(get: { selection }, set: { store.selection = $0 }),
                                    posters: $posters, region: region,
                                    chooseRegion: { showRegion = true }, openAll: openAll)
-            if session.canFavorite, let error = session.favorites.error {
-                ServerNotice(message: error) { await session.favorites.reload(session.api) }.padding()
-            }
             if request != store.query || (store.page == 0 && store.failure == nil) {
                 CinemaLoading("正在获取片单").frame(maxWidth: .infinity).padding(.vertical, 40)
             } else {
@@ -335,9 +331,6 @@ struct DiscoveryCharts: View {
             }
         }
         .task(id: request) { await store.load(request, fetch: session.api.discoveryChart) }
-        .task(id: phase == .active && session.canFavorite) {
-            if phase == .active && session.canFavorite { await session.favorites.reload(session.api) }
-        }
         .sheet(isPresented: $showRegion) {
             HomeRegionSelectionSheet(selection: home.regionSelection, effectiveRegion: home.effectiveRegion) {
                 home.regionSelection = $0
@@ -355,22 +348,14 @@ struct DiscoveryCharts: View {
                     ForEach(Array(films.enumerated()), id: \.element.key) { index, film in
                         let caption = filmLine(film.weekday, film.released, film.kind, film.rating?.displayText,
                                                film.local == true ? "已入库" : nil)
-                        HStack {
-                            FilmPosterButton(title: film.title, year: caption, image: film.image,
-                                             api: session.api, baseURL: session.api.baseURL, list: !posters) { open(film) }
-                            if !posters { favorite(film) }
-                        }
+                        FilmPosterButton(title: film.title, year: caption, image: film.image,
+                                         api: session.api, baseURL: session.api.baseURL, list: !posters) { open(film) }
                             .overlay(alignment: .topLeading) {
                                 if selection.ranked {
                                     Text(String(format: "%02d", index + 1))
                                         .font(.caption.bold()).monospacedDigit().foregroundStyle(.white)
                                         .padding(6).background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 6))
                                         .accessibilityLabel("第 \(index + 1) 名")
-                                }
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                if posters {
-                                    favorite(film).background(Cinema.paper.opacity(0.86), in: Circle())
                                 }
                             }
                             .onAppear { if index == films.count - 1 { next(request) } }
@@ -381,9 +366,7 @@ struct DiscoveryCharts: View {
                              isRefreshing: false, imageBaseURL: session.api.baseURL, api: session.api, artwork: artwork,
                              onSelect: { item in
                                  if let film = films.first(where: { $0.key == item.id }) { open(film) }
-                             }, onLastItemAppear: { next(request) }, ranked: selection.ranked) { index in
-                    favorite(films[index]).padding(.trailing, 12)
-                }
+                             }, onLastItemAppear: { next(request) }, ranked: selection.ranked)
             }
         }
         if let failure = store.failure {
@@ -398,12 +381,6 @@ struct DiscoveryCharts: View {
         } else if films.isEmpty && store.loading == nil {
             Text(selection.chart.id == "trakt" ? "暂无推荐，请核对 Trakt 授权。" : "暂无内容")
                 .foregroundStyle(Cinema.quiet).frame(maxWidth: .infinity).padding(.vertical, 40)
-        }
-    }
-
-    @ViewBuilder private func favorite(_ film: CompanionFilm) -> some View {
-        if session.canFavorite && film.favoriteKey != nil {
-            FavoriteHeart(session: session, film: film, inChart: true)
         }
     }
 

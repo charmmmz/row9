@@ -301,7 +301,7 @@ struct HomeView: View {
                             await store.loadMore()
                         }
                     }
-                ) { _ in EmptyView() }
+                )
                 .id(store.loadedFeedKey)
                 if let errorMessage = store.errorMessage, store.failedLoadingMore {
                     ServerNotice(message: errorMessage) { await store.loadMore() }
@@ -890,7 +890,7 @@ private struct HomeHeader: View {
     }
 }
 
-struct HomeFilmList<Accessory: View>: View {
+struct HomeFilmList: View {
     let items: [HomePosterItem]
     let ratingSource: String
     let isRefreshing: Bool
@@ -900,7 +900,6 @@ struct HomeFilmList<Accessory: View>: View {
     let onSelect: (HomePosterItem) -> Void
     let onLastItemAppear: () -> Void
     var ranked = true
-    @ViewBuilder let accessory: (Int) -> Accessory
 
     @State private var expanded: String?
     @State private var visible = Set<Int>()
@@ -909,16 +908,13 @@ struct HomeFilmList<Accessory: View>: View {
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
-                HStack(spacing: 0) {
-                    LineupPreviewRow(item: .explore(item, source: ratingSource), number: ranked ? index + 1 : nil,
-                                     active: expanded == item.exploreKey,
-                                     followsActive: index > 0 && expanded == items[index - 1].exploreKey,
-                                     api: api, baseURL: imageBaseURL,
-                                     artwork: artwork, expand: { expanded = item.exploreKey },
-                                     open: { onSelect(item) })
-                        .accessibilityIdentifier("explore.row.\(index + 1)")
-                    accessory(index)
-                }
+                LineupPreviewRow(item: .explore(item, source: ratingSource), number: ranked ? index + 1 : nil,
+                                 active: expanded == item.exploreKey,
+                                 followsActive: index > 0 && expanded == items[index - 1].exploreKey,
+                                 api: api, baseURL: imageBaseURL,
+                                 artwork: artwork, expand: { expanded = item.exploreKey },
+                                 open: { onSelect(item) })
+                    .accessibilityIdentifier("explore.row.\(index + 1)")
                     .onAppear {
                         visible.insert(index)
                         if index == items.count - 1 { onLastItemAppear() }
