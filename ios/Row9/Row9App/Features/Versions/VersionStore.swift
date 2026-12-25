@@ -11,6 +11,7 @@ struct VersionEntry: Identifiable {
     let searchID: String
     var subject: ResourceSearchSubject?
     var season: Int? { subject?.season }
+    var episode: Int? { subject?.episode }
 
     var validID: Bool { searchID.wholeMatch(of: /[a-zA-Z0-9_-]{1,128}/) != nil }
 }
@@ -19,6 +20,7 @@ struct ResourceSearchSubject: Hashable {
     let type: String
     let mediaID: String
     let season: Int?
+    var episode: Int?
 }
 
 // The server only writes history after completion. Keep the receipt with the
@@ -45,6 +47,7 @@ final class ResourceSearches {
         struct Start: Decodable { let search_id: String }
         var fields: [String: any Sendable] = ["title": film.title, "type": subject.type, "id": subject.mediaID]
         if let season = subject.season { fields["season"] = season }
+        if let episode = subject.episode { fields["episode"] = episode }
         let started: Start = try await api.companion("searches", body: fields)
         let receipt = VersionEntry(title: film.title, year: film.released, original: film.original_title,
                                    backdrop: backdrop, poster: film.image, searchID: started.search_id,

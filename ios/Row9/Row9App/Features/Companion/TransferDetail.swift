@@ -18,6 +18,37 @@ private struct TransferControls: View {
     }
 }
 
+struct TransferToggle: View {
+    let job: QueueTransfer
+    let session: CompanionSession
+    let queue: ActivityQueue
+    var showBusy = true
+
+    var body: some View {
+        if job.action != nil {
+            Button {
+                Task { await queue.perform(job, session: session) }
+            } label: {
+                Group {
+                    if showBusy && queue.busy.contains(job.id) {
+                        CinemaLoading("正在提交操作", iconOnly: true)
+                    } else {
+                        Image(systemName: job.failed ? "arrow.clockwise" : job.paused ? "play.fill" : "pause.fill")
+                            .font(.footnote.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(job.paused || job.failed ? Cinema.accent : Cinema.ink)
+                .frame(width: 33, height: 33)
+                .background(job.paused || job.failed ? Cinema.accent.opacity(0.12) : Cinema.wash, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .disabled(queue.busy.contains(job.id) || queue.error != nil)
+            .accessibilityLabel(job.actionTitle + "，" + job.title)
+            .accessibilityIdentifier("transfer.toggle.\(job.id)")
+        }
+    }
+}
+
 struct TransferRow: View {
     let job: QueueTransfer
     let session: CompanionSession
@@ -68,27 +99,7 @@ struct TransferRow: View {
                         }
                     }
                 }
-                if job.action != nil {
-                    Button {
-                        Task { await queue.perform(job, session: session) }
-                    } label: {
-                        Group {
-                            if !selected && queue.busy.contains(job.id) {
-                                CinemaLoading("正在提交操作", iconOnly: true)
-                            } else {
-                                Image(systemName: job.failed ? "arrow.clockwise" : job.paused ? "play.fill" : "pause.fill")
-                                    .font(.footnote.weight(.semibold))
-                            }
-                        }
-                        .foregroundStyle(job.paused || job.failed ? Cinema.accent : Cinema.ink)
-                        .frame(width: 33, height: 33)
-                        .background(job.paused || job.failed ? Cinema.accent.opacity(0.12) : Cinema.wash, in: Circle())
-                        .frame(width: 44, height: 44).contentShape(Circle())
-                    }
-                    .disabled(queue.busy.contains(job.id) || queue.error != nil)
-                    .accessibilityLabel(job.actionTitle + "，" + job.title)
-                    .accessibilityIdentifier("transfer.toggle.\(job.id)")
-                }
+                TransferToggle(job: job, session: session, queue: queue, showBusy: !selected)
             }.buttonStyle(.plain)
             if !selected, let error = queue.operationErrors[job.id] {
                 Text(error).font(.footnote).foregroundStyle(Cinema.accent)
@@ -146,7 +157,11 @@ struct TransferDetail: View {
             await loadRecord()
         }
         .onChange(of: job?.task.state) { Task { await loadRecord() } }
-        .sheet(item: $film) { MovieSheet(session: session, film: $0, originTaskID: record?.id) }
+        .sheet(item: $film) { film in
+            let origin = record?.id ?? job?.info?.activity
+            MovieSheet(session: session, film: film, originTaskID: origin,
+                       initialSection: .download(origin: origin), sourceTransfer: job)
+        }
         .alert("移除下载任务？", isPresented: Binding(
             get: { ticket != nil }, set: { if !$0 { ticket = nil } }
         ), presenting: ticket) { receipt in

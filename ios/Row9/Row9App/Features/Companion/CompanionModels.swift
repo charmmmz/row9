@@ -161,7 +161,23 @@ struct FilmSubscription: Decodable, Identifiable {
     let id: Int
     let season: String?
     let total: Int?
+    let missing: [Int]?
+    let state, resolution: String?
+    let upgrade: Bool?
     var number: Int? { season.flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "Ss"))) } }
+
+    var summary: String {
+        let status = switch state {
+        case "D": "等待搜索"
+        case "S": "正在搜索"
+        case "P": "订阅已暂停"
+        case "F": "已完成"
+        default: "已订阅"
+        }
+        let quality = resolution?.filmText
+        return filmLine(status, quality == "4k" || quality == "8k" ? quality?.uppercased() : quality,
+                        upgrade == true ? "洗版" : nil)
+    }
 }
 
 struct FilmJob: Decodable {
@@ -218,6 +234,10 @@ struct FilmCatalog: Decodable {
         let total: Int?
     }
     let seasons: [Season]?
+    struct Aired: Decodable {
+        let season, episode: Int
+    }
+    let lastAired: Aired?
     private(set) var backdrop: String?
     private(set) var genres: [String]?
     private(set) var overview: String?
@@ -226,6 +246,7 @@ struct FilmCatalog: Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case title, year, image, logo, etag, library_rating
+        case lastAired = "last_aired"
         case people, related, premiere, original_title, countries, languages
         case imdb_id, vote, runtime_minutes, directors, cast, seasons, backdrop, genres, overview
     }
@@ -250,6 +271,7 @@ struct FilmCatalog: Decodable {
         directors = try fields.decodeIfPresent([String].self, forKey: .directors)
         cast = try fields.decodeIfPresent([String].self, forKey: .cast)
         seasons = try fields.decodeIfPresent([Season].self, forKey: .seasons)
+        lastAired = try? fields.decode(Aired.self, forKey: .lastAired)
         backdrop = try fields.decodeIfPresent(String.self, forKey: .backdrop)
         genres = try fields.decodeIfPresent([String].self, forKey: .genres)
         overview = try fields.decodeIfPresent(String.self, forKey: .overview)
@@ -381,6 +403,13 @@ struct FilmHoldings: Decodable {
     let url: String?
     var versions: [Version]
     var episodes: [String: [Version]]
+    var storedEpisodes: [Int] {
+        episodes.compactMap { key, files in files.isEmpty ? nil : Int(key) }.sorted()
+    }
+
+    func hasFiles(tv: Bool) -> Bool { tv ? !storedEpisodes.isEmpty : !versions.isEmpty }
+    func offersFiles(tv: Bool) -> Bool { local && (!complete || hasFiles(tv: tv)) }
+
     func files(episode: Int?) -> [Version] {
         guard let episode else { return versions }
         return episodes[String(episode)] ?? []
@@ -545,6 +574,8 @@ struct FilmTaskPages {
     private(set) var history: [InboxItem.Event] = []
     private(set) var before: Int?
 
+    var hasRecords: Bool { !tasks.isEmpty || !history.isEmpty }
+
     mutating func receive(_ page: InboxPage, first: Bool) {
         if first {
             history = page.history ?? []
@@ -553,6 +584,92 @@ struct FilmTaskPages {
         var seen = Set(tasks.map(\.id))
         tasks.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
         before = page.more ? page.items.last?.revision : nil
+    }
+}
+
+/// The overview and task tab share one first page. Pages are scoped to the exact title and account permissions.
+@MainActor @Observable
+final class FilmTaskStore {
+    struct Scope: Equatable {
+        let key: String
+        let permissions: Set<String>
+        let activityTools: Bool
+        var client: String?
+
+        var canReadQueue: Bool {
+            activityTools && permissions.isSuperset(of: ["下载管理", "资源搜索"])
+        }
+    }
+
+    private(set) var scope: Scope?
+    private(set) var page = FilmTaskPages()
+    private(set) var queue = ActivityQueue()
+    var transfers: [QueueTransfer] {
+        guard let scope, scope.canReadQueue else { return [] }
+        return queue.entries.filter { row in
+            guard let kind = row.task.mediaType, let mid = row.task.tmdbID else { return false }
+            if let client = scope.client, row.info?.client != client { return false }
+            return kind + ":" + mid == scope.key && row.info?.complete != true
+        }
+    }
+    private(set) var queuePending = false
+    private(set) var loading = false
+    private(set) var appending = false
+    private var historyFailed = false
+    var failed: Bool { historyFailed || queue.error != nil }
+    private(set) var checked = false
+    private var generation = 0
+
+    func offersTasks(in scope: Scope?, subscribed: Bool, fromTask: Bool, selected: Bool) -> Bool {
+        if subscribed { return true }
+        guard let scope else { return false }
+        let sameFilm = self.scope == scope
+        if sameFilm && (page.hasRecords || !transfers.isEmpty || failed) { return true }
+        return (selected || fromTask) && (!sameFilm || !checked || loading)
+    }
+
+    func load(_ scope: Scope, session: CompanionSession, more: Bool = false) async {
+        if more && (self.scope != scope || loading || page.before == nil) { return }
+        if self.scope != scope {
+            self.scope = scope
+            page = FilmTaskPages()
+            queue = ActivityQueue(client: scope.canReadQueue ? scope.client ?? "" : "")
+            checked = false
+        }
+        generation += 1
+        let request = generation
+        loading = true
+        appending = more
+        historyFailed = false
+        if !more { queuePending = false }
+        defer { if generation == request { loading = false } }
+        var query = ["film": scope.key]
+        if more, let before = page.before { query["before"] = String(before) }
+        else { query["history"] = "1" }
+        do {
+            let response: InboxPage = try await session.api.companion("activity", query: query)
+            guard !Task.isCancelled, request == generation else { return }
+            page.receive(response, first: !more)
+        } catch {
+            guard !Task.isCancelled, request == generation else { return }
+            historyFailed = true
+        }
+        // Existing history guarantees a tab. Defer the queue until tasks or episodes are visible.
+        if !more, scope.canReadQueue {
+            if page.hasRecords { queuePending = true }
+            else { await loadQueue(scope, session: session) }
+        }
+        guard !Task.isCancelled, request == generation else { return }
+        checked = true
+    }
+
+    func loadQueue(_ scope: Scope, session: CompanionSession) async {
+        guard self.scope == scope, scope.canReadQueue, session.activityTools,
+              session.can("下载管理"), session.can("资源搜索") else { return }
+        let request = generation
+        await queue.refresh(session)
+        guard !Task.isCancelled, request == generation else { return }
+        queuePending = false
     }
 }
 

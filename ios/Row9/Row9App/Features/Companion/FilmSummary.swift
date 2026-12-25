@@ -180,10 +180,15 @@ struct FilmSummary: View {
     var homeStatus: HomeDetailStatus?
     var legacyActions: HomeDetailActions?
     var shelfFilters: ShelfFilters?
+    var initialSection: Section = .overview
+    var sourceTransfer: QueueTransfer?
     let close: () -> Void
 
-    private enum Section: String {
+    enum Section: String {
         case overview = "概览", episodes = "季集", library = "版本与文件", activity = "任务记录"
+
+        static func calendar(_ film: CompanionFilm) -> Self { film.isTV ? .episodes : .overview }
+        static func download(origin: Int?) -> Self { origin == nil ? .activity : .overview }
     }
     private enum Anchor { case tabs }
     private struct LogoRequest: Equatable {
@@ -196,7 +201,11 @@ struct FilmSummary: View {
         let permissions: Set<String>?
         let legacy: Bool
     }
-    @State private var section: Section = .overview
+    @State private var selectedSection: Section?
+    private var section: Section {
+        get { selectedSection ?? initialSection }
+        nonmutating set { selectedSection = newValue }
+    }
     @State private var holdingsSeason: Int?
     @State private var tabsPinned = false
     @State private var related: CompanionFilm?
@@ -226,11 +235,16 @@ struct FilmSummary: View {
         session.canWatchLater ? WatchTarget(film: film, holdings: holdings) : nil
     }
     @State private var subscriptions: [FilmSubscription]?
+    @State private var subscriptionFailed = false
+    @State private var records = FilmTaskStore()
     @State private var season: Int?
     @State private var selected: InboxItem?
     @State private var resources = false
     @State private var review: VersionEntry?
     @State private var searchError: String?
+    @State private var onlyMissing = false
+    @State private var pickedEpisode: Int?
+    @State private var focusedTransfer: String?
     @State private var episode: Int?
     @State private var version: Int? = 0
     @State private var pendingCancellation: FilmSubscription?
@@ -316,11 +330,60 @@ struct FilmSummary: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { logo?.finish(image) }
     }
 
-    private var number: Int { season ?? film.seasonNumber }
+    private var sourceTarget: (season: Int, episodes: ClosedRange<Int>)? {
+        guard film.isTV, let job = sourceTransfer, job.task.mediaType == film.type,
+              let id = film.mediaID, job.task.tmdbID == id else { return nil }
+        return job.episodeTarget
+    }
+    private var number: Int { season ?? sourceTarget?.season ?? film.seasonNumber }
+    private var requestedEpisode: Int? {
+        if let sourceTarget, sourceTarget.season == number { return sourceTarget.episodes.lowerBound }
+        return film.specSeason == number ? film.spec_episode : nil
+    }
     private var subscription: FilmSubscription? {
-        subscriptions?.first { !film.isTV || $0.number == number }
+        visibleSubscriptions.first { !film.isTV || $0.number == number }
+    }
+    private var visibleSubscriptions: [FilmSubscription] {
+        guard session.can("订阅管理"), film.catalogID != nil else { return [] }
+        return subscriptions ?? film.subscriptions ?? []
+    }
+    private var recordScope: FilmTaskStore.Scope? {
+        guard session.hasInbox, !session.legacy, let mid = film.mediaID, let permissions = session.permissions else {
+            return nil
+        }
+        return .init(key: film.type + ":" + mid, permissions: permissions, activityTools: session.activityTools,
+                     client: sourceTransfer?.info?.client?.filmText)
+    }
+    private var recordRequest: FilmTaskStore.Scope? {
+        guard detent?.wrappedValue != .medium else { return nil }
+        if section != .activity && section != .episodes && records.scope != recordScope {
+            // Check subscriptions before requesting history and the download queue.
+            if originTaskID != nil || !visibleSubscriptions.isEmpty { return nil }
+            if session.can("订阅管理") && subscriptions == nil && !subscriptionFailed { return nil }
+        }
+        return recordScope
+    }
+    private var pendingQueue: FilmTaskStore.Scope? {
+        guard section == .activity || section == .episodes, records.queuePending,
+              records.scope == recordRequest else { return nil }
+        return recordRequest
     }
     private var total: Int? { info?.seasons?.first { $0.number == number }?.total ?? subscription?.total }
+    private var seasons: [Int] {
+        var values: Set<Int> = [number]
+        values.formUnion(info?.seasons?.map(\.number) ?? [])
+        values.formUnion(visibleSubscriptions.compactMap(\.number))
+        return values.filter { (1...999).contains($0) }.sorted()
+    }
+    private var canCheckLibrary: Bool {
+        !session.legacy && session.can("我的媒体库") && (film.mediaID != nil || film.item_id?.filmText != nil)
+    }
+    private var seasonEpisodes: FilmEpisodes {
+        FilmEpisodes(season: number, total: total, lastAired: info?.lastAired,
+                     canCheckLibrary: canCheckLibrary, holdings: holdingsSeason == number ? holdings : nil,
+                     subscription: subscription, transfers: records.scope == recordScope ? records.transfers : [],
+                     requested: requestedEpisode)
+    }
     private var spec: String {
         if let holdings {
             guard holdings.local else { return "未入库" }
@@ -333,8 +396,10 @@ struct FilmSummary: View {
         if let holdings {
             if !holdings.complete { return "未能获取完整版本信息" }
             if film.isTV, let total, (1...9999).contains(total) {
-                let missing = (1...total).filter { holdings.episodes[String($0)] == nil }
-                if missing.isEmpty { return "本季已收齐" }
+                let missing = seasonEpisodes.gaps.map(\.id)
+                if missing.isEmpty {
+                    return (1...total).allSatisfy { holdings.episodes[String($0)] != nil } ? "本季已收齐" : ""
+                }
                 if missing.count <= 5 { return "还缺第 " + missing.map(String.init).joined(separator: "、") + " 集" }
                 return "还缺 \(missing.count) 集"
             }
@@ -346,7 +411,7 @@ struct FilmSummary: View {
         return ""
     }
     private var episodeNumbers: [Int] {
-        holdings?.episodes.keys.compactMap(Int.init).sorted() ?? []
+        holdings?.storedEpisodes ?? []
     }
     private var currentEpisode: Int? {
         guard film.isTV else { return nil }
@@ -354,6 +419,8 @@ struct FilmSummary: View {
     }
 
     private func selectEpisode(_ number: Int) {
+        pickedEpisode = number
+        onlyMissing = false
         guard number != currentEpisode, let holdings else { return }
         episode = number
         if let shelfFilters {
@@ -410,6 +477,16 @@ struct FilmSummary: View {
                         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art ?? path?.filmText }
                     }
                     .task(id: LoadKey(season: number, permissions: session.permissions, legacy: session.legacy)) { await load() }
+                    .task(id: recordRequest) {
+                        if let recordRequest { await records.load(recordRequest, session: session) }
+                    }
+                    .task(id: pendingQueue) {
+                        if let pendingQueue { await records.loadQueue(pendingQueue, session: session) }
+                    }
+                    .onChange(of: available, initial: true) {
+                        guard session.permissions != nil || session.legacy else { return }
+                        if !available.contains(section) { section = .overview }
+                    }
                     .task(id: logoKey) { await startTitle() }
                     .task(id: logoRequest) { await loadLogo() }
                     .task(id: info?.imdb_id) {
@@ -462,6 +539,7 @@ struct FilmSummary: View {
                 if session.canFavorite { await session.favorites.reload(session.api) }
                 if target != nil { await session.watchLater.reload() }
                 await load()
+                if let recordRequest { await records.load(recordRequest, session: session) }
             }
         }
     }
@@ -479,11 +557,17 @@ struct FilmSummary: View {
                             .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
                     }
                     if typeSize.isAccessibilitySize { actions }
-                    if film.isTV, let seasons = info?.seasons, seasons.count > 1 {
-                        Picker("季度", selection: Binding(get: { number }, set: { season = $0 })) {
-                            ForEach(seasons, id: \.number) { Text("第 \($0.number) 季").tag($0.number) }
+                    if film.isTV, seasons.count > 1 {
+                        Picker("季度", selection: Binding(get: { number }, set: { next in
+                            guard next != number else { return }
+                            season = next
+                            onlyMissing = false
+                            focusedTransfer = nil
+                            pickedEpisode = nil
+                        })) {
+                            ForEach(seasons, id: \.self) { Text("第 \($0) 季").tag($0) }
                         }
-                        .disabled(saving)
+                        .tint(Cinema.accent).disabled(saving)
                     }
                     feedback
                     if let message { Text(message).foregroundStyle(Cinema.accent).font(.footnote) }
@@ -544,34 +628,40 @@ struct FilmSummary: View {
 
     private var available: [Section] {
         var result: [Section] = [.overview]
+        if film.isTV && !session.legacy { result.append(.episodes) }
         if session.can("我的媒体库") {
-            if film.isTV && (!episodeNumbers.isEmpty || total != nil) { result.append(.episodes) }
-            result.append(.library)
+            let checkingTarget = section == .library && (!checkedLibrary || fetching)
+            let lookupFailed = holdings == nil && checkedLibrary && !fetching
+            if canCheckLibrary && (holdings?.offersFiles(tv: film.isTV) == true || lookupFailed || checkingTarget) {
+                result.append(.library)
+            }
         }
-        if session.hasInbox && film.mediaID != nil { result.append(.activity) }
+        if records.offersTasks(in: recordScope, subscribed: !visibleSubscriptions.isEmpty,
+                               fromTask: originTaskID != nil, selected: section == .activity) {
+            result.append(.activity)
+        }
         return result
     }
 
     @ViewBuilder private func sections(_ scroll: ScrollViewProxy, wide: Bool) -> some View {
         let active = available.contains(section) ? section : .overview
-        if available.count > 1 {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                SwiftUI.Section {
-                    VStack(alignment: .leading, spacing: 0) { sectionContent(active, scroll: scroll, wide: wide) }
-                } header: {
+        LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+            SwiftUI.Section {
+                VStack(alignment: .leading, spacing: 0) { sectionContent(active, scroll: scroll, wide: wide) }
+            } header: {
+                if available.count > 1 {
                     tabs(active) { target in
+                        focusedTransfer = nil
                         section = target
                         if tabsPinned { scroll.scrollTo(Anchor.tabs, anchor: .top) }
                     }
                 }
             }
-            .id(Anchor.tabs)
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.frame(in: .scrollView(axis: .vertical)).minY <= 0
-            } action: { tabsPinned = $0 }
-        } else {
-            sectionContent(active, scroll: scroll, wide: wide)
         }
+        .id(Anchor.tabs)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.frame(in: .scrollView(axis: .vertical)).minY <= 0
+        } action: { tabsPinned = $0 }
     }
 
     private func tabs(_ active: Section, select: @escaping (Section) -> Void) -> some View {
@@ -587,6 +677,7 @@ struct FilmSummary: View {
                                 if target == active { Capsule().fill(Cinema.accent).frame(height: 2) }
                             }
                     }.buttonStyle(.plain).accessibilityAddTraits(target == active ? .isSelected : [])
+                        .accessibilityIdentifier("film.tab.\(target.rawValue)")
                 }
             }
         }
@@ -614,35 +705,95 @@ struct FilmSummary: View {
                 Button("重新获取影片资料") { Task { await load() } }.padding(.vertical)
             }
         case .episodes:
-            let count = max(min(total ?? 0, 9999), episodeNumbers.last ?? 0)
-            if count > 0 {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 80))], spacing: 10) {
-                    ForEach(1...count, id: \.self) { n in
-                        let stored = !(holdings?.episodes[String(n)] ?? []).isEmpty
-                        Button {
-                            selectEpisode(n)
-                            section = .library
-                            scroll.scrollTo(Anchor.tabs, anchor: .top)
-                        } label: {
-                            Text("第 \(n) 集").font(.footnote.monospacedDigit())
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .foregroundStyle(stored ? Cinema.ink : Cinema.quiet)
-                                .background(Cinema.surface, in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        .disabled(!stored)
-                        .accessibilityValue(stored ? "已入库" : "暂无文件")
-                    }
-                }.padding(.vertical)
+            let guide = seasonEpisodes
+            FilmEpisodeGrid(episodes: guide, selected: $pickedEpisode, onlyMissing: $onlyMissing,
+                            loading: fetching || records.loading || records.queuePending) { row in
+                episodeActions(row, scroll: scroll)
+            }
+            if records.scope == recordScope, records.queue.error != nil, let scope = recordScope {
+                Button("下载进度无法更新，重试") { Task { await records.loadQueue(scope, session: session) } }
+                    .frame(minHeight: 44)
             }
         case .library: collection
         case .activity:
-            if let mid = film.mediaID {
-                let key = film.type + ":" + mid
-                FilmTaskList(session: session, filmKey: key, originTaskID: originTaskID) { task in
+            let focus = focusedTransfer ?? sourceTransfer?.id
+            if focus == nil { subscriptionRows }
+            if let scope = recordScope, records.scope == scope {
+                FilmTaskList(session: session, scope: scope, records: records, originTaskID: originTaskID,
+                             focusedTransfer: focus) { task in
                     if task.id == originTaskID { close() } else { selected = task }
                 }
-                .id(key)
+                .id(scope.key)
             }
+            if focus != nil { subscriptionRows }
+        }
+    }
+
+    private var subscriptionRows: some View {
+        ForEach(visibleSubscriptions) { sub in
+            subscriptionRow(sub)
+            Divider()
+        }
+    }
+
+    @ViewBuilder private func episodeActions(_ row: FilmEpisodes.Row, scroll: ScrollViewProxy) -> some View {
+        if let file = row.file {
+            HStack(spacing: 20) {
+                Button {
+                    selectEpisode(row.id)
+                    section = .library
+                    scroll.scrollTo(Anchor.tabs, anchor: .top)
+                } label: {
+                    Label("本集文件", systemImage: "folder")
+                }
+                if let value = file.url, let url = URL(string: value),
+                   ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil {
+                    Link(destination: url) { Label("打开本集", systemImage: "play.fill") }
+                }
+            }.font(.subheadline).frame(minHeight: 44)
+        }
+        if let job = row.transfer {
+            HStack(spacing: 12) {
+                Button {
+                    focusedTransfer = job.id
+                    section = .activity
+                    scroll.scrollTo(Anchor.tabs, anchor: .top)
+                } label: {
+                    Label("查看本集任务", systemImage: "arrow.down.circle").font(.subheadline)
+                }
+                Spacer()
+                FilmTransferToggle(job: job, session: session, queue: records.queue)
+            }.frame(minHeight: 44)
+        } else if row.file == nil, session.resourceReview, session.can("资源搜索"), let mid = film.catalogID {
+            searchButton(ResourceSearchSubject(type: film.type, mediaID: mid, season: number, episode: row.id))
+        }
+    }
+
+    @ViewBuilder private func subscriptionRow(_ sub: FilmSubscription) -> some View {
+        let title = film.isTV ? sub.number.map { "第 \($0) 季订阅" } ?? "剧集订阅" : "电影订阅"
+        let label = HStack(spacing: 12) {
+            Image(systemName: "bell.fill").foregroundStyle(Cinema.accent)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                Text(sub.summary).font(.subheadline).foregroundStyle(Cinema.quiet)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 15)
+        if session.subscriptionSettings, let mid = film.mediaID, !film.isTV || sub.number != nil {
+            Button {
+                configuringSubscription = SubscriptionRequest(film: film, mediaID: mid, season: sub.number ?? number)
+            } label: {
+                HStack {
+                    label
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Cinema.quiet)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+            .accessibilityHint("管理订阅")
+        } else {
+            label
         }
     }
 
@@ -687,7 +838,7 @@ struct FilmSummary: View {
                 }
                 .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(selection.wrappedValue))")
                 .padding(.top, 6)
-            } else if shelfFilters != nil, holdings == nil, !fetching, checkedLibrary {
+            } else if !fetching, checkedLibrary, holdings?.complete != true, holdings?.hasFiles(tv: film.isTV) != true {
                 Button("重新核对馆藏") { Task { await load() } }
             } else if let shelfFilters, let holdings, holdings.local {
                 if film.isTV && currentEpisode == nil {
@@ -696,7 +847,7 @@ struct FilmSummary: View {
                 } else {
                     let files = holdings.files(episode: currentEpisode)
                     Text(files.filter(shelfFilters.matches).count > 1
-                         ? "多个版本符合筛选，请选择要管理字幕的文件。"
+                         ? "多个版本符合筛选，请选择文件。"
                          : "未能确认匹配的版本，请核对文件。")
                         .font(.subheadline).foregroundStyle(Cinema.quiet)
                     FilmEditions(holdings: holdings, episode: currentEpisode, filters: shelfFilters) { version = $0 }
@@ -762,6 +913,10 @@ struct FilmSummary: View {
     }
 
     @ViewBuilder private var feedback: some View {
+        if subscriptionFailed && session.can("订阅管理") {
+            Button("订阅读取失败，重试") { Task { await loadSubscriptions() } }
+                .font(.footnote).foregroundStyle(Cinema.accent).frame(minHeight: 44)
+        }
         if target != nil { WatchLaterError(store: session.watchLater) }
         if session.canFavorite, film.favoriteKey != nil {
             if let error = session.favorites.error {
@@ -822,16 +977,18 @@ struct FilmSummary: View {
                 }
             }
         } label: {
-            let title = submitting ? "提交中…" : submitted == nil ? (inFiles ? "查找版本" : "查找资源") : "查看结果"
+            let action = subject.episode != nil ? "查找本集" : inFiles ? "查找版本" : "查找资源"
+            let result = subject.episode != nil ? "本集结果" : "查看结果"
+            let title = submitting ? "提交中…" : submitted == nil ? action : result
             let symbol = submitted == nil ? "magnifyingglass" : "list.bullet"
-            if inFiles {
+            if inFiles || subject.episode != nil {
                 Label(title, systemImage: symbol).font(.footnote).foregroundStyle(Cinema.accent).frame(minHeight: 44)
             } else {
                 FilmControlLabel(title: title, symbol: symbol)
             }
         }
         .disabled(submitting)
-        .accessibilityIdentifier(inFiles ? "detail.findVersion" : "detail.search")
+        .accessibilityIdentifier(subject.episode != nil ? "detail.findEpisode" : inFiles ? "detail.findVersion" : "detail.search")
         .accessibilityHint(submitted == nil ? "查找可用资源" : "已提交后台搜索，可在资源搜索历史查看")
     }
 
@@ -871,7 +1028,7 @@ struct FilmSummary: View {
 
     private func load() async {
         let requested = number
-        if holdingsSeason == nil, shelfFilters != nil { section = .library }
+        if holdingsSeason == nil { pickedEpisode = requestedEpisode }
         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art }
         fetching = true
         message = nil
@@ -884,7 +1041,8 @@ struct FilmSummary: View {
         defer { if !Task.isCancelled { fetching = false } }
         guard !session.legacy else { return }
         async let catalog: Void = loadCatalog()
-        if session.can("我的媒体库"), film.mediaID != nil || film.item_id?.filmText != nil {
+        async let rules: Void = loadSubscriptions()
+        if canCheckLibrary {
             let result = try? await session.api.holdings(film, season: requested, metadata: true)
             guard !Task.isCancelled else { return }
             checkedLibrary = true
@@ -902,11 +1060,11 @@ struct FilmSummary: View {
                     version = shelfFilters.selection(in: result, film: film, season: requested,
                                                      episode: episode, keeping: target)
                 } else {
-                    if holdings == nil, requested == film.specSeason, let selected = film.spec_episode,
+                    if holdings == nil, let selected = requestedEpisode,
                        result.episodes[String(selected)]?.isEmpty == false {
                         episode = selected
-                    } else if let episode, result.episodes[String(episode)] == nil { self.episode = nil }
-                    let number = film.isTV ? episode ?? result.episodes.keys.compactMap(Int.init).min() : nil
+                    } else if let episode, result.episodes[String(episode)]?.isEmpty != false { self.episode = nil }
+                    let number = film.isTV ? episode ?? result.storedEpisodes.first : nil
                     let files = result.files(episode: number)
                     if let key = previous?.file_key?.filmText {
                         version = files.firstIndex { $0.file_key == key && $0.item_id == previous?.item_id } ?? 0
@@ -917,16 +1075,24 @@ struct FilmSummary: View {
                 if firstBackdrop == nil { firstBackdrop = result.metadata?.backdrop?.filmText }
             }
         }
-        if let mid = film.mediaID {
-            if session.can("订阅管理") {
-                struct Subscriptions: Decodable { let items: [FilmSubscription] }
-                let response: Subscriptions? = try? await session.api.companion(
-                    "films/\(film.type)/\(mid)/subscriptions")
-                guard !Task.isCancelled else { return }
-                subscriptions = response?.items
-            }
+        _ = await (catalog, rules)
+    }
+
+    private func loadSubscriptions() async {
+        subscriptionFailed = false
+        guard let mid = film.catalogID, session.can("订阅管理") else {
+            subscriptions = nil
+            return
         }
-        await catalog
+        struct Subscriptions: Decodable { let items: [FilmSubscription] }
+        do {
+            let response: Subscriptions = try await session.api.companion("films/\(film.type)/\(mid)/subscriptions")
+            guard !Task.isCancelled else { return }
+            subscriptions = response.items
+        } catch {
+            guard !Task.isCancelled else { return }
+            subscriptionFailed = true
+        }
     }
 
     private func loadCatalog() async {
@@ -940,20 +1106,49 @@ struct FilmSummary: View {
     }
 }
 
+private struct FilmTransferToggle: View {
+    let job: QueueTransfer
+    let session: CompanionSession
+    let queue: ActivityQueue
+
+    var body: some View {
+        if job.canToggleInFilm(session: session, queue: queue) {
+            VStack(alignment: .trailing, spacing: 4) {
+                TransferToggle(job: job, session: session, queue: queue).buttonStyle(.plain)
+                if let error = queue.operationErrors[job.id] {
+                    Text(error).font(.footnote).foregroundStyle(Cinema.accent)
+                }
+            }
+        }
+    }
+}
+
 struct FilmTaskList: View {
     let session: CompanionSession
-    let filmKey: String
+    let scope: FilmTaskStore.Scope
+    let records: FilmTaskStore
     let originTaskID: Int?
+    var focusedTransfer: String?
     let select: (InboxItem) -> Void
 
-    @State private var page = FilmTaskPages()
-    @State private var loading = true
-    @State private var failed = false
-    @State private var before: Int?
     @State private var historyLimit = 30
 
     var body: some View {
+        let page = records.page
         VStack(alignment: .leading, spacing: 0) {
+            ForEach(records.transfers.sorted { $0.id == focusedTransfer && $1.id != focusedTransfer }) { row in
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(Cinema.accent)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(row.title).font(.headline).lineLimit(2)
+                        Text(filmLine(row.detailStatus, row.progress.map { "\(Int($0))%" }, row.queueLabel))
+                            .font(.subheadline).foregroundStyle(Cinema.quiet)
+                    }
+                    Spacer(minLength: 0)
+                    FilmTransferToggle(job: row, session: session, queue: records.queue)
+                }.padding(.vertical, 15)
+                Divider()
+            }
             if !page.tasks.isEmpty && !page.history.isEmpty {
                 Text("我的动态").font(.headline).padding(.top, 16)
             }
@@ -983,15 +1178,15 @@ struct FilmTaskList: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("film.task.\(task.id)")
                 Divider()
             }
-            if loading {
-                CinemaLoading(before == nil ? "正在核对任务" : "正在加载更多").padding(.vertical)
-            } else if failed {
-                Button("任务记录加载失败，重试") { Task { await load() } }
-                    .frame(minHeight: 44)
-            } else if let next = page.before {
-                Button("更早的记录") { before = next }.frame(minHeight: 44)
-            } else if page.tasks.isEmpty && page.history.isEmpty {
-                Text("暂无任务记录").font(.callout).foregroundStyle(Cinema.quiet).padding(.vertical)
+            if records.loading || records.queuePending {
+                if !page.hasRecords || records.appending {
+                    CinemaLoading(records.appending ? "正在加载更多" : "正在核对任务").padding(.vertical)
+                }
+            } else if records.failed || page.before != nil {
+                Button(records.failed ? "任务记录加载失败，重试" : "更早的记录") {
+                    let more = !records.failed || records.appending
+                    Task { await records.load(scope, session: session, more: more) }
+                }.frame(minHeight: 44)
             }
             if !page.history.isEmpty {
                 Text("历史记录").font(.headline).padding(.vertical, 16)
@@ -1002,23 +1197,5 @@ struct FilmTaskList: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: before) { await load() }
-    }
-
-    private func load() async {
-        loading = true
-        failed = false
-        var query = ["film": filmKey]
-        if let before { query["before"] = String(before) }
-        else { query["history"] = "1" }
-        do {
-            let response: InboxPage = try await session.api.companion("activity", query: query)
-            guard !Task.isCancelled else { return }
-            page.receive(response, first: before == nil)
-        } catch {
-            guard !Task.isCancelled else { return }
-            failed = true
-        }
-        loading = false
     }
 }

@@ -169,6 +169,12 @@ struct QueueTransfer: Decodable, Identifiable {
         if seeding { return paused ? "继续做种" : "暂停做种" }
         return paused ? "继续下载" : "暂停下载"
     }
+    @MainActor
+    func canToggleInFilm(session: CompanionSession, queue: ActivityQueue) -> Bool {
+        session.activityTools && session.can("下载管理") && session.can("资源搜索") &&
+            !queue.readOnly && info?.client?.filmText != nil && info?.complete != true &&
+            (action == "pause" || action == "resume")
+    }
     var stateText: String {
         if paused { return "已暂停" }
         switch task.state {

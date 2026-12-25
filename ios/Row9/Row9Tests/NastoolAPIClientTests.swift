@@ -313,6 +313,153 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testFilmTabFiltersLiveDownloadsAndDoesNotLeakAcrossPermissionsOrTitles() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        MockURLProtocol.requestHandler = { request in
+            try authReply(request, 200, #"{"permissions":["下载管理","资源搜索"],"activityTools":true}"#)
+        }
+        await session.connect()
+        let records = FilmTaskStore()
+        let movie = FilmTaskStore.Scope(key: "MOV:42", permissions: ["下载管理", "资源搜索"], activityTools: true)
+        let restricted = FilmTaskStore.Scope(key: "MOV:42", permissions: ["下载管理"], activityTools: true)
+        let tv = FilmTaskStore.Scope(key: "TV:42", permissions: movie.permissions, activityTools: true)
+        let empty = #"{"items":[],"history":[],"more":false,"issues":0,"unread":0,"revision":0}"#
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            if request.url?.lastPathComponent == "activity" { return try authReply(request, 200, empty) }
+            XCTAssertEqual(request.url?.path, "/api/v1/mobile/companion/downloads/manager")
+            return try authReply(request, 200, """
+                {"items":[{"id":"a","type":"MOV","tmdbid":42,"progress":37,"state":"Downloading"},
+                          {"id":"b","type":"TV","tmdbid":"42"},{"id":"c","type":"MOV","tmdbid":"43"},
+                          {"id":"d","type":"MOV","tmdbid":"42","complete":true}]}
+                """)
+        }
+        await records.load(movie, session: session)
+        XCTAssertEqual(records.transfers.map(\.id), ["a"])
+        XCTAssertTrue(records.offersTasks(in: movie, subscribed: false, fromTask: false, selected: false))
+        XCTAssertFalse(records.offersTasks(in: tv, subscribed: false, fromTask: false, selected: false))
+        XCTAssertFalse(records.offersTasks(in: restricted, subscribed: false, fromTask: false, selected: false))
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.lastPathComponent == "activity" { return try authReply(request, 200, empty) }
+            return try authReply(request, 503, #"{"msg":"暂时无法连接下载器"}"#)
+        }
+        await records.load(movie, session: session)
+        XCTAssertTrue(records.failed)
+        XCTAssertEqual(records.transfers.map(\.id), ["a"])
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "activity")
+            return try authReply(request, 503, #"{"msg":"稍后重试"}"#)
+        }
+        await records.load(restricted, session: session)
+        XCTAssertTrue(records.transfers.isEmpty)
+        XCTAssertTrue(records.failed)
+        XCTAssertTrue(records.offersTasks(in: restricted, subscribed: false, fromTask: false, selected: false))
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "activity")
+            return try authReply(request, 200, empty)
+        }
+        await records.load(restricted, session: session)
+        XCTAssertFalse(records.offersTasks(in: restricted, subscribed: false, fromTask: true, selected: true))
+
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "activity")
+            return try authReply(request, 200, """
+                {"items":[],"more":false,"issues":0,"unread":0,"revision":0,
+                 "history":[{"kind":"submitted","time":1796735310,"detail":"test.mkv"}]}
+                """)
+        }
+        await records.load(movie, session: session)
+        XCTAssertTrue(records.queuePending)
+        XCTAssertTrue(records.offersTasks(in: movie, subscribed: false, fromTask: false, selected: false))
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "manager")
+            return try authReply(request, 200, #"{"items":[{"id":"a","type":"MOV","tmdbid":42}]}"#)
+        }
+        await records.loadQueue(movie, session: session)
+        XCTAssertFalse(records.queuePending)
+        XCTAssertEqual(records.transfers.map(\.id), ["a"])
+        XCTAssertEqual(records.page.history.count, 1)
+    }
+
+    @MainActor
+    func testDetailPausesAndResumesTheIdentifiedTransferAndRefreshesItsStatus() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let session = CompanionSession(api: api)
+        let records = FilmTaskStore()
+        let scope = FilmTaskStore.Scope(key: "TV:42", permissions: ["下载管理", "资源搜索"],
+                                        activityTools: true, client: "Qbittorrent")
+        var operations: [String] = []
+        var readOnly = false
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            switch request.url?.lastPathComponent {
+            case "capabilities":
+                return try authReply(request, 200, #"{"permissions":["下载管理","资源搜索"],"activityTools":true}"#)
+            case "activity":
+                return try authReply(request, 200, #"{"items":[],"more":false,"issues":0,"unread":0,"revision":0}"#)
+            case "manager":
+                XCTAssertEqual(request.url?.query, "client=Qbittorrent")
+                let state = operations.last == "pause" ? "Stoped" : "Downloading"
+                return try authReply(request, 200, """
+                    {"client":"Qbittorrent","read_only":\(readOnly),"items":[
+                     {"id":"hash","client":"Transmission","identity":"other","type":"TV","tmdbid":42,"episode":"S01E03"},
+                     {"id":"hash","client":"Qbittorrent","identity":"identity-1","type":"TV","tmdbid":42,
+                     "episode":"S01E03","progress":38,"state":"\(state)"},
+                     {"id":"blocked","client":"Qbittorrent","identity":"identity-2","type":"TV","tmdbid":42,"nomenu":true},
+                     {"id":"unverified","client":"Qbittorrent","type":"TV","tmdbid":42}]}
+                    """)
+            case "pause", "resume":
+                XCTAssertEqual(request.httpMethod, "POST")
+                let body = try JSONSerialization.jsonObject(with: requestBodyData(from: request))
+                XCTAssertEqual(body as? [String: String], ["id":"hash", "client":"Qbittorrent", "identity":"identity-1"])
+                operations.append(try XCTUnwrap(request.url?.lastPathComponent))
+                return try authReply(request, 200, #"{"submitted":true}"#)
+            default:
+                XCTFail("Unexpected request")
+                throw URLError(.badURL)
+            }
+        }
+        await session.connect()
+        await records.load(scope, session: session)
+        let queue = records.queue
+        let first = try XCTUnwrap(records.transfers.first)
+        XCTAssertEqual(first.id, "identity-1")
+        XCTAssertTrue(first.canToggleInFilm(session: session, queue: queue))
+        XCTAssertTrue(records.transfers.dropFirst().allSatisfy { !$0.canToggleInFilm(session: session, queue: queue) })
+        XCTAssertEqual(first.action, "pause")
+        await queue.perform(first, session: session)
+        let paused = try XCTUnwrap(records.transfers.first)
+        XCTAssertEqual(paused.action, "resume")
+        let stale = await queue.perform(first, session: session)
+        XCTAssertFalse(stale)
+        await queue.perform(paused, session: session)
+        XCTAssertEqual(records.transfers.first?.action, "pause")
+        readOnly = true
+        await records.loadQueue(scope, session: session)
+        XCTAssertFalse(first.canToggleInFilm(session: session, queue: queue))
+        let denied = await queue.perform(first, session: session)
+        XCTAssertFalse(denied)
+        XCTAssertEqual(operations, ["pause", "resume"])
+    }
+
+    @MainActor
     func testFilmTasksRequestHistoryAndRenderWithoutPersonalActivity() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
@@ -345,10 +492,13 @@ final class NastoolAPIClientTests: XCTestCase {
              {"kind":"submitted","time":1796735310,"detail":"The.Sting.1973.2160p.BluRay"}]}
             """.utf8))
         }
+        let session = CompanionSession(api: api)
+        let records = FilmTaskStore()
+        let scope = FilmTaskStore.Scope(key: "MOV:9277", permissions: ["媒体整理"], activityTools: true)
         let controller = UIHostingController(rootView:
-            FilmTaskList(session: CompanionSession(api: api), filmKey: "MOV:9277", originTaskID: nil) { _ in
+            FilmTaskList(session: session, scope: scope, records: records, originTaskID: nil) { _ in
                 XCTFail("History must not open a personal task")
-            })
+            }.task { await records.load(scope, session: session) })
         window.rootViewController = controller
         window.isHidden = false
         let result = await XCTWaiter.fulfillment(of: [loaded], timeout: 4)
@@ -357,6 +507,7 @@ final class NastoolAPIClientTests: XCTestCase {
         for _ in 0..<50 where controller.sizeThatFits(in: phone).height < 180 {
             try await Task.sleep(for: .milliseconds(20))
         }
+        XCTAssertTrue(records.offersTasks(in: scope, subscribed: false, fromTask: false, selected: false))
         for width: CGFloat in [320, 402, 560] {
             let size = controller.sizeThatFits(in: CGSize(width: width, height: 1400))
             XCTAssertGreaterThan(size.height, 180)
@@ -1168,6 +1319,43 @@ final class NastoolAPIClientTests: XCTestCase {
         let response = try await client.fetchMediaCandidates(keyword: "Arrival", source: "tmdb")
 
         XCTAssertEqual(response.result.map(\.title), ["Arrival"])
+    }
+
+    @MainActor
+    func testEpisodeSearchKeepsReceiptsSeparateFromSeasonAndOtherEpisodes() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data(
+            #"{"key":"TV:42","tmdbid":"42","title":"Show","type":"TV"}"#.utf8))
+        let searches = ResourceSearches()
+        let season = ResourceSearchSubject(type: "TV", mediaID: "42", season: 2)
+        let first = ResourceSearchSubject(type: "TV", mediaID: "42", season: 2, episode: 1)
+        let second = ResourceSearchSubject(type: "TV", mediaID: "42", season: 2, episode: 2)
+        var posted: [Int?] = []
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/mobile/companion/searches")
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: requestBodyData(from: request)) as? [String: Any])
+            XCTAssertEqual(body["season"] as? Int, 2)
+            XCTAssertEqual(body["id"] as? String, "42")
+            let episode = body["episode"] as? Int
+            posted.append(episode)
+            return try authReply(request, 200, #"{"search_id":"show-2-\#(episode ?? 0)"}"#)
+        }
+        for target in [first, season, second, first] {
+            try await searches.submit(target, film: film, backdrop: nil, api: api)
+        }
+        XCTAssertEqual(posted, [1, nil, 2])
+        XCTAssertEqual(searches.entry(for: first)?.searchID, "show-2-1")
+        XCTAssertEqual(searches.entry(for: second)?.episode, 2)
+        XCTAssertEqual(searches.entry(for: season)?.searchID, "show-2-0")
     }
 
     @MainActor

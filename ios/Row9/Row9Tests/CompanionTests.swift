@@ -84,6 +84,108 @@ struct CompanionTests {
         #expect(old.metadata == nil)
     }
 
+    @Test func fileTabRequiresAStoredVersionInTheSelectedSeasonOrAnIncompleteLookup() throws {
+        func holdings(_ fields: String) throws -> FilmHoldings {
+            try JSONDecoder().decode(FilmHoldings.self, from: Data(fields.utf8))
+        }
+        let missing = try holdings(#"{"local":false,"complete":true,"versions":[],"episodes":{}}"#)
+        let empty = try holdings(#"{"local":true,"complete":true,"versions":[],"episodes":{"1":[]}}"#)
+        let movie = try holdings(#"{"local":true,"complete":true,"versions":[{"file":"A.mkv"}],"episodes":{}}"#)
+        let series = try holdings(#"{"local":true,"complete":true,"versions":[],"episodes":{"1":[],"2":[{}]}}"#)
+        let partial = try holdings(#"{"local":true,"complete":false,"versions":[],"episodes":{}}"#)
+        #expect(!missing.offersFiles(tv: false))
+        #expect(!empty.offersFiles(tv: false))
+        #expect(!empty.offersFiles(tv: true))
+        #expect(movie.offersFiles(tv: false))
+        #expect(!movie.offersFiles(tv: true))
+        #expect(series.storedEpisodes == [2])
+        #expect(empty.label(tv: true, season: 1, total: 2) == "S01 · 1/2")
+        #expect(series.offersFiles(tv: true))
+        #expect(partial.offersFiles(tv: false))
+    }
+
+    @Test @MainActor func taskTabCanStartWithJustASubscriptionOrAnOrigin() throws {
+        let store = FilmTaskStore()
+        let scope = FilmTaskStore.Scope(key: "TV:42", permissions: ["订阅管理"], activityTools: true)
+        let subscription = try JSONDecoder().decode(FilmSubscription.self, from: Data(
+            #"{"id":17,"season":"S02","state":"P","resolution":"4k","upgrade":true}"#.utf8))
+        #expect(subscription.number == 2)
+        #expect(subscription.summary == "订阅已暂停 · 4K · 洗版")
+        #expect(!store.offersTasks(in: scope, subscribed: false, fromTask: false, selected: false))
+        #expect(store.offersTasks(in: scope, subscribed: true, fromTask: false, selected: false))
+        #expect(store.offersTasks(in: scope, subscribed: false, fromTask: true, selected: false))
+        #expect(!store.offersTasks(in: nil, subscribed: false, fromTask: true, selected: true))
+        #expect(!scope.canReadQueue)
+    }
+
+    @Test @MainActor func detailEntryHonorsItsSourceAndAvoidsOpeningTheOriginTask() throws {
+        let decoder = JSONDecoder()
+        let show = try decoder.decode(CompanionFilm.self, from: Data(
+            #"{"key":"TV:42","title":"Show","type":"TV","season":2,"spec_episode":4}"#.utf8))
+        let movie = try decoder.decode(CompanionFilm.self, from: Data(
+            #"{"key":"MOV:42","title":"Film","type":"MOV"}"#.utf8))
+        #expect(FilmSummary.Section.calendar(show) == .episodes)
+        #expect(FilmSummary.Section.calendar(movie) == .overview)
+        #expect(FilmSummary.Section.download(origin: nil) == .activity)
+        #expect(FilmSummary.Section.download(origin: 8) == .overview)
+        let guide = FilmEpisodes(season: show.seasonNumber, total: nil, lastAired: nil,
+                                 canCheckLibrary: false, holdings: nil, subscription: nil, transfers: [],
+                                 requested: show.spec_episode)
+        #expect(guide.rows.map(\.id) == [4])
+        #expect(guide.picked(4, onlyMissing: true)?.status == "待核对")
+    }
+
+    @Test func episodeGapsRequireConfirmedBroadcastAndCompleteInventory() throws {
+        let decoder = JSONDecoder()
+        let full = try decoder.decode(FilmHoldings.self, from: Data(
+            #"{"local":true,"complete":true,"versions":[],"episodes":{"1":[{"file":"A.mkv"}],"2":[]}}"#.utf8))
+        let partial = try decoder.decode(FilmHoldings.self, from: Data(
+            #"{"local":true,"complete":false,"versions":[],"episodes":{}}"#.utf8))
+        let catalog = try decoder.decode(FilmCatalog.self, from: Data(
+            #"{"last_aired":{"season":2,"episode":4},"seasons":[{"number":2,"total":6}]}"#.utf8))
+        let sub = try decoder.decode(FilmSubscription.self, from: Data(
+            #"{"id":9,"season":"S02","total":6,"missing":[1,4,6]}"#.utf8))
+        func guide(_ stock: FilmHoldings?, _ aired: FilmCatalog.Aired?, season: Int = 2, access: Bool = true) -> FilmEpisodes {
+            FilmEpisodes(season: season, total: catalog.seasons?.first?.total, lastAired: aired,
+                         canCheckLibrary: access, holdings: stock, subscription: sub, transfers: [], requested: nil)
+        }
+        let season = guide(full, catalog.lastAired)
+        #expect(season.gaps.map(\.id) == [3, 4])
+        #expect(season.picked(1, onlyMissing: false)?.file?.file == "A.mkv")
+        #expect(season.picked(1, onlyMissing: true)?.id == 3)
+        #expect(season.picked(6, onlyMissing: false)?.status == "待核对")
+        #expect(guide(nil, catalog.lastAired).gaps.isEmpty)
+        #expect(guide(partial, catalog.lastAired).gaps.isEmpty)
+        #expect(guide(full, nil).gaps.isEmpty)
+        #expect(guide(full, catalog.lastAired, season: 1).gaps.map(\.id) == [3, 4, 5, 6])
+        #expect(guide(full, catalog.lastAired, season: 3).gaps.isEmpty)
+        let restricted = guide(full, catalog.lastAired, access: false)
+        #expect(restricted.gaps.map(\.id) == [1, 4])
+        #expect(restricted.rows.first?.file == nil)
+        #expect(guide(nil, nil, access: false).gaps.map(\.id) == [1, 4, 6])
+        #expect(guide(nil, nil, season: 1, access: false).gaps.isEmpty)
+    }
+
+    @Test func episodeTasksMatchOnlyExplicitSeasonsAndRanges() throws {
+        let jobs = try JSONDecoder().decode([QueueTransfer].self, from: Data("""
+            [{"id":"pack","episode":"S02E02-E04","state":"Downloading","progress":35},
+             {"id":"single","name":"Show.S02.EP07-1080p"},
+             {"id":"other","episode":"S01E02","name":"Show.S02E02"},
+             {"id":"ambiguous","name":"Show.EP01.1080p"},
+             {"id":"invalid","name":"Show.S02E06-E03"}]
+            """.utf8))
+        let guide = FilmEpisodes(season: 2, total: 6, lastAired: nil, canCheckLibrary: false,
+                                 holdings: nil, subscription: nil, transfers: jobs, requested: nil)
+        #expect(guide.rows.compactMap { $0.transfer?.id } == ["pack", "pack", "pack", "single"])
+        #expect(guide.picked(nil, onlyMissing: false)?.id == 2)
+        #expect(guide.picked(3, onlyMissing: false)?.status.contains("35%") == true)
+        #expect(guide.picked(7, onlyMissing: false)?.transfer?.id == "single")
+        #expect(jobs[1].episodeTarget?.episodes == 7...7)
+        #expect(jobs[2].episodeTarget?.season == 1)
+        #expect(jobs[3].episodeTarget == nil)
+        #expect(jobs[4].episodeTarget == nil)
+    }
+
     @Test func filmHistoryKeepsReadyTasksAndDoesNotMakeHistoryActionable() throws {
         let decoder = JSONDecoder()
         let response = try decoder.decode(InboxPage.self, from: Data("""

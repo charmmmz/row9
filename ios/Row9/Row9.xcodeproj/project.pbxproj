@@ -133,6 +133,7 @@
 		E486634E75396496D3D88D9B /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A225068ADA9C47AF211EC57 /* Notice.swift */; };
 		E4B02AF722DE1D60881D2553 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4F1622C69BEEDB13E838F5 /* LoginView.swift */; };
 		E4F8056B9CE282F772D113C6 /* FilmSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B98E41AF1D945E3D721487B /* FilmSummary.swift */; };
+		E4F8B83D5429B9CB4FE890D2 /* FilmEpisodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB90359E249CD14E0C58A2D5 /* FilmEpisodes.swift */; };
 		E7038810109BE5E7E543A902 /* ManualDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = B177E547E6FA42AE651DF3E6 /* ManualDownload.swift */; };
 		EFE26CDFD38FC0FA901199F3 /* TaskRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE9FE51B657D772E3AF83E0B /* TaskRecord.swift */; };
 		F067171F28679517279B7371 /* WatchLaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07A1BFC99A7FDC1926540387 /* WatchLaterTests.swift */; };
@@ -301,6 +302,7 @@
 		C0E2084A939A84DD65D2DD2D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C1052A923ACE8208B3A7481A /* MobilePushTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePushTests.swift; sourceTree = "<group>"; };
 		C25365FDF078927767CDC72F /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		CB90359E249CD14E0C58A2D5 /* FilmEpisodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmEpisodes.swift; sourceTree = "<group>"; };
 		CD3BD168F0B5BC68A0040894 /* NoticeBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeBanner.swift; sourceTree = "<group>"; };
 		CD9C3231BA3A3AD24EC42A58 /* SubscriptionsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionsStoreTests.swift; sourceTree = "<group>"; };
 		D050041461D80D6D6CBAFDF2 /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
@@ -466,6 +468,7 @@
 				227AE71B683409E7554186BA /* DownloadReview.swift */,
 				AD0F6FF076370C7256C2E6D7 /* FileStreams.swift */,
 				38E78766CDA10CB43EA15424 /* FilmBrowser.swift */,
+				CB90359E249CD14E0C58A2D5 /* FilmEpisodes.swift */,
 				344B1EDEED0D37DD5E9CFB6D /* FilmFavorites.swift */,
 				9B213FBF12DF9243A65EEFD4 /* Filmography.swift */,
 				B0C409B5E4FAC77129E4E956 /* FilmOverview.swift */,
@@ -951,6 +954,7 @@
 				38EEE81B2E04529AE215A9C7 /* FileStreams.swift in Sources */,
 				09D72D8CCED1C24FDE2DD17D /* FilmBrowser.swift in Sources */,
 				6D9D8796194028625C097439 /* FilmEditions.swift in Sources */,
+				E4F8B83D5429B9CB4FE890D2 /* FilmEpisodes.swift in Sources */,
 				20C96576DD3B905A22EF44D6 /* FilmFavorites.swift in Sources */,
 				8BD1436ED137D07E15EBD1AC /* FilmFormats.swift in Sources */,
 				44928B30080F845268DE8796 /* FilmOverview.swift in Sources */,

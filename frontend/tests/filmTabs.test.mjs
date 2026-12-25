@@ -53,13 +53,14 @@ async function render({ start = '概览', local = false, versions = [], episodes
   return renderToString(app.use(VueQueryPlugin, { queryClient }))
 }
 
-test('empty direct targets fall back to overview without empty tabs', async () => {
-  for (const start of ['版本与文件', '任务记录']) {
+test('a lone overview needs no tab bar or subscription toolbar, including empty direct targets', async () => {
+  for (const start of ['概览', '版本与文件', '任务记录']) {
     const html = await render({ start })
-    assert.match(html, /aria-pressed="true">概览/)
     assert.match(html, /Synopsis/)
-    assert.doesNotMatch(html, /版本与文件|任务记录/)
+    assert.doesNotMatch(html, /详情栏目|fd-management-head|版本与文件|任务记录/)
   }
+  assert.doesNotMatch(await render({ permissions: [] }), /详情栏目|fd-management-head/)
+  assert.match(await render({ tv: true }), /详情栏目.*概览.*季集/s)
 })
 
 test('files require actual versions for the movie or current season', async () => {

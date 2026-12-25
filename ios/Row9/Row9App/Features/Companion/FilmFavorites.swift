@@ -163,12 +163,14 @@ struct MovieSheet: View {
     let film: CompanionFilm
     var originTaskID: Int?
     var shelfFilters: ShelfFilters?
+    var initialSection: FilmSummary.Section = .overview
+    var sourceTransfer: QueueTransfer?
     @State var size = PresentationDetent.large
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         FilmSummary(session: session, film: film, originTaskID: originTaskID, detent: $size,
-                    shelfFilters: shelfFilters) {
+                    shelfFilters: shelfFilters, initialSection: initialSection, sourceTransfer: sourceTransfer) {
             dismiss()
         }
         .detailSheet(detent: $size)

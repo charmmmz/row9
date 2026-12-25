@@ -109,9 +109,11 @@ struct FilmBrowser: View {
                 CompanionColumns(items: groups.owned + groups.results, selected: $selected,
                                  compactSheet: true, master: master) { film, wide in
                     if wide {
-                        FilmSummary(session: session, film: film, shelfFilters: subtitleFilters) { selected = nil }
+                        FilmSummary(session: session, film: film, shelfFilters: subtitleFilters,
+                                    initialSection: library ? .library : .overview) { selected = nil }
                     } else {
-                        MovieSheet(session: session, film: film, shelfFilters: subtitleFilters)
+                        MovieSheet(session: session, film: film, shelfFilters: subtitleFilters,
+                                   initialSection: library ? .library : .overview)
                     }
                 }
             }

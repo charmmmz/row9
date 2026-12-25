@@ -126,7 +126,8 @@ struct VersionFlow: View {
                             Text(
                                 filmLine(
                                     store.entry.original == store.title ? nil : store.entry.original,
-                                    store.entry.year, store.entry.season.map { "第 \($0) 季" })
+                                    store.entry.year, store.entry.season.map { "第 \($0) 季" },
+                                    store.entry.episode.map { "第 \($0) 集" })
                             )
                             .italic().font(.subheadline).lineLimit(1).opacity(0.88)
                         }

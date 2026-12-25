@@ -445,12 +445,12 @@ function finishSwipe(e: TouchEvent) {
       </section>
     </section>
     <div ref="inset" class="fd-inset">
-      <div v-if="!half && !manage" class="fd-tabs" role="group" aria-label="详情栏目">
+      <div v-if="!half && !manage && tabs.length > 1" class="fd-tabs" role="group" aria-label="详情栏目">
         <button v-for="t of tabs" :key="t" :aria-pressed="tab === t" @click="open(t)">
           {{ t }}<i v-if="t === '任务记录' && tasks.length"></i>
         </button>
       </div>
-      <div v-else-if="!half" class="fd-spread fd-management-head">
+      <div v-else-if="!half && manage" class="fd-spread fd-management-head">
         <button class="fd-link" @click="back"><ArrowLeft />{{ editingRules ? '返回订阅' : '返回详情' }}</button>
         <label v-if="tv&&!editingRules" class="fd-select"
           >第 {{ season }} 季<ChevronDown /><select aria-label="选择订阅季" v-model.number="season">
