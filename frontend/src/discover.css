@@ -25,6 +25,14 @@
 .db-heading h1 {
   font: 650 clamp(29px, 3.2vw, 41px) / 1.4 var(--serif);
 }
+.db-heading h1 small {
+  font: 500 13px system-ui;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.r9-discover > .db-heading + .film-collection {
+  margin-top: 14px;
+}
 .db-heading .home-layout {
   margin-left: auto;
 }

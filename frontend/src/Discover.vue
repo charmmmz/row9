@@ -13,8 +13,9 @@ import {
   type Film,
   type Discovery,
 } from './api'
-import { homeRows, lineupView, progressItems, withEpisodes } from './discoverModel'
+import { homeRows, lineupView, progressItems, shelfNames, withEpisodes, type ShelfId } from './discoverModel'
 import DiscoverLineup from './DiscoverLineup.vue'
+import DiscoverSectionLink from './DiscoverSectionLink.vue'
 import { useDiscoveryLogos } from './discoveryLogos'
 import { useDiscoverySettings } from './discoverySettings'
 import { canUseWatchLater, useWatchLater } from './watchLater'
@@ -42,11 +43,18 @@ const tab = computed(() => {
   return typeof key === 'string' && Object.hasOwn(tabs, key) ? key : 'today'
 })
 const custom = computed(() => !props.preview && route.query.customize === '1')
-const mode = computed(() => (props.preview ? undefined : route.query.list))
-const watchList = computed(() => mode.value === 'watch-later' && canUseWatchLater)
+const mode = computed(() => {
+  const id = route.query.list
+  if (props.preview || typeof id !== 'string' || tab.value !== 'today') return
+  if (id === 'top_picks' || (id === 'watch-later' && canUseWatchLater)) return id
+  if (Object.hasOwn(shelfNames, id)) return id as ShelfId
+})
+const watchList = computed(() => mode.value === 'watch-later')
 const libraryList = useFilmLayout('personal')
 const homeList = useFilmLayout('top-picks', false)
-const resumeSelection = ref('')
+const personal = computed(() => watchList.value || mode.value === 'continue' || mode.value === 'saved')
+const selections = ref<Record<string, string>>({})
+const railOffsets = new Map<string, number>()
 const home = computed(() => tab.value === 'today' && !custom.value)
 const fullLineup = computed(() => home.value && mode.value === 'top_picks')
 const {
@@ -126,20 +134,24 @@ const available = computed(() =>
   homeRows(sections.value, presentation.value && { ...presentation.value, layout: { ...layout.value, hidden: [] } }),
 )
 const activeList = computed(() => available.value.find((s) => s.id === mode.value))
+const listTitle = computed(() => {
+  const id = mode.value
+  if (id === 'watch-later') return '我的待播'
+  if (id && id !== 'top_picks') return activeList.value?.title || shelfNames[id]
+})
 const listItems = computed(() =>
   watchList.value ? [] : mode.value === 'continue'
     ? progressItems(sections.value.find((s) => s.id === 'continue')?.items || [], settings.value)
     : activeList.value?.items || [],
 )
 const resumeHidden = computed(() => Object.keys(settings.value?.removed || {}).length > 0)
-const homeSelection = ref<string>()
 const fullSelection = ref<string>()
-watch(fullLineup, (full) => {
-  if (full) fullSelection.value = homeSelection.value
+watch(mode, (id) => {
+  fullSelection.value = id ? selections.value[id] : undefined
 })
 const lineup = computed(() => lineupView(
   main.value?.items ?? [],
-  fullLineup.value ? fullSelection.value : homeSelection.value,
+  fullLineup.value ? fullSelection.value : selections.value.top_picks,
   fullLineup.value,
 ))
 const current = computed(() => lineup.value.current)
@@ -158,11 +170,15 @@ useDiscoveryLogos(() => {
 })
 function selectPick(film: Film) {
   if (fullLineup.value) fullSelection.value = film.key
-  else homeSelection.value = film.key
+  else selections.value.top_picks = film.key
 }
 const detailFor = (f: Film, id: string) =>
   emit('details', f, ['saved', 'browse', 'continue'].includes(id) ? '' : id)
-const closeList = () => router.replace({ path: '/discover' })
+function closeList() {
+  // Use the original history entry so the router can restore the shelf's scroll position.
+  if (mode.value && router.options.history.state.back === '/discover') router.back()
+  else router.replace({ path: '/discover' })
+}
 function remaining(film: Film) {
   const destination = destinations.value.get(film)
   if (destination) return [film.episode, destination].filter(Boolean).join(' · ')
@@ -200,11 +216,12 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
 <template>
   <div class="r9-discover" :data-density="layout.density" :inert="preview">
     <DiscoveryCustomize v-if="custom" :rows="shelves" :available="available" @done="closeList" />
-    <template v-else-if="watchList || mode === 'festival' || mode === 'continue' || mode === 'saved'">
+    <template v-else-if="listTitle">
       <button class="link" @click="closeList"><ChevronLeft />返回发现</button>
       <div class="db-heading">
-        <h1>{{ watchList ? '我的待播' : mode === 'festival' ? '本周影展' : mode === 'saved' ? '我的收藏' : '继续观看' }}</h1>
-        <FilmLayout v-model="libraryList" />
+        <h1>{{ listTitle }} <small v-if="!personal && listItems.length">共 {{ listItems.length }} 部</small></h1>
+        <FilmLayout v-if="personal" v-model="libraryList" />
+        <FilmLayout v-else v-model="homeList" />
         <button
           v-if="mode === 'continue' && resumeHidden"
           class="link"
@@ -217,6 +234,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
       <p v-if="mode === 'festival'" class="db-note">
         从片库推荐中选取至少三部同类型影片，每周轮换。{{ activeList?.subtitle }}
       </p>
+      <p v-else-if="!personal && activeList?.subtitle" class="db-note">{{ activeList.subtitle }}</p>
       <template v-if="watchList || mode === 'continue'">
         <Notice
           v-if="watchList && !queue.length"
@@ -264,8 +282,9 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         {{ settings.favorites_error }} <button class="link" @click="retry()">重试</button>
       </p>
       <p v-if="message" role="alert" class="error">{{ message }}</p>
-      <FilmCollection v-if="listItems.length" :key="String(mode)" :items="listItems" :list="libraryList"
-        :summary="listSummary" :ranked="mode === 'festival'" @details="detailFor($event, String(mode))">
+      <FilmCollection v-if="mode && listItems.length" :key="mode" v-model:selected="fullSelection"
+        :items="listItems" :list="personal ? libraryList : homeList"
+        :summary="listSummary" :ranked="!personal" @details="detailFor($event, mode)">
         <template v-if="mode === 'continue' || mode === 'saved'" #actions="{ film }">
           <button v-if="mode === 'continue'" class="link" :disabled="busy"
             @click="change('remove', { key: film.key, progress: film.progress_percent || 0 })">移除</button>
@@ -339,19 +358,18 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           @retry="refetch()"
         />
         <template v-for="row of shelves" :key="row.id">
-          <section class="recents resume-shelf" v-if="row.id === 'continue'">
+          <section class="recents resume-shelf" v-if="row.id === 'continue'" :aria-label="row.title">
             <div class="block-title">
               <h2>
-                {{ row.title }} <small>{{ serverName(row.items[0]) }}</small>
+                <DiscoverSectionLink :section="row" /> <small>{{ serverName(row.items[0]) }}</small>
               </h2>
-              <RouterLink class="link" to="/discover?list=continue">管理 <ChevronRight /></RouterLink>
             </div>
-            <FilmCollection v-if="homeList" v-model:selected="resumeSelection" :items="row.items.slice(0, 3)"
+            <FilmCollection v-if="homeList" v-model:selected="selections[row.id]" :items="row.items.slice(0, 3)"
               list continuous :summary="resumeSummary" @details="detailFor($event, row.id)" />
             <div v-else class="db-resume">
               <button v-for="f in row.items.slice(0, 3)" :key="f.key" type="button"
                 :aria-label="[title(f), remaining(f), '查看详情'].filter(Boolean).join('，')"
-                @click="resumeSelection = f.key; detailFor(f, row.id)">
+                @click="selections[row.id] = f.key; detailFor(f, row.id)">
                 <DiscoverStill :film="f" />
                 <span class="resume-copy">
                   <span class="resume-icon" aria-hidden="true"><Play /></span>
@@ -366,17 +384,17 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
             </div>
           </section>
           <FestivalShelf v-else-if="row.id === 'festival'" :section="row" :list="homeList"
+            v-model:selected="selections[row.id]"
             :saved="saved" :busy="!settings || busy || refreshing || !!settings.favorites_error || !!prefError"
             @save="toggle" @details="detailFor($event, row.id)" />
-          <PosterShelf v-else :section="row" :list="homeList" @details="detailFor($event, row.id)">
+          <PosterShelf v-else :section="row" :list="homeList" v-model:selected="selections[row.id]"
+            :offset="railOffsets.get(row.id)" @leave="railOffsets.set(row.id, $event)"
+            @details="detailFor($event, row.id)">
             <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking&source=week&kind=MOV" class="link"
               >完整榜单 <ChevronRight
             /></RouterLink>
             <RouterLink v-else-if="row.id === 'recent' && allowed('我的媒体库')" to="/library" class="link"
               >全部 <ChevronRight
-            /></RouterLink>
-            <RouterLink v-else-if="row.id === 'saved'" to="/discover?list=saved" class="link"
-              >管理 <ChevronRight
             /></RouterLink>
           </PosterShelf>
         </template>

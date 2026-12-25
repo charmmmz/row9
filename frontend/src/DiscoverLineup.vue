@@ -2,6 +2,7 @@
 import FilmEntry from './FilmEntry.vue'
 import FilmLayout from './FilmLayout.vue'
 import DiscoverSpotlight from './DiscoverSpotlight.vue'
+import DiscoverSectionLink from './DiscoverSectionLink.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Heart, Play } from '@lucide/vue'
 import { playLink, serverName, type Film, type Section } from './api'
@@ -65,10 +66,9 @@ onUnmounted(() => {
         {{ section.title }} <small>共 {{ section.items.length }} 部</small>
       </h1>
       <h2 v-else>
-        <RouterLink to="/discover?list=top_picks" :aria-label="section.title + '，查看全部 ' + section.items.length + ' 部电影'">
-          <span>{{ section.title }} <ChevronRight /></span>
+        <DiscoverSectionLink :section="section">
           <small v-if="!single">{{ section.items.length }} 部</small>
-        </RouterLink>
+        </DiscoverSectionLink>
       </h2>
       <output v-if="single" class="position" aria-label="当前影片">{{ display.index + 1 }} / {{ section.items.length }}</output>
       <FilmLayout v-model="list" />
@@ -101,7 +101,7 @@ onUnmounted(() => {
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
-.lineup-head, .controls, .pages, h2 span {
+.lineup-head, .controls, .pages {
   display: flex;
   align-items: center;
 }
@@ -113,9 +113,8 @@ onUnmounted(() => {
 }
 h1 { font-size: clamp(28px, 3.2vw, 41px); margin-block: 12px }
 h1 small { font: 500 13px system-ui; letter-spacing: 0; white-space: nowrap }
-h2 a { font-weight: inherit; gap: 9px }
-h2 span, .pages { gap: 4px }
-h2 small { font: 400 13px/1.4 system-ui; letter-spacing: 0; white-space: nowrap }
+.pages { gap: 4px }
+h2 small { margin-left: 5px; font: 400 13px/1.4 system-ui; letter-spacing: 0; white-space: nowrap }
 .pages button { width: 36px; height: 36px; color: var(--quiet); background: var(--wash); border-radius: 50% }
 .pages button:enabled:hover { color: var(--signal) }
 .position { margin-left: auto; color: var(--quiet); font-size: 12px; white-space: nowrap }
@@ -140,7 +139,7 @@ h2 small { font: 400 13px/1.4 system-ui; letter-spacing: 0; white-space: nowrap 
 @container (max-width: 330px) {
   .lineup-head { padding-bottom: 6px }
   .lineup-head:has(.position) { gap: 0 }
-  .lineup-head:has(.position) h2 svg { display: none }
+  .pages button { width: 36px }
   h1 { font-size: 24px }
 }
 </style>

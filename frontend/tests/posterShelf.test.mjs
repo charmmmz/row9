@@ -23,7 +23,7 @@ globalThis.ResizeObserver = class {}
 const { default: Shelf } = await server.ssrLoadModule('/src/PosterShelf.vue')
 const { default: Discover } = await server.ssrLoadModule('/src/Discover.vue')
 
-async function home(layout, withPicks = true) {
+async function home(layout, { withPicks = true, all = false, list = '' } = {}) {
   const opposite = layout === 'rows' ? 'cards' : 'rows'
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
     getItem: key => key === 'row9:test:layout:top-picks' ? layout : opposite,
@@ -31,10 +31,15 @@ async function home(layout, withPicks = true) {
   const items = [1, 2, 3].map(id => ({ key: String(id), title: 'Film ' + id, local: true, genres: ['Drama'] }))
   const ids = ['continue', 'recent', 'trending']
   if (withPicks) ids.unshift('top_picks')
+  if (all) ids.push('because_watched', 'high_rated')
   const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
-  queryClient.setQueryData(['discover'], { sections: ids.map(id => ({ id, title: id, items })) })
+  if (all) queryClient.setQueryData(['discover-settings'], { saved: items, removed: {}, revision: 'test' })
+  queryClient.setQueryData(['discover'], { sections: ids.map(id => ({
+    id, title: id, subtitle: 'Note ' + id,
+    items: all ? items.map(item => ({ ...item, title: id + ' ' + item.title })) : items,
+  })) })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/discover', component: Discover }] })
-  await router.push('/discover')
+  await router.push(list ? '/discover?list=' + list : '/discover')
   return renderToString(createSSRApp(Discover).use(router).use(VueQueryPlugin, { queryClient }))
 }
 
@@ -50,23 +55,56 @@ test('Today uses one top picks preference for every shelf, ignoring old per-shel
     assert.match(cards, /class="db-resume"/)
     assert.match(cards, /class="showcase"/)
     const festival = cards.match(/<section[^>]*class="recents festival".*?<\/section>/s)?.[0]
-    assert.match(festival, /aria-label="切换影片，第 2 部，共 3 部"/)
-    assert.doesNotMatch(festival, /type="range"/)
-    assert.doesNotMatch(cards, /收起片单|展开片单|list=festival/)
+    assert.match(festival, /aria-label="海报选片，第 2 部，共 3 部"/)
+    assert.equal(festival.match(/aria-label="第 \d+ 部，Film/g)?.length, 3)
+    assert.doesNotMatch(festival, /type="range"|class="controls"|上一部|下一部|02\s*\/\s*03/)
+    assert.doesNotMatch(cards, /收起片单|展开片单/)
     assert.doesNotMatch(cards, /class="film-collection"/)
   }
 })
 
 test('Today still offers the shared switch when there are no top picks', async () => {
-  const rows = await home('rows', false)
+  const rows = await home('rows', { withPicks: false })
   assert.equal(rows.match(/aria-label="浏览方式"/g)?.length, 1)
   assert.doesNotMatch(rows, /class="picks"/)
   assert.equal(rows.match(/class="film-collection"/g)?.length, 4)
 })
 
+test('every home heading links to its own collection with a chevron in both layouts', async () => {
+  for (const layout of ['rows', 'cards']) {
+    const html = await home(layout, { all: true })
+    const titles = [...html.matchAll(/<h2\b[^>]*>(.*?)<\/h2>/gs)].map(match => match[1])
+    const ids = ['top_picks', 'continue', 'festival', 'recent', 'trending', 'because_watched', 'high_rated', 'saved']
+    assert.equal(titles.length, ids.length)
+    for (const [i, id] of ids.entries()) {
+      assert.ok(titles[i].includes('href="/discover?list=' + id + '"'), id)
+      assert.match(titles[i], /<a [^>]*aria-label="[^"]+，查看[^"]+".*lucide-chevron-right.*<\/a>/s)
+    }
+    assert.match(html, /href="\/discover\?tab=ranking&amp;source=week&amp;kind=MOV"[^>]*>完整榜单/)
+    assert.doesNotMatch(html, /href="\/library"/)
+  }
+})
+
+test('direct links to recommendation lists preserve the heading, context, order and selected layout', async () => {
+  for (const list of ['recent', 'trending', 'because_watched', 'high_rated']) {
+    for (const layout of ['rows', 'cards']) {
+      const html = await home(layout, { all: true, list })
+      assert.match(html, /返回发现/)
+      assert.ok(html.includes('<h1>' + list + ' '))
+      assert.ok(html.includes('Note ' + list))
+      assert.deepEqual([...html.matchAll(/aria-label="0\d，(\w+ Film \d)，/g)].map(match => match[1]),
+        [1, 2, 3].map(n => list + ' Film ' + n))
+      assert.equal(html.includes('class="film-collection film-cards"'), layout === 'cards')
+      assert.doesNotMatch(html, /class="db-tabs"|class="picks"|暂无内容/)
+    }
+  }
+})
+
 async function shelf(id, film) {
   const items = [{ key: 'movie', title: 'Test', year: 2026, rating: { label: 'TMDB', display: '8.4' }, ...film }]
-  const html = await renderToString(createSSRApp(Shelf, { section: { id, title: id, items }, list: true }))
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/discover', component: Discover }] })
+  await router.push('/discover')
+  const html = await renderToString(createSSRApp(Shelf, { section: { id, title: id, items }, list: true }).use(router))
   const [list, posters] = html.split(/<div[^>]*class="rail"/)
   const compact = list.match(/class="pick-layout compact".*?<small\b[^>]*>([^<]*)<\/small>/s)?.[1]
   return { list, posters, compact }

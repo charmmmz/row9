@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, Heart } from '@lucide/vue'
+import { Heart } from '@lucide/vue'
 import { allowed, filmRuntime, subtitle, title, type Film, type Section } from './api'
 import { appearance } from './appearance'
 import { previewBackdrop } from './artwork'
@@ -8,6 +8,7 @@ import { festivalDisplay } from './discoverModel'
 import { festivalWheel, posterPosition } from './festivalSlide'
 import { showWatchLater } from './watchLater'
 import FilmCollection from './FilmCollection.vue'
+import DiscoverSectionLink from './DiscoverSectionLink.vue'
 import FramedStill from './FramedStill.vue'
 import Poster from './Poster.vue'
 import WatchLaterButton from './WatchLaterButton.vue'
@@ -19,13 +20,12 @@ const props = defineProps<{
   busy: boolean
 }>()
 const emit = defineEmits<{ details: [film: Film]; save: [film: Film] }>()
-const selected = ref('')
+const selected = defineModel<string>('selected', { default: '' })
 const display = computed(() => festivalDisplay(props.section, selected.value))
 const index = computed(() => display.value.index)
 const film = computed(() => display.value.current)
 const last = computed(() => props.section.items.length - 1)
 const middle = computed(() => Math.max(1, Math.min(index.value, last.value - 1)))
-const pad = (n: number) => String(n).padStart(2, '0')
 const facts = computed(() => [film.value.year, subtitle(film.value) || filmRuntime(film.value.runtime_minutes) || '已入库']
   .filter(Boolean).join(' · '))
 const scene = computed(() => previewBackdrop(film.value))
@@ -48,10 +48,11 @@ function posterStyle(i: number) {
 }
 function keydown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey ||
-    (e.target as Element).closest('.festival-actions')) return
+    (e.target as Element).closest('.festival-actions, a')) return
   const next = { ArrowLeft: index.value - 1, ArrowRight: index.value + 1, Home: 0, End: last.value }
   if (!Object.hasOwn(next, e.key)) return
   e.preventDefault()
+  wheel.reset()
   select(next[e.key as keyof typeof next])
   nextTick(() => card.value?.querySelector<HTMLElement>('.reel [aria-pressed=true]')?.focus({ preventScroll: true }))
 }
@@ -60,15 +61,20 @@ function scroll(e: WheelEvent) {
   const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY)
   const raw = horizontal ? e.deltaX : e.deltaY
   const box = card.value!.getBoundingClientRect()
-  // Vertical wheel belongs to the page outside the posters and beyond either end.
-  if (!raw || (e.target as Element).closest('.festival-actions') || (!horizontal && !e.shiftKey && e.clientX < box.left + box.width / 2)
-    || clamp(index.value + Math.sign(raw)) === index.value) {
+  // Vertical wheel belongs to the page outside the poster area.
+  if (!raw || (e.target as Element).closest('.festival-actions')
+    || (!horizontal && !e.shiftKey && e.clientX < box.left + box.width / 2)) {
     wheel.reset()
     return
   }
+  const mode = e.deltaMode
+  const step = wheel.step({
+    delta: raw * (mode === 1 ? 32 : mode === 2 ? box.height : 1),
+    time: e.timeStamp, mode, horizontal,
+    atEdge: clamp(index.value + Math.sign(raw)) === index.value,
+  })
+  if (step === undefined) return
   e.preventDefault()
-  const delta = raw * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? box.height : 1)
-  const step = wheel.step(delta, e.timeStamp, !!e.deltaMode || Math.abs(raw) >= 80)
   if (step) select(index.value + step)
 }
 function start(e: PointerEvent) {
@@ -76,9 +82,9 @@ function start(e: PointerEvent) {
   wheel.reset()
   moved = false
   const target = e.target as Element
-  if (target.closest('.festival-actions, .controls button')) return
+  if (target.closest('.festival-actions, a')) return
   const width = card.value!.querySelector<HTMLElement>('.reel')!.offsetWidth
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: e.timeStamp, stride: Math.max(44, width * .84) }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, start: e.timeStamp, stride: Math.max(40, width * .72) }
   target.setPointerCapture(e.pointerId)
 }
 function move(e: PointerEvent) {
@@ -86,22 +92,23 @@ function move(e: PointerEvent) {
   const dx = drag.x - e.clientX
   const dy = drag.y - e.clientY
   if (!moved) {
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 6) return
-    if (Math.abs(dx) < Math.abs(dy) * 1.2) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 3) return
+    moved = true
+    if (Math.abs(dx) < Math.abs(dy) * 1.06) {
       drag = undefined
       return
     }
-    moved = true
   }
   if (!appearance.reduce && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-    dragPosition.value = clamp(index.value + Math.max(-1, Math.min(1, dx / drag.stride)))
+    dragPosition.value = clamp(index.value + dx / drag.stride)
 }
 function finish(e: PointerEvent) {
   if (!drag || drag.id !== e.pointerId) return
   const dx = drag.x - e.clientX
-  const flick = Math.abs(dx) > 13 && e.timeStamp - drag.start < 195
-  if (moved && e.type === 'pointerup' && (flick || Math.abs(dx) >= drag.stride * .38))
-    select(index.value + Math.sign(dx))
+  const distance = Math.abs(dx)
+  const flick = distance >= 8 && e.timeStamp - drag.start < 190
+  if (moved && e.type === 'pointerup' && (flick || distance >= Math.min(16, drag.stride * .39)))
+    select(index.value + Math.sign(dx) * Math.max(1, Math.round(distance / drag.stride)))
   dragPosition.value = undefined
   drag = undefined
 }
@@ -111,6 +118,7 @@ function suppressDragClick(e: MouseEvent) {
     e.stopPropagation()
   }
 }
+watch(() => props.list, wheel.reset)
 watch([() => props.list, () => film.value?.key], () => {
   drag = undefined
   dragPosition.value = undefined
@@ -121,11 +129,7 @@ watch([() => props.list, () => film.value?.key], () => {
   <section class="recents festival" :aria-label="section.title">
     <template v-if="list">
       <div class="block-title">
-        <h2>
-          <RouterLink to="/discover?list=festival" :aria-label="section.title + '，查看完整片单'">
-            {{ section.title }} <ChevronRight aria-hidden="true" />
-          </RouterLink>
-        </h2>
+        <h2><DiscoverSectionLink :section="section" /></h2>
         <small>{{ section.subtitle }}</small>
       </div>
       <FilmCollection v-model:selected="selected" :items="section.items" list continuous @details="emit('details', $event)" />
@@ -138,7 +142,10 @@ watch([() => props.list, () => film.value?.key], () => {
       <Transition name="still">
         <FramedStill v-if="scene" :key="scene" class="scene" :src="scene" mode="cover" priority="low" />
       </Transition>
-      <div class="festival-heading"><h2>{{ section.title }}</h2><span>{{ display.label }}</span></div>
+      <div class="festival-heading">
+        <h2><DiscoverSectionLink :section="section" /></h2>
+        <span>{{ display.label }}</span>
+      </div>
       <div class="copy" aria-live="polite" aria-atomic="true">
         <h3 :class="{ long: title(film).length > 22 }">
           <button type="button" :title="title(film)" :aria-label="title(film) + '，查看详情'"
@@ -156,7 +163,7 @@ watch([() => props.list, () => film.value?.key], () => {
           <Heart aria-hidden="true" :fill="saved(film) ? 'currentColor' : 'none'" />
         </button>
       </div>
-      <div class="reel">
+      <div class="reel" role="group" :aria-label="'海报选片，第 ' + (index + 1) + ' 部，共 ' + (last + 1) + ' 部'">
         <button v-for="(item, i) in section.items" :key="item.key" type="button" :style="posterStyle(i)"
           :inert="Math.abs(i - middle) > 1" :aria-hidden="Math.abs(i - middle) > 1"
           :aria-pressed="index === i" :title="title(item)" :aria-label="'第 ' + (i + 1) + ' 部，' + title(item)"
@@ -165,30 +172,20 @@ watch([() => props.list, () => film.value?.key], () => {
           <span class="fallback" aria-hidden="true">{{ title(item) }}</span>
         </button>
       </div>
-      <div v-if="last > 0" class="controls" role="group" :aria-label="'切换影片，第 ' + (index + 1) + ' 部，共 ' + (last + 1) + ' 部'">
-        <button type="button" aria-label="上一部" :disabled="index === 0" @click="select(index - 1)">
-          <ChevronLeft aria-hidden="true" />
-        </button>
-        <span aria-hidden="true"><strong>{{ pad(index + 1) }}</strong> / {{ pad(last + 1) }}</span>
-        <button type="button" aria-label="下一部" :disabled="index === last" @click="select(index + 1)">
-          <ChevronRight aria-hidden="true" />
-        </button>
-      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
 .festival { container: festival / inline-size }
-h2 a { gap: 4px }
-h2 a:hover { color: var(--signal) }
 .showcase {
   --cream: #fff9ee;
   --coral: #ff9169;
   --inset: clamp(22px, 4.75cqw, 78px);
   --cap: 21px;
-  --poster: min(13.8cqw, 96px);
-  --center: 77%;
+  --poster: min(11.4cqw, 112px);
+  --spread: 1.075;
+  --gutter: clamp(12px, 1.95cqw, 24px);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -229,6 +226,7 @@ h2 a:hover { color: var(--signal) }
 }
 .festival-heading::before { content: ''; flex: none; width: 23px; height: 2px; background: var(--coral) }
 .festival-heading h2 { font-family: inherit; font-weight: 600; font-size: 14px; line-height: 18px; letter-spacing: .09em }
+.festival-heading :deep(svg) { width: 1em; height: 1em }
 .festival-heading span { border-left: 1px solid #fff4ec63; padding-left: 10px; color: #f2e8dd; font-size: 13px; line-height: 1.15; letter-spacing: .11em }
 .copy {
   position: absolute;
@@ -284,16 +282,25 @@ h2 a:hover { color: var(--signal) }
   border-radius: 10px;
   padding: 8px;
 }
-.reel, .controls { position: absolute; left: var(--center); transform: translate(-50%, -50%) }
-.reel { top: 43%; width: var(--poster); aspect-ratio: 2 / 3 }
+.reel {
+  /* Reserve half a tilted print beyond the outer poster's center. */
+  --extent: calc((var(--spread) + .53) * var(--poster));
+  position: absolute;
+  left: min(83%, 100% - var(--extent) - var(--gutter));
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: var(--poster);
+  aspect-ratio: 2 / 3;
+}
 .reel button {
   position: absolute;
   inset: 0;
   border-radius: clamp(4px, .72cqw, 7px);
   background: linear-gradient(135deg, #663f32, #271b19);
   box-shadow: 0 8px 20px #0704057d, 0 2px 5px #0d080935, inset 0 0 0 1px #ffffff12;
-  transform: translate(calc(var(--slot) * 100%), calc(var(--depth) * 3%)) rotate(var(--tilt)) scale(calc(1 - var(--depth) * .19));
-  transition: transform var(--inline-motion), opacity var(--inline-motion), translate 160ms ease;
+  transform: translate(calc(var(--slot) * var(--spread) * 100%), calc(var(--depth) * 1.4%))
+    rotate(var(--tilt)) scale(calc(1 - var(--depth) * .136));
+  transition: transform 210ms cubic-bezier(.18, .74, .24, 1), opacity 150ms ease;
   cursor: grab;
 }
 .reel button[inert] { pointer-events: none }
@@ -304,8 +311,8 @@ h2 a:hover { color: var(--signal) }
   inset: 0;
   border-radius: inherit;
   background: #120f14;
-  opacity: calc(var(--depth) * .24);
-  transition: opacity var(--inline-motion);
+  opacity: calc(var(--depth) * .146);
+  transition: opacity 155ms ease;
 }
 .reel :deep(img) { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none }
 .reel :deep(.placeholder) { display: none }
@@ -324,15 +331,9 @@ h2 a:hover { color: var(--signal) }
 }
 .dragging, .dragging .reel button { cursor: grabbing }
 .dragging .reel button, .dragging .reel button::after { transition: none }
-.controls { top: 89.8%; display: flex; align-items: center; gap: 7px; cursor: auto }
-.controls button { width: 36px; height: 34px; border-radius: 50% }
-.controls button:disabled { opacity: .26 }
-.controls span { color: #e9ded4; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums }
-.controls strong { color: var(--cream) }
 @media (hover: hover) {
-  .showcase:not(.dragging) .reel button[aria-pressed=false]:hover { translate: 0 -3px }
-  .showcase:not(.dragging) .reel button[aria-pressed=false]:hover::after { opacity: .06 }
-  .controls button:enabled:hover, .copy button:hover { color: var(--coral) }
+  .showcase:not(.dragging) .reel button:hover::after { opacity: 0 }
+  .copy button:hover { color: var(--coral) }
   .festival-actions :deep(.film-queue:hover) { background: #ffe1cc }
   .favorite:hover { background: #fff7ed36 }
 }
@@ -340,12 +341,13 @@ h2 a:hover { color: var(--signal) }
   .festival-actions :deep(.film-queue), .favorite { height: 44px }
   .favorite { width: 44px }
 }
+@container festival (max-width: 610px) {
+  .showcase { --poster: min(12.5cqw, 72px); --spread: 1.025 }
+}
 @container festival (max-width: 529px) {
   .showcase {
     --cap: 17px;
     --inset: 4.5cqw;
-    --center: 74%;
-    --poster: min(15.9cqw, 55px);
     height: 180px;
   }
   .festival-heading { gap: 7px }
@@ -358,9 +360,12 @@ h2 a:hover { color: var(--signal) }
   .copy button { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere }
   .compact { display: block }
   .copy .compact { font-size: clamp(11px, 3.45cqw, 14px); margin-top: 5px }
-  .metadata, .hook, .controls button { display: none }
-  .reel { top: 34% }
-  .controls { top: 63% }
-  .controls span { font-size: 11px }
+  .metadata, .hook { display: none }
+}
+@container festival (max-width: 440px) {
+  .showcase { --poster: clamp(min(44px, 15.5cqw), 14.5cqw, 62px); --spread: .98 }
+}
+@container festival (max-width: 310px) {
+  .showcase { --spread: .9; --gutter: 8px }
 }
 </style>

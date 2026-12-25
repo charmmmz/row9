@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight } from '@lucide/vue'
 import { badge, progress, title, type Film, type Section } from './api'
 import Poster from './Poster.vue'
 import FilmCollection from './FilmCollection.vue'
+import DiscoverSectionLink from './DiscoverSectionLink.vue'
 
-const props = defineProps<{ section: Section; list: boolean }>()
-const emit = defineEmits<{ details: [film: Film] }>()
-const selected = ref('')
+const props = defineProps<{ section: Section; list: boolean; offset?: number }>()
+const emit = defineEmits<{ details: [film: Film]; leave: [offset: number] }>()
+const selected = defineModel<string>('selected', { default: '' })
 const summary = (film: Film) => [film.year, props.section.id === 'saved' ? (film.type === 'TV' ? '剧集' : '电影') : badge(film)]
   .filter(Boolean).join(' · ')
 function listSummary(film: Film) {
@@ -29,10 +30,14 @@ function updateEdges() {
 
 const resize = new ResizeObserver(updateEdges)
 onMounted(() => {
+  if (props.offset && !props.list) rail.value?.scrollTo({ left: props.offset, behavior: 'instant' })
   resize.observe(rail.value!)
   updateEdges()
 })
-onUnmounted(() => resize.disconnect())
+onBeforeUnmount(() => {
+  if (rail.value && !props.list) emit('leave', rail.value.scrollLeft)
+  resize.disconnect()
+})
 watch(() => props.section.items.length, updateEdges, { flush: 'post' })
 
 function turnPage(direction: -1 | 1) {
@@ -67,7 +72,7 @@ function focusPoster(index: number) {
 <template>
   <section class="recents" :aria-label="section.title">
     <div class="block-title">
-      <h2>{{ section.title }}</h2>
+      <h2><DiscoverSectionLink :section="section" /></h2>
       <small v-if="section.subtitle" class="related-title" :title="section.subtitle">
         {{ section.subtitle }}
       </small>
