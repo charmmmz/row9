@@ -683,6 +683,8 @@ struct CompanionReply: Decodable {
 final class CompanionSession {
     let api: NastoolAPIClient
     let watchLater: WatchLaterStore
+    let playback: PlaybackStore
+    var canViewPlayback: Bool { can("探索") && can("我的媒体库") }
     let filmLogos = FilmLogoCache()
     private(set) var canWatchLater = false
     let favorites = FilmFavorites()
@@ -726,6 +728,7 @@ final class CompanionSession {
     init(api: NastoolAPIClient) {
         self.api = api
         watchLater = WatchLaterStore(api: api)
+        playback = PlaybackStore(api: api)
         homeLayout = HomeLayoutStore(api: api)
     }
 

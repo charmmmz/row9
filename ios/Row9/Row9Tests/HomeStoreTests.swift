@@ -1240,10 +1240,11 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(PlaybackDisplay.progressValue(for: makePlaybackSession(progress: 145)), 1)
     }
 
-    func testPlaybackDisplayPrefersServerSubtitleForTimeText() {
-        let session = makePlaybackSession(subtitle: "12:00 / 52:00", positionSeconds: 120, durationSeconds: 600)
+    func testPlaybackDisplaySeparatesEpisodeSubtitleFromTime() {
+        let session = makePlaybackSession(subtitle: "S01E02", positionSeconds: 120, durationSeconds: 600)
 
-        XCTAssertEqual(PlaybackDisplay.timeText(for: session), "12:00 / 52:00")
+        XCTAssertEqual(PlaybackDisplay.detailText(for: session), "S01E02")
+        XCTAssertEqual(PlaybackDisplay.timeText(for: session), "2:00 / 10:00")
     }
 
     func testPlaybackDisplayFormatsDurationFallback() {

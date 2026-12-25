@@ -166,9 +166,9 @@ class SpeedLimiter:
         """
         if mediaserver_type != self.mediaserver.get_type():
             return
-        playing_sessions = self.mediaserver.get_playing_sessions()
         limit_flag = False
         if mediaserver_type == MediaServerType.EMBY:
+            playing_sessions = self.mediaserver.get_playing_sessions()
             total_bit_rate = 0
             for session in playing_sessions:
                 if not SecurityHelper.allow_access(self.unlimited_ips, session.get("RemoteEndPoint")) \

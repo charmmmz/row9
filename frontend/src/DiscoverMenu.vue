@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
 import { Heart, ListPlus, Settings } from '@lucide/vue'
+import { allowed, request, session } from './api'
+import NowPlaying, { type Playback } from './NowPlaying.vue'
 import { canUseWatchLater } from './watchLater'
 
 const emit = defineEmits<{ draw: []; open: [] }>()
@@ -9,6 +12,20 @@ const route = useRoute()
 const profile = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const open = ref(false)
+const canViewPlayback = allowed('探索') && allowed('我的媒体库')
+const { data, isError, isStale, refetch } = useQuery({
+  queryKey: ['now-playing', session.scope],
+  queryFn: ({ signal }) => request<{ items: Playback[] }>('discover/playing', signal),
+  enabled: canViewPlayback,
+  staleTime: 5000,
+  gcTime: 0,
+  retry: false,
+  refetchOnWindowFocus: true,
+  refetchInterval: query => query.state.data?.items.length && !query.state.error ? 30_000 : false,
+})
+const sessions = computed(() => canViewPlayback && !isError.value ? data.value?.items ?? [] : [])
+const playing = computed(() => sessions.value.some(item => item.state === 'playing'))
+const status = computed(() => playing.value ? '正在播放' : '已暂停')
 
 function outside(event: Event) {
   if (!profile.value?.contains(event.target as Node)) open.value = false
@@ -30,6 +47,7 @@ watch(() => route.fullPath, () => { open.value = false })
 watch(open, (show, _, cleanup) => {
   if (!show) return
   emit('open')
+  if (canViewPlayback && isStale.value) void refetch({ cancelRefetch: false })
   document.addEventListener('pointerdown', outside)
   document.addEventListener('focusin', outside)
   cleanup(() => {
@@ -50,11 +68,14 @@ watch(open, (show, _, cleanup) => {
     </button>
     <div class="personal" ref="profile" @keydown.esc.stop.prevent="close"
       @keydown.down.prevent="navigate(1)" @keydown.up.prevent="navigate(-1)">
-      <button ref="trigger" aria-label="99 个人菜单" title="99 个人菜单" :aria-expanded="open"
+      <button ref="trigger" :aria-label="sessions.length ? '99 个人菜单，' + status : '99 个人菜单'"
+        :title="sessions.length ? status : '99 个人菜单'" :aria-expanded="open"
         aria-controls="personal-links" @click="open = !open">
         <img width="40" height="40" alt="" :src="'/static/img/row9/99.webp'" />
+        <span v-if="sessions.length" class="wave" :class="{ playing }" aria-hidden="true"><i/><i/><i/></span>
       </button>
-      <div v-show="open" id="personal-links" @click="open = false">
+      <div v-show="open" id="personal-links" :class="{ 'with-playback': sessions.length }" @click="open = false">
+        <NowPlaying v-if="open && sessions.length" :items="sessions" @click.stop />
         <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
           :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
           <ListPlus />我的待播
@@ -75,13 +96,40 @@ button { width: 44px; height: 44px; border-radius: 50% }
 .draw svg { overflow: visible; transform: rotate(-16deg) }
 .draw:hover { color: var(--ink) }
 .personal { position: relative; display: flex }
-.personal img {
+.personal button { position: relative }
+.personal button img {
   background: #d4a675;
   border-radius: 50%;
   outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   outline-offset: -1px;
 }
 .personal button:is(:hover, [aria-expanded=true]) img { outline: 2px solid var(--signal) }
+.wave {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--paper);
+  background: var(--signal);
+}
+.wave i { width: 2px; height: 10px; border-radius: 1px; background: var(--paper) }
+.wave i:first-child { transform: scaleY(.55) }
+.wave i:last-child { transform: scaleY(.7) }
+@media (prefers-reduced-motion: no-preference) {
+  .wave.playing i { animation: equalizer .88s ease-in-out infinite alternate }
+  .wave.playing i:nth-child(2) { animation-duration: .68s; animation-delay: -.6s }
+  .wave.playing i:last-child { animation-duration: .78s; animation-delay: -.3s }
+}
+@keyframes equalizer {
+  from { transform: scaleY(.35) }
+  to { transform: scaleY(1) }
+}
 #personal-links {
   position: absolute;
   top: calc(100% + 9px);
@@ -93,6 +141,12 @@ button { width: 44px; height: 44px; border-radius: 50% }
   border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: 0 10px 36px #0002;
+}
+#personal-links.with-playback {
+  width: min(316px, 100vw - 2 * var(--edge));
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 a {
   display: flex;

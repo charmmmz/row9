@@ -32,10 +32,36 @@ final class PlaybackStoreTests: XCTestCase {
         XCTAssertNil(store.errorMessage)
     }
 
+    func testBadgeFollowsAllSessionsAndClearsWhenPlaybackEnds() async {
+        let api = PlaybackAPISpy()
+        let store = PlaybackStore(api: api)
+        let paused = MobilePlaybackSession(sessionID: "tv", title: "Arrival", state: "paused")
+        let playing = MobilePlaybackSession(sessionID: "pad", title: "The Sting", state: "playing")
+        api.sessions = [paused, playing]
+        await store.load()
+        XCTAssertTrue(store.isPlaying)
+        XCTAssertEqual(store.sessions.count, 2)
+
+        api.sessions = [paused]
+        await store.load(ifStale: true)
+        XCTAssertTrue(store.isPlaying)
+        await store.load()
+        XCTAssertFalse(store.isPlaying)
+        XCTAssertEqual(store.sessions, [paused])
+
+        api.sessions = [MobilePlaybackSession(sessionID: "tv", title: "Arrival", state: "stopped")]
+        await store.load()
+        XCTAssertFalse(store.isPlaying)
+        XCTAssertTrue(store.sessions.isEmpty)
+    }
+
     func testLoadPlaybackStoresErrors() async {
         let api = PlaybackAPISpy()
-        api.error = URLError(.notConnectedToInternet)
         let store = PlaybackStore(api: api)
+        api.sessions = [MobilePlaybackSession(sessionID: "tv", title: "Arrival", state: "playing")]
+        await store.load()
+        XCTAssertTrue(store.isPlaying)
+        api.error = URLError(.notConnectedToInternet)
 
         await store.load()
 

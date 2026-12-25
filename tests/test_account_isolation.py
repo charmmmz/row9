@@ -634,6 +634,27 @@ class AccountIsolation(TestCase):
         self.assertEqual(self.mobile(url, self.token("viewer"), item_id="12", user_id="a")["code"], 0)
         self.server.add_to_continue_watching.assert_called_once_with(user_id="b", item_id="12")
 
+    def test_jellyfin_playing_is_private_on_web_and_mobile(self):
+        path = "/api/web/discover/playing"
+        self.profiles.assign(self.b.account_key, "b")
+        self.server.get_playing_sessions.return_value = [
+            {"UserId": "a", "NowPlayingItem": {"Name": "Private"}},
+            {"UserId": "b", "Id": "private-session", "UserName": "Bob", "Client": "TV",
+             "PlayState": {"IsPaused": True}, "NowPlayingItem": {"Name": "Mine", "Id": "abc"}},
+        ]
+        with patch("app.mediaserver.MediaServer", return_value=self.server):
+            self.assertEqual(self.anonymous.get(path).json["items"], [])
+            self.server.get_playing_sessions.assert_not_called()
+            result = self.viewer.get(path)
+            item, = result.json["items"]
+            self.assertEqual((item["state"], item["title"]), ("paused", "Mine"))
+            self.assertEqual(item["image"], "/mediaserver/image?item_id=abc&image_type=Primary")
+            self.assertNotIn("private-session", result.text)
+            self.assertNotIn("Bob", result.text)
+            self.assertIn("no-store", result.headers["Cache-Control"])
+            mobile, = self.mobile("mobile/playback/now", self.token("viewer"))["result"]
+            self.assertEqual((mobile["server"], mobile["title"]), ("jellyfin", "Mine"))
+
     def test_mobile_now_playing_never_includes_other_sessions(self):
         self.config["media"]["media_server"] = "emby"
         self.server.get_type.return_value = MediaServerType.EMBY

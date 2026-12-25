@@ -73,6 +73,7 @@ private struct CinemaWorkspace: View {
     let api: NastoolAPIClient
     @State private var selected: AppTab = .home
     @State private var settings = false
+    @State private var profileTab: AppTab?
     @State private var collections: [AppTab: CollectionPage] = [:]
     @State private var recommendations: ForYouStore
     @State private var inbox: ReviewInbox
@@ -84,6 +85,10 @@ private struct CinemaWorkspace: View {
     @FocusState private var searchFocused: Bool
     @Environment(\.horizontalSizeClass) private var widthClass
     @Environment(\.scenePhase) private var scenePhase
+
+    private var showPlayback: Bool {
+        companion.canViewPlayback && !companion.playback.sessions.isEmpty
+    }
 
     init(api: NastoolAPIClient, username: String) {
         self.api = api
@@ -137,6 +142,16 @@ private struct CinemaWorkspace: View {
                 while companion.hasInbox && !Task.isCancelled {
                     await companion.syncBadge()
                     do { try await Task.sleep(for: .seconds(45)) } catch { return }
+                }
+            }
+            .task(id: scenePhase == .active && companion.canViewPlayback) {
+                guard scenePhase == .active, companion.canViewPlayback else { return }
+                await companion.playback.load()
+            }
+            .task(id: scenePhase == .active && showPlayback) {
+                while scenePhase == .active && showPlayback && !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    await companion.playback.load(ifStale: true)
                 }
             }
     }
@@ -243,18 +258,8 @@ private struct CinemaWorkspace: View {
     }
 
     private func profileMenu(for tab: AppTab) -> some View {
-        Menu {
-            if companion.canWatchLater {
-                Button("我的待播", systemImage: "text.badge.plus") { collections[tab] = .watchLater }
-                    .accessibilityIdentifier("\(tab.rawValue).watchLater")
-            }
-            if companion.canFavorite {
-                Button("我的收藏", systemImage: "heart") { collections[tab] = .favorites }
-                    .accessibilityIdentifier("\(tab.rawValue).favorites")
-            }
-            if companion.canWatchLater || companion.canFavorite { Divider() }
-            Button("设置", systemImage: "slider.horizontal.3") { settings = true }
-                .accessibilityIdentifier("workspace.settings")
+        Button {
+            profileTab = tab
         } label: {
             // iOS 27 clips taller portraits while the toolbar menu closes.
             Image("Row9Portrait").renderingMode(.original).resizable().scaledToFill()
@@ -263,16 +268,77 @@ private struct CinemaWorkspace: View {
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(Cinema.ink.opacity(0.14), lineWidth: 0.5))
                 .frame(width: 44, height: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if showPlayback { PlaybackBadge(playing: companion.playback.isPlaying) }
+                }
                 .contentShape(Rectangle())
         }
         // Keep the full hit area and the original toolbar inset on every tab.
-        .menuStyle(.button)
         .buttonStyle(.plain)
         .fixedSize()
         .padding(.horizontal, 6)
-        .menuOrder(.fixed)
         .accessibilityIdentifier("\(tab.rawValue).profile")
         .accessibilityLabel("99 个人菜单")
+        .accessibilityValue(showPlayback ? (companion.playback.isPlaying ? "正在播放" : "已暂停") : "")
+        .popover(isPresented: Binding(
+            get: { profileTab == tab },
+            set: { if !$0 { profileTab = nil } }
+        ), arrowEdge: .top) {
+            let content = profileContent(for: tab)
+            ViewThatFits(in: .vertical) {
+                content.fixedSize(horizontal: false, vertical: true)
+                ScrollView { content }
+            }
+            .frame(width: showPlayback ? 300 : 186)
+            .presentationBackground(Cinema.surface)
+            .presentationCompactAdaptation(.popover)
+            .task {
+                if companion.canViewPlayback { await companion.playback.load(ifStale: true) }
+            }
+        }
+    }
+
+    private func profileContent(for tab: AppTab) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showPlayback {
+                PlaybackMenu(sessions: companion.playback.sessions, api: api)
+                Divider().padding(.bottom, 4)
+            }
+            if companion.canWatchLater {
+                Button("我的待播", systemImage: "text.badge.plus") {
+                    profileTab = nil
+                    collections[tab] = .watchLater
+                }
+                .accessibilityIdentifier("\(tab.rawValue).watchLater")
+            }
+            if companion.canFavorite {
+                Button("我的收藏", systemImage: "heart") {
+                    profileTab = nil
+                    collections[tab] = .favorites
+                }
+                .accessibilityIdentifier("\(tab.rawValue).favorites")
+            }
+            if companion.canWatchLater || companion.canFavorite { Divider().padding(.vertical, 4) }
+            Button("设置", systemImage: "slider.horizontal.3") {
+                profileTab = nil
+                settings = true
+            }
+            .accessibilityIdentifier("workspace.settings")
+        }
+        .buttonStyle(ProfileActionStyle())
+        .foregroundStyle(Cinema.ink)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+
+    private struct ProfileActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.body)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.5 : 1)
+        }
     }
 
     @ViewBuilder private func page(_ tab: AppTab) -> some View {

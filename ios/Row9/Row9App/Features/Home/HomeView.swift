@@ -2,13 +2,12 @@ import SwiftUI
 import UIKit
 
 typealias HomeViewAPI = HomeAPI & HomeFeaturedAPI & HomeDetailAPI
-    & PlaybackAPI & ForYouAPI & AuthenticatedImageAPI
+    & ForYouAPI & AuthenticatedImageAPI
 
 private enum HomeDestination: Hashable {
     case lineup(start: String)
     case continueWatching
     case festival(start: String)
-    case playback
     case explore
     case saved
 }
@@ -49,7 +48,6 @@ struct HomeView: View {
     @State private var charts = DiscoveryChartStore()
     @State private var featuredStore: HomeFeaturedStore
     let forYouStore: ForYouStore
-    @State private var playbackStore: PlaybackStore
     @State private var pullingToRefresh = false
     @State private var selectedItem: MediaDetailItem?
     @State private var destination: HomeDestination?
@@ -79,7 +77,6 @@ struct HomeView: View {
         _store = State(initialValue: HomeStore(api: api))
         _featuredStore = State(initialValue: HomeFeaturedStore(api: api))
         forYouStore = recommendations ?? ForYouStore(api: api)
-        _playbackStore = State(initialValue: PlaybackStore(api: api))
         self.detailAPI = api
         self.authenticatedImageAPI = api
         self.imageBaseURL = imageBaseURL
@@ -106,7 +103,7 @@ struct HomeView: View {
     @ViewBuilder var body: some View {
         if let issue = companion?.initialConnectionIssue, store.errorMessage != nil,
            store.items.isEmpty, forYouStore.lineup.isEmpty, forYouStore.inProgress.isEmpty,
-           forYouStore.festival == nil, featuredStore.movie == nil, playbackStore.sessions.isEmpty {
+           forYouStore.festival == nil, featuredStore.movie == nil {
             ServerUnavailableView(issue: issue)
         } else {
             feed
@@ -158,14 +155,6 @@ struct HomeView: View {
                 }
 
                 ForEach(shelves, id: \.self) { shelf in homeShelf(shelf) }
-                if !playbackStore.sessions.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HomeSectionButton(title: "正在播放") { destination = .playback }
-                            .accessibilityIdentifier("playback.all")
-                        CurrentPlaybackSection(sessions: playbackStore.sessions, imageBaseURL: imageBaseURL)
-                    }
-                    .padding(.horizontal)
-                }
 
                 exploreSection { destination = .explore }
             }
@@ -194,7 +183,7 @@ struct HomeView: View {
             await forYouStore.reload()
             if forYouStore.lineup.isEmpty { await featuredStore.reloadCurrent() }
             if usesLegacyExplore { await store.loadInitial() } else { await refreshCharts() }
-            await playbackStore.load()
+            if let companion, companion.canViewPlayback { await companion.playback.load() }
             await preferences
         }
         .task(id: logoTargets, priority: .utility) {
@@ -205,7 +194,6 @@ struct HomeView: View {
             do { try await Task.sleep(for: .milliseconds(1800)) } catch { return }
             await companion.filmLogos.preload(targets, using: companion.api)
         }
-        .task { await playbackStore.load() }
         .task {
             await forYouStore.loadIfNeeded()
             if forYouStore.lineup.isEmpty { await featuredStore.loadIfNeeded() }
@@ -319,7 +307,7 @@ struct HomeView: View {
         case .lineup: forYouStore.lineupTitle
         case .continueWatching: "继续观看"
         case .festival: "本周影展"
-        case .playback: "正在播放"
+        case .saved: HomeShelf.saved.title
         case .explore: companion?.charts.isEmpty == false ? "榜单" : "探索"
         }
     }
@@ -339,9 +327,6 @@ struct HomeView: View {
             } else {
                 ContentUnavailableView("暂无影展影片", systemImage: "film")
             }
-        case .playback:
-            CurrentPlaybackSection(sessions: playbackStore.sessions, imageBaseURL: imageBaseURL)
-                .padding(.horizontal)
         case .explore:
             exploreSection(openAll: nil)
         case .saved:
@@ -463,142 +448,6 @@ struct HomeView: View {
         }
     }
 
-}
-
-private struct CurrentPlaybackSection: View {
-    let sessions: [MobilePlaybackSession]
-    let imageBaseURL: URL?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(sessions) { session in
-                CurrentPlaybackRow(session: session, imageBaseURL: imageBaseURL)
-
-                if session.id != sessions.last?.id {
-                    Divider()
-                        .padding(.leading, 74)
-                }
-            }
-        }
-        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.secondary.opacity(0.12), lineWidth: 1)
-        )
-    }
-}
-
-private struct CurrentPlaybackRow: View {
-    let session: MobilePlaybackSession
-    let imageBaseURL: URL?
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            HomeRemoteImage(
-                path: session.imagePath,
-                baseURL: imageBaseURL,
-                contentMode: .fit
-            )
-            .aspectRatio(HomePosterLayout.posterAspectRatio, contentMode: .fit)
-            .frame(width: 54)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(session.title.isEmpty ? "正在播放" : session.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-
-                    Spacer(minLength: 8)
-
-                    Label(PlaybackDisplay.stateText(for: session), systemImage: PlaybackDisplay.stateIcon(for: session))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .labelStyle(.titleAndIcon)
-                        .lineLimit(1)
-                }
-
-                Text(PlaybackDisplay.detailText(for: session))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                ProgressView(value: PlaybackDisplay.progressValue(for: session))
-                    .tint(.accentColor)
-
-                Text(PlaybackDisplay.timeText(for: session))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
-        }
-        .padding(12)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-enum PlaybackDisplay {
-    static func progressValue(for session: MobilePlaybackSession) -> Double {
-        min(1, max(0, session.progress / 100))
-    }
-
-    static func detailText(for session: MobilePlaybackSession) -> String {
-        [
-            session.user,
-            session.device,
-            session.client
-        ]
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
-        .joined(separator: " / ")
-    }
-
-    static func timeText(for session: MobilePlaybackSession) -> String {
-        if let subtitle = session.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !subtitle.isEmpty {
-            return subtitle
-        }
-
-        guard session.durationSeconds > 0 else {
-            return "\(Int(session.progress.rounded()))%"
-        }
-
-        return "\(format(seconds: session.positionSeconds)) / \(format(seconds: session.durationSeconds))"
-    }
-
-    static func stateText(for session: MobilePlaybackSession) -> String {
-        switch session.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "paused", "pause":
-            return "暂停"
-        case "idle", "stopped", "stop":
-            return "停止"
-        default:
-            return "播放"
-        }
-    }
-
-    static func stateIcon(for session: MobilePlaybackSession) -> String {
-        switch session.state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "paused", "pause":
-            return "pause.fill"
-        case "idle", "stopped", "stop":
-            return "stop.fill"
-        default:
-            return "play.fill"
-        }
-    }
-
-    private static func format(seconds: Int) -> String {
-        let safeSeconds = max(0, seconds)
-        let hours = safeSeconds / 3600
-        let minutes = (safeSeconds % 3600) / 60
-        let remainingSeconds = safeSeconds % 60
-
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
-        }
-        return String(format: "%d:%02d", minutes, remainingSeconds)
-    }
 }
 
 enum HomeFeaturedHeroLayout {

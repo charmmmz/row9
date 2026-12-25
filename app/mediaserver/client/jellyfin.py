@@ -738,7 +738,14 @@ class Jellyfin(_IMediaClient):
         }
 
     def get_playing_sessions(self):
-        """
-        获取正在播放的会话
-        """
-        pass
+        if not self._host or not self._apikey:
+            return []
+        try:
+            response = requests.get(self._host + "Sessions", headers=self.auth_headers(self._apikey),
+                                    timeout=(2, 3), allow_redirects=False)
+            sessions = response.json() if response.status_code == 200 else []
+        except (requests.RequestException, ValueError):
+            return []
+        if not isinstance(sessions, list):
+            return []
+        return [s for s in sessions if isinstance(s, dict) and s.get("NowPlayingItem")]

@@ -1,12 +1,41 @@
 # -*- coding: utf-8 -*-
 
 from unittest import TestCase
+from unittest.mock import patch
 from pathlib import Path
 
 from app.mobile_playback import build_mobile_playback, normalize_emby_session
 
 
 class MobilePlaybackTest(TestCase):
+    def test_jellyfin_sessions_use_headers_and_only_matching_viewer(self):
+        from app.mediaserver.client.jellyfin import Jellyfin
+        with patch.object(Jellyfin, "get_admin_user", return_value="admin"), \
+                patch("app.mediaserver.client.jellyfin.requests.get") as get:
+            client = Jellyfin({"host": "https://jellyfin.invalid", "api_key": "test-key"})
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = [
+                {"UserId": "abc-def", "NowPlayingItem": {"Name": "Other"}},
+                {"UserId": "aabbccdd-0000-1122-3344-0123456789ab",
+                 "NowPlayingItem": {"Id": "bad&key=1", "Name": "My film"}},
+            ]
+            class Server:
+                get_playing_sessions = client.get_playing_sessions
+
+                @staticmethod
+                def get_type():
+                    return "Jellyfin"
+
+            server = Server()
+            result = build_mobile_playback(server, user_id="AABBCCDD0000112233440123456789AB")
+            row, = result["result"]
+            self.assertEqual((row["title"], row["server"], row["image"]), ("My film", "jellyfin", ""))
+            get.assert_called_once_with("https://jellyfin.invalid/Sessions", headers=client.auth_headers("test-key"),
+                                        timeout=(2, 3), allow_redirects=False)
+            self.assertFalse(build_mobile_playback(server, user_id="abcdef")["result"])
+            get.return_value.status_code = 503
+            self.assertEqual(client.get_playing_sessions(), [])
+
     def test_emby_session_normalizes_progress_percent_and_title(self):
         session = {
             "Id": "session-1",

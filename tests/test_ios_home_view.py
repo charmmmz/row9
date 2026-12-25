@@ -83,7 +83,10 @@ class IOSHomeViewSourceTest(TestCase):
         self.assertIn('Image("Row9Portrait")', menu)
         self.assertRegex(menu, r'if companion\.canWatchLater \{\s*Button\("我的待播"')
         self.assertRegex(menu, r'if companion\.canFavorite \{\s*Button\("我的收藏"')
-        self.assertIn('Button("设置", systemImage: "slider.horizontal.3") { settings = true }', menu)
+        self.assertRegex(menu, r'Button\("设置", systemImage: "slider.horizontal.3"\) \{\s*profileTab = nil\s*settings = true')
+        self.assertIn("PlaybackBadge(playing: companion.playback.isPlaying)", menu)
+        self.assertIn("PlaybackMenu(sessions: companion.playback.sessions", menu)
+        self.assertIn(".presentationCompactAdaptation(.popover)", menu)
 
     def test_for_you_draw_uses_preferences_and_three_hidden_tickets(self):
         screen = (HOME_DIR / "TonightDraw.swift").read_text(encoding="utf-8")

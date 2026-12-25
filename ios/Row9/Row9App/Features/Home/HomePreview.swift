@@ -263,25 +263,5 @@ private struct PreviewHomeAPI: HomeViewAPI {
             )
         }
     }
-
-    func fetchCurrentPlayback() async throws -> MobilePlaybackResponse {
-        MobilePlaybackResponse(
-            code: 0,
-            result: [
-                MobilePlaybackSession(
-                    server: "emby",
-                    sessionID: "preview",
-                    user: "Charm",
-                    device: "Living Room",
-                    client: "Emby",
-                    title: "The Electric State",
-                    subtitle: "18:23 / 01:42:00",
-                    state: "playing",
-                    progress: 18.0,
-                    imagePath: nil
-                )
-            ]
-        )
-    }
 }
 #endif

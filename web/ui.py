@@ -44,6 +44,7 @@ from web.backend.film_detail import catalog, holdings, inspect_streams
 from web.backend.logo_warmup import ready_logos
 from web.backend.film_search import add_library, add_subscriptions, add_task_identity, search_films
 from app.viewing_profiles import ViewingProfiles
+from app.mobile_playback import playback_sessions
 from app.watch_later import REVOKE_PENDING, revoke_stale
 from web.security import account_key, is_admin, login_required as token_required, request_user
 from web.backend.companion import download_locations, enrich_results, shelf_spec
@@ -285,6 +286,17 @@ def discover():
     # Keep the ranking, feedback scope and hidden-item filtering of the existing page.
     data = WebAction.get_for_you({"limit": 10})
     return result(data, "sections", "personalized")
+
+
+@ui.get("/api/web/discover/playing")
+@access(DISCOVER)
+def discover_playing():
+    if LIBRARY not in permissions(current_user):
+        return {"msg": "没有访问权限"}, 403
+    viewer = ViewingProfiles().resolve(account_key())
+    fields = ("title", "subtitle", "device", "client", "state", "position_seconds", "duration_seconds", "image")
+    items = playback_sessions(user_id=viewer.media_user)
+    return {"items": [{k: item[k] for k in fields} for item in items]}, 200, {"Cache-Control": "private, no-store"}
 
 
 @ui.post("/api/web/discover/logos")
