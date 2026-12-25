@@ -20,8 +20,10 @@ export function useDiscoverySettings() {
     mutationKey: prefsKey,
     mutationFn: (values: Record<string, unknown>) =>
       request<DiscoverySettings>('discover/preferences', undefined, values),
-    onSuccess: (data) => {
+    onSuccess: (data, { action }) => {
       cache.setQueryData(prefsKey, data)
+      if (action === 'save' || action === 'unsave')
+        cache.invalidateQueries({ queryKey: ['following', 'agenda'] })
     },
   })
   const busy = computed(() => !!count.value || write.isPending.value)

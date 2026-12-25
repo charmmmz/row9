@@ -35,6 +35,7 @@ struct CompanionFilm: Decodable, Identifiable {
     let task: FilmJob?
     let pending: Bool?
     var calendarNote: String?
+    var releaseSchedule: MovieReleaseSchedule?
     var weekday: String?
     var rating: HomeMediaRating?
     var favoriteKey: String? {

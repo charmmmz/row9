@@ -14,6 +14,7 @@ from sqlalchemy.orm import scoped_session, sessionmaker, Session
 
 from app.db.models import Base, BaseMedia, MEDIASYNCITEMS, RSSMOVIES, RSSTVS, RSSTVEPISODES, RSSHISTORY
 from app.helper.db_helper import DbHelper
+from app.media import Media
 from app.media.tmdbv3api.as_obj import AsObj
 from app.rss import Rss
 from app.subscribe import Subscribe
@@ -392,6 +393,46 @@ class FollowingTest(TestCase):
         with patch.object(calendar_feed, "language", return_value="other"):
             self.assertTrue(read()["pending"])
             self.assertFalse(read()["events"])
+
+    def test_tmdb_heat_is_independent_of_rating_and_missing_values_are_neutral(self):
+        info = {"id": 42, "title": "Film", "vote_average": 9}
+        cards = Media._Media__dict_tmdbinfos(
+            [AsObj(**info, popularity=value) for value in (42.75, None, float("nan"), -1)], MediaType.MOVIE)
+        self.assertEqual([card["popularity"] for card in cards], [42.75, 0, 0, 0])
+        self.assertEqual({card["vote"] for card in cards}, {9})
+
+    def test_feature_order_precedes_heat_and_is_independent_of_source_order(self):
+        def movie(mid, popularity, **extra):
+            return dict(type="MOV", key=f"MOV:{mid}", n=0, date="2026-01-30", name="数字发行",
+                        backdrop="/art", popularity=popularity, **extra)
+        rows = [movie(3, 8), movie(2, 8), movie(1, 1, subscribed=True), movie(4, 12, local=True),
+                movie(5, 2), movie(6, 9), dict(movie(7, 50), backdrop=""),
+                dict(movie(8, 18), type="TV", key="TV:8", name="Episode")]
+        for events in (rows, list(reversed(rows))):
+            following.rank_features(events, {"MOV:5", "MOV:4"})
+            ordered = sorted((r for r in events if "feature_rank" in r), key=lambda r: r["feature_rank"])
+            self.assertEqual([r["key"] for r in ordered],
+                             ["MOV:1", "MOV:5", "MOV:6", "MOV:2", "MOV:3", "TV:8", "MOV:4"])
+
+    def test_calendar_retains_popularity_and_out_of_window_releases(self):
+        _, media = self.calendar_fixture()
+        card = media.get_tmdb_discover.return_value[0]
+        card.update(popularity=42.75, backdrop="https://image.tmdb.org/t/p/original/film.jpg")
+        media.get_tmdb_movie_release_dates.return_value.results[1]["release_dates"].append(
+            {"type": 3, "release_date": "2025-07-04"})
+        calendar_feed.refresh_calendar()
+        media.reset_mock()
+        saved = following.agenda(discover=True, follow=False)
+        self.assertEqual(saved["releases"]["42"]["US"]["影院上映"], "2025-07-04")
+        self.assertEqual(saved["releases"]["42"]["GLOBAL"]["数字发行"], "2026-01-28")
+        self.assertEqual({e["popularity"] for e in saved["events"]}, {42.75})
+        self.assertTrue(all(e["date"] >= saved["start"] for e in saved["events"]))
+        self.assertEqual(set(following.agenda(discover=False, follow=True)["releases"]), {"11"})
+        self.login("探索")
+        public = self.client.get("/api/web/following/agenda").json
+        self.assertEqual(set(public["releases"]), {"42"})
+        self.assertEqual(min(row["feature_rank"] for row in public["events"]), 0)
+        self.assertEqual(media.method_calls, [])
 
     def test_agenda_is_local_scoped_and_shared_with_native(self):
         _, media = self.calendar_fixture()

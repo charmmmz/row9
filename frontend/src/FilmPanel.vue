@@ -56,6 +56,7 @@ import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
 import DownloadRing from './DownloadRing.vue'
 import FilmRules from './FilmRules.vue'
+import FilmReleaseTimeline from './FilmReleaseTimeline.vue'
 import FilmFiles from './FilmFiles.vue'
 import FilmTasks from './FilmTasks.vue'
 import DiscoveryCredits from './DiscoveryCredits.vue'
@@ -461,7 +462,10 @@ function finishSwipe(e: TouchEvent) {
       <p v-if="searchError || controlError" role="alert" class="fd-warning">
         {{ searchError || controlError }}
       </p>
-      <p v-if="seed.calendarNote && !manage && (half || tab === '概览' || tab === '季集')
+      <FilmReleaseTimeline v-if="seed.releaseSchedule && !tv" v-show="!manage && (half || tab === '概览')"
+        :schedule="seed.releaseSchedule" :subscribed="followData ? !!currentSub : undefined"
+        :paused="currentSub?.state === 'P' || currentSub?.state === 'Q'" />
+      <p v-else-if="seed.calendarNote && !manage && (half || tab === '概览' || tab === '季集')
         && (!tv || (season === seed.season && selected === seed.spec_episode))" class="fd-story">
         {{ seed.calendarNote }}
       </p>

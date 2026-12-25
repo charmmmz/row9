@@ -74,7 +74,7 @@ struct SubscriptionsView: View {
             .sheet(item: $detail) { film in
                 if let companion {
                     MovieSheet(session: companion, film: film, initialSection: .calendar(film),
-                               size: film.isTV || film.calendarNote == nil ? .large : .medium)
+                               size: !film.isTV && (film.releaseSchedule != nil || film.calendarNote != nil) ? .medium : .large)
                 }
             }
     }

@@ -143,7 +143,10 @@ struct CalendarMonth: Decodable {
         let film: CompanionFilm
         let date: String
         let name, region, digitalDate: String?
-        private enum CodingKeys: String, CodingKey { case date, name, region, digitalDate = "digital_date" }
+        let featureRank: Int?
+        private enum CodingKeys: String, CodingKey {
+            case date, name, region, digitalDate = "digital_date", featureRank = "feature_rank"
+        }
 
         init(from decoder: Decoder) throws {
             film = try CompanionFilm(from: decoder)
@@ -152,6 +155,7 @@ struct CalendarMonth: Decodable {
             name = try fields.decodeIfPresent(String.self, forKey: .name)
             region = try fields.decodeIfPresent(String.self, forKey: .region)
             digitalDate = try fields.decodeIfPresent(String.self, forKey: .digitalDate)
+            featureRank = try fields.decodeIfPresent(Int.self, forKey: .featureRank)
         }
     }
 
@@ -186,10 +190,39 @@ struct CalendarMonth: Decodable {
     let start, end, updated, nextUpdate: String?
     let stale: Bool?
     let schedules: [String: [Air]]?
+    let releases: [String: MovieReleaseSchedule.Dates]?
     let pending, partial: Bool
     let events: [Listing]
     let searches: [Search]
     let history: [Log]
+}
+
+struct MovieReleaseSchedule: Decodable {
+    typealias Dates = [String: [String: String]]
+    let dates: Dates
+    let region: String
+    let today: String
+    let status: String
+    let activeSubscription: Bool
+
+    var digital: String? { dates["GLOBAL"]?["数字发行"] }
+    func otherDigitalDate(in market: String) -> String? {
+        digital == dates[market]?["数字发行"] ? nil : digital
+    }
+    func nextFormat(in market: String) -> String? {
+        CalendarEntry.formats.first { (dates[market]?[$0] ?? "") >= today }
+    }
+    func dateLabel(_ day: String?, full: Bool = false) -> String {
+        guard let day, let date = BroadcastDay.parse(day) else { return "待定" }
+        let year = full && day.prefix(4) != today.prefix(4) ? "\(day.prefix(4)) 年 " : ""
+        return year + BroadcastDay.label(date)
+    }
+    static func relative(_ raw: String?, today: String, cinema: Bool) -> String {
+        guard let day = BroadcastDay.parse(raw), let origin = BroadcastDay.parse(today),
+              let delta = BroadcastDay.calendar.dateComponents([.day], from: origin, to: day).day else { return "" }
+        if delta < 0 { return cinema ? "已上映" : "已发行" }
+        return delta == 0 ? "今天" : delta == 1 ? "明天" : "\(delta) 天后"
+    }
 }
 
 struct CalendarEntry: Identifiable {
@@ -205,6 +238,11 @@ struct CalendarEntry: Identifiable {
     let status: String
     let subscribed: Bool
     let searched: Bool
+    var featureRank: Int?
+
+    static func featured(_ rows: [Self]) -> Self? {
+        rows.lazy.filter { $0.film.art != nil }.min { ($0.featureRank ?? .max) < ($1.featureRank ?? .max) }
+    }
 
     static func merge(month: CalendarMonth?, scheduled: [ScheduledSubscription], movies: [SubscriptionItem],
                       shows: [SubscriptionItem], kind: String, only: Bool, digitalOnly: Bool,
@@ -242,12 +280,18 @@ struct CalendarEntry: Identifiable {
             let outcome = search?.status == "unmatched" ? "已自动搜索 1 次，暂无匹配资源" : status
             var notes = [label, day, outcome]
             if let digital, !film.isTV {
-                notes.append("全球最早数字发行 " + digital)
+                if digital != day || fallback != "数字发行" { notes.append("全球最早数字发行 " + digital) }
                 if sub?.isPaused == false, let month, digital > month.today { notes.append("届时自动搜索 1 次") }
             }
-            detail.calendarNote = notes.filter { !$0.isEmpty }.joined(separator: " · ")
+            if !film.isTV, let month, let dates = month.releases?[mid], !dates.isEmpty {
+                detail.releaseSchedule = MovieReleaseSchedule(dates: dates, region: market, today: month.today,
+                                                            status: outcome, activeSubscription: sub?.isPaused == false)
+            } else {
+                detail.calendarNote = notes.filter { !$0.isEmpty }.joined(separator: " · ")
+            }
             merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,
-                              subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched")
+                              subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched",
+                              featureRank: listing?.featureRank ?? merged[id]?.featureRank)
         }
         for entry in month?.events ?? [] {
             if let date = BroadcastDay.parse(entry.date) {

@@ -1055,10 +1055,17 @@ def following_agenda():
                 owned = MediaDb.calendar_movies(server.value, ids)
             except SQLAlchemyError as exc:
                 log.warn(f"【日历】暂时无法读取入库状态：{type(exc).__name__}")
-                return data
+                owned = set()
             for event in data["events"]:
                 if event["type"] == "MOV" and event["tmdbid"] in owned:
                     event["local"] = True
+    saved = set()
+    if DISCOVER in rights and data["events"]:
+        try:
+            saved = discover_pages.saved_movie_keys(account_key())
+        except SQLAlchemyError as exc:
+            log.warn(f"【日历】暂时无法读取收藏：{type(exc).__name__}")
+    follow.rank_features(data["events"], saved)
     return data
 
 

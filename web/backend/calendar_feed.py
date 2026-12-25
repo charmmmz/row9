@@ -78,17 +78,26 @@ def movie_dates(payload):
             for (region, kind), day in dates.items()]
 
 
+def timeline(dates):
+    """Keep all confirmed milestones, including those outside the visible calendar window."""
+    result = {}
+    for event in dates:
+        result.setdefault(event["region"], {})[event["name"]] = event["date"]
+    return result
+
+
 def _events(media, card, start, end, dates=None):
     mid, kind = str(card["tmdbid"]), card["type"]
     if not mid.isdigit() or not card.get("title"):
         return []
-    base = dict(key=f"{kind}:{mid}", type=kind, tmdbid=mid, title=card["title"],
+    base = dict(key=f"{kind}:{mid}", type=kind, tmdbid=mid, title=card["title"], popularity=card.get("popularity") or 0,
                 year=card.get("year") or "", original_title=card.get("original_title") or "",
                 image=image_url(card.get("image")) or "", backdrop=image_url(card.get("backdrop"), preview=True) or "")
     if kind == "MOV":
         if dates is None:
             dates = movie_dates(media.get_tmdb_movie_release_dates(mid, refresh=True))
-        return [dict(base, **event) for event in dates if start <= event["date"] <= end]
+        releases = timeline(dates)
+        return [dict(base, releases=releases, **event) for event in dates if start <= event["date"] <= end]
     items = {}
     for ep in _episodes(media, mid, start, end):
         season, number = ep.get("season_number"), ep.get("episode_number")
@@ -228,9 +237,19 @@ def refresh_calendar():
                                       {k: v for k, v in schedules.items() if k not in failed})
             if not events:
                 raise ValueError("public feed unavailable")
+            # Store one copy per movie. Reused events retain their last successful timeline.
+            releases = {}
+            previous = stored.get("releases", {})
+            for event in events:
+                if event["type"] == "MOV":
+                    mid = event["tmdbid"]
+                    dates = event.pop("releases", None) or previous.get(mid)
+                    if dates:
+                        releases[mid] = dates
             updates.update(UPDATED=server_now().isoformat(timespec="seconds"),
                            PARTIAL=int(partial), PUBLIC=json.dumps(
-                               dict(day=day.isoformat(), start=start, end=end, events=events), ensure_ascii=False))
+                               dict(day=day.isoformat(), start=start, end=end, events=events, releases=releases),
+                               ensure_ascii=False))
         updates["RETRY_AT"] = retry_at if retry_at > epoch else (epoch + 3600 if failed else 0)
     except Exception as exc:
         log.warn(f"【日历】排期更新未完成，保留上次结果：{type(exc).__name__}")
@@ -253,6 +272,7 @@ def snapshot(db, *, discover, follow):
         sub_partial = bool(keys.intersection(json.loads(row.FAILED or "[]")))
     day = (server_now() - timedelta(hours=3)).date()
     return dict(events=saved.get("events", []) if discover else [], schedules=schedules,
+                releases=saved.get("releases", {}) if discover else {},
                 start=saved.get("start"), end=saved.get("end"), updated=row.UPDATED if row else None,
                 nextUpdate=(day + timedelta(days=1)).isoformat() + "T03:00",
                 stale=bool(saved and saved.get("day") != day.isoformat()),

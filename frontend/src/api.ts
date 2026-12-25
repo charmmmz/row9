@@ -1,5 +1,7 @@
+export type ReleaseDates = Record<string, Record<string, string>>
 export type Film = {
   calendarNote?: string
+  releaseSchedule?: { dates: ReleaseDates; region: string; today: string; status?: string; subscribed?: boolean }
   key: string
   originTaskId?: number
   initialVersion?: { fileKey?: string; index: number }

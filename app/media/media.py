@@ -1,4 +1,5 @@
 import difflib
+import math
 import os
 import random
 import re
@@ -977,6 +978,7 @@ class Media:
                 tmdbid
             ) if tmdbid else None
 
+            popularity = info.get("popularity")
             ret_infos.append({
                 'id': tmdbid,
                 'orgid': tmdbid,
@@ -986,6 +988,7 @@ class Media:
                 'type': typestr,
                 'media_type': media_type,
                 'year': year,
+                'popularity': popularity if type(popularity) in (int, float) and math.isfinite(popularity) and popularity > 0 else 0,
                 'vote': vote,
                 'ratings': [rating for rating in [build_rating("tmdb", vote, url=tmdb_url)] if rating],
                 'image': image,

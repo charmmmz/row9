@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  calendarDays, calendarEvents, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
+  calendarFeature, releaseLabel, releaseTimeline, calendarDays, calendarEvents, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
 } from '../src/following.ts'
 
 test('resource selection is independent of resolution and freezes the chosen score weight', () => {
@@ -120,4 +120,46 @@ test('regional releases retain distinct formats but only the first global digita
   assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'JP')[0].status, 'matched')
   assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'US', '实体发行').length, 1)
   assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'JP', '实体发行').length, 0)
+})
+
+test('calendar hero follows the filtered server ranking without reordering rows or losing rank zero', () => {
+  const date = '2026-12-29'
+  const row = { type: 'MOV', season: 0, n: 0, region: 'US', name: '数字发行', date }
+  const catalog = {
+    searches: [], events: [
+      { ...row, tmdbid: '11' },
+      { ...row, tmdbid: '12', backdrop: '/b', feature_rank: 3 },
+      { ...row, tmdbid: '13', backdrop: '/a', feature_rank: 0, name: '实体发行' },
+      { ...row, tmdbid: '14', backdrop: '/c', region: 'GB', feature_rank: 1 },
+    ],
+  }
+  const visible = format => calendarEvents(catalog, [], [], 'all', false, 'US', format)
+  const rows = visible('')
+  assert.equal(calendarFeature(rows).work.tmdbid, '13')
+  assert.deepEqual(rows.map(r => r.work.tmdbid), ['11', '12', '13'])
+  assert.equal(calendarFeature(visible('数字发行')).work.tmdbid, '12')
+  assert.equal(calendarFeature(rows.slice(0, 1)), undefined)
+  assert.equal(calendarFeature([{ work: { backdrop: '/old' } }]).work.backdrop, '/old')
+})
+
+test('release timeline keeps global search independent of display region and marks one next milestone', () => {
+  const today = '2026-12-26'
+  const dates = {
+    GLOBAL: { 数字发行: '2026-12-29' },
+    US: { 影院上映: '2026-11-25', 数字发行: '2026-12-29', 实体发行: '2026-12-29' },
+    GB: { 数字发行: '2027-01-01' },
+  }
+  const us = releaseTimeline(dates, 'US', today)
+  assert.equal(us.global, undefined)
+  assert.deepEqual(us.points.map(p => p.active), [false, true, false])
+  assert.deepEqual(us.points.map(p => p.status), ['已上映', '3 天后', '3 天后'])
+  const gb = releaseTimeline(dates, 'GB', today)
+  assert.equal(gb.global, '2026-12-29')
+  assert.equal(gb.digital, us.digital)
+  assert.equal(gb.points[1].status, '6 天后')
+  const missing = releaseTimeline(dates, 'HK', today)
+  assert.ok(missing.points.every(p => !p.day && !p.active))
+  assert.equal(missing.global, '2026-12-29')
+  assert.equal(releaseLabel('2026-12-27', today, '实体发行'), '明天')
+  assert.equal(releaseLabel(today, today, '数字发行'), '今天')
 })

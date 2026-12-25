@@ -8,7 +8,7 @@ import {
 import { allowed, type Film } from './api'
 import { calendarEvent } from './discoverModel'
 import {
-  calendarEvents, dayName, shortDay, moveDay, code, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
+  calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseLabel, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
   type CalendarFeed, type CalendarType, type CalendarEvent, type Episode, type Sub,
 } from './following'
 import FollowCalendar from './FollowCalendar.vue'
@@ -85,11 +85,8 @@ const future = computed(() => {
   const until = moveDay(props.today, days.value)
   return events.value.filter(e => e.ep.date >= props.today && e.ep.date < until)
 })
-const featured = computed(() => {
-  const first = current.value[0]
-  return !list.value && first?.work.type === 'MOV' && first.work.backdrop ? first : undefined
-})
-const rows = computed(() => list.value ? future.value.slice(0, 6) : current.value.slice(featured.value ? 1 : 0))
+const featured = computed(() => list.value ? undefined : calendarFeature(current.value))
+const rows = computed(() => list.value ? future.value.slice(0, 6) : current.value.filter(e => e !== featured.value))
 const busy = computed(() => props.loading || !!props.catalog?.pending)
 const stale = computed(() => props.catalog?.stale || props.catalog?.partial)
 const empty = computed(() => {
@@ -113,12 +110,16 @@ function open(e: CalendarEvent) {
   const digital = e.ep.digital_date
   const search = digital && e.sub && e.sub.state !== 'P' && digital > props.today
   const detail = e.status === 'unmatched' ? '已自动搜索 1 次，暂无匹配资源' : status(e)
+  const dates = !tv && props.catalog?.releases?.[e.work.tmdbid]
   emit('details', {
     ...e.work,
     key: e.work.type + ':' + e.work.tmdbid,
     episode: tv ? code(e.work, e.ep.n) : undefined,
     spec_episode: tv ? e.ep.n : undefined,
-    calendarNote: [label(e), e.ep.date, detail, digital && '全球最早数字发行 ' + digital,
+    releaseSchedule: dates ? { dates, region: region.value, today: props.today,
+      status: detail, subscribed: !!e.sub && e.sub.state !== 'P' } : undefined,
+    calendarNote: dates ? undefined : [label(e), e.ep.date, detail,
+      digital && (digital !== e.ep.date || e.ep.name !== '数字发行') && '全球最早数字发行 ' + digital,
       search && '届时自动搜索 1 次'].filter(Boolean).join(' · '),
   })
 }
@@ -205,9 +206,9 @@ function download(e: CalendarEvent) {
         <button @click="open(featured)">
           <Poster :src="featured.work.backdrop" :fallback="featured.work.image" />
           <span class="cal-copy">
-            <span class="cal-label"><i class="cal-dot"></i>{{ label(featured) }}</span>
+            <span class="cal-label"><i class="cal-dot" :class="{ tv: featured.work.type === 'TV' }"></i>{{ label(featured) }}</span>
             <strong>{{ featured.work.title }}</strong>
-            <span class="cal-state">{{ featured.work.year }}
+            <span class="cal-state">{{ featured.ep.date >= today ? releaseLabel(featured.ep.date, today, featured.ep.name) : shortDay(featured.ep.date) }}
               <CircleCheck v-if="featured.state === 'have'" /><Bell v-else-if="featured.sub" />
               {{ status(featured) }}<ArrowUpRight />
             </span>

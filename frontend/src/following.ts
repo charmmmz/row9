@@ -1,4 +1,4 @@
-import type { Download, Film } from './api'
+import type { Download, Film, ReleaseDates } from './api'
 import type { Holdings } from './filmDetail'
 import type { Preferences, Resource } from './resourceScore'
 
@@ -13,6 +13,7 @@ export type Rules = {
   quality: string; source: string[]; word: string; rss: string[]; search: string[]; selection?: Selection
 }
 export type Work = Film & {
+  feature_rank?: number
   type: 'TV' | 'MOV'
   season: number
   tmdbid: string
@@ -180,6 +181,7 @@ export type CalendarFeed = {
   stale?: boolean
   schedules: Record<string, Air[]>
   events: (Work & Air)[]
+  releases?: Record<string, ReleaseDates>
   searches: { tmdbid: string; date: string; status: SearchStatus }[]
   partial: boolean
   pending: boolean
@@ -197,6 +199,37 @@ export const releaseStatus: Record<SearchStatus, string> = {
   matched: '自动搜索已匹配',
   unmatched: '已自动搜索 1 次',
   failed: '自动搜索失败',
+}
+
+export function calendarFeature(rows: CalendarEvent[]) {
+  let best: CalendarEvent | undefined
+  for (const row of rows) {
+    if (!row.work.backdrop) continue
+    if (!best || (row.work.feature_rank ?? Infinity) < (best.work.feature_rank ?? Infinity)) best = row
+  }
+  return best
+}
+
+export function releaseLabel(date: string, today: string, format: string) {
+  const days = (Date.parse(date) - Date.parse(today)) / 86400000
+  if (!Number.isFinite(days)) return ''
+  if (days < 0) return format === '影院上映' ? '已上映' : '已发行'
+  return days === 0 ? '今天' : days === 1 ? '明天' : days + ' 天后'
+}
+
+export function releaseTimeline(dates: ReleaseDates, region: string, today: string) {
+  const local = dates[region] || {}
+  const digital = dates.GLOBAL?.['数字发行']
+  const next = releaseFormats.findIndex(name => local[name] >= today)
+  return {
+    global: digital && digital !== local['数字发行'] ? digital : undefined,
+    digital,
+    points: releaseFormats.map((name, index) => {
+      const day = local[name]
+      return { name, day, active: index === next, past: !!day && day < today,
+        status: day ? releaseLabel(day, today, name) : '' }
+    }),
+  }
 }
 
 export function logLabel(record: RecordItem) {

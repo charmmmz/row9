@@ -178,7 +178,7 @@ struct SimilarFilms: View {
                       spacing: 14) {
                 ForEach(movies) { film in
                     FilmPosterButton(title: film.title, year: film.released, image: film.image,
-                                     api: api, baseURL: baseURL, list: list) { onMovie(film) }
+                                     api: api, baseURL: baseURL, layout: list ? .list : .grid) { onMovie(film) }
                 }
             }
         }
@@ -200,18 +200,20 @@ struct SimilarFilms: View {
 }
 
 struct FilmPosterButton: View {
+    enum Layout { case grid, strip, list }
+
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let year: String?
     let image: String?
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
-    var list = false
+    var layout = Layout.grid
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            if list {
+            if layout == .list {
                 HStack(spacing: 14) {
                     poster.frame(width: 50)
                     caption
@@ -242,10 +244,17 @@ struct FilmPosterButton: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Cinema.ink)
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            if let year = year?.filmText {
-                Text(year).font(.caption).monospacedDigit().foregroundStyle(Cinema.quiet)
+            let heading = Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Cinema.ink)
+            if typeSize.isAccessibilitySize {
+                heading
+            } else {
+                heading.lineLimit(2, reservesSpace: layout == .strip)
+            }
+            let reserveFacts = layout == .strip && !typeSize.isAccessibilitySize
+            if reserveFacts || year?.filmText != nil {
+                // A space keeps the same font metrics as a populated caption.
+                Text(year?.filmText ?? " ").font(.caption).monospacedDigit().foregroundStyle(Cinema.quiet)
+                    .lineLimit(reserveFacts ? 1 : nil)
             }
         }.multilineTextAlignment(.leading)
     }

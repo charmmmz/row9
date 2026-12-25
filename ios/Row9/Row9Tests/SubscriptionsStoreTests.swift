@@ -297,6 +297,52 @@ private func makeSubscription(id: String, name: String, season: String? = nil, m
 }
 
 final class ReleaseCalendarTests: XCTestCase {
+    func testFeatureUsesVisibleRankAndKeepsOtherMarketsAndYears() throws {
+        let feed = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
+        {"today":"2026-12-26","pending":false,"partial":false,
+         "events":[
+           {"key":"MOV:1","type":"MOV","title":"A","tmdbid":"1","date":"2026-12-29","region":"US","name":"影院上映","feature_rank":0},
+           {"key":"MOV:2","type":"MOV","title":"B","tmdbid":"2","date":"2026-12-29","region":"US","name":"影院上映","backdrop":"/b","feature_rank":3},
+           {"key":"MOV:3","type":"MOV","title":"C","tmdbid":"3","date":"2026-12-29","region":"US","name":"数字发行","backdrop":"/c","feature_rank":1}],
+         "releases":{"3":{"US":{"影院上映":"2026-11-25","数字发行":"2026-12-29"},
+                          "GLOBAL":{"数字发行":"2026-12-29"},"GB":{"数字发行":"2027-01-08"}}},
+         "searches":[],"history":[]}
+        """.utf8))
+        func rows(_ format: String) -> [CalendarEntry] {
+            CalendarEntry.merge(month: feed, scheduled: [], movies: [], shows: [], kind: "all", only: false,
+                                digitalOnly: false, region: "US", format: format)
+        }
+        let featured = try XCTUnwrap(CalendarEntry.featured(rows("")))
+        XCTAssertEqual(featured.film.title, "C")
+        XCTAssertEqual(CalendarEntry.featured(rows("影院上映"))?.film.title, "B")
+        XCTAssertNil(featured.film.calendarNote)
+        let releases = try XCTUnwrap(featured.film.releaseSchedule)
+        XCTAssertNil(releases.otherDigitalDate(in: "US"))
+        XCTAssertEqual(releases.otherDigitalDate(in: "GB"), "2026-12-29")
+        XCTAssertEqual(releases.otherDigitalDate(in: "HK"), "2026-12-29")
+        XCTAssertEqual(releases.nextFormat(in: "US"), "数字发行")
+        XCTAssertNil(releases.nextFormat(in: "HK"))
+        XCTAssertEqual(releases.dateLabel(releases.dates["GB"]?["数字发行"], full: true), "2027 年 1 月 8 日")
+        XCTAssertEqual(MovieReleaseSchedule.relative(releases.digital, today: releases.today, cinema: false), "3 天后")
+        XCTAssertEqual(releases.dateLabel(nil), "待定")
+    }
+
+    @MainActor
+    func testTimelineLayoutAtCompactAndSplitWidths() {
+        let data = MovieReleaseSchedule(dates: ["GLOBAL": ["数字发行": "2026-12-29"],
+                                               "US": ["影院上映": "2026-11-25", "数字发行": "2027-01-08"]],
+                                        region: "US", today: "2026-12-26", status: "已订阅", activeSubscription: true)
+        for width: CGFloat in [284, 361, 540] {
+            let view = FilmReleaseTimeline(schedule: data, subscription: nil, checked: false)
+                .environment(\.colorScheme, width == 361 ? .dark : .light)
+                .environment(\.dynamicTypeSize, width == 540 ? .accessibility1 : .large)
+            let host = UIHostingController(rootView: view)
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 2000))
+            XCTAssertGreaterThan(size.height, 100)
+            XCTAssertLessThanOrEqual(size.width, width + 1)
+        }
+    }
+
     @MainActor
     func testSavedAgendaFitsPhoneAndTabletWithoutArtwork() throws {
         let feed = try JSONDecoder().decode(CalendarMonth.self, from: Data("""

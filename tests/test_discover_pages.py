@@ -73,6 +73,8 @@ class DiscoveryPagesTest(TestCase):
         self.assertEqual(card, {"key": "MOV:101", "title": "Film", "type": "MOV", "tmdbid": "101",
                                 "year": "2026", "image": ""})
         self.assertEqual(len(self.post(saved).get_json()["saved"]), 1)
+        self.assertEqual(discover_pages.saved_movie_keys("test-viewer"), {"MOV:101"})
+        self.assertEqual(discover_pages.saved_movie_keys("other-viewer"), set())
         mark = {"action": "remove", "key": "local:dev-1", "revision": prefs["revision"], "progress": 21.3}
         self.assertEqual(self.post(mark).get_json()["removed"], {"local:dev-1": 21.3})
         self.assertEqual(self.post(dict(mark, progress=True)).status_code, 400)
@@ -94,6 +96,7 @@ class DiscoveryPagesTest(TestCase):
             ViewingProfiles().assign("test-viewer", "guest")
         rebound = self.get("preferences").get_json()
         self.assertEqual(rebound["layout"], layout)
+        self.assertEqual(discover_pages.saved_movie_keys("test-viewer"), set())
         self.assertEqual(rebound["saved"], [])
         self.assertEqual(rebound["removed"], {})
         self.assertEqual(self.post(mark).status_code, 409)

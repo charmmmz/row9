@@ -250,13 +250,14 @@ struct SubscriptionCalendar: View {
         }
         .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
         .padding(.bottom, 6)
-        if let first = current.first {
+        if !current.isEmpty {
             if showFuture {
                 ForEach(current.prefix(6)) { row in entry(row, dated: true) }
                 more(current.dropFirst(6))
             } else {
-                entry(first, feature: !first.film.isTV && first.film.art != nil)
-                ForEach(current.dropFirst()) { row in entry(row) }
+                let feature = CalendarEntry.featured(current)
+                if let feature { entry(feature, feature: true) }
+                ForEach(current.filter { $0.id != feature?.id }) { row in entry(row) }
             }
         } else if !incomplete && (!canFollow || store.errorMessage == nil) {
             if loading || (canFollow && (store.isLoadingSchedule || store.isLoading)) {
@@ -305,7 +306,7 @@ struct SubscriptionCalendar: View {
                     Text("周" + weekday(row.date)).font(.caption).foregroundStyle(Cinema.quiet)
                 }.frame(minWidth: 40)
             }
-            CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, canOpen: open != nil, upcoming: dated)
+            CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, today: today, canOpen: open != nil, upcoming: dated)
         }
         return HStack(spacing: 2) {
             if let open {
@@ -397,11 +398,132 @@ struct CalendarDot: View {
 }
 
 private struct CalendarRule: View {
+    var dashed = true
+
     var body: some View {
         GeometryReader { bounds in
             Path { $0.move(to: .zero); $0.addLine(to: CGPoint(x: bounds.size.width, y: 0)) }
-                .stroke(Cinema.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .stroke(Cinema.line, style: StrokeStyle(lineWidth: 1, dash: dashed ? [3, 3] : []))
         }.frame(minWidth: 4, maxWidth: .infinity).frame(height: 1).layoutPriority(-1).accessibilityHidden(true)
+    }
+}
+
+struct FilmReleaseTimeline: View {
+    let schedule: MovieReleaseSchedule
+    let subscription: FilmSubscription?
+    let checked: Bool
+    @State private var market: String?
+    @State private var expanded = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var region: String { market ?? schedule.region }
+    private var dates: [String: String] { schedule.dates[region] ?? [:] }
+    private var paused: Bool { subscription?.state == "P" || subscription?.state == "Q" }
+    private var searching: Bool {
+        (checked ? subscription != nil && !paused : schedule.activeSubscription) &&
+            (schedule.digital ?? "") > schedule.today
+    }
+    private var note: String {
+        let other = schedule.otherDigitalDate(in: region)
+        var parts = [String]()
+        if checked && ["", "已订阅", "订阅已暂停"].contains(schedule.status) {
+            if subscription != nil { parts.append(paused ? "订阅已暂停" : "已订阅") }
+        } else if !schedule.status.isEmpty { parts.append(schedule.status) }
+        if let other { parts.append("全球最早数字发行 " + schedule.dateLabel(other, full: true)) }
+        if searching { parts.append((other == nil ? "数字发行当天" : "当天") + "自动搜索 1 次") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 10) {
+                Text("发行日程").font(Cinema.heading(18)).padding(.trailing, 22).frame(minHeight: 44)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        CinemaDisclosureButton(expanded: $expanded, title: "发行日程",
+                                               alignment: .trailing, iconOnly: true, color: Cinema.quiet)
+                    }
+                CalendarRule()
+                Menu {
+                    Picker("电影发行地区", selection: Binding(get: { region }, set: { market = $0 })) {
+                        ForEach(CalendarEntry.regions, id: \.self) { key in
+                            Text(CalendarEntry.markets[key] ?? key).tag(key)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                        Text(CalendarEntry.markets[region] ?? region)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
+                }.accessibilityLabel("电影发行地区").accessibilityValue(CalendarEntry.markets[region] ?? region)
+            }
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+            VStack(spacing: 7) {
+                layout {
+                    ForEach(CalendarEntry.formats, id: \.self) { format in
+                        milestone(format, day: dates[format])
+                    }
+                }
+                if !note.isEmpty {
+                    HStack(spacing: 6) {
+                        if searching { Image(systemName: "bell").accessibilityHidden(true) }
+                        else if schedule.otherDigitalDate(in: region) != nil { Image(systemName: "globe").accessibilityHidden(true) }
+                        Text(note)
+                    }.font(.footnote).foregroundStyle(Cinema.quiet)
+                }
+            }.padding(.bottom, 5).cinemaReveal(expanded)
+            if !expanded {
+                let day = dates["数字发行"]
+                HStack {
+                    Text(day == nil ? "数字发行日期待定" : schedule.dateLabel(day, full: true) + " · 数字发行")
+                    Spacer()
+                    if let day {
+                        Text(MovieReleaseSchedule.relative(day, today: schedule.today, cinema: false))
+                            .foregroundStyle(Cinema.accent)
+                    } else if let digital = schedule.digital {
+                        Text("全球最早 " + schedule.dateLabel(digital, full: true)).foregroundStyle(Cinema.accent)
+                    }
+                }.font(.subheadline).transition(.identity)
+            }
+            Divider().padding(.top, 7)
+        }.foregroundStyle(Cinema.ink).padding(.top, 8)
+    }
+
+    private func milestone(_ format: String, day: String?) -> some View {
+        let active = schedule.nextFormat(in: region) == format
+        let past = day.map { $0 < schedule.today } ?? false
+        let tone = active ? Cinema.accent : Cinema.quiet
+        let relative = MovieReleaseSchedule.relative(day, today: schedule.today, cinema: format == "影院上映")
+        return VStack(spacing: 5) {
+            Text(format).font(.footnote.weight(active ? .semibold : .regular))
+            if !typeSize.isAccessibilitySize {
+                ZStack {
+                    HStack(spacing: 0) {
+                        CalendarRule(dashed: day == nil || dates[format == "实体发行" ? "数字发行" : "影院上映"] == nil)
+                            .opacity(format == "影院上映" ? 0 : 1)
+                        CalendarRule(dashed: day == nil || dates[format == "影院上映" ? "数字发行" : "实体发行"] == nil)
+                            .opacity(format == "实体发行" ? 0 : 1)
+                    }
+                    Circle().fill(past || active ? tone : Cinema.paper)
+                        .stroke(tone, lineWidth: 1).frame(width: 8, height: 8)
+                        .padding(4).background(Cinema.paper, in: Circle())
+                        .overlay { if active { Circle().stroke(tone, lineWidth: 1.5) } }
+                }.frame(height: 21).accessibilityHidden(true)
+            }
+            Text(schedule.dateLabel(day)).font(.subheadline.weight(.semibold))
+                .monospacedDigit().foregroundStyle(day == nil || active ? tone : Cinema.ink)
+                .minimumScaleFactor(0.8)
+            if let day {
+                Text(day.prefix(4) == schedule.today.prefix(4) ? relative : "\(day.prefix(4)) 年")
+                    .font(.caption.weight(active ? .semibold : .regular))
+            }
+        }
+        .foregroundStyle(tone)
+        .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -409,6 +531,7 @@ private struct CalendarTile: View {
     let row: CalendarEntry
     let baseURL: URL?
     let feature: Bool
+    let today: Date
     var canOpen = true
     var upcoming = false
     @ScaledMetric private var height: CGFloat = 164
@@ -432,7 +555,12 @@ private struct CalendarTile: View {
                 VStack(alignment: .leading, spacing: 5) {
                     label.foregroundStyle(row.film.isTV ? Color(red: 0.54, green: 0.92, blue: 0.9) : Color(red: 1, green: 0.65, blue: 0.48))
                     Text(row.film.title).font(Cinema.heading(18)).lineLimit(2)
-                    if canOpen || !row.status.isEmpty { status }
+                    HStack(spacing: 10) {
+                        Text(row.date < today ? BroadcastDay.label(row.date) :
+                            MovieReleaseSchedule.relative(BroadcastDay.iso(row.date), today: BroadcastDay.iso(today), cinema: false))
+                            .font(.caption.weight(.semibold))
+                        if canOpen || !row.status.isEmpty { status }
+                    }
                 }
                 .foregroundStyle(.white).padding(11)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)

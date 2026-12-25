@@ -148,17 +148,41 @@ def agenda(*, discover, follow, history=False):
                                                                  data["end"] or data["today"]))]
         # Use the current subscription identity, including titles outside the public candidate pool.
         # Keep only the global digital milestone in the season data used for missing-file checks.
-        movies = {str(row.TMDBID): _identity("MOV", row) for row in db.query(RSSMOVIES)}
+        movies = {str(row.TMDBID): row for row in db.query(RSSMOVIES)}
         published = {(e["tmdbid"], e["region"], e["name"], e["date"]) for e in data["events"] if e["type"] == "MOV"}
-        for mid, work in movies.items():
+        for mid, row in movies.items():
             key = f"MOV:{mid}:0"
             if key not in data["schedules"]:
                 continue
             dates = data["schedules"][key]
+            data["releases"].setdefault(mid, calendar_feed.timeline(dates))
+            work = _identity("MOV", row)
             data["schedules"][key] = [e for e in dates if e["region"] == "GLOBAL" and e["name"] == "数字发行"]
             data["events"].extend({**work, "key": f"MOV:{mid}", **e} for e in dates
                                   if (mid, e["region"], e["name"], e["date"]) not in published)
+        for event in data["events"]:
+            movie = movies.get(event["tmdbid"]) if event["type"] == "MOV" else None
+            if movie and movie.STATE not in PAUSED:
+                event["subscribed"] = True
         return data
+
+
+def rank_features(events, saved):
+    """Rank after applying account permissions. Clients filter first and take the lowest visible rank."""
+    def order(event):
+        tier = 3
+        if event["type"] == "MOV" and not event.get("local"):
+            if event.get("subscribed"):
+                tier = 0
+            elif event["key"] in saved:
+                tier = 1
+            elif event["name"] == "数字发行":
+                tier = 2
+        return (tier, -event.get("popularity", 0), event["key"], event.get("season", 0),
+                event["n"], event.get("name", ""), event.get("region", ""), event["date"])
+
+    for index, event in enumerate(sorted((e for e in events if e.get("backdrop")), key=order)):
+        event["feature_rank"] = index
 
 
 def calendar(month, discover, *, history=False):

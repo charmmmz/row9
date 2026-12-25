@@ -552,7 +552,9 @@ struct FilmSummary: View {
         return layout {
             DetailCard(cover: cover, columnWidth: sidebar, close: detent == nil ? nil : close) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let note = film.calendarNote, !film.isTV || number == film.specSeason {
+                    if let schedule = film.releaseSchedule, !film.isTV {
+                        FilmReleaseTimeline(schedule: schedule, subscription: subscription, checked: subscriptions != nil)
+                    } else if let note = film.calendarNote, !film.isTV || number == film.specSeason {
                         Label(note, systemImage: "calendar")
                             .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
                     }

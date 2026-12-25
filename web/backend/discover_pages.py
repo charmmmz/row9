@@ -131,6 +131,18 @@ def _account_layout(db, owner):
     return json.loads(prefs.VALUE) if prefs else DEFAULT
 
 
+def saved_movie_keys(owner):
+    """Unmatched favorites live locally. Calendar reads must never fetch a media server shelf."""
+    if not owner:
+        return set()
+    profiles = ViewingProfiles()
+    revision = profiles.revision(owner)
+    with Session(profiles.engine) as db:
+        marks = db.query(DiscoveryOption.ITEM).filter_by(ACCOUNT=owner, SCOPE=revision).filter(
+            DiscoveryOption.ITEM.like("save:MOV:%"))
+        return {item.removeprefix("save:") for item, in marks}
+
+
 def _preferences(db, owner, revision):
     layout = _account_layout(db, owner)
     marks = db.query(DiscoveryOption).filter_by(ACCOUNT=owner, SCOPE=revision).order_by(DiscoveryOption.UPDATED.desc())
