@@ -32,6 +32,7 @@ import { taskLabel } from './filmStatus'
 import DownloadRing from './DownloadRing.vue'
 import Poster from './Poster.vue'
 import FollowBadge from './FollowBadge.vue'
+import FilmSubscriptionEditor from './FilmSubscriptionEditor.vue'
 import FollowEditor from './FollowEditor.vue'
 import FollowFinder from './FollowFinder.vue'
 import type { Candidate } from './resourceScore'
@@ -73,6 +74,8 @@ const emit = defineEmits<{
   find: [n: number]
   details: [film: Work]
   change: [rules?: Rules]
+  saving: [busy: boolean]
+  saved: [operation: string]
   review: [search: string, item: Candidate]
 }>()
 const w = computed(() => props.work)
@@ -346,6 +349,11 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
         查看{{ tv ? '季集' : '影片' }}<ArrowRight />
       </button>
     </template>
+    <FilmSubscriptionEditor
+      v-else-if="pane === 'edit' && canSearch"
+      :key="key(work)" :kind="work.type" :mid="work.tmdbid" :season="work.season"
+      @busy="emit('saving', $event)" @saved="emit('saved', $event)"
+    />
     <FollowEditor
       v-else-if="pane === 'edit'"
       :key="key(work)"

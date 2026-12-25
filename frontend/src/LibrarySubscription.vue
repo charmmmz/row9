@@ -3,6 +3,7 @@ import LoadingStatus from './LoadingStatus.vue'
 import { computed, ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { allowed, request, title } from './api'
+import FilmSubscriptionEditor from './FilmSubscriptionEditor.vue'
 import FollowEditor from './FollowEditor.vue'
 import type { ShelfItem } from './library'
 import type { Board, Work, Rules } from './following'
@@ -19,7 +20,9 @@ const work: Work = {
   tmdbid: String(props.film.tmdbid),
   season: props.season,
 }
+const detailed = allowed('资源搜索') && /^[1-9]\d{0,15}$/.test(work.tmdbid)
 const { data, isError, refetch, isLoading } = useQuery({
+  enabled: !detailed,
   queryKey: ['following', 'board'],
   queryFn: ({ signal }) => request<Board>('following/board', signal),
   staleTime: 0,
@@ -58,7 +61,9 @@ async function save(rules: Rules) {
         {{ work.title }}
         <span>{{ [work.year, season && '第 ' + season + ' 季'].filter(Boolean).join(' · ') }}</span>
       </h3>
-      <p v-if="isLoading"><LoadingStatus label="正在核对订阅" /></p>
+      <FilmSubscriptionEditor v-if="detailed" :kind="work.type" :mid="work.tmdbid"
+        :season="season" @saved="emit('close')" />
+      <p v-else-if="isLoading"><LoadingStatus label="正在核对订阅" /></p>
       <button v-else-if="isError" class="f-soft" @click="refetch()">读取订阅失败，重试</button>
       <p v-else-if="!existing && !allowed('资源搜索')">没有可编辑的订阅</p>
       <FollowEditor

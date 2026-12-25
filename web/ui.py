@@ -839,6 +839,7 @@ def film_version(row_id):
     return video_specs(media.get_iteminfo(row.ITEM_ID) or {})
 
 
+@ui.route("/api/web/films/<kind>/<mid>/subscription-settings", methods=["GET", "POST"])
 @access(SEARCH, mobile="films/<kind>/<mid>/subscription-settings", mobile_methods=("GET", "POST"))
 def film_subscription_settings(kind, mid):
     user = request_user()

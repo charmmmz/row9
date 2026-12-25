@@ -348,6 +348,11 @@ watch(
     if (!value && old) reset()
   },
 )
+function subscriptionSaved(operation: string) {
+  notice.value = operation === 'cancel' ? '已取消订阅' : operation === 'edit' ? '订阅条件已保存' : '已保存订阅'
+  if (operation === 'add') tab.value = 2
+  home()
+}
 async function change(rules?: Rules) {
   if (busy.value || !work.value) return
   const w = work.value
@@ -553,6 +558,8 @@ onUnmounted(() => {
               @select="selectEpisode"
               @season="season"
               @find="find"
+              @saving="busy = $event"
+              @saved="subscriptionSaved"
               @change="change"
               @review="review"
               @details="$emit('details', $event)"

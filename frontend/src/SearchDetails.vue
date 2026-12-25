@@ -2,12 +2,12 @@
 import FilmListFormats from './FilmListFormats.vue'
 import { listFormats } from './library'
 import { computed } from 'vue'
-import { useSubscriptionChange } from './filmDetail'
+import { seasonNumber } from './filmDetail'
 import {
   ArrowUpRight,
   Bookmark,
   BookmarkCheck,
-  BookmarkMinus,
+  SlidersHorizontal,
   BookmarkPlus,
   CircleCheck,
   LibraryBig,
@@ -34,8 +34,7 @@ const props = defineProps<{
   submitted: ReadonlyMap<string, unknown>
   offline: boolean
 }>()
-defineEmits<{ control: [task: Download]; details: [film: SearchFilm] }>()
-const { saving, error, change: submit } = useSubscriptionChange()
+const emit = defineEmits<{ control: [task: Download]; details: [film: SearchFilm]; manage: [film: SearchFilm] }>()
 const season = computed(() => (props.film.type === 'TV' ? props.film.season || 1 : undefined))
 const formats = computed(() => props.film.type === 'MOV' ? listFormats(props.specs ?? props.film) : undefined)
 const version = computed(() => {
@@ -48,7 +47,7 @@ function subscriptionName(sub?: FilmSubscription) {
   return n ? '第 ' + n + ' 季 · ' : ''
 }
 function change(sub?: FilmSubscription) {
-  return submit(props.film, season.value, sub)
+  emit('manage', { ...props.film, season: seasonNumber(sub?.season) || season.value, episode: undefined })
 }
 </script>
 
@@ -107,19 +106,17 @@ function change(sub?: FilmSubscription) {
         </span>
         <button
           class="small"
-          :disabled="saving"
-          title="取消订阅"
-          :aria-label="subscriptionName(sub) + '取消订阅'"
+          title="管理订阅"
+          :aria-label="subscriptionName(sub) + '管理订阅'"
           @click="change(sub)"
         >
-          <BookmarkMinus />
+          <SlidersHorizontal />
         </button>
       </div>
       <div v-if="!film.subscriptions.length" class="fact">
         <Bookmark /><span>{{ subscriptionName() }}未订阅</span>
         <button
           class="small"
-          :disabled="saving"
           :aria-label="subscriptionName() + '订阅'"
           title="订阅"
           @click="change()"
@@ -131,7 +128,6 @@ function change(sub?: FilmSubscription) {
     <div v-else-if="allowed('订阅管理') && film.tmdbid.startsWith('DB:')" class="fact">
       <Bookmark /><button @click="$emit('details', film)">查看关联订阅 <ChevronRight /></button>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
     <button class="more" @click="$emit('details', film)">影片详情 <ChevronRight /></button>
   </section>
 </template>

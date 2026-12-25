@@ -27,7 +27,7 @@ import { useFilmFeed } from './filmDetail'
 import DownloadRing from './DownloadRing.vue'
 import Notice from './Notice.vue'
 
-const emit = defineEmits<{ details: [film: Film];select:[film?:Film] }>()
+const emit = defineEmits<{ manage: [film: Film]; details: [film: Film];select:[film?:Film] }>()
 const list = useFilmLayout('search')
 const route = useRoute()
 const router = useRouter()
@@ -381,7 +381,7 @@ function keys(e: KeyboardEvent) {
             :shown-formats="formats?.label"
             v-bind="preview"
             @details="emit('details', $event)"
-            @control="control"
+            @manage="emit('manage', $event)" @control="control"
           />
         </article>
       </div>
@@ -416,7 +416,7 @@ function keys(e: KeyboardEvent) {
           :key="selected.key"
           v-bind="preview"
           @details="summaryOnly = false"
-          @control="control"
+          @manage="emit('manage', $event)" @control="control"
         />
       </template>
     </aside>

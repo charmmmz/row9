@@ -45,7 +45,6 @@ import {
   episodeTask,
   seasonNumber,
   useFilmDetail,
-  useSubscriptionChange,
   type FilmTab,
 } from './filmDetail'
 import { taskLabel } from './filmStatus'
@@ -55,6 +54,7 @@ import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
 import DownloadRing from './DownloadRing.vue'
+import FilmSubscriptionEditor from './FilmSubscriptionEditor.vue'
 import FilmRules from './FilmRules.vue'
 import FilmReleaseTimeline from './FilmReleaseTimeline.vue'
 import FilmFiles from './FilmFiles.vue'
@@ -93,7 +93,6 @@ const { key, id, numeric, valid, film, info, catalog, metadata, logo, library, s
 const { error: metadataError, isFetching: reading } = info
 const { data: stock, error: libraryError, isFetching: syncing } = library
 const { data: followData, error: followError } = subs
-const { saving, error: saveError, change } = useSubscriptionChange()
 const canSearch = allowed('资源搜索') && valid
 const canEdit = canSearch && canFollow && numeric
 const editingRules = ref(false)
@@ -314,9 +313,6 @@ function openSubscription(number: number) {
   if (tv && number) season.value = number
   follow()
 }
-async function update() {
-  if (await change(film.value, tv ? season.value : undefined, currentSub.value)) manage.value = false
-}
 function back() {
   if (editingRules.value) { editingRules.value = false; return true }
   if (tab.value === '概览' && fullInfo.value && !manage.value) { fullInfo.value = false; return true }
@@ -451,9 +447,9 @@ function finishSwipe(e: TouchEvent) {
           {{ t }}<i v-if="t === '任务记录' && tasks.length"></i>
         </button>
       </div>
-      <div v-else-if="!half && manage" class="fd-spread fd-management-head">
+      <div v-else-if="manage" class="fd-spread fd-management-head">
         <button class="fd-link" @click="back"><ArrowLeft />{{ editingRules ? '返回订阅' : '返回详情' }}</button>
-        <label v-if="tv&&!editingRules" class="fd-select"
+        <label v-if="tv && !canEdit && !editingRules" class="fd-select"
           >第 {{ season }} 季<ChevronDown /><select aria-label="选择订阅季" v-model.number="season">
             <option v-for="n in seasons" :key="n" :value="n">第 {{ n }} 季</option>
           </select></label
@@ -469,7 +465,7 @@ function finishSwipe(e: TouchEvent) {
         && (!tv || (season === seed.season && selected === seed.spec_episode))" class="fd-story">
         {{ seed.calendarNote }}
       </p>
-      <template v-if="half">
+      <template v-if="half && !manage">
         <button v-if="hasFiles" class="fd-row" @click="open('版本与文件')">
           <CircleCheck class="fd-green" />
           <span>
@@ -513,7 +509,9 @@ function finishSwipe(e: TouchEvent) {
         </div>
       </template>
       <template v-else-if="manage">
-        <p v-if="followError" role="alert">
+        <FilmSubscriptionEditor v-if="canEdit" :key="id + ':' + season" :kind="tv ? 'TV' : 'MOV'"
+          :mid="id" :season="tv ? season : 0" @saved="manage = false" />
+        <p v-else-if="followError" role="alert">
           无法读取订阅 <button class="fd-link" @click="subs.refetch()">重试</button>
         </p>
         <p v-else-if="!followData"><LoadingStatus label="正在核对订阅" /></p>
@@ -535,12 +533,8 @@ function finishSwipe(e: TouchEvent) {
           <div class="fd-spread">
             <button v-if="currentSub" class="fd-link" @click="editingRules = true">订阅管理 <ChevronRight /></button>
             <span v-else-if="!numeric" class="fd-muted">仅查看关联订阅 · TMDB {{ followData.mid }}</span>
-            <button v-if="canEdit" class="fd-soft" :disabled="saving" @click="update">
-              {{ currentSub ? '取消订阅' : '确认订阅' }}
-            </button>
           </div>
         </template>
-        <p v-if="saveError" role="alert">{{ saveError }}</p>
       </template>
       <template v-else>
         <template v-if="tab === '概览'">

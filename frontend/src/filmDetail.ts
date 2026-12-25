@@ -1,5 +1,5 @@
 import { computed, ref, inject, provide, watch, type InjectionKey, type Ref } from 'vue'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/vue-query'
 import { allowed, request, session, validFilmId, type Download, type Film } from './api'
 import { filmRecords, type Inbox } from './activity'
 import { createStreamPreferences } from './streamPreferences'
@@ -225,45 +225,4 @@ export function useFilmRecords(key: string, enabled: () => boolean, viewing: Ref
   })
   const records = computed(() => filmRecords(query.data.value?.pages))
   return { ...query, records }
-}
-
-export function useSubscriptionChange() {
-  const cache = useQueryClient()
-  const saving = ref(false)
-  const error = ref('')
-  async function change(film: Film, season?: number, sub?: FilmSubscription) {
-    if (saving.value) return false
-    const part = film.type === 'TV' ? seasonNumber(sub?.season) || season : undefined
-    const label = '《' + (film.display_title || film.title) + '》' + (part ? '第 ' + part + ' 季' : '')
-    if (
-      !window.confirm(
-        sub
-          ? '取消' + label + '的共享订阅？'
-          : '订阅' + label + '？全站共享，可能自动下载。',
-      )
-    )
-      return false
-    saving.value = true
-    error.value = ''
-    try {
-      await request('films/subscription', undefined, {
-        id: String(film.tmdbid),
-        type: film.type || 'MOV',
-        title: film.title,
-        operation: sub ? 'remove' : 'add',
-        season: sub ? sub.season : part,
-        subscription: sub?.id,
-      })
-      await Promise.all(
-        ['films', 'film-subscriptions', 'following'].map((k) => cache.invalidateQueries({ queryKey: [k] })),
-      )
-      return true
-    } catch (e) {
-      error.value = (e as Error).message
-      return false
-    } finally {
-      saving.value = false
-    }
-  }
-  return { saving, error, change }
 }

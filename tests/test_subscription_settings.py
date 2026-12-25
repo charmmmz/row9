@@ -65,6 +65,22 @@ class SettingsTest(TestCase):
         return self.client.post(self.path.format(kind), headers=self.headers,
                                 json={"operation": op, "rules": self.rules, "items": items, **extra})
 
+    def test_browser_settings_share_contract_and_require_permissions_and_csrf(self):
+        users = self.mock("web.main.User").return_value
+        users.get.return_value = users.get_user.return_value = self.user
+        with self.client.session_transaction() as session:
+            session.update(_user_id=self.user.id, account_key=self.user.account_key, _ui_csrf="test")
+        path = "/api/web/films/TV/41/subscription-settings"
+        self.assertEqual(self.client.get(path).json, self.get())
+        payload = dict(operation="add", items=[dict(number=2, start=3, upgrade=False)], rules=self.rules)
+        self.assertEqual(self.client.post(path, json=payload).status_code, 403)
+        self.assertEqual(self.client.post(path, json=payload, headers={"X-UI-CSRF": "test"}).status_code, 200)
+        row = self.get()["entries"][0]
+        self.assertEqual((row["number"], row["start"], row["rules"]), (2, 3, self.rules))
+        for permissions in ("订阅管理", "资源搜索"):
+            self.user.pris = permissions
+            self.assertEqual(self.client.get(path).status_code, 403)
+
     def test_atomic_multi_season_and_search_rules(self):
         self.assertEqual([r["number"] for r in self.get()["seasons"]], [1, 2, 4])
         items = [dict(number=1, start=1, upgrade=True), dict(number=4, start=3, upgrade=False)]

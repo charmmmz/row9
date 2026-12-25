@@ -273,7 +273,7 @@ onUnmounted(() => {
       </section>
       <RouterView v-else v-slot="{ Component }">
         <Transition name="page" mode="out-in">
-          <component :is="Component" @details="openFilm" @select="context = $event" />
+          <component :is="Component" @manage="manageFilm" @details="openFilm" @select="context = $event" />
         </Transition>
       </RouterView>
     </main>
