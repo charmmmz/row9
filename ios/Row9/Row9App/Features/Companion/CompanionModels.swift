@@ -582,6 +582,7 @@ final class CompanionSession {
     private(set) var streamSpecs = false
     private(set) var releaseCalendar = false
     private(set) var subscriptionSettings = false
+    private(set) var calendarSnapshot = false
     private(set) var activityTools = false
     private(set) var watchableActivity = false
     private(set) var libraryMetadata = false
@@ -621,6 +622,7 @@ final class CompanionSession {
             let releaseCalendar: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
+            let calendarSnapshot: Bool?
             let watchableActivity: Bool?
             let libraryMetadata: Bool?
             let logoPreload: Bool?
@@ -651,6 +653,7 @@ final class CompanionSession {
             legacy = false
             connectionFailure = nil
             if !hasInbox { unread = 0 }
+            calendarSnapshot = access.calendarSnapshot == true && (can("订阅管理") || can("探索"))
         } catch NastoolAPIError.httpStatus(404), NastoolAPIError.httpStatus(405) {
             legacy = true
             activityTools = false
@@ -674,6 +677,7 @@ final class CompanionSession {
             unread = 0
             connectionFailure = nil
         } catch {
+            calendarSnapshot = false
             guard !Task.isCancelled, !error.isRequestCancellation else { return }
             canWatchLater = false
             subtitleManagement = false
@@ -684,6 +688,7 @@ final class CompanionSession {
             connectionFailure = error
             if case NastoolAPIError.authorizationFailure = error {
                 permissions = nil
+            calendarSnapshot = false
                 legacy = false
                 unread = 0
             }

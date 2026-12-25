@@ -1,22 +1,33 @@
 import SwiftUI
+import EventKitUI
 
 struct SubscriptionCalendar: View {
     let store: SubscriptionsStore
     let imageBaseURL: URL?
     let entries: [CalendarEntry]
+    let snapshot: Bool
+    let feed: CalendarMonth?
+    let canFollow: Bool
     let serverDay: Date?
     let loading, failed, only: Bool
     let refresh: () -> Void
     @Binding var selection: Date
     let open: ((CompanionFilm) -> Void)?
+    var resetFilters: (() -> Void)? = nil
     @State private var expanded = false
-    @State private var upcomingLimit = 8
+    @State private var showFuture = false
+    @State private var showMore = false
+    @State private var span = 45
+    @State private var showUpdate = false
+    @State private var reminder: CalendarEntry?
+    @State private var saved: Set<String> = []
     @State private var today = BroadcastDay.calendar.startOfDay(for: .now)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
 
-    private var incomplete: Bool { failed || store.scheduleFailures > 0 }
+    private var incomplete: Bool { failed || (canFollow && store.scheduleFailures > 0) }
+    private var outdated: Bool { feed?.partial == true || feed?.stale == true }
     var body: some View {
         GeometryReader { space in
             let wide = space.size.width >= 760 && !typeSize.isAccessibilitySize
@@ -27,11 +38,11 @@ struct SubscriptionCalendar: View {
                     layout {
                         VStack(alignment: .leading, spacing: 0) {
                             calendar(month: expanded || wide, wide: wide)
-                            if wide { upcoming }
+                            if wide && snapshot { updateButton }
                         }.frame(width: wide ? min(406, space.size.width * 0.43) : nil)
                         VStack(alignment: .leading, spacing: 0) {
                             agenda
-                            if !wide { upcoming }
+                            if !showFuture { upcoming }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, wide ? 8 : 22)
@@ -42,9 +53,9 @@ struct SubscriptionCalendar: View {
                     .frame(maxWidth: .infinity)
                     .id("calendar")
                 }
-                .refreshable { refresh(); await store.load(refresh: true) }
+                .refreshable { refresh(); if canFollow { await store.load(refresh: true) } }
                 .onChange(of: selection) {
-                    upcomingLimit = 8
+                    showMore = false
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         proxy.scrollTo("calendar", anchor: .top)
                     }
@@ -55,6 +66,15 @@ struct SubscriptionCalendar: View {
         .onChange(of: scenePhase) { _, phase in if phase == .active { updateToday() } }
         .onChange(of: serverDay) { if serverDay != nil { updateToday() } }
         .onAppear { updateToday() }
+        .onChange(of: span) { showMore = false }
+        .sheet(item: $reminder) { row in
+            ReleaseReminder(row: row) { saved.insert(row.id) }
+        }
+        .alert("排期更新", isPresented: $showUpdate) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(updateMessage)
+        }
     }
 
     private func updateToday() {
@@ -91,6 +111,7 @@ struct SubscriptionCalendar: View {
                 Spacer(minLength: 2)
                 changePeriod(-1, month: month)
                 Button("今天") {
+                    showFuture = false
                     selection = today
                     expanded = false
                 }
@@ -121,6 +142,7 @@ struct SubscriptionCalendar: View {
         Button {
             if let next = BroadcastDay.calendar.date(byAdding: month ? .month : .weekOfYear,
                                                       value: delta, to: selection) {
+                showFuture = false
                 selection = next
             }
         } label: {
@@ -138,6 +160,7 @@ struct SubscriptionCalendar: View {
         let isToday = date == today
         let outside = month && !cal.isDate(date, equalTo: selection, toGranularity: .month)
         return Button {
+            showFuture = false
             selection = date
             if expanded {
                 withAnimation(CinemaDisclosure.motion(reduceMotion: reduceMotion)) { expanded = false }
@@ -168,79 +191,200 @@ struct SubscriptionCalendar: View {
         ["日", "一", "二", "三", "四", "五", "六"][BroadcastDay.calendar.component(.weekday, from: date) - 1]
     }
 
-    @ViewBuilder private var agenda: some View {
-        let current = entries.filter { $0.date == selection }
-        let films = current.filter { !$0.film.isTV }.count
-        let series = current.count - films
-        let totals = [films > 0 ? "\(films) 部电影" : "", series > 0 ? "\(series) 集更新" : ""]
-        HStack(spacing: 7) {
-            Text(selection == today ? "今天" : BroadcastDay.label(selection))
-                .font(Cinema.heading(21)).accessibilityAddTraits(.isHeader)
-            Text((selection == today ? BroadcastDay.label(selection) + " · " : "") + "周" + weekday(selection))
-                .font(.caption).foregroundStyle(Cinema.quiet)
-            CalendarRule()
-            Text(totals.filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(Cinema.quiet)
-        }
-        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
-        .padding(.bottom, 12)
-        if let first = current.first {
-            let rest = current.dropFirst()
-            let second = rest.first { $0.film.isTV != first.film.isTV } ?? rest.first
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-            layout {
-                entry(first, feature: true)
-                if let second { entry(second, feature: true) }
-            }
-            ForEach(rest.filter { $0.id != second?.id }) { row in entry(row, feature: false) }
-        } else if !incomplete && store.errorMessage == nil {
-            if loading || store.isLoadingSchedule || store.isLoading {
-                CinemaLoading("正在读取日程").frame(maxWidth: .infinity).padding(.vertical, 24)
-            } else {
-                Text(only ? "这天没有已订阅的日程" : "这天暂无日程")
-                    .foregroundStyle(Cinema.quiet).font(.subheadline).padding(.vertical, 16)
-            }
-        }
-        if incomplete {
-            Button("部分日程暂不可用，重试") { refresh(); Task { await store.load(refresh: true) } }
-                .disabled(loading || store.isLoadingSchedule)
-                .foregroundStyle(Cinema.accent).font(.subheadline).frame(minHeight: 44)
+    private var updated: String {
+        guard let raw = feed?.updated else { return "尚未生成" }
+        return String(raw.prefix(16)).replacingOccurrences(of: "T", with: " ")
+    }
+
+    private var updateMessage: String {
+        let info = outdated ? "部分日程未更新，将沿用上次可用的排期。" : "更新失败时保留上次排期。"
+        let next = feed?.nextUpdate.map { "下次更新　" + $0.replacingOccurrences(of: "T", with: " ") + "\n" } ?? ""
+        return "上次保存　\(updated)\n" + next + "每天凌晨 3 点按服务器时间更新。\n" + info
+    }
+
+    private var updateButton: some View {
+        Button { showUpdate = true } label: {
+            Label(outdated ? "使用上次保存的排期" : "上次保存  " + updated,
+                  systemImage: outdated ? "clock" : "checkmark.circle")
+                .font(.caption).foregroundStyle(outdated ? Cinema.accent : Cinema.quiet).frame(minHeight: 44)
         }
     }
 
-    @ViewBuilder private func entry(_ row: CalendarEntry, feature: Bool) -> some View {
-        let content = CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, canOpen: open != nil)
-        if let open {
-            Button { open(row.film) } label: { content }.buttonStyle(.plain)
-        } else {
-            content
+    private var rangePicker: some View {
+        Menu {
+            Picker("未来天数", selection: $span) {
+                ForEach(CalendarEntry.ranges, id: \.self) { days in Text("未来 \(days) 天").tag(days) }
+            }
+        } label: {
+            HStack(spacing: 5) { Text("未来 \(span) 天"); Image(systemName: "chevron.down") }
+                .font(.subheadline).frame(minHeight: 44)
+        }
+        .foregroundStyle(Cinema.accent)
+    }
+
+    @ViewBuilder private var agenda: some View {
+        let end = BroadcastDay.calendar.date(byAdding: .day, value: span, to: today) ?? today
+        let current = entries.filter { showFuture ? $0.date >= today && $0.date < end : $0.date == selection }
+        HStack(spacing: 7) {
+            if showFuture {
+                Button { showFuture = false } label: { Label("单日", systemImage: "chevron.left") }
+                    .font(.subheadline).frame(minHeight: 44)
+                CalendarRule()
+                rangePicker
+            } else {
+                Text(selection == today ? "今天" : BroadcastDay.label(selection))
+                    .font(Cinema.heading(21)).accessibilityAddTraits(.isHeader)
+                Text((selection == today ? BroadcastDay.label(selection) + " · " : "") + "周" + weekday(selection))
+                    .font(.caption).foregroundStyle(Cinema.quiet)
+                CalendarRule()
+                if !current.isEmpty && !typeSize.isAccessibilitySize {
+                    Text("\(current.count) 项日程").font(.caption).foregroundStyle(Cinema.quiet)
+                }
+            }
+            if snapshot {
+                Button { showUpdate = true } label: {
+                    Image(systemName: outdated ? "clock" : "info.circle")
+                        .foregroundStyle(outdated ? Cinema.accent : Cinema.quiet).frame(width: 44, height: 44)
+                }.accessibilityLabel("查看排期更新")
+            }
+        }
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+        .padding(.bottom, 6)
+        if let first = current.first {
+            if showFuture {
+                ForEach(current.prefix(6)) { row in entry(row, dated: true) }
+                more(current.dropFirst(6))
+            } else {
+                entry(first, feature: !first.film.isTV && first.film.art != nil)
+                ForEach(current.dropFirst()) { row in entry(row) }
+            }
+        } else if !incomplete && (!canFollow || store.errorMessage == nil) {
+            if loading || (canFollow && (store.isLoadingSchedule || store.isLoading)) {
+                CinemaLoading("正在读取日程").frame(maxWidth: .infinity).padding(.vertical, 24)
+            } else {
+                Text(emptyLabel).foregroundStyle(Cinema.quiet).font(.subheadline).padding(.vertical, 16)
+                if let resetFilters {
+                    Button("重置筛选", action: resetFilters).foregroundStyle(Cinema.accent)
+                        .font(.subheadline).frame(minHeight: 44)
+                }
+            }
+        }
+        if incomplete {
+            Button("部分日程暂不可用，重试") {
+                refresh()
+                if canFollow { Task { await store.load(refresh: true) } }
+            }
+            .disabled(loading || store.isLoadingSchedule)
+            .foregroundStyle(Cinema.accent).font(.subheadline).frame(minHeight: 44)
+        }
+    }
+
+    private var emptyLabel: String {
+        if snapshot, feed?.updated == nil, feed?.partial == true { return "排期暂不可用，服务器将自动重试" }
+        if !showFuture, let start = feed?.start, let end = feed?.end,
+           !(start...end).contains(BroadcastDay.iso(selection)) { return "当天超出已保存的公开排期范围" }
+        return only ? "暂无已订阅的日程" : "暂无符合条件的日程"
+    }
+
+    private func remind(_ row: CalendarEntry) -> some View {
+        Button { reminder = row } label: {
+            Image(systemName: saved.contains(row.id) ? "calendar.badge.checkmark" : "calendar.badge.plus")
+                .foregroundStyle(saved.contains(row.id) ? Cinema.accent : Cinema.ink)
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel((saved.contains(row.id) ? "已设提醒" : "提醒我") + " · " + row.film.title)
+        .disabled(saved.contains(row.id))
+    }
+
+    private func entry(_ row: CalendarEntry, feature: Bool = false, dated: Bool = false) -> some View {
+        let content = HStack(spacing: 10) {
+            if dated {
+                VStack(spacing: 3) {
+                    Text("\(BroadcastDay.calendar.component(.month, from: row.date))/\(BroadcastDay.calendar.component(.day, from: row.date))")
+                        .font(.footnote.weight(.semibold))
+                    Text("周" + weekday(row.date)).font(.caption).foregroundStyle(Cinema.quiet)
+                }.frame(minWidth: 40)
+            }
+            CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, canOpen: open != nil, upcoming: dated)
+        }
+        return HStack(spacing: 2) {
+            if let open {
+                Button { open(row.film) } label: { content }.buttonStyle(.plain)
+            } else if dated {
+                Button { selection = row.date } label: { content }.buttonStyle(.plain)
+            } else { content }
+            if !feature && snapshot && row.date > today { remind(row) }
+        }
+        .overlay(alignment: .topTrailing) {
+            if feature && snapshot && row.date > today {
+                remind(row).background(Cinema.paper.opacity(0.9), in: Circle()).padding(8)
+            }
+        }
+    }
+
+    @ViewBuilder private func more(_ rest: ArraySlice<CalendarEntry>) -> some View {
+        if !rest.isEmpty {
+            CinemaDisclosureButton(expanded: $showMore, title: showMore ? "收起" : "查看其余 \(rest.count) 项")
+            VStack(spacing: 0) {
+                ForEach(rest) { row in entry(row, dated: true) }
+            }.cinemaReveal(showMore)
         }
     }
 
     @ViewBuilder private var upcoming: some View {
         let later = entries.drop { $0.date <= selection }
-        if !later.isEmpty {
+        if snapshot || !later.isEmpty {
             HStack {
                 Text("接下来").font(Cinema.heading(21)).accessibilityAddTraits(.isHeader)
                 CalendarRule()
-            }.padding(.top, 22)
-            ForEach(later.prefix(upcomingLimit)) { row in
-                Button {
-                    expanded = false
-                    selection = row.date
-                } label: {
-                    HStack(spacing: 10) {
-                        VStack(spacing: 2) {
-                            Text("\(BroadcastDay.calendar.component(.month, from: row.date)) 月").font(.caption)
-                            Text("\(BroadcastDay.calendar.component(.day, from: row.date))").font(Cinema.heading(21))
-                        }.frame(minWidth: 36).foregroundStyle(Cinema.accent)
-                        CalendarTile(row: row, baseURL: imageBaseURL, feature: false, upcoming: true)
+                if snapshot {
+                    Button {
+                        selection = today
+                        showMore = false
+                        showFuture = true
+                    } label: {
+                        HStack(spacing: 4) { Text("未来 \(span) 天"); Image(systemName: "chevron.right") }
+                            .foregroundStyle(Cinema.accent).font(.footnote).frame(minHeight: 44)
                     }
-                }.buttonStyle(.plain).accessibilityHint("查看当天更新")
-            }
-            if later.count > upcomingLimit {
-                Button("查看更多日程") { upcomingLimit += 8 }.foregroundStyle(Cinema.accent).frame(minHeight: 44)
-            }
+                }
+            }.padding(.top, 14)
+            ForEach(later.prefix(snapshot ? 2 : 8)) { row in entry(row, dated: true) }
+            if !snapshot { more(later.dropFirst(8)) }
+        }
+    }
+}
+
+// The system editor owns confirmation and cancellation. Row 9 never reads the user's calendars.
+private struct ReleaseReminder: UIViewControllerRepresentable {
+    let row: CalendarEntry
+    let saved: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> EKEventEditViewController {
+        let editor = EKEventEditViewController()
+        let store = EKEventStore()
+        let event = EKEvent(eventStore: store)
+        event.title = row.film.title + " · " + row.label
+        event.startDate = row.date
+        event.endDate = BroadcastDay.calendar.date(byAdding: .day, value: 1, to: row.date)
+        event.isAllDay = true
+        event.addAlarm(EKAlarm(relativeOffset: -6 * 3600))
+        editor.eventStore = store
+        editor.event = event
+        editor.editViewDelegate = context.coordinator
+        return editor
+    }
+
+    func updateUIViewController(_ editor: EKEventEditViewController, context: Context) {}
+
+    @MainActor final class Coordinator: NSObject, @preconcurrency EKEventEditViewDelegate {
+        let parent: ReleaseReminder
+        init(_ parent: ReleaseReminder) { self.parent = parent }
+        func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+            if action == .saved { parent.saved() }
+            parent.dismiss()
         }
     }
 }
@@ -278,7 +422,7 @@ private struct CalendarTile: View {
 
     private var status: some View {
         Label(row.status.isEmpty ? "查看详情" : row.status,
-              systemImage: row.status.isEmpty ? "arrow.up.right" : row.searched ? "checkmark.circle" : "bell.fill")
+              systemImage: row.status.isEmpty ? "arrow.up.right" : (row.searched || row.film.local == true) ? "checkmark.circle" : "bell.fill")
             .font(.caption).lineLimit(2).minimumScaleFactor(0.8)
     }
 
@@ -309,7 +453,7 @@ private struct CalendarTile: View {
                     }
                     Spacer(minLength: 0)
                     if !upcoming && !row.status.isEmpty { status.foregroundStyle(Cinema.quiet) }
-                    if canOpen { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Cinema.quiet) }
+                    if canOpen && !upcoming { Image(systemName: "chevron.right").font(.caption).foregroundStyle(Cinema.quiet) }
                 }
                 .padding(.vertical, 10)
                 .overlay(alignment: .bottom) { Rectangle().fill(Cinema.line).frame(height: 0.5) }

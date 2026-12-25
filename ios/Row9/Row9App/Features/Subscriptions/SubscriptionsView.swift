@@ -11,6 +11,9 @@ struct SubscriptionsView: View {
     @State private var selectedDay = BroadcastDay.calendar.startOfDay(for: .now)
     @State private var filter = "schedule"
     @State private var calendarKind = "all"
+    @State private var region = "US"
+    @State private var releaseFormat = ""
+    @State private var showFilters = false
     @State private var subscriptionKind = "all"
     @State private var onlySubscribed = false
     @State private var month: CalendarMonth?
@@ -19,13 +22,17 @@ struct SubscriptionsView: View {
     @State private var failed = false
     @State private var busy = false
     @State private var history = false
-    private var enabled: Bool { companion?.releaseCalendar == true }
-    private var canAdd: Bool { !enabled || companion?.subscriptionSettings == true }
-    private var monthKey: String { String(BroadcastDay.iso(selectedDay).prefix(7)) }
+    private var snapshot: Bool { companion?.calendarSnapshot == true }
+    private var enabled: Bool { snapshot || companion?.releaseCalendar == true }
+    private var canFollow: Bool { !snapshot || companion?.can("订阅管理") == true }
+    private var canAdd: Bool { canFollow && (!enabled || companion?.subscriptionSettings == true) }
+    private var monthKey: String { snapshot ? "agenda" : String(BroadcastDay.iso(selectedDay).prefix(7)) }
     private var feed: CalendarMonth? { enabled && loadedMonth == monthKey ? month : nil }
     private var entries: [CalendarEntry] {
-        CalendarEntry.merge(month: feed, scheduled: store.events, movies: store.movies, shows: store.tvShows,
-                            kind: calendarKind, only: onlySubscribed, digitalOnly: enabled)
+        CalendarEntry.merge(month: feed, scheduled: canFollow ? store.events : [], movies: canFollow ? store.movies : [],
+                            shows: canFollow ? store.tvShows : [], kind: calendarKind,
+                            only: canFollow && onlySubscribed, digitalOnly: enabled,
+                            region: snapshot ? region : "GLOBAL", format: snapshot ? releaseFormat : "")
     }
     private var missing: [SubscriptionItem] {
         store.tvShows.filter { !$0.upgrading && ($0.missingEpisodes ?? 0) > 0 }
@@ -48,7 +55,12 @@ struct SubscriptionsView: View {
 
     private var calendar: some View {
         content
-            .task(id: companion?.changes) { await store.load() }
+            .task(id: "\(snapshot)-\(canFollow)-\(companion?.changes ?? 0)-\(companion?.legacy == true)") {
+                guard companion == nil || companion?.permissions != nil || companion?.legacy == true else { return }
+                store.useSnapshot = snapshot
+                if canFollow { await store.load() }
+                else { filter = "schedule"; history = false }
+            }
             .task(id: "\(enabled)-\(monthKey)-\(retry)-\(companion?.changes ?? 0)-\(history)") {
                 await refreshCalendar()
             }
@@ -56,6 +68,8 @@ struct SubscriptionsView: View {
                 if value == .active { retry += 1 }
             }
             .onChange(of: filter) { history = false }
+            .onChange(of: calendarKind) { if calendarKind != "MOV" { releaseFormat = "" } }
+            .sheet(isPresented: $showFilters) { filterSheet }
             .sheet(isPresented: $isShowingAddSheet) { addSheet }
             .sheet(item: $detail) { film in
                 if let companion {
@@ -76,22 +90,25 @@ struct SubscriptionsView: View {
                     }.accessibilityLabel("添加订阅")
                 }
             }.padding(.horizontal, 18).padding(.top, 8)
-            CinemaFilter(items: [("schedule", "日程"), ("all","订阅 \(store.movies.count + store.tvShows.count)"),
+            if canFollow {
+                CinemaFilter(items: [("schedule", "日程"), ("all","订阅 \(store.movies.count + store.tvShows.count)"),
                                  ("missing","缺集 \(missing.reduce(0) { $0 + ($1.missingEpisodes ?? 0) })")],
                          selection: $filter)
                 .padding(.horizontal, 18).padding(.bottom, 6)
+            }
             Divider().padding(.horizontal, 18)
             if filter != "missing" { tools }
-            if let message = store.errorMessage {
+            if canFollow, let message = store.errorMessage {
                 ServerNotice(message: message) { await store.load(refresh: true) }
                     .padding(.horizontal, 18)
             }
-            if filter == "schedule" {
-                SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries,
+            if filter == "schedule" || !canFollow {
+                SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries, snapshot: snapshot,
+                                     feed: feed, canFollow: canFollow,
                                      serverDay: feed.flatMap { BroadcastDay.parse($0.today) },
-                                     loading: !onlySubscribed && busy, failed: failed || (!onlySubscribed && feed?.partial == true),
+                                     loading: busy, failed: failed || (!snapshot && !onlySubscribed && feed?.partial == true),
                                      only: onlySubscribed, refresh: { retry += 1 },
-                                     selection: $selectedDay, open: calendarAction)
+                                     selection: $selectedDay, open: calendarAction, resetFilters: resetFilters)
             } else if history {
                 historyList
             } else if shows.isEmpty && movies.isEmpty {
@@ -131,6 +148,16 @@ struct SubscriptionsView: View {
         }
     }
 
+    private var resetFilters: (() -> Void)? {
+        guard snapshot && (onlySubscribed || calendarKind != "all" || region != "US") else { return nil }
+        return {
+            onlySubscribed = false
+            region = "US"
+            calendarKind = "all"
+            releaseFormat = ""
+        }
+    }
+
     private var calendarAction: ((CompanionFilm) -> Void)? {
         guard enabled || companion?.subscriptionSettings == true else { return nil }
         return { detail = $0 }
@@ -144,14 +171,17 @@ struct SubscriptionsView: View {
         defer { if !Task.isCancelled { busy = false } }
         do {
             for _ in 0..<40 {
+                var query = ["history": history ? "1" : "0"]
+                if !snapshot { query["month"] = key }
                 let result: CalendarMonth = try await companion.api.companion(
-                    "following/calendar", query: ["month": key, "history": history ? "1" : "0"])
+                    snapshot ? "following/agenda" : "following/calendar", query: query)
                 try Task.checkCancellation()
                 guard key == monthKey else { return }
                 loadedMonth = key
                 month = result
+                if snapshot && canFollow { store.applySchedule(result.schedules ?? [:]) }
                 if !result.pending || history { return }
-                try await Task.sleep(for: .seconds(3))
+                try await Task.sleep(for: .seconds(snapshot ? 10 : 3))
             }
             failed = true
         } catch { if !Task.isCancelled { failed = true } }
@@ -195,7 +225,31 @@ struct SubscriptionsView: View {
     }
 
     @ViewBuilder private func toolButton(_ schedule: Bool) -> some View {
-        if enabled && schedule && companion?.can("探索") == true {
+        if snapshot && schedule {
+            HStack(spacing: 0) {
+                if canFollow && companion?.can("探索") == true {
+                    Button { onlySubscribed.toggle() } label: {
+                        Image(systemName: onlySubscribed ? "bell.fill" : "bell")
+                            .foregroundStyle(onlySubscribed ? Cinema.accent : Cinema.quiet)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("只看已订阅")
+                    .accessibilityAddTraits(onlySubscribed ? .isSelected : [])
+                }
+                if calendarKind != "TV" {
+                    Button { showFilters = true } label: {
+                        HStack(spacing: 5) {
+                            Text(CalendarEntry.markets[region] ?? region)
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .font(.footnote).foregroundStyle(releaseFormat.isEmpty ? Cinema.quiet : Cinema.accent)
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityLabel("筛选日程")
+                    .accessibilityValue([CalendarEntry.markets[region] ?? region, releaseFormat].joined(separator: " "))
+                }
+            }.fixedSize(horizontal: true, vertical: false)
+        } else if enabled && schedule && companion?.can("探索") == true {
             Button { onlySubscribed.toggle() } label: {
                 Label("只看已订阅", systemImage: onlySubscribed ? "bell.fill" : "bell")
                     .foregroundStyle(onlySubscribed ? Cinema.accent : Cinema.quiet).font(.footnote).frame(minHeight: 44)
@@ -206,6 +260,32 @@ struct SubscriptionsView: View {
                     .font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
             }
         }
+    }
+
+    private var filterSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("电影发行地区", selection: $region) {
+                        ForEach(CalendarEntry.regions, id: \.self) { code in
+                            Text(CalendarEntry.markets[code] ?? code).tag(code)
+                        }
+                    }
+                    Picker("发行类型", selection: $releaseFormat) {
+                        Text("全部发行").tag("")
+                        ForEach(CalendarEntry.formats, id: \.self) { Text($0).tag($0) }
+                    }
+                    .onChange(of: releaseFormat) { calendarKind = releaseFormat.isEmpty ? "all" : "MOV" }
+                    if canFollow && companion?.can("探索") == true { Toggle("只看已订阅", isOn: $onlySubscribed) }
+                } footer: {
+                    Text("地区仅筛选电影。已订阅电影仍按全球最早数字发行日自动搜索。")
+                }
+            }
+            .navigationTitle("筛选日程").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("完成") { showFilters = false } }
+        }
+        .tint(Cinema.accent)
+        .presentationDetents([.medium, .large])
     }
 
     private var historyList: some View {

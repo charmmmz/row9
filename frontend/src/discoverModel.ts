@@ -221,7 +221,7 @@ export function calendarEvent(item: BrowseFilm) {
     'SUMMARY:' + escape(item.title + ' · ' + (item.event_type_name || '上映')),
     'BEGIN:VALARM',
     'ACTION:DISPLAY',
-    'TRIGGER:-P1D',
+    'TRIGGER:-PT6H',
     'DESCRIPTION:' + escape(item.title),
     'END:VALARM',
     'END:VEVENT',

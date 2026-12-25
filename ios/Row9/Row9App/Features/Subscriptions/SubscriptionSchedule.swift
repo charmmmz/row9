@@ -134,14 +134,24 @@ extension BroadcastDay {
 }
 
 struct CalendarMonth: Decodable {
+    struct Air: Decodable {
+        let n: Int
+        let date, name: String
+    }
+
     struct Listing: Decodable {
         let film: CompanionFilm
         let date: String
-        private enum CodingKeys: CodingKey { case date }
+        let name, region, digitalDate: String?
+        private enum CodingKeys: String, CodingKey { case date, name, region, digitalDate = "digital_date" }
 
         init(from decoder: Decoder) throws {
             film = try CompanionFilm(from: decoder)
-            date = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .date)
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            date = try fields.decode(String.self, forKey: .date)
+            name = try fields.decodeIfPresent(String.self, forKey: .name)
+            region = try fields.decodeIfPresent(String.self, forKey: .region)
+            digitalDate = try fields.decodeIfPresent(String.self, forKey: .digitalDate)
         }
     }
 
@@ -173,6 +183,9 @@ struct CalendarMonth: Decodable {
     }
 
     let today: String
+    let start, end, updated, nextUpdate: String?
+    let stale: Bool?
+    let schedules: [String: [Air]]?
     let pending, partial: Bool
     let events: [Listing]
     let searches: [Search]
@@ -180,6 +193,11 @@ struct CalendarMonth: Decodable {
 }
 
 struct CalendarEntry: Identifiable {
+    static let regions = ["US", "CN", "HK", "TW", "JP", "GB", "GLOBAL"]
+    static let markets = ["US": "美国", "CN": "中国大陆", "HK": "中国香港", "TW": "中国台湾",
+                          "JP": "日本", "GB": "英国", "GLOBAL": "全球"]
+    static let formats = ["影院上映", "数字发行", "实体发行"]
+    static let ranges = [7, 14, 30, 45, 60, 90]
     let id: String
     let date: Date
     let film: CompanionFilm
@@ -189,7 +207,8 @@ struct CalendarEntry: Identifiable {
     let searched: Bool
 
     static func merge(month: CalendarMonth?, scheduled: [ScheduledSubscription], movies: [SubscriptionItem],
-                      shows: [SubscriptionItem], kind: String, only: Bool, digitalOnly: Bool) -> [Self] {
+                      shows: [SubscriptionItem], kind: String, only: Bool, digitalOnly: Bool,
+                      region: String = "GLOBAL", format: String = "") -> [Self] {
         var subs: [String: SubscriptionItem] = [:]
         for (type, items) in [(AddSubscriptionRequest.MediaType.movie, movies), (.tv, shows)] {
             for item in items {
@@ -199,29 +218,41 @@ struct CalendarEntry: Identifiable {
             }
         }
         var merged: [String: Self] = [:]
-        func insert(_ film: CompanionFilm, _ date: Date, _ fallback: String) {
+        func insert(_ film: CompanionFilm, _ date: Date, _ fallback: String, listing: CalendarMonth.Listing? = nil) {
             guard let mid = film.catalogID, kind == "all" || kind == film.type else { return }
+            let market = listing?.region ?? "GLOBAL"
+            if !film.isTV && (market != region || (!format.isEmpty && fallback != format)) { return }
             let key = "\(mid):\(film.isTV ? film.seasonNumber : 0)"
             let sub = subs[key]
             if only && sub == nil { return }
             if let n = film.spec_episode, n < (sub?.firstEpisode ?? 1) { return }
             let day = BroadcastDay.iso(date)
-            let id = key + ":" + (film.spec_episode.map(String.init) ?? (film.isTV ? day : "0"))
-            let search = film.isTV ? nil : month?.searches.first { $0.tmdbid == mid && $0.date == day }
-            let label = film.spec_episode.map { "第 \(film.seasonNumber) 季 · 第 \($0) 集" } ?? fallback
+            let id = key + ":" + (film.isTV ? film.spec_episode.map(String.init) ?? day : "\(market):\(fallback):\(day)")
+            let digital = listing?.digitalDate?.nilIfEmpty ?? (market == "GLOBAL" && fallback == "数字发行" ? day : nil)
+            let search = !film.isTV && fallback == "数字发行" && digital == day
+                ? month?.searches.first { $0.tmdbid == mid && $0.date == day } : nil
+            let label = film.spec_episode.map { "第 \(film.seasonNumber) 季 · 第 \($0) 集" }
+                ?? (listing?.region == nil ? fallback : fallback + " · " + (markets[market] ?? market))
             var status = sub == nil ? "" : "已订阅"
-            if sub?.isPaused == true { status = "订阅已暂停" }
+            if film.local == true { status = "已入库" }
+            else if sub?.isPaused == true { status = "订阅已暂停" }
             else if let search { status = search.label }
-            else if sub != nil, !film.isTV, let month, day > month.today { status = "发行当天自动搜索 1 次" }
+            if !film.isTV, listing == nil, merged[id] != nil { return }
             var detail = merged[id]?.film ?? film
-            let note = !film.isTV && label == "数字发行" ? "全球最早数字发行日" : label
             let outcome = search?.status == "unmatched" ? "已自动搜索 1 次，暂无匹配资源" : status
-            detail.calendarNote = [note, day, outcome].filter { !$0.isEmpty }.joined(separator: " · ")
+            var notes = [label, day, outcome]
+            if let digital, !film.isTV {
+                notes.append("全球最早数字发行 " + digital)
+                if sub?.isPaused == false, let month, digital > month.today { notes.append("届时自动搜索 1 次") }
+            }
+            detail.calendarNote = notes.filter { !$0.isEmpty }.joined(separator: " · ")
             merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,
                               subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched")
         }
         for entry in month?.events ?? [] {
-            if let date = BroadcastDay.parse(entry.date) { insert(entry.film, date, "数字发行") }
+            if let date = BroadcastDay.parse(entry.date) {
+                insert(entry.film, date, entry.name?.nilIfEmpty ?? "数字发行", listing: entry)
+            }
         }
         // A corrected subscription schedule replaces the same public episode, even if its day changed.
         for row in scheduled {
@@ -234,7 +265,8 @@ struct CalendarEntry: Identifiable {
             if $0.subscribed != $1.subscribed { return $0.subscribed }
             if $0.film.isTV != $1.film.isTV { return !$0.film.isTV }
             if $0.film.title != $1.film.title { return $0.film.title < $1.film.title }
-            return ($0.film.spec_episode ?? 0) < ($1.film.spec_episode ?? 0)
+            if $0.film.spec_episode != $1.film.spec_episode { return ($0.film.spec_episode ?? 0) < ($1.film.spec_episode ?? 0) }
+            return $0.id < $1.id
         }
     }
 }

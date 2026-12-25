@@ -140,3 +140,6 @@ class MediaReleaseDatesCacheTest(TestCase):
 
         self.assertEqual(media.get_tmdb_movie_release_dates(278), payload)
         self.assertEqual(media.movie.calls, [])
+        self.assertEqual(media.get_tmdb_movie_release_dates(278, refresh=True), {"results": []})
+        self.assertEqual(media.get_tmdb_movie_release_dates(278), {"results": []})
+        self.assertEqual(media.movie.calls, [278])

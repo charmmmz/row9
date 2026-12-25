@@ -363,6 +363,20 @@ class MOBILENOTIFICATIONEVENT(Base):
     NOTE = Column(Text)
 
 
+class CalendarSnapshot(Base):
+    """One atomic publication per TMDB language. Never store user or download state."""
+    __tablename__ = 'CALENDAR_SNAPSHOTS'
+    LANGUAGE = Column(Text, primary_key=True)
+    DAY = Column(Text)
+    UPDATED = Column(Text)
+    PARTIAL = Column(Integer, nullable=False, default=0)
+    LEASE = Column(Integer, nullable=False, default=0)
+    RETRY_AT = Column(Integer, nullable=False, default=0)
+    FAILED = Column(Text)
+    PUBLIC = Column(Text)
+    SCHEDULES = Column(Text)
+
+
 class DigitalReleaseSearch(Base):
     """One durable dispatch per film and digital release day, shared across workers."""
     __tablename__ = 'DIGITAL_RELEASE_SEARCHES'

@@ -14,7 +14,7 @@ from web.security import account_key
 
 DESTINATIONS = {
     "discover": {"探索"},
-    "following": {"订阅管理"},
+    "following": {"订阅管理", "探索"},
     "library": {"我的媒体库"},
     "activity": {"媒体整理", "下载管理", "订阅管理"},
     "manage": {"站点管理", "系统设置", "服务", "下载管理", "媒体整理"},

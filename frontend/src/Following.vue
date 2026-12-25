@@ -35,6 +35,7 @@ import {
   seasonLabel,
   shortDay,
   type Board,
+  type CalendarFeed,
   type Part,
   type RecordItem,
   type Rules,
@@ -48,18 +49,29 @@ const emit=defineEmits<{ details: [film: Film];select:[film?:Film] }>()
 const cache = useQueryClient()
 const router = useRouter(),
   route = useRoute()
+const canFollow = allowed('订阅管理')
+const { data: calendar, isFetching: fetchingCalendar, error: calendarError, refetch: reloadCalendar } = useQuery({
+  queryKey: ['following', 'agenda'],
+  queryFn: ({ signal }) => request<CalendarFeed>('following/agenda', signal),
+  staleTime: 60000,
+  refetchOnWindowFocus: true,
+  refetchInterval: query => query.state.data?.pending ? 10000 : 60000,
+})
 const {
-  data: board,
+  data: subscriptions,
   error,
   isFetching,
   refetch,
 } = useQuery({
   queryKey: ['following', 'board'],
+  enabled: canFollow,
   queryFn: ({ signal }) => request<Board>('following/board', signal),
   staleTime: 15000,
   refetchOnWindowFocus: true,
   refetchInterval: 60000,
 })
+const board = computed<Board | undefined>(() => subscriptions.value || (calendar.value
+  ? { items: [], history: [], today: calendar.value.today } : undefined))
 const tabs = ['日程', '缺集', '订阅']
 const kind = ref<'all' | 'MOV' | 'TV'>('all')
 const only = ref(false)
@@ -67,7 +79,7 @@ const subKind = ref<'all' | 'MOV' | 'TV'>('all')
 const tab = ref(0),
   date = ref(''),
   keyword = ref('')
-const today = computed(() => board.value?.today || '')
+const today = computed(() => calendar.value?.today || board.value?.today || '')
 const day = computed(() => date.value || today.value)
 const items = computed(() => board.value?.items || [])
 const picked = shallowRef<Work>()
@@ -94,7 +106,11 @@ const works = computed(() => {
   if (picked.value && !all.has(key(picked.value))) all.set(key(picked.value), picked.value)
   return Array.from(all.values())
 })
-const seasonData = useSeasonData(works, today)
+const seasonData = useSeasonData(works, today, w => {
+  const dates = calendar.value?.schedules[key(w)]
+  // Only explicit subscription/history actions can look up a title outside the saved schedule.
+  return dates ?? (tab.value === 0 && !focused.value ? [] : undefined)
+})
 const { entries, feed } = seasonData
 const loading = computed(() => [...entries.value.values()].some((info) => info.loading))
 const failed = computed(() => !!feed.failure.value || [...entries.value.values()].some((info) => info.failed))
@@ -424,16 +440,17 @@ onUnmounted(() => {
       :backdrop="work?.backdrop"
       @back="back"
     />
-    <Notice loading-label="正在加载订阅" v-if="!board" :busy="isFetching" :error="error" @retry="refetch()" />
+    <Notice loading-label="正在读取日程" v-if="!board" :busy="fetchingCalendar || isFetching"
+      :error="calendarError || error" @retry="reloadCalendar(); if (canFollow) refetch()" />
     <div v-else v-show="!reviewing" class="follow-body" :class="{ focused }">
       <div class="f-page">
         <div class="f-mast">
           <h1>日历</h1>
           <RouterLink to="/subscriptions" class="link" v-show="tab === 2">高级订阅<ChevronRight/></RouterLink>
-          <button class="f-primary" v-if="allowed('资源搜索')" :disabled="busy" @click="open('pick')">
+          <button class="f-primary" v-if="canFollow && allowed('资源搜索')" :disabled="busy" @click="open('pick')">
             <Plus />添加订阅
           </button>
-          <div class="sections r9-section-tabs" role="group" aria-label="日历栏目">
+          <div v-if="canFollow" class="sections r9-section-tabs" role="group" aria-label="日历栏目">
             <button
               v-for="i in [0, 2, 1]"
               :key="i"
@@ -461,7 +478,8 @@ onUnmounted(() => {
         </div>
         <FollowAgenda v-if="tab === 0 && !focused" v-model:kind="kind" v-model:only="only"
           :day="day" :today="today" :narrow="phone" :scheduled="events" :items="items"
-          :loading="loading" :failed="failed" @retry="seasonData.retry" @select="chooseDate" @details="emit('details',$event)" />
+          :catalog="calendar" :loading="!calendar && fetchingCalendar" :failed="!!calendarError"
+          @retry="reloadCalendar()" @select="chooseDate" @details="emit('details',$event)" />
         <div v-else class="cols">
           <section v-if="tab !== 0" class="agenda" aria-label="订阅列表">
             <template v-for="group in groups" :key="group.name">

@@ -176,7 +176,7 @@ test('layout changes are immutable and resume hides only the removed progress', 
   assert.equal(homeRows(sections, { ...prefs, removed: { 'local:1': 6.2 } })[0].id, 'continue')
   assert.equal(sections[0].items.length, 1)
 })
-test('calendar exports escape provider text and contain a one-day alarm', () => {
+test('calendar exports escape provider text and remind at 18:00 the previous day', () => {
   assert.equal(calendarEvent(film(1)), '')
   const ics = calendarEvent({
     ...film(2),
@@ -185,7 +185,7 @@ test('calendar exports escape provider text and contain a one-day alarm', () => 
     event_date: '2027-02-11',
   })
   assert.ok(ics.includes('DTSTART;VALUE=DATE:20270211\r\n'))
-  assert.ok(ics.includes('TRIGGER:-P1D\r\n'))
+  assert.ok(ics.includes('TRIGGER:-PT6H\r\n'))
   assert.ok(ics.includes('A\\;B\\,C\\nEND:VEVENT'))
   assert.equal(ics.split('\r\nEND:VEVENT').length, 2)
 })

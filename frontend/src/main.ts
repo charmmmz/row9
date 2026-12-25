@@ -52,6 +52,10 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
+  if (to.path === '/discover' && to.query.tab === 'upcoming' && allowed('探索')) {
+    const { region, days } = to.query
+    return { path: '/following', query: { view: 'upcoming', region, days }, replace: true }
+  }
   if (to.path === '/downloads' && !allowed('下载管理') && allowed('媒体整理'))
     return { path: '/files', query: { tab: 'history', from: 'activity' } }
 })

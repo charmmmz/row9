@@ -12,6 +12,7 @@ from pathlib import Path
 from flask import Blueprint, abort, current_app, g, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, logout_user
 from itsdangerous import URLSafeTimedSerializer
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import log
@@ -586,6 +587,7 @@ def companion_capabilities():
             "releaseCalendar": FOLLOW in allowed,
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
+            "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
 
 @ui.get("/api/v1/mobile/companion/locations")
 @token_required
@@ -1026,6 +1028,27 @@ def following_board():
 
 @ui.get("/api/web/following/calendar")
 @access(FOLLOW, mobile="following/calendar")
+@ui.get("/api/web/following/agenda")
+@access(FOLLOW, DISCOVER, mobile="following/agenda")
+def following_agenda():
+    rights = permissions(request_user())
+    data = follow.agenda(discover=DISCOVER in rights, follow=FOLLOW in rights,
+                         history=request.args.get("history") == "1")
+    if LIBRARY in rights:
+        ids = {e["tmdbid"] for e in data["events"] if e["type"] == "MOV"}
+        server = MediaServer().get_type() if ids else None
+        if server:
+            try:
+                owned = MediaDb.calendar_movies(server.value, ids)
+            except SQLAlchemyError as exc:
+                log.warn(f"【日历】暂时无法读取入库状态：{type(exc).__name__}")
+                return data
+            for event in data["events"]:
+                if event["type"] == "MOV" and event["tmdbid"] in owned:
+                    event["local"] = True
+    return data
+
+
 def following_calendar():
     try:
         return follow.calendar(request.args.get("month", ""), DISCOVER in permissions(request_user()),

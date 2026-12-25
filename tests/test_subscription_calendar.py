@@ -82,11 +82,12 @@ class SubscriptionCalendarTest(TestCase):
         from app.media.tmdbv3api.as_obj import AsObj
 
         media = Mock()
-        media.get_tmdb_discover.side_effect = [
-            [{"type": "MOV", "title": "Film", "tmdbid": 11}, {"type": "MOV", "title": "Old", "tmdbid": 12}],
-            [{"type": "TV", "title": "Series", "tmdbid": 11}],
-        ]
-        media.get_tmdb_movie_release_dates.side_effect = lambda mid: {"results": [
+        movies = [{"type": "MOV", "title": "Film", "tmdbid": 11}, {"type": "MOV", "title": "Old", "tmdbid": 12}]
+        media.get_tmdb_upcoming_movies.return_value = movies
+        media.get_tmdb_trending.return_value = movies
+        media.get_tmdb_hot_movies.return_value = movies
+        media.get_tmdb_discover.side_effect = [movies, [{"type": "TV", "title": "Series", "tmdbid": 11}], movies] * 2
+        media.get_tmdb_movie_release_dates.side_effect = lambda mid, refresh: {"results": [
             {"release_dates": [{"type": 4, "release_date": "2026-01-27"}, {"type": 4, "release_date": "2026-01-00"},
                                {"type": 4, "release_date": "2025-01-27" if mid == "12" else "2026-02-03"}]}]}
         ep = {"season_number": 2, "episode_number": 7, "air_date": "2026-01-27"}

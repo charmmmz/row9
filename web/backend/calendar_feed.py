@@ -1,20 +1,28 @@
-"""A bounded, language-specific TMDB calendar. Never cache account or library state here."""
+"""Generate shared dates offline. Calendar reads only touch local databases."""
+import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from threading import Lock
-from time import monotonic
+from time import time
+
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.orm import Session
 
 import log
-from app.digital_release import calendar_day, first_digital_release
+from app.db.main_db import _Engine
+from app.db.models import CalendarSnapshot, RSSMOVIES, RSSTVS
+from app.digital_release import calendar_day, first_digital_release, server_now
 from app.media import Media
 from app.media.tmdb_cache import image_url
+from app.media.upnext import UP_NEXT_REGIONS
 from app.utils.types import MediaType
 from config import Config
 
-_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="calendar")
-_lock = Lock()
-_cache = {}
-_pending = set()
+RELEASES = {"3": "影院上映", "4": "数字发行", "5": "实体发行"}
+
+
+def language():
+    return Config().get_config("app").get("tmdb_language") or "zh-CN"
 
 
 def window(month):
@@ -43,13 +51,34 @@ def _episodes(media, mid, start, end):
             yield ep
     for n in sorted(selected)[-3:]:
         season = media.get_tmdb_tv_season_detail(mid, n)
-        if season and season.get("season_number", n) == n:
-            for ep in season.get("episodes") or []:
-                if ep.get("season_number") == n:
-                    yield ep
+        if not season or season.get("season_number", n) != n:
+            raise ValueError("season unavailable")
+        for ep in season.get("episodes") or []:
+            if ep.get("season_number") == n:
+                yield ep
 
 
-def _events(media, card, start, end):
+def movie_dates(payload):
+    """One date per market and format, plus the first worldwide date of each format."""
+    if not payload or payload.get("results") is None:
+        raise ValueError("release data unavailable")
+    digital = first_digital_release(payload)
+    dates = {}
+    for country in payload.get("results") or []:
+        region = country.get("iso_3166_1") or ""
+        for release in country.get("release_dates") or []:
+            kind = str(release.get("type"))
+            day = calendar_day(release.get("release_date"))
+            if kind not in RELEASES or not day:
+                continue
+            for market in ("GLOBAL", region) if region in UP_NEXT_REGIONS else ("GLOBAL",):
+                key = market, kind
+                dates[key] = min(day, dates.get(key, day))
+    return [dict(date=day, season=0, n=0, name=RELEASES[kind], region=region, digital_date=digital)
+            for (region, kind), day in dates.items()]
+
+
+def _events(media, card, start, end, dates=None):
     mid, kind = str(card["tmdbid"]), card["type"]
     if not mid.isdigit() or not card.get("title"):
         return []
@@ -57,11 +86,9 @@ def _events(media, card, start, end):
                 year=card.get("year") or "", original_title=card.get("original_title") or "",
                 image=image_url(card.get("image")) or "", backdrop=image_url(card.get("backdrop"), preview=True) or "")
     if kind == "MOV":
-        payload = media.get_tmdb_movie_release_dates(mid)
-        if not payload:
-            raise ValueError("release data unavailable")
-        day = first_digital_release(payload)
-        return [dict(base, date=day, season=0, n=0, name="数字发行")] if start <= day <= end else []
+        if dates is None:
+            dates = movie_dates(media.get_tmdb_movie_release_dates(mid, refresh=True))
+        return [dict(base, **event) for event in dates if start <= event["date"] <= end]
     items = {}
     for ep in _episodes(media, mid, start, end):
         season, number = ep.get("season_number"), ep.get("episode_number")
@@ -73,58 +100,171 @@ def _events(media, card, start, end):
     return list(items.values())
 
 
-def collect(media, start, end):
-    """Popular candidates only. Clients always merge their complete subscription schedules."""
-    cards = {}
-    partial = False
+def _candidates(media, start, end):
+    # Keep the original digital and TV feeds. A separate cinema/physical query
+    # prevents popular theatrical titles from crowding out digital releases.
     for kind, filters in (
         (MediaType.MOVIE, {"with_release_type": "4", "release_date.gte": start, "release_date.lte": end}),
         (MediaType.TV, {"air_date.gte": start, "air_date.lte": end}),
+        (MediaType.MOVIE, {"with_release_type": "3|5", "release_date.gte": start, "release_date.lte": end}),
     ):
+        yield lambda kind=kind, filters=filters: media.get_tmdb_discover(kind, params={"sort_by": "popularity.desc", **filters}, page=1)
+
+
+def collect(media, start, end, previous=(), schedules=None):
+    sources = [lambda: media.get_tmdb_upcoming_movies(page=1),
+               lambda: media.get_tmdb_trending(MediaType.MOVIE, "week", page=1),
+               lambda: media.get_tmdb_hot_movies(page=1)]
+    cursor = date.fromisoformat(start)
+    while cursor.isoformat() <= end:
+        stop = min(date.fromisoformat(end), cursor + timedelta(days=30))
+        sources.extend(_candidates(media, cursor.isoformat(), stop.isoformat()))
+        cursor = stop + timedelta(days=1)
+    cards, failed = {}, set()
+    partial = False
+    for fetch in sources:
         try:
-            rows = media.get_tmdb_discover(kind, params={"sort_by": "popularity.desc", **filters}, page=1)
+            rows = fetch()
+            if not rows:
+                partial = True
+            for card in (rows or [])[:20]:
+                cards[card["type"], str(card["tmdbid"])] = card
         except Exception as exc:
-            log.debug(f"【日历】读取热门作品失败：{type(exc).__name__}")
-            rows = []
-        if not rows:
             partial = True
-        for card in (rows or [])[:20]:
-            cards[kind, card["tmdbid"]] = card
+            log.debug(f"【日历】读取热门作品失败：{type(exc).__name__}")
 
     events = []
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_title") as workers:
-        tasks = [workers.submit(_events, media, c, start, end) for c in cards.values()]
-        for task in tasks:
+        tasks = {key: workers.submit(_events, media, c, start, end, (schedules or {}).get(f"MOV:{key[1]}:0"))
+                 for key, c in cards.items()}
+        for key, task in tasks.items():
             try:
                 events.extend(task.result())
             except Exception as exc:
-                partial = True
+                failed.add(key)
                 log.debug(f"【日历】读取排期失败：{type(exc).__name__}")
-    return events, partial
+    if not events:
+        raise ValueError("no confirmed public events")
+    if partial or failed:
+        for event in previous:
+            key = event["type"], event["tmdbid"]
+            if (key in failed or key not in cards) and start <= event["date"] <= end:
+                events.append(event)
+    return events, partial or bool(failed)
 
 
-def _refresh(key):
+def subscription_keys(db):
+    keys = {f"MOV:{mid}:0" for mid, in db.query(RSSMOVIES.TMDBID) if re.fullmatch(r"[1-9][0-9]{0,15}", mid or "")}
+    for mid, season in db.query(RSSTVS.TMDBID, RSSTVS.SEASON):
+        match = re.fullmatch(r"S?([0-9]{1,3})", season or "", re.I)
+        if match and int(match[1]) and re.fullmatch(r"[1-9][0-9]{0,15}", mid or ""):
+            keys.add(f"TV:{mid}:{int(match[1])}")
+    return keys
+
+
+def _schedule(media, key):
+    kind, mid, season = key.split(":")
+    if kind == "MOV":
+        return movie_dates(media.get_tmdb_movie_release_dates(mid, refresh=True))
+    season = int(season)
+    detail = media.get_tmdb_tv_season_detail(tmdbid=mid, season=season)
+    if not detail or detail.get("season_number", season) != season:
+        raise ValueError("season unavailable")
+    result = {}
+    for ep in detail.get("episodes") or []:
+        number = ep.get("episode_number")
+        if type(number) is int and 1 <= number <= 9999 and ep.get("season_number", season) == season:
+            result[number] = dict(n=number, date=calendar_day(ep.get("air_date")), name=ep.get("name") or "")
+    return [result[n] for n in sorted(result)]
+
+
+def refresh_calendar():
+    """Rebuild once per server day. A short SQLite claim also covers multiple workers."""
+    now, lang = server_now(), language()
+    day = (now - timedelta(hours=3)).date()
+    epoch = int(time())
+    lease = epoch + 3600
+    with Session(_Engine) as db, db.begin():
+        row = db.get(CalendarSnapshot, lang)
+        if row and row.LEASE > epoch:
+            return
+        daily = not row or row.DAY != day.isoformat()
+        retry_at = row.RETRY_AT if not daily else 0
+        retry = 0 < retry_at <= epoch
+        keys = subscription_keys(db)
+        old = json.loads(row.SCHEDULES) if row and row.SCHEDULES else {}
+        failed = set(json.loads(row.FAILED)) & keys if row and row.FAILED else set()
+        needed = keys if daily else (keys - old.keys() - failed) | (failed if retry else set())
+        stored = json.loads(row.PUBLIC) if row and row.PUBLIC else {}
+        public = daily or (retry and stored.get("day") != day.isoformat())
+        if not public and not needed and old.keys() <= keys:
+            return
+        claim = insert(CalendarSnapshot).values(LANGUAGE=lang, LEASE=lease)
+        claim = claim.on_conflict_do_update(index_elements=[CalendarSnapshot.LANGUAGE],
+                                            set_={"LEASE": lease}, where=CalendarSnapshot.LEASE <= epoch)
+        if not db.execute(claim).rowcount:
+            return
+
+    # Never keep a DB transaction open during a provider call.
+    updates = {"DAY": day.isoformat()}
     try:
-        events, partial = collect(Media(), *window(key[0]))
+        media = Media()
+        schedules = {k: v for k, v in old.items() if k in keys}
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_sub") as pool:
+            tasks = {k: pool.submit(_schedule, media, k) for k in needed}
+            for key, task in tasks.items():
+                try:
+                    schedules[key] = task.result()
+                    failed.discard(key)
+                except Exception as exc:
+                    failed.add(key)
+                    log.warn(f"【日历】保留上次订阅排期：{type(exc).__name__}")
+        updates["SCHEDULES"] = json.dumps(schedules, ensure_ascii=False)
+        updates["FAILED"] = json.dumps(sorted(failed))
+        if public:
+            start = (day.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+            end = (day + timedelta(days=100)).isoformat()
+            events, partial = collect(media, start, end, stored.get("events", []),
+                                      {k: v for k, v in schedules.items() if k not in failed})
+            if not events:
+                raise ValueError("public feed unavailable")
+            updates.update(UPDATED=server_now().isoformat(timespec="seconds"),
+                           PARTIAL=int(partial), PUBLIC=json.dumps(
+                               dict(day=day.isoformat(), start=start, end=end, events=events), ensure_ascii=False))
+        updates["RETRY_AT"] = retry_at if retry_at > epoch else (epoch + 3600 if failed else 0)
     except Exception as exc:
-        log.warn(f"【日历】读取公开排期失败：{type(exc).__name__}")
-        events, partial = [], True
-    with _lock:
-        _pending.discard(key)
-        if partial and not events and key in _cache:
-            events = _cache[key][0]
-        _cache[key] = events, partial, monotonic() + (300 if partial else 6 * 3600)
-        if len(_cache) > 12:
-            del _cache[next(iter(_cache))]
+        log.warn(f"【日历】排期更新未完成，保留上次结果：{type(exc).__name__}")
+        updates.update(PARTIAL=1, RETRY_AT=epoch + 3600)
+    finally:
+        with Session(_Engine) as db, db.begin():
+            if language() != lang:
+                updates.clear()
+            db.query(CalendarSnapshot).filter_by(LANGUAGE=lang, LEASE=lease).update({**updates, "LEASE": 0})
+
+
+def snapshot(db, *, discover, follow):
+    row = db.get(CalendarSnapshot, language())
+    saved = json.loads(row.PUBLIC) if row and row.PUBLIC else {}
+    schedules = {}
+    sub_partial = False
+    if follow and row and row.SCHEDULES:
+        keys = subscription_keys(db)
+        schedules = {k: v for k, v in json.loads(row.SCHEDULES).items() if k in keys}
+        sub_partial = bool(keys.intersection(json.loads(row.FAILED or "[]")))
+    day = (server_now() - timedelta(hours=3)).date()
+    return dict(events=saved.get("events", []) if discover else [], schedules=schedules,
+                start=saved.get("start"), end=saved.get("end"), updated=row.UPDATED if row else None,
+                nextUpdate=(day + timedelta(days=1)).isoformat() + "T03:00",
+                stale=bool(saved and saved.get("day") != day.isoformat()),
+                partial=sub_partial or bool(row and row.PARTIAL and discover),
+                pending=not row or (not saved and row.LEASE > time()))
 
 
 def public_month(month):
-    key = (month, Config().get_config("app").get("tmdb_language") or "zh-CN")
-    with _lock:
-        events, partial, expires = _cache.get(key, ([], False, 0))
-        if expires <= monotonic() and key not in _pending:
-            if len(_pending) >= 3:
-                return events, partial, True
-            _pending.add(key)
-            _pool.submit(_refresh, key)
-        return events, partial, key in _pending
+    """Existing clients expect only worldwide digital premieres and TV episodes."""
+    start, end = window(month)
+    with Session(_Engine) as db:
+        data = snapshot(db, discover=True, follow=False)
+    events = [e for e in data["events"] if start <= e["date"] <= end and
+              (e["type"] == "TV" or (e["region"] == "GLOBAL" and e["name"] == "数字发行"))]
+    return events, data["partial"], data["pending"]

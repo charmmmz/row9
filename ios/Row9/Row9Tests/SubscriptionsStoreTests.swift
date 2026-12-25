@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Row9
 
@@ -115,6 +116,22 @@ final class SubscriptionDraftTests: XCTestCase {
 
 @MainActor
 final class SubscriptionsStoreTests: XCTestCase {
+    func testSavedScheduleCanArriveBeforeOrAfterSubscriptionsWithoutFetchingEachTitle() async throws {
+        let api = SubscriptionsAPISpy()
+        api.tvShows = ["1": try makeSubscription(id: "1", name: "Show", season: "S02", mediaID: "42")]
+        api.movies = ["2": try makeSubscription(id: "2", name: "Film", mediaID: "42")]
+        let store = SubscriptionsStore(api: api)
+        store.useSnapshot = true
+        store.applySchedule(["TV:42:2": [.init(n: 3, date: "2026-01-28", name: "Ep")]])
+        await store.load()
+        XCTAssertEqual(store.events.map(\.broadcast.label), ["S02E03"])
+        store.applySchedule(["MOV:42:0": [.init(n: 0, date: "2026-01-27", name: "数字发行")]])
+        await store.load(refresh: true)
+        XCTAssertEqual(store.events.map(\.broadcast.label), ["数字发行"])
+        let requests = await api.schedule.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
     func testStartIsNotProgressAndHidesEarlierDates() async throws {
         let api = SubscriptionsAPISpy()
         let row = try JSONDecoder().decode(SubscriptionItem.self, from: Data("""
@@ -280,6 +297,68 @@ private func makeSubscription(id: String, name: String, season: String? = nil, m
 }
 
 final class ReleaseCalendarTests: XCTestCase {
+    @MainActor
+    func testSavedAgendaFitsPhoneAndTabletWithoutArtwork() throws {
+        let feed = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
+        {"today":"2026-12-25","updated":"2026-12-25T03:01:00","pending":false,"partial":false,
+         "events":[
+           {"key":"MOV:1","type":"MOV","title":"Jumanji: Open World","tmdbid":"1","date":"2026-12-25","region":"US","name":"影院上映"},
+           {"key":"TV:2","type":"TV","title":"Show","tmdbid":"2","date":"2026-12-25","spec_episode":7,"season":2},
+           {"key":"MOV:3","type":"MOV","title":"The Hunger Games: Sunrise on the Reaping","tmdbid":"3","date":"2026-12-28","region":"US","name":"数字发行"}],
+         "searches":[],"history":[]}
+        """.utf8))
+        let today = try XCTUnwrap(BroadcastDay.parse(feed.today))
+        let rows = CalendarEntry.merge(month: feed, scheduled: [], movies: [], shows: [], kind: "all", only: false,
+                                       digitalOnly: true, region: "US")
+        let view = SubscriptionCalendar(store: SubscriptionsStore(api: SubscriptionsAPISpy()), imageBaseURL: nil,
+                                        entries: rows, snapshot: true, feed: feed, canFollow: true,
+                                        serverDay: today, loading: false, failed: false, only: false, refresh: {},
+                                        selection: .constant(today), open: { _ in })
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        for width: CGFloat in [375, 820] {
+            let size = CGSize(width: width, height: 690)
+            let host = UIHostingController(rootView: view.foregroundStyle(Cinema.ink).background(Cinema.paper)
+                .environment(\.colorScheme, width < 760 ? .dark : .light))
+            window.rootViewController = host
+            window.isHidden = false
+            host.view.bounds = CGRect(origin: .zero, size: size)
+            host.view.layoutIfNeeded()
+            XCTAssertLessThanOrEqual(host.sizeThatFits(in: size).width, width + 1)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Calendar-\(Int(width))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    func testRegionAndFormatAreIndependentOfAutomaticSearch() throws {
+        let feed = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
+        {"today":"2026-01-25","updated":"2026-01-25T03:00:00","pending":false,"partial":false,"stale":false,
+         "events":[
+           {"key":"MOV:11","type":"MOV","title":"Film","tmdbid":"11","date":"2026-01-27","region":"US","name":"影院上映"},
+           {"key":"MOV:11","type":"MOV","title":"Film","tmdbid":"11","date":"2026-01-27","region":"US","name":"数字发行","digital_date":"2026-01-26"},
+           {"key":"MOV:11","type":"MOV","title":"Film","tmdbid":"11","date":"2026-01-26","region":"JP","name":"数字发行","digital_date":"2026-01-26"}],
+         "searches":[{"date":"2026-01-26","tmdbid":"11","status":"matched"},{"date":"2026-01-27","tmdbid":"11","status":"unmatched"}],
+         "schedules":{"MOV:11:0":[{"date":"2026-01-26","name":"数字发行","n":0}]},"history":[]}
+        """.utf8))
+        func entries(_ region: String, format: String = "") -> [CalendarEntry] {
+            CalendarEntry.merge(month: feed, scheduled: [], movies: [], shows: [], kind: "MOV", only: false,
+                                digitalOnly: true, region: region, format: format)
+        }
+        XCTAssertEqual(feed.schedules?["MOV:11:0"]?.first?.date, "2026-01-26")
+        XCTAssertEqual(Set(entries("US").map(\.id)).count, 2)
+        XCTAssertFalse(entries("US").contains(where: \.searched))
+        XCTAssertEqual(entries("US", format: "影院上映").map(\.label), ["影院上映 · 美国"])
+        XCTAssertEqual(entries("JP").first?.status, "自动搜索已匹配")
+    }
+
     func testReleaseAndEpisodeShareDayWithoutCollidingOrDoubleCounting() throws {
         let month = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
         {"today":"2026-01-27","pending":false,"partial":false,

@@ -23,6 +23,8 @@ final class SubscriptionsStore {
     private(set) var scheduleFailures = 0
     private(set) var unscheduled: [SubscriptionItem] = []
     @ObservationIgnored private var revision = 0
+    @ObservationIgnored var useSnapshot = false
+    @ObservationIgnored private var saved: [String: [CalendarMonth.Air]] = [:]
     @ObservationIgnored private var cache: [SubscriptionSource: (loaded: Date, values: [Broadcast])] = [:]
     var errorMessage: String?
 
@@ -58,7 +60,29 @@ final class SubscriptionsStore {
         }
     }
 
-    private func loadSchedule(refresh: Bool, request: Int) async {
+    func applySchedule(_ schedules: [String: [CalendarMonth.Air]]) {
+        saved = schedules
+        if useSnapshot { applySavedSchedule() }
+    }
+
+    private func applySavedSchedule() {
+        let (titles, unknown) = sources()
+        scheduleFailures = 0
+        cache.removeAll()
+        for source in titles.keys {
+            let kind = source.isMovie ? "MOV" : "TV"
+            let rows = saved["\(kind):\(source.mediaID):\(source.season)"] ?? []
+            let dates = rows.compactMap { row -> Broadcast? in
+                guard let date = BroadcastDay.parse(row.date) else { return nil }
+                return Broadcast(date: date, episode: source.isMovie ? nil : row.n,
+                                 label: source.isMovie ? row.name : String(format: "S%02dE%02d", source.season, row.n))
+            }
+            cache[source] = (.now, dates)
+        }
+        updateEvents(titles, unknown: unknown)
+    }
+
+    private func sources() -> ([SubscriptionSource: SubscriptionItem], [SubscriptionItem]) {
         var titles: [SubscriptionSource: SubscriptionItem] = [:]
         var unknown: [SubscriptionItem] = []
         for (kind, items) in [(AddSubscriptionRequest.MediaType.tv, tvShows), (.movie, movies)] {
@@ -70,6 +94,12 @@ final class SubscriptionsStore {
                 }
             }
         }
+        return (titles, unknown)
+    }
+
+    private func loadSchedule(refresh: Bool, request: Int) async {
+        if useSnapshot { applySavedSchedule(); return }
+        let (titles, unknown) = sources()
         cache = cache.filter { titles[$0.key] != nil }
         scheduleFailures = 0
         let pending = titles.keys.filter { key in

@@ -29,6 +29,7 @@ from config import PT_TRANSFER_INTERVAL, METAINFO_SAVE_INTERVAL, \
     SYNC_TRANSFER_INTERVAL, RSS_CHECK_INTERVAL, REFRESH_PT_DATA_INTERVAL, \
     RSS_REFRESH_TMDB_INTERVAL, META_DELETE_UNKNOWN_INTERVAL, REFRESH_WALLPAPER_INTERVAL, Config
 from web.backend.wallpaper import refresh_login_wallpaper
+from web.backend.calendar_feed import refresh_calendar
 
 
 @singleton
@@ -210,6 +211,15 @@ class Scheduler:
 
         # RSS队列中检索
         self.SCHEDULER.add_job(Subscribe().subscribe_search, 'interval', seconds=RSS_CHECK_INTERVAL)
+
+        # The read endpoints never contact the providers. Seed on startup, then
+        # publish at 03:00 in the same timezone as subscription searches.
+        self.SCHEDULER.add_job(refresh_calendar, "cron", hour=3, minute=0,
+                               id="release_calendar", max_instances=1, coalesce=True,
+                               misfire_grace_time=None)
+        self.SCHEDULER.add_job(refresh_calendar, "interval", minutes=15,
+                               id="calendar_catchup", next_run_time=server_now(),
+                               max_instances=1, coalesce=True, misfire_grace_time=None)
 
         # Same-day catch-up after startup, late metadata and resumed subscriptions.
         self.SCHEDULER.add_job(Subscribe().subscribe_search_releases, 'interval', minutes=30,

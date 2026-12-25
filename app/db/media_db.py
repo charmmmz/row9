@@ -325,6 +325,14 @@ class MediaDb:
         return items, total
 
     @staticmethod
+    def calendar_movies(server_type, tmdbids):
+        row = MEDIASYNCITEMS
+        query = select(row.TMDBID).where(row.SERVER == server_type, row.TMDBID.in_(tmdbids),
+                                         row.ITEM_TYPE.in_(("Movie", "movie"))).distinct()
+        with _Engine.connect() as connection:
+            return {mid for mid, in connection.execute(query)}
+
+    @staticmethod
     def activity_ids(server_type, tmdbids):
         row = MEDIASYNCITEMS
         query = select(row.ITEM_ID).where(row.SERVER == server_type, row.TMDBID.in_(tmdbids),

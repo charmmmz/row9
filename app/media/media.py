@@ -517,21 +517,21 @@ class Media:
 
         return tmdb_info
 
-    def get_tmdb_movie_release_dates(self, tmdbid):
+    def get_tmdb_movie_release_dates(self, tmdbid, *, refresh=False):
         """
         获取电影按地区拆分的发行日期。
         """
         if not self.movie:
             return {}
         cache = getattr(self, "release_dates_cache", None)
-        if cache:
+        if cache and not refresh:
             cached = cache.get_movie_release_dates(tmdbid)
             if cached is not None:
                 return cached
         try:
             log.info("【Meta】正在查询TMDB电影发行日期：%s ..." % tmdbid)
             release_dates = self.movie.release_dates(tmdbid) or {}
-            if cache:
+            if cache and release_dates.get("results") is not None:
                 cache.set_movie_release_dates(tmdbid, release_dates)
             return release_dates
         except Exception as e:

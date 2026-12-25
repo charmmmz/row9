@@ -22,7 +22,7 @@ export type Work = Film & {
 export type Sub = Work & { rid: number; state: string; revision: string; rules: Rules | null }
 export type RecordItem = Work & { time: string; action: string; status?: SearchStatus }
 export type Board = { items: Sub[]; history: RecordItem[]; today: string }
-export type Air = { n: number; date: string; name: string }
+export type Air = { n: number; date: string; name: string; region?: string; digital_date?: string }
 export type Episode = Air & { state: 'have' | 'miss' | 'later' | 'job' | 'unknown'; task?: Download }
 export type Part = { work: Work; ep?: Episode }
 export const logs: Record<string, string> = {
@@ -165,8 +165,20 @@ export function matchesPart(row: Resource, work: Work, n: number, total: number)
 }
 
 export type CalendarType = 'MOV' | 'TV' | 'all'
+export const releaseMarkets: Record<string, string> = {
+  US: '美国', CN: '中国大陆', HK: '中国香港', TW: '中国台湾', JP: '日本', GB: '英国', GLOBAL: '全球',
+}
+export const releaseRanges = [7, 14, 30, 45, 60, 90]
+export const releaseFormats = ['影院上映', '数字发行', '实体发行']
 export type SearchStatus = 'searching' | 'matched' | 'unmatched' | 'failed'
 export type CalendarFeed = {
+  today: string
+  start?: string
+  end?: string
+  updated?: string
+  nextUpdate?: string
+  stale?: boolean
+  schedules: Record<string, Air[]>
   events: (Work & Air)[]
   searches: { tmdbid: string; date: string; status: SearchStatus }[]
   partial: boolean
@@ -199,17 +211,26 @@ export function calendarEvents(
   items: Sub[],
   kind: CalendarType,
   only: boolean,
+  region = 'GLOBAL',
+  format = '',
 ) {
   const merged = new Map<string, CalendarEvent>()
   const subs = new Map(items.map((s) => [key(s), s]))
   const searches = new Map(catalog?.searches.map((s) => [s.tmdbid + ':' + s.date, s.status]))
-  function add(work: Work, ep: Air, state?: Episode['state']) {
+  const states = new Map(scheduled.map(({ work, ep }) => [key(work) + ':' + ep.n, ep.state]))
+  function add(work: Work, ep: Air) {
     const sub = subs.get(key(work))
     if (!ep.date || (only && !sub) || (kind !== 'all' && kind !== work.type)) return
     if (sub && work.type === 'TV' && ep.n < (sub.start || 1)) return
-    const id = key(work) + ':' + ep.n
+    const movie = work.type === 'MOV'
+    const name = ep.name || '数字发行'
+    if (movie && ((ep.region || 'GLOBAL') !== region || (format && name !== format))) return
+    const part = key(work) + ':' + ep.n
+    const id = movie ? [part, region, name, ep.date].join(':') : part
     const previous = merged.get(id)?.work
-    const status = work.type === 'MOV' ? searches.get(work.tmdbid + ':' + ep.date) : undefined
+    const status = movie && name === '数字发行' && (!ep.digital_date || ep.digital_date === ep.date)
+      ? searches.get(work.tmdbid + ':' + ep.date) : undefined
+    const state = work.local || previous?.local ? 'have' : states.get(part)
     merged.set(id, {
       id, ep, sub, state, status,
       work: {
@@ -221,7 +242,7 @@ export function calendarEvents(
     })
   }
   for (const work of catalog?.events || []) add(work, work)
-  for (const { work, ep } of scheduled) add(work, ep, ep.state)
+  for (const { work, ep } of scheduled) add(work, ep)
   return [...merged.values()].sort((a, b) =>
     a.ep.date.localeCompare(b.ep.date) ||
     Number(!!b.sub) - Number(!!a.sub) ||

@@ -34,7 +34,7 @@ const emit = defineEmits<{ details: [film: Film, section: string]; select: [film
 const props = defineProps<{ preview?: boolean }>()
 const route = useRoute(),
   router = useRouter()
-const tabs = { today: '今日', ranking: '榜单', upcoming: '即将上映', sources: '来源' }
+const tabs = { today: '今日', ranking: '榜单', sources: '来源' }
 const tab = computed(() =>
   !props.preview && Object.hasOwn(tabs, String(route.query.tab)) ? String(route.query.tab) : 'today',
 )

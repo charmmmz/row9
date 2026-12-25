@@ -43,7 +43,7 @@ export const pages: Page[] = [
     name: '日历',
     path: '/following',
     icon: CalendarDays,
-    visible: allowed('订阅管理'),
+    visible: allowed('订阅管理') || allowed('探索'),
     component: () => import('./Following.vue'),
   },
   {

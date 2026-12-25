@@ -135,6 +135,32 @@ def _history(db):
     return sorted(records, key=lambda r: r["time"], reverse=True)[:100]
 
 
+def agenda(*, discover, follow, history=False):
+    """The rolling snapshot serves month, week and upcoming views in a single local read."""
+    with Session(_Engine) as db:
+        data = calendar_feed.snapshot(db, discover=discover, follow=follow)
+        data.update(today=server_day(), history=_history(db) if follow and history else [], searches=[])
+        if not follow:
+            return data
+        data["searches"] = [{"tmdbid": row.TMDBID, "date": row.DAY, "status": row.STATUS}
+                            for row in db.query(DigitalReleaseSearch).filter(
+                                DigitalReleaseSearch.DAY.between(data["start"] or data["today"],
+                                                                 data["end"] or data["today"]))]
+        # Use the current subscription identity, including titles outside the public candidate pool.
+        # Keep only the global digital milestone in the season data used for missing-file checks.
+        movies = {str(row.TMDBID): _identity("MOV", row) for row in db.query(RSSMOVIES)}
+        published = {(e["tmdbid"], e["region"], e["name"], e["date"]) for e in data["events"] if e["type"] == "MOV"}
+        for mid, work in movies.items():
+            key = f"MOV:{mid}:0"
+            if key not in data["schedules"]:
+                continue
+            dates = data["schedules"][key]
+            data["schedules"][key] = [e for e in dates if e["region"] == "GLOBAL" and e["name"] == "数字发行"]
+            data["events"].extend({**work, "key": f"MOV:{mid}", **e} for e in dates
+                                  if (mid, e["region"], e["name"], e["date"]) not in published)
+        return data
+
+
 def calendar(month, discover, *, history=False):
     start, end = calendar_feed.window(month)
     events, partial, pending = calendar_feed.public_month(month) if discover else ([], False, False)

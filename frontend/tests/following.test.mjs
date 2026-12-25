@@ -106,3 +106,18 @@ test('calendar combines digital releases and individual episodes and applies cor
   assert.equal(calendarEvents(catalog, [], [], 'MOV', false).length, 1)
   assert.equal(calendarEvents(catalog, [], [], 'MOV', true).length, 0)
 })
+
+test('regional releases retain distinct formats but only the first global digital day has a search status', () => {
+  const film = { type: 'MOV', tmdbid: '11', season: 0, n: 0, title: 'Film', region: 'US',
+    date: '2026-01-30', digital_date: '2026-01-28', name: '数字发行' }
+  const catalog = {
+    events: [film, { ...film, name: '实体发行' }, { ...film, region: 'JP', date: film.digital_date }],
+    searches: [film.date, film.digital_date].map(date => ({ date, tmdbid: '11', status: 'matched' })),
+  }
+  const rows = calendarEvents(catalog, [], [film], 'MOV', true, 'US')
+  assert.equal(new Set(rows.map(row => row.id)).size, 2)
+  assert.ok(rows.every(row => !row.status))
+  assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'JP')[0].status, 'matched')
+  assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'US', '实体发行').length, 1)
+  assert.equal(calendarEvents(catalog, [], [], 'MOV', false, 'JP', '实体发行').length, 0)
+})

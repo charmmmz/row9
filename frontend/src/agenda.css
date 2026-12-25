@@ -58,7 +58,6 @@
     grid-template-columns: minmax(288px, 30%) minmax(0, 1fr);
     gap: 26px 6%;
     align-items: start;
-    grid-template-rows: auto 1fr;
   }
   .cal-picker .calhead .year {
     font: 700 22px var(--serif);
@@ -79,7 +78,6 @@
   }
   .cal-day {
     grid-column: 2;
-    grid-row: 1/3;
     min-width: 0;
   }
   .cal-heading {
@@ -99,12 +97,10 @@
     font-size: 27px;
   }
   .cal-features {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
+    position: relative;
     margin-bottom: 6px;
   }
-  .cal-features button {
+  .cal-features button:first-child {
     position: relative;
     isolation: isolate;
     overflow: hidden;
@@ -112,16 +108,15 @@
     align-items: end;
     justify-content: flex-start;
     padding: clamp(15px, 2cqw, 28px);
-    height: clamp(225px, 23cqw, 330px);
+    width: 100%;
+    height: clamp(185px, 20cqw, 280px);
     border-radius: 15px;
     background: #18232a;
     color: #fffdf6;
   }
-  .cal-features button:only-child {
-    grid-column: 1/-1;
-  }
+
   .cal-features :is(img, .placeholder),
-  .cal-features button:after {
+  .cal-features button:first-child:after {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -130,7 +125,7 @@
     object-position: 50% 38%;
     z-index: -2;
   }
-  .cal-features button:after {
+  .cal-features button:first-child:after {
     content: '';
     z-index: -1;
     background:
@@ -154,8 +149,11 @@
     color: #ffb18d;
     font-size: 14px;
   }
-  .cal-features .tv .cal-label {
-    color: #a6e6e8;
+  :is(.cal-features, .cal-item) .placeholder {
+    display: grid;
+    place-items: center;
+    background: var(--wash);
+    color: var(--quiet);
   }
   .cal-copy .cal-dot {
     background: currentColor;
@@ -167,12 +165,12 @@
     font-size: 14px;
   }
   .cal-item {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     text-align: left;
     justify-content: start;
     gap: 16px;
     padding: 13px 0;
-    border-bottom: 1px solid var(--line);
     color: var(--quiet);
   }
   .cal-item :is(img, .placeholder) {
@@ -194,13 +192,6 @@
   .cal-item:hover strong {
     color: var(--signal);
   }
-  .cal-item em {
-    font: italic 17px var(--latin);
-    max-width: 32%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   .cal-stamp {
     display: grid;
     color: var(--signal);
@@ -209,18 +200,49 @@
     width: 36px;
   }
   .cal-stamp b {
-    font: 600 24px/1.15 var(--latin);
+    font: 600 15px/1.4 var(--latin);
   }
-  .cal-next .cal-heading {
-    margin-bottom: 0;
+  .cal-options, .cal-row, .cal-fields:not(dialog), .cal-fields label, .cal-range {
+    display: flex;
+    align-items: center;
+    gap: 14px;
   }
-  .cal-next .cal-item {
-    gap: 12px;
-    padding: 10px 0;
+  .cal-row { border-bottom: 1px solid var(--line); }
+  .cal-row .grow { min-width: 0; }
+  .cal-row .cal-link { min-width: 44px; min-height: 44px; }
+  .cal-fields label, .cal-range { gap: 0; color: var(--quiet); }
+  .cal-fields label span { margin-right: auto; }
+  .cal-fields select, .cal-range select {
+    cursor: pointer;
+    padding: 10px 20px 10px 4px;
+    min-height: 44px;
   }
-  .cal-next .cal-item :is(img, .placeholder) {
-    width: 40px;
-    height: 56px;
+  .cal-fields label svg, .cal-range svg { margin-left: -18px; pointer-events: none; }
+  .cal-fields p { max-width: 360px; margin: 14px 0; color: var(--quiet); }
+  dialog.cal-fields .f-primary { width: 100%; margin-top: 16px; }
+  .cal-heading .cal-link, .cal-fields .cal-link { margin-left: 0; }
+  .cal-heading .cal-link { color: var(--signal); }
+  .cal-later { margin: 17px 0 0; }
+  .cal-later h2 { font-size: 22px; }
+  .cal-sync { margin-top: 18px; color: var(--quiet); font-size: 12px; }
+  .cal-info { color: var(--quiet); width: 36px; }
+  .stale, .cal-info:hover, .cal-sync:hover { color: var(--signal); }
+  .hero-reminder {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    width: 44px;
+    min-height: 44px;
+    border-radius: 50%;
+    background: #151515b3;
+    color: white;
+  }
+  @container fpage (max-width: 700px) {
+    .calendar-tools { gap: 2px; flex-wrap: wrap; }
+    .cal-options, .cal-row { gap: 3px; }
+    .cal-options .cal-link, .cal-info { min-width: 40px; min-height: 44px; }
+    .cal-fields select, .cal-range select { font-size: 16px; }
+    .cal-fields label { min-height: 50px; border-bottom: 1px solid var(--line); }
   }
   @container fpage (max-width: 840px) {
     .release-agenda {
@@ -245,10 +267,7 @@
     .cal-state {
       font-size: 12px;
     }
-    .cal-features {
-      gap: 10px;
-    }
-    .cal-features button {
+    .cal-features button:first-child {
       height: clamp(155px, 45cqw, 240px);
       padding: 12px;
       border-radius: 12px;
@@ -256,8 +275,7 @@
     .cal-copy strong {
       font-size: 18px;
     }
-    .cal-state svg:last-child,
-    .cal-item em {
+    .cal-state svg:last-child {
       display: none;
     }
     .cal-state {

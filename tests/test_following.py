@@ -2,6 +2,7 @@
 import json
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -11,14 +12,14 @@ from unittest.mock import Mock, patch
 from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker, Session
 
-from app.db.models import Base, RSSMOVIES, RSSTVS, RSSTVEPISODES, RSSHISTORY
+from app.db.models import Base, BaseMedia, MEDIASYNCITEMS, RSSMOVIES, RSSTVS, RSSTVEPISODES, RSSHISTORY
 from app.helper.db_helper import DbHelper
 from app.media.tmdbv3api.as_obj import AsObj
 from app.rss import Rss
 from app.subscribe import Subscribe
 from app.subscription_filter_schema import ensure_subscription_filter_schema
 from app.utils.types import MediaType
-from web.backend import following
+from web.backend import calendar_feed, following
 from web.backend.user import User
 from web.main import App
 
@@ -35,6 +36,7 @@ class FollowingTest(TestCase):
         self.addCleanup(sessions.remove)
         self.replace("app.db.main_db._Session", sessions)
         self.replace("web.backend.following._Engine", self.engine)
+        self.replace("web.backend.calendar_feed._Engine", self.engine)
         self.replace("web.backend.following.Sites").return_value.get_site_names.return_value = ["A", "url?api=secret"]
         self.replace("web.backend.following.Indexer").return_value.get_indexer_names.return_value = ["B"]
         self.client = App.test_client()
@@ -328,6 +330,127 @@ class FollowingTest(TestCase):
         self.assertTrue(self.helper.start_release_search(1, "11", "2026-01-27"))
         self.assertFalse(self.helper.start_release_search(1, "11", "2026-01-27"))
         service.searcher.search_one_media.assert_not_called()
+
+    def calendar_fixture(self):
+        clock = self.replace("web.backend.calendar_feed.server_now")
+        clock.return_value = datetime(2026, 1, 27, 2, 59)
+        media = self.replace("web.backend.calendar_feed.Media").return_value
+        media.get_tmdb_movie_release_dates.return_value = AsObj(results=[
+            {"iso_3166_1": "JP", "release_dates": [{"type": 4, "release_date": "2026-01-28"}]},
+            {"iso_3166_1": "US", "release_dates": [
+                {"type": 3, "release_date": "2026-01-27"}, {"type": 4, "release_date": "2026-01-30"},
+                {"type": 5, "release_date": "2026-01-30"}, {"type": 4, "release_date": "2026-02-01"}]}])
+        media.get_tmdb_tv_season_detail.return_value = AsObj(season_number=2, episodes=[
+            {"season_number": 2, "episode_number": 2, "name": "Second", "air_date": "2026-01-28"}])
+        movies = [dict(type="MOV", title="Public", tmdbid="42")]
+        for name in ("get_tmdb_trending", "get_tmdb_upcoming_movies", "get_tmdb_hot_movies", "get_tmdb_discover"):
+            getattr(media, name).return_value = movies
+        return clock, media
+
+    def test_snapshot_rollover_failure_and_incremental_subscriptions(self):
+        clock, media = self.calendar_fixture()
+        def read():
+            return following.agenda(discover=True, follow=True)
+
+        self.assertTrue(read()["pending"])
+        calendar_feed.refresh_calendar()
+        first = read()
+        self.assertFalse(first["partial"] or first["pending"] or first["stale"])
+        self.assertEqual(first["nextUpdate"], "2026-01-27T03:00")
+        self.assertEqual((first["start"], first["end"]), ("2025-12-01", "2026-05-06"))
+        self.assertEqual(first["schedules"]["TV:11:2"], [{"n": 2, "name": "Second", "date": "2026-01-28"}])
+        self.assertEqual([e["date"] for e in first["schedules"]["MOV:11:0"]], ["2026-01-28"])
+        self.engine.dispose()
+        calendar_feed.refresh_calendar()
+        self.assertEqual(read(), first)
+        media.get_tmdb_hot_movies.assert_called_once()
+        clock.return_value = datetime(2026, 1, 27, 3, 0)
+        self.assertTrue(read()["stale"])
+        calendar_feed.refresh_calendar()
+        fresh = read()
+        self.assertFalse(fresh["stale"])
+        self.assertEqual(fresh["nextUpdate"], "2026-01-28T03:00")
+        self.assertEqual(media.get_tmdb_hot_movies.call_count, 2)
+        with Session(self.engine) as db, db.begin():
+            db.add(RSSMOVIES(ID=2, NAME="New", TMDBID="333"))
+        media.reset_mock()
+        calendar_feed.refresh_calendar()
+        media.get_tmdb_hot_movies.assert_not_called()
+        media.get_tmdb_movie_release_dates.assert_called_once_with("333", refresh=True)
+        self.assertIn("MOV:333:0", read()["schedules"])
+        clock.return_value = datetime(2026, 1, 28, 3, 0)
+        media.get_tmdb_movie_release_dates.return_value = {}
+        media.get_tmdb_tv_season_detail.return_value = {}
+        calendar_feed.refresh_calendar()
+        failed = read()
+        self.assertTrue(failed["partial"] and failed["stale"])
+        self.assertEqual(failed["updated"], fresh["updated"])
+        self.assertEqual(failed["events"][:len(fresh["events"])], fresh["events"])
+        self.assertEqual(failed["schedules"]["TV:11:2"], first["schedules"]["TV:11:2"])
+        calendar_feed.refresh_calendar()
+        media.get_tmdb_hot_movies.assert_called_once()
+        with patch.object(calendar_feed, "language", return_value="other"):
+            self.assertTrue(read()["pending"])
+            self.assertFalse(read()["events"])
+
+    def test_agenda_is_local_scoped_and_shared_with_native(self):
+        _, media = self.calendar_fixture()
+        # Another scheduler firing during the provider call must not start a second generation.
+        media.get_tmdb_hot_movies.side_effect = lambda **kw: (calendar_feed.refresh_calendar() or
+                                                               media.get_tmdb_upcoming_movies.return_value)
+        calendar_feed.refresh_calendar()
+        media.get_tmdb_hot_movies.assert_called_once()
+        media.reset_mock()
+        route = "following/agenda?history=1"
+        url = "/api/web/" + route
+        self.login("资源搜索")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login("探索")
+        public = self.client.get(url).json
+        self.assertEqual((public["schedules"], public["history"], public["searches"]), ({}, [], []))
+        self.assertEqual({e["tmdbid"] for e in public["events"]}, {"42"})
+        us = [e for e in public["events"] if e["region"] == "US"]
+        self.assertEqual({e["name"]: e["date"] for e in us}, {"影院上映": "2026-01-27", "数字发行": "2026-01-30",
+                                                               "实体发行": "2026-01-30"})
+        self.assertEqual({e["digital_date"] for e in us}, {"2026-01-28"})
+        self.login("订阅管理")
+        self.assertEqual({e["tmdbid"] for e in self.client.get(url).json["events"]}, {"11"})
+        self.login("探索,订阅管理")
+        response = self.client.get(url)
+        self.assertNotIn("secret", response.text)
+        with patch("web.security.token_user", return_value=self.users.get.return_value):
+            mobile = self.client.get("/api/v1/mobile/companion/" + route, headers={"Authorization": "personal-test"})
+        self.assertEqual(mobile.json, response.json)
+        self.assertEqual([e["date"] for e in calendar_feed.public_month("2026-01")[0]], ["2026-01-28"])
+        self.assertEqual(media.method_calls, [])
+
+    def test_agenda_deduplicates_and_uses_live_permissions_and_local_stock(self):
+        _, media = self.calendar_fixture()
+        media.get_tmdb_discover.return_value = [dict(type="MOV", title="Film", tmdbid=11)]
+        calendar_feed.refresh_calendar()
+        self.assertEqual(media.get_tmdb_movie_release_dates.call_count, 2)
+        self.replace("app.db.media_db._Engine", self.engine)
+        self.replace("web.ui.MediaServer").return_value.get_type.return_value = SimpleNamespace(value="jf")
+        BaseMedia.metadata.create_all(self.engine)
+        with Session(self.engine) as db, db.begin():
+            db.add_all([MEDIASYNCITEMS(ITEM_TYPE="Movie", SERVER="jf", TMDBID="11"),
+                        MEDIASYNCITEMS(ITEM_TYPE="Series", SERVER="jf", TMDBID="42"),
+                        MEDIASYNCITEMS(ITEM_TYPE="Movie", SERVER="other", TMDBID="42")])
+        url = "/api/web/following/agenda"
+        self.login("探索,订阅管理")
+        rows = self.client.get(url).json["events"]
+        self.assertFalse(any("local" in row for row in rows))
+        self.assertEqual(len(rows), len({(r["tmdbid"], r["name"], r["region"]) for r in rows}))
+        self.login("探索,订阅管理,我的媒体库")
+        rows = self.client.get(url).json["events"]
+        self.assertEqual({row["tmdbid"] for row in rows if row.get("local")}, {"11"})
+        with Session(self.engine) as db, db.begin():
+            db.query(RSSMOVIES).delete()
+            db.query(MEDIASYNCITEMS).delete()
+        updated = self.client.get(url).json
+        self.assertNotIn("MOV:11:0", updated["schedules"])
+        self.assertFalse(any("local" in row for row in updated["events"]))
+        self.assertEqual(len(rows), len(updated["events"]))
 
     def test_calendar_access_and_native_parity(self):
         route = "following/calendar?month=2026-01&history=1"
