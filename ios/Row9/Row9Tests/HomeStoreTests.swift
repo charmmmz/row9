@@ -373,6 +373,16 @@ final class HomeStoreTests: XCTestCase {
     }
 
     func testPendingFileDecodesDisplayModeAndKeepsOriginalPath() throws {
+    func testContinueWatchingOpensSeriesWithTheirLibraryIdentity() {
+        let series = ForYouItem(key: "local:tv", local: true, itemID: "tv", tmdbID: "12",
+                                title: "Series", isTV: true, progressPercent: 25)
+        let detail = series.resumeDetailItem
+        XCTAssertEqual(detail.id, "TV-12")
+        XCTAssertTrue(CompanionFilm(home: detail).isTV)
+        XCTAssertEqual(detail.libraryItemID, "tv")
+        XCTAssertTrue(detail.inProgress)
+    }
+
         let data = Data(#"{"code":0,"data":{"items":[{"id":5,"path":"/in/a.mkv","to":"/movies","sync_mode":"硬链接"}]}}"#.utf8)
         let response = try JSONDecoder().decode(ReviewResponse.self, from: data)
         let file = try XCTUnwrap(response.data?.items.first)

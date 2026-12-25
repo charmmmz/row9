@@ -162,7 +162,7 @@ extension ForYouItem {
         let rating = visibleRating
         return MediaDetailItem(
             tmdbID: tmdbID,
-            mediaType: "MOV",
+            mediaType: isTV ? "TV" : "MOV",
             title: headline,
             year: year,
             posterPath: imagePath,
