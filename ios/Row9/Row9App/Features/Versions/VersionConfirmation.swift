@@ -1,5 +1,22 @@
 import SwiftUI
 
+struct DownloadDiskUsage: View {
+    let disk: DownloadPreview.Disk
+
+    var body: some View {
+        if let usage = disk.usage {
+            let percent = usage.fraction.formatted(.percent.precision(.fractionLength(0...1)))
+            VStack(alignment: .leading, spacing: 6) {
+                ProgressView(value: usage.fraction)
+                    .tint(Cinema.vermilion).accessibilityHidden(true)
+                Text("已用 \(percent) · \(diskSpace(usage.used)) / \(diskSpace(usage.total))")
+                    .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.padding(.bottom, 6)
+        }
+    }
+}
+
 struct VersionConfirmation: View {
     let store: VersionStore
     let plan: DownloadPlan
@@ -81,9 +98,8 @@ struct VersionConfirmation: View {
             }
             Divider()
             row("下载盘", "externaldrive", preview.volume?.label ?? "未配置", .disk)
+            if let disk = preview.volume { DownloadDiskUsage(disk: disk) }
             if let free = preview.volume?.free {
-                ProgressView(value: min(Double(preview.size) / Double(max(free, 1)), 1))
-                    .tint(Cinema.vermilion).padding(.bottom, 6)
                 HStack {
                     Text("本次 " + cost)
                     Spacer()

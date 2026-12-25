@@ -4,6 +4,21 @@ import Testing
 @testable import Row9
 
 struct VersionTests {
+    @Test func reportedDiskUsageRespectsReservedSpaceAndOldServers() throws {
+        func read(_ fields: String) throws -> DownloadPreview.Disk {
+            try JSONDecoder().decode(DownloadPreview.Disk.self, from: Data(
+                #"{"id":"d","label":"NAS","free":20\#(fields)}"#.utf8))
+        }
+        let disk = try read(#","used":75,"total":100"#)
+        #expect(disk.usage?.fraction == 0.75)
+        #expect(disk.free == 20)
+        #expect(try read("").usage == nil)
+        #expect(try read(#","total":100"#).usage == nil)
+        #expect(try read(#","used":0,"total":0"#).usage == nil)
+        #expect(try read(#","used":101,"total":100"#).usage == nil)
+        #expect(try read(#","used":-1,"total":100"#).usage == nil)
+    }
+
     @Test func streamDisclosuresFollowDisplayedRolesAcrossTitles() throws {
         let first = try JSONDecoder().decode(FilmHoldings.Version.self, from: Data("""
             {"file_key":"a","audio_tracks":[

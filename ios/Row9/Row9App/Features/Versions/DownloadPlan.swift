@@ -27,7 +27,13 @@ struct DownloadPreview: Decodable {
     }
     struct Disk: Decodable, Identifiable {
         let id, label: String
-        let free: Int64?
+        let free, used, total: Int64?
+
+        // A volume may reserve space. Free and used need not add up to its capacity.
+        var usage: (used: Int64, total: Int64, fraction: Double)? {
+            guard let used, let total, total > 0, (0...total).contains(used) else { return nil }
+            return (used, total, Double(used) / Double(total))
+        }
     }
     let reference: String
     let task: DownloadReceipt?
