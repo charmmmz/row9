@@ -448,11 +448,16 @@ class FileTransfer:
         except FileNotFoundError:
             return False
 
-    def download_destination(self, media, directory):
-        """Use the same target selection and templates as normal organization."""
+    def download_root(self, media, directory):
+        """A season can select its library before individual filenames are known."""
         root = self.__get_best_target_path(media.type, directory, media.size)
         if not root or not os.path.isdir(root):
             raise MoviePreviewError("没有可用的片库目录")
+        return os.path.abspath(root)
+
+    def download_destination(self, media, directory):
+        """Use the same target selection and templates as normal organization."""
+        root = self.download_root(media, directory)
         _, _, exists, name = self.__is_media_exists(root, media)
         if not name:
             raise MoviePreviewError("暂时无法确认入库文件名")

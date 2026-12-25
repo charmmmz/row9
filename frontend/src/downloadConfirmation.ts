@@ -5,8 +5,12 @@ import type { Activity } from './activity'
 import type { DownloadDisk } from './queue'
 
 export type Options = { setting: string; disk: string; method: 'link' | 'save'; rename: boolean }
-type Receipt = Pick<Activity, 'id' | 'revision' | 'state' | 'live' | 'client'> & { options: Options }
+type Receipt = Pick<Activity, 'id' | 'revision' | 'state' | 'live' | 'client'> & {
+  options: Options & { episodePack?: boolean }
+}
 type Review = Partial<Options> & {
+  episodePack?: boolean
+  libraryRoot?: string
   reference: string
   title: string
   original?: string

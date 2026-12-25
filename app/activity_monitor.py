@@ -194,7 +194,13 @@ def _matches_order(store, task, path):
         return True
     with Session(store.engine) as db:
         row = db.query(DownloadOrder).filter_by(task_id=task.id).first()
-        return bool(row and path and os.path.normpath(path).startswith(row.directory + os.sep))
+        if not row or not path:
+            return False
+        path = os.path.normpath(path)
+        # qBittorrent's NoSubfolder layout reports the reserved folder itself.
+        if path == row.directory:
+            return json.loads(row.options).get("episodePack") is True
+        return path.startswith(row.directory + os.sep)
 
 
 def monitor_client(store, client, kind, tasks):

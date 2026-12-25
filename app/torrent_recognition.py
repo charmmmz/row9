@@ -17,6 +17,11 @@ class Member:
     size: int
 
 
+def is_extra_video(path):
+    return bool(re.search(r"(?:^|/)(?:extras?|featurettes?|trailers?|samples?|behind the scenes)/"
+                          r"|(?:^|[ ._/-])(?:sample|trailer)(?:[ ._-]\d+)?\.[^.]+$", path, re.I))
+
+
 def video_members(rows):
     """Keep all main features, even unselected files. Never open a client-supplied path."""
     members = []
@@ -30,8 +35,7 @@ def video_members(rows):
             continue
         if size <= 0:
             return None  # The client may still be populating the manifest.
-        if re.search(r"(?:^|/)(?:extras?|featurettes?|trailers?|samples?|behind the scenes)/"
-                     r"|(?:^|[ ._/-])(?:sample|trailer)(?:[ ._-]\d+)?\.[^.]+$", path, re.I):
+        if is_extra_video(path):
             continue
         members.append(Member(path, size))
     if len({m.path for m in members}) != len(members):

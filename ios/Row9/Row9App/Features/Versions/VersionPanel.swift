@@ -90,7 +90,10 @@ struct VersionPanel: View {
             option(plan, "method", "save", "仅下载", "保留下载文件，不自动整理", preview.method == "save")
         case .paths:
             path("下载目录", preview.download)
-            if preview.method == "link" {
+            if preview.linksEpisodes {
+                path("片库目录", preview.libraryRoot)
+                Text("下载完成后按实际集号和片库命名规则生成文件名。").font(.footnote)
+            } else if preview.method == "link" {
                 path("保留的库内文件", store.file?.displayPath)
                 path("硬链接目标", preview.destination)
                 Text("沿用正片扩展名。无法确认唯一正片时，保留下载文件并转到动态待处理。").font(.footnote)

@@ -345,12 +345,32 @@ struct VersionTests {
         #expect(mixes.last?.originalTitle == "Restored Mono Mix")
     }
 
+    @Test func packLinksUseTheServerPlanWithoutSubmittingDerivedFields() throws {
+        let preview = try JSONDecoder().decode(DownloadPreview.self, from: Data("""
+            {"reference":"r","size":128,"profiles":[{"id":"p","label":"Test"}],"setting":"p",
+             "disks":[{"id":"d","free":256,"label":"Media"}],"disk":"d","method":"link",
+             "canOrganize":true,"rename":false,"ticket":"sample","episodePack":true,"libraryRoot":"/tv"}
+            """.utf8))
+        #expect(preview.permitted && preview.linksEpisodes)
+        #expect(preview.methodTitle == "逐集硬链接到片库")
+        #expect(preview.destination == nil && preview.libraryRoot == "/tv")
+        #expect(Set(preview.options().keys) == ["setting", "disk", "method", "rename"])
+        #expect(preview.options(changing: "method", to: "save")["method"] as? String == "save")
+        let receipt = try JSONDecoder().decode(DownloadReceipt.self, from: Data("""
+            {"id":1,"revision":1,"state":"queued","client":"qbittorrent",
+             "options":{"setting":"p","disk":"d","method":"link","rename":false,"episodePack":true}}
+            """.utf8))
+        #expect(receipt.options.methodTitle == preview.methodTitle)
+    }
+
     @Test func changingClientDiscardsDiskAndRename() throws {
         let bytes = Data(
             #"{"reference":"r","size":128,"profiles":[{"id":"p","label":"Test"}],"setting":"p","disks":[{"id":"d","free":120,"label":"Media"}],"disk":"d","method":"link","canOrganize":true,"rename":true,"ticket":"sample"}"#
                 .utf8)
         let preview = try JSONDecoder().decode(DownloadPreview.self, from: bytes)
         #expect(preview.remaining == -8)
+        #expect(!preview.linksEpisodes)
+        #expect(preview.methodTitle == "硬链接到片库")
         #expect(!preview.permitted)
         let change = preview.options(changing: "setting", to: "second")
         #expect(change["disk"] == nil)

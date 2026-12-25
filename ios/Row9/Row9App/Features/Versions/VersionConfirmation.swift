@@ -107,7 +107,7 @@ struct VersionConfirmation: View {
                 }.font(.caption).foregroundStyle(Cinema.quiet).padding(.bottom, 12)
             }
             Divider()
-            row("完成后", "folder.badge.gearshape", preview.method == "link" ? "硬链接到片库" : "仅下载", .method)
+            row("完成后", "folder.badge.gearshape", preview.methodTitle, .method)
                 .disabled(preview.canOrganize != true)
             Divider()
             if let issue = preview.issue?.filmText {
@@ -118,7 +118,15 @@ struct VersionConfirmation: View {
                     Spacer()
                     if preview.download?.filmText != nil { pathButton }
                 }.padding(.top, 10).frame(minHeight: 52)
-                if preview.method == "link" {
+                if preview.linksEpisodes {
+                    Text("下载完成后按文件名识别每集，保留做种文件，不覆盖已有文件。无法识别或有冲突的文件可在「动态」中核对。")
+                        .font(.subheadline).foregroundStyle(Cinema.quiet).fixedSize(horizontal: false, vertical: true)
+                    if let root = preview.libraryRoot?.filmText {
+                        Label(root, systemImage: "folder")
+                            .font(.caption.monospaced()).foregroundStyle(Cinema.quiet)
+                            .lineLimit(2).truncationMode(.middle).padding(.top, 5)
+                    }
+                } else if preview.method == "link" {
                     let layout =
                         typeSize.isAccessibilitySize || store.versions.count > 1
                         ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
@@ -266,7 +274,7 @@ struct VersionConfirmation: View {
                     Label(
                         filmLine(plan.preview?.downloader ?? task.client, plan.preview?.volume?.label),
                         systemImage: "externaldrive")
-                    Label(task.options.method == "link" ? "硬链接到片库" : "仅下载", systemImage: "folder")
+                    Label(task.options.methodTitle, systemImage: "folder")
                     if plan.preview?.download?.filmText != nil { pathButton }
                 }
             }.modifier(VersionReveal())

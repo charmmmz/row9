@@ -1,5 +1,6 @@
 """Isolated browser requests, real SQLite claims and hard links. Never call a real client."""
 import inspect
+import json
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -13,9 +14,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from app.activity import ActivityLog, Task
-from app.activity_monitor import monitor_activity
+from app.activity_monitor import confirm_library, monitor_activity
 from app.confirmed_download import finish_order, managed_path, ordinary_jobs
-from app.db.models import Base, DownloadOrder, DOWNLOADMEDIAIDENTITY, SEARCHRESULTINFO
+from app.db.models import Base, DownloadOrder, DOWNLOADMEDIAIDENTITY, SEARCHRESULTINFO, TRANSFERHISTORY
 from app.downloader import Downloader
 from app.helper import DbHelper
 from app.downloader.client._base import _IDownloadClient
@@ -458,12 +459,231 @@ class ConfirmationTest(TestCase):
         self.assertEqual(list(self.shelf.iterdir()), [])
         self.assertEqual(len(list(directory.iterdir())), 2)
 
-    def test_multiple_episodes_offer_download_only(self):
-        self.row.TYPE, self.row.ES_STRING = "TV", "S01 E02-E09"
+    def season(self, scope="S04", total=3):
+        self.row.TYPE, self.row.ES_STRING = "TV", scope
+        self.row.TITLE, self.row.YEAR = "Hacks", "2021"
+        self.row.TORRENT_NAME = f"Hacks.{scope}.2160p.WEB-DL"
         self.db.commit()
-        self.assertTrue(self.preview()["linkUnavailable"])
-        self.assertIn("ticket", self.preview(method="save"))
-        self.dl.filetransfer.download_destination.assert_not_called()
+        self.dl.media.get_tmdb_info.return_value = dict(
+            media_type=MediaType.TV, id=2, name="Hacks", original_name="Hacks", first_air_date="2021-01-01",
+            seasons=[dict(season_number=4, episode_count=total)])
+        self.mock("app.filetransfer.Media").return_value.get_tmdb_en_title.return_value = "Hacks"
+        self.dl.media.get_episode_title.return_value = ""
+        transfer = self.dl.filetransfer = object.__new__(FileTransfer)
+        transfer.media = self.dl.media
+        transfer.dbhelper = DbHelper()
+        self.dl.dbhelper.upsert_download_media_identity.side_effect = transfer.dbhelper.upsert_download_media_identity
+        transfer._min_filesize = 0
+        transfer._tv_path = [str(self.shelf)]
+        transfer._tv_category_flag = False
+        transfer._tv_dir_rmt_format = "{title} ({year})"
+        transfer._tv_season_rmt_format = "Season {season}"
+        transfer._tv_file_rmt_format = "{title} - {season_episode}"
+        transfer._refresh_mediaserver = True
+        transfer.mediaserver = Mock()
+        transfer.mediaserver.get_type.return_value = MediaServerType.JELLYFIN
+        self.target = self.shelf / "Hacks (2021)" / "Season 4"
+        return transfer
+
+    def submit_pack(self, **options):
+        p = self.preview(**options)
+        self.assertFalse(p["issue"])
+        task = self.submit(p)["task"]
+        source = Path(self.db.query(DownloadOrder).filter_by(task_id=task["id"]).one().directory) / "Hacks.S04"
+        source.mkdir(parents=True)
+        return task["id"], source
+
+    def finish_pack(self, key, source):
+        self.store.observe(key, "complete", str(source))
+        self.db.expire_all()
+        task = self.db.get(Task, key)
+        self.assertTrue(finish_order(self.store, task, self.dl.filetransfer))
+        self.db.expire_all()
+        return task
+
+    def test_pack_links_only_after_completion_and_verifies_all_library_files(self):
+        transfer = self.season()
+        p = self.preview()
+        self.assertTrue(p["episodePack"])
+        self.assertEqual(p["libraryRoot"], str(self.shelf))
+        self.assertIsNone(p["destination"])
+        task = self.submit(p)["task"]
+        self.assertTrue(task["options"]["episodePack"])
+        saved = self.db.query(DOWNLOADMEDIAIDENTITY).one()
+        self.assertEqual((saved.DOWNLOAD_ID, saved.TYPE, saved.TMDBID), (self.digest, "TV", "2"))
+        source = Path(p["download"]) / "Hacks.S04"
+        source.mkdir(parents=True)
+        names = ["Hacks.S04E01.2160p.mkv", "E02.mkv", "03.mkv"]
+        for name in names + ["Hacks.S04E01.2160p.zh.srt", "Hacks.S04E02.sample.mkv"]:
+            (source / name).write_text(name)
+        job = dict(hash=self.digest, content_path=str(source), progress=0.8, state="downloading")
+        self.client.get_torrents.return_value = ([job], False)
+        self.mock("app.downloader.Downloader", return_value=self.dl)
+        self.mock("app.activity_monitor._check_sorted")
+        monitor_activity()
+        self.assertFalse(self.target.exists())
+        job.update(progress=1, state="uploading")
+        monitor_activity()
+        monitor_activity()
+        self.db.expire_all()
+        current = self.db.get(Task, task["id"])
+        self.assertEqual(current.state, "sorted")
+        self.assertEqual(json.loads(current.media)["episode"], "S04")
+        paths = [self.target / f"Hacks - S04E0{n}.mkv" for n in range(1, 4)]
+        self.assertCountEqual(json.loads(current.files), list(map(str, paths)))
+        for path, name in zip(paths, names):
+            self.assertTrue(path.samefile(source / name))
+        self.assertTrue(paths[0].with_suffix(".zh.srt").samefile(source / "Hacks.S04E01.2160p.zh.srt"))
+        self.assertEqual(self.db.query(TRANSFERHISTORY).count(), 3)
+        transfer.mediaserver.refresh_library_by_items.assert_called_once()
+        refresh = transfer.mediaserver.refresh_library_by_items.call_args.args[0]
+        self.assertCountEqual([Path(i["directory"]) / i["filename"] for i in refresh], paths)
+        server = Mock(server_type="Jellyfin")
+        items = [dict(id="show", tmdbid="2", type="Series")]
+        server.activity_episodes.return_value = list(map(str, paths[:2]))
+        self.assertFalse(confirm_library(self.store, current, server, items))
+        server.activity_episodes.return_value = list(map(str, paths))
+        self.assertTrue(confirm_library(self.store, current, server, items))
+        self.db.expire_all()
+        self.assertEqual(current.state, "ready")
+
+    def test_mobile_pack_with_bounded_range_and_combined_file(self):
+        self.season("S04 E02-E03")
+        self.mock("web.security.token_user", return_value=self.user)
+        mobile = App.test_client()
+        prefix = "/api/v1/mobile/companion/downloads/confirm/"
+        headers = {"Authorization": "one"}
+        p = mobile.post(prefix + "preview", json=self.base, headers=headers).json
+        self.assertTrue(p["episodePack"])
+        self.assertEqual(p["libraryRoot"], str(self.shelf))
+        payload = dict(self.base, **{k: p[k] for k in ("ticket", "disk", "setting", "method", "rename")})
+        item = mobile.post(prefix + "submit", json=payload, headers=headers).json["task"]
+        self.assertTrue(item["options"]["episodePack"])
+        source = Path(p["download"]) / "Hacks.S04E02-E03.mkv"
+        source.parent.mkdir()
+        source.write_bytes(b"combined")
+        task = self.finish_pack(item["id"], source)
+        self.assertEqual(task.state, "sorted")
+        self.assertTrue(source.samefile(self.target / "Hacks - S04E02E03.mkv"))
+
+    def test_pack_without_subfolder_uses_only_the_reserved_directory(self):
+        self.season("S04 E01-E02")
+        p = self.preview()
+        task = self.submit(p)["task"]
+        source = Path(p["download"])
+        source.mkdir()
+        for name in ("S04E01.mkv", "S04E02.mkv"):
+            (source / name).write_bytes(b"show")
+        (self.disk / "S04E02.mkv").write_bytes(b"unrelated")
+        self.client.get_torrents.return_value = ([dict(hash=self.digest, content_path=str(source),
+                                                        progress=1, state="uploading")], False)
+        self.mock("app.downloader.Downloader", return_value=self.dl)
+        self.mock("app.activity_monitor._check_sorted")
+        monitor_activity()
+        self.assertEqual(self.db.get(Task, task["id"]).state, "sorted")
+        self.assertTrue((self.target / "Hacks - S04E02.mkv").samefile(source / "S04E02.mkv"))
+
+    def test_single_episode_keeps_its_explicit_file_preview(self):
+        self.season("S04 E02")
+        p = self.preview()
+        self.assertNotIn("episodePack", p)
+        self.assertEqual(p["destination"], str(self.target / "Hacks - S04E02"))
+        self.assertIn("ticket", p)
+
+    def test_pack_keeps_ambiguous_out_of_scope_and_occupied_files_for_review(self):
+        transfer = self.season("S04 E02-E05", 6)
+        key, source = self.submit_pack()
+        self.target.mkdir(parents=True)
+        existing = self.target / "Hacks - S04E05.mp4"
+        existing.write_bytes(b"existing")
+        for name in ["S04E01.mkv", "S04E02.mkv", "S04E03.mkv", "S04E03.alt.mkv", "S05E04.mkv",
+                     "S04E05.mkv", "S04E06.mkv", "unidentified.mkv", "Season 5/E04.mkv"]:
+            file = source / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(b"new")
+        task = self.finish_pack(key, source)
+        self.assertEqual(task.state, "transfer_error")
+        good = self.target / "Hacks - S04E02.mkv"
+        self.assertEqual(json.loads(task.files), [str(good)])
+        self.assertTrue(good.samefile(source / "S04E02.mkv"))
+        self.assertCountEqual(list(self.target.iterdir()), [existing, good])
+        self.assertEqual(existing.read_bytes(), b"existing")
+        self.assertEqual(len(list(source.rglob("*.mkv"))), 9)
+        self.assertEqual(len(transfer.mediaserver.refresh_library_by_items.call_args.args[0]), 1)
+
+    def test_pack_refuses_changed_target_or_identity(self):
+        transfer = self.season()
+        p = self.preview()
+        transfer._tv_path = [str(self.root)]
+        self.submit(p, 409)
+        self.client.add_torrent.assert_not_called()
+        transfer._tv_path = [str(self.shelf)]
+        key, source = self.submit_pack()
+        (source / "S04E01.mkv").write_bytes(b"one")
+        self.db.query(DOWNLOADMEDIAIDENTITY).one().TMDBID = "42"
+        self.db.commit()
+        self.assertEqual(self.finish_pack(key, source).state, "transfer_error")
+        self.assertFalse(self.target.exists())
+        transfer.mediaserver.refresh_library_by_items.assert_not_called()
+
+    def test_pack_never_guesses_a_discontinuous_range_or_links_an_unrelated_episode(self):
+        self.season()
+        key, source = self.submit_pack()
+        for name in ["S04E01E03.mkv", "S04E99.mkv", "S04E02.S03E03.mkv", "Hacks.4x02.mkv"]:
+            (source / name).write_bytes(b"video")
+        task = self.finish_pack(key, source)
+        self.assertEqual(task.state, "transfer_error")
+        self.assertEqual(json.loads(task.files), [str(self.target / "Hacks - S04E02.mkv")])
+
+    def test_pack_can_resume_after_interrupted_link_but_flags_missing_episodes(self):
+        self.season()
+        key, source = self.submit_pack()
+        self.target.mkdir(parents=True)
+        video = source / "Hacks.S04E01E02.mkv"
+        video.write_bytes(b"video")
+        link = self.target / "Hacks - S04E01E02.mkv"
+        link.hardlink_to(video)
+        task = self.finish_pack(key, source)
+        self.assertEqual(task.state, "transfer_error")
+        self.assertEqual(json.loads(task.files), [str(link)])
+        self.assertEqual(self.db.query(TRANSFERHISTORY).one().SEASON_EPISODE, "S04 E01-E02")
+        item = self.store.inbox("viewer", False)["items"][0]
+        self.assertIn("未识别到 E03", item["events"][0]["detail"])
+
+    def test_pack_rechecks_root_and_rejects_escaping_symlink(self):
+        transfer = self.season()
+        key, source = self.submit_pack()
+        (source / "S04E01.mkv").write_bytes(b"video")
+        outside = self.root / "elsewhere"
+        outside.mkdir()
+        self.target.parent.symlink_to(outside, target_is_directory=True)
+        task = self.finish_pack(key, source)
+        self.assertEqual(task.state, "transfer_error")
+        self.assertFalse(task.files)
+        self.assertFalse(list(outside.iterdir()))
+        transfer.mediaserver.refresh_library_by_items.assert_not_called()
+
+    def test_pack_requires_a_single_season_and_organization_permission(self):
+        self.season()
+        self.post("preview", dict(self.base, episodePack=True, libraryRoot="/tmp"), 400)
+        for value in ["S04-S05", "E01-E03", "S04 E05-E01"]:
+            self.row.ES_STRING = value
+            self.db.commit()
+            self.assertTrue(self.preview()["linkUnavailable"])
+            self.assertIn("ticket", self.preview(method="save"))
+        self.row.ES_STRING = "S04"
+        self.db.commit()
+        self.assertNotIn("ticket", self.preview(rename=True))
+        self.user.pris = "资源搜索,下载管理"
+        self.post("preview", dict(self.base, method="link"), 403)
+        p = self.preview()
+        self.assertEqual(p["method"], "save")
+        self.assertNotIn("libraryRoot", p)
+        self.assertNotIn("episodePack", p)
+        key, source = self.submit_pack()
+        (source / "S04E01.mkv").write_bytes(b"one")
+        self.assertEqual(self.finish_pack(key, source).state, "complete")
+        self.assertFalse(self.target.exists())
 
     def test_deleted_while_resolving_source(self):
         check = Confirmation(self.dl, "viewer", True, self.base)

@@ -94,7 +94,7 @@ const blocked = computed(() =>
       </template>
     </div>
     <p class="note">
-      按全季 {{ list.length }} 集核对，实际内容以种子文件为准。整包仅下载，包含重复集，需手动整理。
+      按全季 {{ list.length }} 集核对，整包下载可能包含已有集。整理方式以下载确认页为准。
     </p>
   </template>
   <p v-if="blocked" class="footnote">分集状态有变化，请返回核对。</p>

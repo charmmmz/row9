@@ -10,9 +10,9 @@ from itsdangerous import BadData
 from sqlalchemy.orm import Session
 
 import log
-from app.activity import ACTIVE, ActivityLog, Task, _image, apply_hash_media, media_fields, torrent_digest
+from app.activity import ACTIVE, ActivityLog, Task, _image, hash_media, media_fields, merge_media, torrent_digest
 from app.activity_monitor import _snapshot, monitor_client
-from app.confirmed_download import occupied, safe_stem
+from app.confirmed_download import EpisodePack, occupied, safe_stem
 from app.db.models import DownloadOrder, SEARCHRESULTINFO
 from app.downloader.qbittorrent_storage import download_disks
 from app.helper import DbHelper
@@ -141,19 +141,31 @@ def _media(row):
     return media
 
 
-def _destination(dl, row, media, directory, rename):
+def _destination(dl, row, media, directory, rename, pack):
     if not re.fullmatch(r"[1-9]\d{0,15}", row.TMDBID or "") or row.TYPE not in ("MOV", "TV", "ANI"):
         raise ReviewError("无法确认影片编号，可选择仅下载")
-    if row.TYPE != "MOV":
+    if pack:
+        if rename:
+            raise ReviewError("整季或多集资源按实际集号命名，请重新确认")
+        media.begin_season, media.end_season = pack.season, None
+    elif row.TYPE != "MOV":
         episode = re.fullmatch(r"S(\d{1,3})\s*E(\d{1,4})", row.ES_STRING or "", re.I)
         if not episode:
-            raise ReviewError("整季或多集资源请下载后核对文件再整理")
+            raise ReviewError("无法确定单季范围，请仅下载后核对文件")
         media.begin_season, media.begin_episode = map(int, episode.groups())
         media.end_season = media.end_episode = None
     info = dl.media.get_tmdb_info(mtype=media.type, tmdbid=row.TMDBID)
     if not info or str(info["id"]) != row.TMDBID:
         raise ReviewError("暂时无法核对 TMDB 资料，可选择仅下载")
     media.set_tmdb_info(info)
+    if pack:
+        root = dl.filetransfer.download_root(media, directory)
+        if (media.type not in (MediaType.TV, MediaType.ANIME) or not os.path.isabs(root)
+                or os.path.realpath(root) != root or not os.path.isdir(root)):
+            raise ReviewError("无法确认剧集片库目录，可选择仅下载")
+        if os.stat(root).st_dev != os.stat(directory).st_dev:
+            raise ReviewError("片库和下载盘无法硬链接，请换盘或仅下载")
+        return root, None, "", ""
     root, stem = dl.filetransfer.download_destination(media, directory)
     root, stem = os.path.abspath(root), os.path.abspath(stem)
     if not safe_stem(root, stem):
@@ -234,6 +246,7 @@ class Confirmation:
             raise ReviewError("整理选项无效", 400)
         if method == "link" and not organize:
             raise ReviewError("没有媒体整理权限", 403)
+        pack = EpisodePack.parse(row.ES_STRING) if row.TYPE in ("TV", "ANI") else None
         if not self.preview["size"]:
             self.issue = "资源大小未知，无法核对所需空间"
         elif disk["free"] is None:
@@ -244,7 +257,7 @@ class Confirmation:
             self.issue = "下载目录已存在，请核对已有任务"
         if not self.issue and method == "link":
             try:
-                self.root, self.stem, conflict, suffix = _destination(dl, row, self.media, mapped, rename)
+                self.root, self.stem, conflict, suffix = _destination(dl, row, self.media, mapped, rename, pack)
                 if conflict:
                     self.issue = "目标文件已存在，无法覆盖"
             except ReviewError as exc:
@@ -257,6 +270,9 @@ class Confirmation:
             if still:
                 self.preview["tmdbBackdrop"] = still
         self.options = {"setting": key, "disk": selection, "method": method, "rename": rename}
+        if pack and method == "link":
+            self.options["episodePack"] = True
+            self.preview["libraryRoot"] = self.root
         self.preview.update(self.options, original=self.media.original_title, download=self.download_dir if organize else "",
                             destination=self.stem, conflict=conflict, suffix=suffix,
                             linkUnavailable=unavailable, canOrganize=organize)
@@ -296,6 +312,10 @@ class Confirmation:
             raise ReviewError("下载盘空间或目录已变化，请刷新确认")
         if self.stem and (not safe_stem(self.root, self.stem) or occupied(self.stem)):
             raise ReviewError("入库目标已变化，请重新确认")
+        if self.options.get("episodePack") and (
+                not os.path.isdir(self.root) or os.path.realpath(self.root) != self.root
+                or os.stat(self.root).st_dev != os.stat(os.path.dirname(self.directory)).st_dev):
+            raise ReviewError("片库目录已变化，请重新确认")
         fields = media_fields(self.media, False)
         fields["image"] = fields["image"] or _image(self.row.POSTER)
         fields["backdrop"] = fields["backdrop"] or _image(self.row.IMAGE)
@@ -314,7 +334,11 @@ class Confirmation:
                     Task.digest == digest, Task.state.in_(ACTIVE + ("manual", "match", "complete", "conflict",
                                                                    "transfer_error"))).first():
                 raise ReviewError("已有相同任务，请刷新核对")
-            apply_hash_media(db, digest, fields)
+            saved = hash_media(db, digest)
+            if self.options.get("episodePack") and (
+                    saved is None or (saved and (saved["type"], saved["tmdbid"]) != ("TV", fields["tmdbid"]))):
+                raise ReviewError("种子对应的剧集与本次选择不一致，请核对资源")
+            merge_media(fields, saved)
             task = Task(owner=self.owner, created=int(time.time()), media=json.dumps(fields),
                         client=self.kind.value, digest=digest)
             db.add(task)

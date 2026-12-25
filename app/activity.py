@@ -160,7 +160,7 @@ def delivery_plan(order, media, show_paths):
         origin = "资源搜索" if len(order.reference) == 64 else "手动添加"
     result = {"origin": origin or "手动添加", "method": media.get("delivery")}
     if order and show_paths:
-        result.update(directory=order.directory, destination=order.stem)
+        result.update(directory=order.directory, destination=order.stem or order.root)
     return result
 
 
@@ -308,6 +308,10 @@ class ActivityLog:
                 task.conflict = json.dumps(conflict, ensure_ascii=False)
                 self.append(db, task, "conflict", "目标文件已存在")
             elif failure:
+                if files:
+                    # A partially imported pack still needs review. Retain its
+                    # successful paths without announcing the whole season as ready.
+                    task.files = json.dumps(files, ensure_ascii=False)
                 self.append(db, task, "transfer_error", failure)
             elif files:
                 self.record_files(db, task, files, identified)

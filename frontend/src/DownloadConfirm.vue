@@ -97,7 +97,11 @@ const art = computed(() => {
 const heading = computed(() => review.value?.title || props.item.row.media || props.title || '资源下载')
 const methods = { link: '硬链接到片库', save: '仅下载' }
 const method = computed(() => task.value?.options.method || review.value?.method)
-const details = computed(() => review.value?.destination || review.value?.download)
+const linksEpisodes = computed(
+  () => method.value === 'link' && (task.value?.options ?? review.value)?.episodePack,
+)
+const libraryPath = computed(() => review.value?.destination || review.value?.libraryRoot)
+const details = computed(() => libraryPath.value || review.value?.download)
 const filename = (path: string) => path.split('/').pop()
 const compactPath = computed(() => {
   const parts = details.value?.split('/') || []
@@ -211,8 +215,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
           <div class="dc-node">
             <FolderOpen />
             <div>
-              {{ methods[task.options.method]
-              }}<small v-if="review?.destination">{{ review.destination }}</small>
+              {{ linksEpisodes ? '逐集硬链接到片库' : methods[task.options.method] }}
+              <small v-if="libraryPath">{{ libraryPath }}</small>
             </div>
           </div>
           <div class="dc-node">
@@ -289,7 +293,9 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
           <div class="dc-lineitem" v-if="method">
             <button class="dc-row" :disabled="!!busy || !review.canOrganize" @click="modal = 'method'">
               <span class="dc-group"><FolderSync />完成后</span>
-              <span class="dc-value">{{ methods[method] }}<ChevronDown v-if="review.canOrganize" /></span>
+              <span class="dc-value"
+                >{{ linksEpisodes ? '逐集硬链接到片库' : methods[method] }}<ChevronDown v-if="review.canOrganize"
+              /></span>
             </button>
           </div>
           <div v-if="busy === 'preview'" class="dc-hint">
@@ -323,7 +329,11 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
                 路径详情<ChevronRight />
               </button>
             </div>
-            <div v-if="method === 'link'" class="dc-pair">
+            <div v-if="linksEpisodes" class="dc-hint">
+              <CircleCheck />
+              <span>下载完成后按文件名识别每集，保留做种文件，不覆盖已有文件。无法识别或有冲突的文件可在「动态」中核对。</span>
+            </div>
+            <div v-else-if="method === 'link'" class="dc-pair">
               <div class="dc-ver">
                 <div class="dc-status"><CircleCheck />保留</div>
                 <b>{{ shelf.specs?.source || shelf.status || '已有版本' }}</b>
@@ -344,7 +354,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               <FolderOpen /><span
                 ><span class="dc-wide">{{ compactPath }}</span
                 ><span class="dc-narrow">{{ filename(details) }}</span>
-                <small v-if="review.destination">扩展名沿用实际文件</small></span
+                <small v-if="linksEpisodes">片库目录 · 下载后按实际集号命名</small>
+                <small v-else-if="review.destination">扩展名沿用实际文件</small></span
               >
             </div>
             <p class="dc-caption" v-if="review.paused">当前设置会暂停添加的任务。</p>
@@ -386,11 +397,15 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
         <div class="dc-pathbox">
           <b><FolderDown />下载目录</b><code>{{ review?.download }}</code>
         </div>
-        <div class="dc-pathbox" v-for="(v, n) in shelf.versions" :key="n">
+        <div class="dc-pathbox" v-for="(v, n) in linksEpisodes ? [] : shelf.versions" :key="n">
           <b><CircleCheck />保留的库内文件</b
           ><code>{{ [v.folder, v.file].filter(Boolean).join('/') || '文件名未知' }}</code>
         </div>
-        <div v-if="review?.destination" class="dc-pathbox">
+        <div v-if="linksEpisodes" class="dc-pathbox">
+          <b><CirclePlus />片库目录</b><code>{{ review?.libraryRoot }}</code>
+          <p class="dc-caption">下载完成后按实际集号和片库命名规则生成文件名。</p>
+        </div>
+        <div v-else-if="review?.destination" class="dc-pathbox">
           <b><CirclePlus />硬链接目标</b><code>{{ review.destination }}</code>
           <p class="dc-caption">沿用正片扩展名。无法确认唯一正片时保留下载文件，转入动态待处理。</p>
         </div>

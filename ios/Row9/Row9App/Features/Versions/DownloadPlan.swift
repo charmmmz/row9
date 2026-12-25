@@ -5,6 +5,9 @@ struct DownloadReceipt: Decodable {
     struct Options: Decodable {
         let setting, disk, method: String
         let rename: Bool
+        let episodePack: Bool?
+
+        var methodTitle: String { DownloadPreview.methodTitle(method, episodePack: episodePack) }
     }
     let id, revision: Int
     let state, client: String
@@ -42,6 +45,16 @@ struct DownloadPreview: Decodable {
     let disks: [Disk]?
     let setting, disk, method, ticket, issue, download, destination, suffix, conflict, linkUnavailable: String?
     let canOrganize, paused, rename: Bool?
+    let episodePack: Bool?
+    let libraryRoot: String?
+
+    static func methodTitle(_ method: String?, episodePack: Bool?) -> String {
+        guard method == "link" else { return "仅下载" }
+        return episodePack == true ? "逐集硬链接到片库" : "硬链接到片库"
+    }
+
+    var methodTitle: String { Self.methodTitle(method, episodePack: episodePack) }
+    var linksEpisodes: Bool { method == "link" && episodePack == true }
 
     var volume: Disk? { disks?.first { $0.id == disk } }
     var remaining: Int64? { volume?.free.map { $0 - size } }
