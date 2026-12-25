@@ -69,6 +69,7 @@ struct FilmEditions: View {
     var episode: Int?
     var selection: Binding<Int>?
     var filters: ShelfFilters?
+    private var subtitleFilters: ShelfFilters? { filters?.chinese == .all ? nil : filters }
     var open: ((Int) -> Void)?
     private var versions: [FilmHoldings.Version] { holdings.files(episode: episode) }
     private var movieFiles: Bool { episode == nil && (selection != nil || filters != nil) }
@@ -165,7 +166,7 @@ struct FilmEditions: View {
                         if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
                     }
                 }
-                if let filters {
+                if let filters = subtitleFilters {
                     Text(subtitleStatus(file)).font(.caption)
                         .foregroundStyle(filters.matches(file) ? Cinema.accent : Cinema.quiet)
                 }
@@ -217,7 +218,7 @@ struct FilmEditions: View {
             if !formats.isEmpty {
                 FilmListFormats(formats: formats, detail: true)
             }
-            if let filters {
+            if let filters = subtitleFilters {
                 Text(filmLine(subtitleStatus(version), version.file))
                     .font(.footnote)
                     .foregroundStyle(filters.matches(version) ? Cinema.accent : Cinema.quiet)
@@ -242,8 +243,8 @@ struct FilmEditions: View {
                     ForEach(versions.indices, id: \.self) { i in
                         let v = versions[i]
                         Text(filmLine("版本 \(i + 1)", v.spec, v.editionSummary,
-                                      filters == nil ? nil : subtitleStatus(v),
-                                      filters == nil ? nil : v.file)).tag(i)
+                                      subtitleFilters == nil ? nil : subtitleStatus(v),
+                                      subtitleFilters == nil ? nil : v.file)).tag(i)
                     }
                 }
             } label: {

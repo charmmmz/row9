@@ -1129,6 +1129,38 @@ final class NastoolAPIClientTests: XCTestCase {
         XCTAssertNil(search.groups[.library])
     }
 
+    func testShelfFiltersAreSentOnEveryPageAndNeverLeakIntoOnlineSearch() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                      session: transport, token: "personal")
+        let filter = ShelfFilters(lossless: true, resolution: .fhd, copies: true, kind: "movie",
+                                  chinese: .missing, effect: "hdr")
+        var parameters = filter.parameters
+        parameters["sort"] = ShelfSort.year.rawValue
+        parameters["unexpected"] = "ignored"
+        for page in 1...3 {
+            let library = page != 3
+            MockURLProtocol.requestHandler = { request in
+                let url = try XCTUnwrap(request.url)
+                let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                var expected = ["page": String(page), "q": "film", "source": "tmdb", "scope": library ? "library" : "online"]
+                if library {
+                    expected.merge(["sort": "year", "type": "movie", "copies": "true", "resolution": "1080p",
+                                    "subtitles": "no", "effect": "hdr", "lossless_surround": "true"]) { $1 }
+                }
+                XCTAssertEqual(Set(fields), Set(expected.map { URLQueryItem(name: $0.key, value: $0.value) }))
+                return try authReply(request, 200, #"{"items":[]}"#)
+            }
+            _ = try await client.searchFilms("film", library: library, page: page, filters: parameters)
+        }
+    }
+
     func testSharedFilmSearchUsesPersonalSessionAndGroupsByMediaType() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]

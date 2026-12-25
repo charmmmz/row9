@@ -401,7 +401,7 @@ struct SubtitleTests {
         let target = try #require(SubtitleTarget(film: film, file: holdings.versions[selected], season: 1, episode: nil))
         #expect(target.item == "hd" && target.key == otherKey)
         for incompatible in [ShelfFilters(lossless: true, chinese: .missing),
-                             ShelfFilters(uhd: true, chinese: .missing),
+                             ShelfFilters(resolution: .uhd, chinese: .missing),
                              ShelfFilters(chinese: .missing, effect: "vision")] {
             #expect(incompatible.selection(in: holdings, film: film, season: 1, episode: nil) == nil)
         }
@@ -417,6 +417,20 @@ struct SubtitleTests {
         #expect(filters.selection(in: holdings, film: film, season: 1, episode: nil, keeping: target) == 0)
     }
 
+    @Test func shelfCopiesAreCountedWithinOneEpisodeBeforeMatchingResolution() throws {
+        let film: CompanionFilm = try decode(#"{"key":"TV:9","type":"TV","title":"Film","season":1,"spec_episode":2}"#)
+        let holdings: FilmHoldings = try decode("""
+            {"local":true,"complete":true,"versions":[],"episodes":{
+              "1":[{"resolution":"1080p","item_id":"first","file_key":"\(versionKey)"}],
+              "2":[{"resolution":"4K"},{"resolution":"1080p","item_id":"second","file_key":"\(versionKey)"}]}}
+            """)
+        let filters = ShelfFilters(resolution: .fhd, copies: true)
+        #expect(filters.parameters == ["copies": "true", "resolution": "1080p"])
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: 1) == nil)
+        #expect(filters.selection(in: holdings, film: film, season: 1, episode: 2) == 1)
+        #expect(ShelfFilters().parameters.isEmpty)
+    }
+
     @Test func ambiguousOrStaleEpisodeNeedsAnExplicitSelection() throws {
         let film: CompanionFilm = try decode(#"{"key":"TV:9","type":"TV","title":"Film","season":2,"spec_episode":3}"#)
         let copy = #"{"item_id":"series","file_key":"\#(versionKey)","resolution":"4K","chinese":false}"#
@@ -425,7 +439,7 @@ struct SubtitleTests {
             {"local":true,"complete":true,"versions":[],"episodes":{
               "2":[\(other)],"3":[\(copy),\(other)],"4":[{"resolution":"4K","chinese":false}]}}
             """)
-        let filters = ShelfFilters(uhd: true, chinese: .missing)
+        let filters = ShelfFilters(resolution: .uhd, chinese: .missing)
         #expect(filters.initialEpisode(for: film, season: 2, in: holdings) == 3)
         #expect(filters.initialEpisode(for: film, season: 1, in: holdings) == nil)
         #expect(filters.listFormats(for: film, in: holdings) == nil)

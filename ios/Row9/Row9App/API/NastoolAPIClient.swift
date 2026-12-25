@@ -59,7 +59,9 @@ final class NastoolAPIClient: @unchecked Sendable {
     ) async throws -> CompanionPage {
         var query = ["q": term, "scope": library ? "library" : "online", "source": "tmdb", "page": String(page)]
         if library {
-            for key in ["lossless_surround", "resolution", "effect", "subtitles"] { query[key] = filters[key] }
+            for key in ["lossless_surround", "resolution", "effect", "subtitles", "copies", "type", "sort"] {
+                query[key] = filters[key]
+            }
         }
         return try await personal(path: "/api/v1/search/films", query: query, body: nil)
     }

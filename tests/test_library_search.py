@@ -133,6 +133,20 @@ class LibrarySearchTest(TestCase):
         self.assertEqual(self.shelf(sort="added")["items"][0]["key"], "MOV:671")
         self.assertEqual(self.post.call_count, 1)
 
+    def test_multi_edition_sort_applies_before_pagination(self):
+        versions = [{"resolution": "4K"}, {"resolution": "1080p"}]
+        self.rows = [row(1, "Bravo", "11", year=2022, specs=versions),
+                     row(2, "Charlie", "12", year=2024, specs=versions),
+                     row(3, "Alpha", "13", year=2020, specs=versions),
+                     row(4, "Delta", "14", year=2025, specs=versions[1:]),
+                     row(5, "Echo", "15", year=2026, specs=versions[:1] * 2)]
+        for sort, expected in (("year", ["12", "11", "13"]), ("title", ["13", "11", "12"]),
+                               ("added", ["11", "12", "13"])):
+            args = dict(q="", page_size=2, copies="true", resolution="1080p", sort=sort)
+            pages = [self.shelf(page=n, **args) for n in (1, 2)]
+            self.assertEqual([page["more"] for page in pages], [True, False])
+            self.assertEqual([item["tmdbid"] for page in pages for item in page["items"]], expected)
+
     def test_edition_filters_must_match_one_file(self):
         self.rows = [row(1, specs=[{"resolution": "4K", "effect": "hdr"}]),
                      row(2, specs=[{"resolution": "1080p", "effect": "vision"}])]
