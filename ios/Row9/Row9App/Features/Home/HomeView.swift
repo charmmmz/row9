@@ -4,19 +4,55 @@ import UIKit
 typealias HomeViewAPI = HomeAPI & HomeFeaturedAPI & HomeDetailAPI
     & PlaybackAPI & ForYouAPI & AuthenticatedImageAPI
 
+private enum HomeDestination: Hashable {
+    case lineup(start: String)
+    case continueWatching
+    case festival(start: String)
+    case playback
+    case explore
+}
+
+struct HomeSectionTitle: View {
+    let title: String
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 3 : 6) {
+            Text(title)
+            Image(systemName: "chevron.right")
+                .font(compact ? .caption2.weight(.semibold) : .body.weight(.semibold))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct HomeSectionButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HomeSectionTitle(title: title).font(Cinema.heading(23))
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct HomeView: View {
     @Environment(CompanionSession.self) private var companion: CompanionSession?
     @Environment(\.openURL) private var openURL
     @State private var store: HomeStore
+    @State private var charts = DiscoveryChartStore()
     @State private var featuredStore: HomeFeaturedStore
     let forYouStore: ForYouStore
     @State private var playbackStore: PlaybackStore
-    @State private var isShowingRegionSheet = false
     @State private var pullingToRefresh = false
     @State private var selectedItem: MediaDetailItem?
-    @State private var fullLineupStart: String?
+    @State private var destination: HomeDestination?
     private var lineupArtwork: LineupArtwork { forYouStore.artwork }
-    @State private var lineupDetail: MediaDetailItem?
+    @State private var sectionDetail: MediaDetailItem?
     @State private var selectedDetailDetent: PresentationDetent = .medium
     @State private var detailCache = HomeMediaDetailCache()
 
@@ -44,8 +80,14 @@ struct HomeView: View {
         if items.isEmpty, let movie = featuredStore.movie { items.append(movie.mediaDetailItem) }
         items += forYouStore.inProgress.prefix(3).map(\.resumeDetailItem)
         if let festival = forYouStore.festival { items += festival.initialPosters.map(\.resumeDetailItem) }
-        items += store.items.prefix(8).map(\.mediaDetailItem)
-        return items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: companion.can("我的媒体库")) }
+        let library = companion.can("我的媒体库")
+        var targets = items.compactMap { FilmLogoTarget(CompanionFilm(home: $0), library: library) }
+        if !companion.charts.isEmpty {
+            targets += charts.films.prefix(8).compactMap { FilmLogoTarget($0, library: library) }
+        } else if usesLegacyExplore {
+            targets += store.items.prefix(8).compactMap { FilmLogoTarget(CompanionFilm(home: $0.mediaDetailItem), library: library) }
+        }
+        return targets
     }
 
     @ViewBuilder var body: some View {
@@ -63,7 +105,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if !forYouStore.lineup.isEmpty || forYouStore.canUndoFeedback {
                     CinemaLineup(store: forYouStore, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                                 display: .preview { fullLineupStart = $0 }, artwork: lineupArtwork, show: openFilm)
+                                 display: .preview { destination = .lineup(start: $0) }, artwork: lineupArtwork, show: openFilm)
                 } else if forYouStore.isLoading {
                     LineupPlaceholder()
                 } else if featuredStore.movie != nil || featuredStore.isLoading {
@@ -102,32 +144,23 @@ struct HomeView: View {
 
                 if !forYouStore.inProgress.isEmpty {
                     ContinueRail(items: forYouStore.inProgress, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                                 show: showDetail)
+                                 openAll: { destination = .continueWatching }, show: showDetail)
                 }
                 if let festival = forYouStore.festival {
-                    FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL, artwork: lineupArtwork) {
-                        showDetail($0.resumeDetailItem)
-                    }
+                    FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                                  artwork: lineupArtwork, openAll: { destination = .festival(start: $0) },
+                                  show: { showDetail($0.resumeDetailItem) })
                 }
                 if !playbackStore.sessions.isEmpty {
-                    CurrentPlaybackSection(
-                        sessions: playbackStore.sessions,
-                        imageBaseURL: imageBaseURL
-                    )
+                    VStack(alignment: .leading, spacing: 10) {
+                        HomeSectionButton(title: "正在播放") { destination = .playback }
+                            .accessibilityIdentifier("playback.all")
+                        CurrentPlaybackSection(sessions: playbackStore.sessions, imageBaseURL: imageBaseURL)
+                    }
                     .padding(.horizontal)
                 }
 
-                exploreSection
-
-                if HomePosterLoadingPresentation.showsPaginationSpinner(
-                    isLoading: store.isLoading,
-                    isRefreshingItems: store.isRefreshingItems,
-                    itemCount: store.items.count
-                ) {
-                    CinemaLoading("正在加载更多")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
-                }
+                exploreSection { destination = .explore }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding(.top, 12)
@@ -142,10 +175,9 @@ struct HomeView: View {
             defer { pullingToRefresh = false }
             await forYouStore.reload()
             if forYouStore.lineup.isEmpty { await featuredStore.reloadCurrent() }
-            await store.loadInitial()
+            if usesLegacyExplore { await store.loadInitial() } else { await refreshCharts() }
             await playbackStore.load()
         }
-        .task { await store.loadIfNeeded() }
         .task(id: logoTargets, priority: .utility) {
             let targets = logoTargets
             guard !targets.isEmpty, let companion else { return }
@@ -159,33 +191,89 @@ struct HomeView: View {
             await forYouStore.loadIfNeeded()
             if forYouStore.lineup.isEmpty { await featuredStore.loadIfNeeded() }
         }
-        .sheet(isPresented: $isShowingRegionSheet) {
-            HomeRegionSelectionSheet(
-                selection: store.regionSelection,
-                effectiveRegion: store.effectiveRegion,
-                onSelect: selectRegion
-            )
-        }
-        .navigationDestination(item: $fullLineupStart) { start in
-            ScrollView {
-                CinemaLineup(store: forYouStore, api: authenticatedImageAPI, baseURL: imageBaseURL,
-                             display: .full(start: start), artwork: lineupArtwork, show: openFilm)
-                    .padding(.bottom, 24)
+        .navigationDestination(item: $destination) { section in
+            Group {
+                if section == .explore && companion?.charts.isEmpty == false {
+                    sectionScroll(section).refreshable { await refreshCharts() }
+                } else {
+                    sectionScroll(section)
+                }
             }
             .background(Cinema.paper)
-            .navigationTitle(forYouStore.lineupTitle)
+            .foregroundStyle(Cinema.ink)
+            .navigationTitle(sectionTitle(section))
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $lineupDetail, content: filmDetail)
+            .sheet(item: $sectionDetail, content: filmDetail)
         }
         .sheet(item: $selectedItem, content: filmDetail)
     }
 
-    private var exploreSection: some View {
+    private func sectionScroll(_ section: HomeDestination) -> some View {
+        ScrollView {
+            sectionContent(section)
+                .padding(.top, 12)
+                .padding(.bottom, 24)
+        }
+    }
+
+    private func sectionTitle(_ section: HomeDestination) -> String {
+        switch section {
+        case .lineup: forYouStore.lineupTitle
+        case .continueWatching: "继续观看"
+        case .festival: "本周影展"
+        case .playback: "正在播放"
+        case .explore: companion?.charts.isEmpty == false ? "榜单" : "探索"
+        }
+    }
+
+    @ViewBuilder private func sectionContent(_ section: HomeDestination) -> some View {
+        switch section {
+        case .lineup(let start):
+            CinemaLineup(store: forYouStore, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                         display: .full(start: start), artwork: lineupArtwork, show: openFilm)
+        case .continueWatching:
+            HomeSectionFilms(source: .continueWatching(forYouStore.inProgress),
+                             api: authenticatedImageAPI, baseURL: imageBaseURL, artwork: lineupArtwork, show: showDetail)
+        case .festival(let start):
+            if let festival = forYouStore.festival {
+                HomeSectionFilms(source: .festival(festival, start: start),
+                                 api: authenticatedImageAPI, baseURL: imageBaseURL, artwork: lineupArtwork, show: showDetail)
+            } else {
+                ContentUnavailableView("暂无影展影片", systemImage: "film")
+            }
+        case .playback:
+            CurrentPlaybackSection(sessions: playbackStore.sessions, imageBaseURL: imageBaseURL)
+                .padding(.horizontal)
+        case .explore:
+            exploreSection(openAll: nil)
+        }
+    }
+
+    private var usesLegacyExplore: Bool {
+        guard let companion else { return true }
+        return companion.legacy || companion.initialConnectionIssue != nil
+            || (companion.can("探索") && companion.charts.isEmpty)
+    }
+
+    private func refreshCharts() async {
+        guard let companion, let selection = charts.current(in: companion.charts) else { return }
+        await charts.load(selection.query(region: store.effectiveRegion), .refresh, fetch: companion.api.discoveryChart)
+    }
+
+    @ViewBuilder private func exploreSection(openAll: (() -> Void)?) -> some View {
+        if let companion, let selection = charts.current(in: companion.charts) {
+            DiscoveryCharts(session: companion, store: charts, selection: selection, home: store,
+                            artwork: lineupArtwork, openAll: openAll)
+        } else if usesLegacyExplore {
+            legacyExplore(openAll: openAll).task { await store.loadIfNeeded() }
+        }
+    }
+
+    private func legacyExplore(openAll: (() -> Void)?) -> some View {
         let flushList = !store.items.isEmpty && store.errorMessage == nil
         return VStack(alignment: .leading, spacing: flushList ? 0 : 16) {
-            HomeHeader(filter: store.selectedFilter,
-                       region: store.selectedGroup == .popular ? regionTitle : nil,
-                       select: selectFeed, onRegionTap: { isShowingRegionSheet = true })
+            HomeHeader(store: store, region: store.selectedGroup == .popular ? regionTitle : nil,
+                       openAll: openAll, select: selectFeed, selectRegion: selectRegion)
 
             if let errorMessage = store.errorMessage, !store.failedLoadingMore {
                 ServerNotice(message: errorMessage) { await store.loadInitial() }
@@ -207,20 +295,26 @@ struct HomeView: View {
                         itemCount: store.items.count
                     ),
                     imageBaseURL: imageBaseURL, api: authenticatedImageAPI, artwork: lineupArtwork,
-                    onSelect: { item in
-                        selectedDetailDetent = .medium
-                        selectedItem = item.mediaDetailItem
-                    },
+                    onSelect: { showDetail($0.mediaDetailItem) },
                     onLastItemAppear: {
                         Task {
                             await store.loadMore()
                         }
                     }
-                )
+                ) { _ in EmptyView() }
                 .id(store.loadedFeedKey)
                 if let errorMessage = store.errorMessage, store.failedLoadingMore {
                     ServerNotice(message: errorMessage) { await store.loadMore() }
                         .padding()
+                }
+                if HomePosterLoadingPresentation.showsPaginationSpinner(
+                    isLoading: store.isLoading,
+                    isRefreshingItems: store.isRefreshingItems,
+                    itemCount: store.items.count
+                ) {
+                    CinemaLoading("正在加载更多")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
                 }
             }
         }
@@ -245,7 +339,7 @@ struct HomeView: View {
 
     private func showDetail(_ item: MediaDetailItem) {
         selectedDetailDetent = .medium
-        if fullLineupStart != nil { lineupDetail = item } else { selectedItem = item }
+        if destination != nil { sectionDetail = item } else { selectedItem = item }
     }
 
     private func selectFeed(_ filter: HomeFeedFilter) {
@@ -275,26 +369,21 @@ private struct CurrentPlaybackSection: View {
     let imageBaseURL: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("正在播放")
-                .font(Cinema.heading(23))
+        VStack(spacing: 0) {
+            ForEach(sessions) { session in
+                CurrentPlaybackRow(session: session, imageBaseURL: imageBaseURL)
 
-            VStack(spacing: 0) {
-                ForEach(sessions) { session in
-                    CurrentPlaybackRow(session: session, imageBaseURL: imageBaseURL)
-
-                    if session.id != sessions.last?.id {
-                        Divider()
-                            .padding(.leading, 74)
-                    }
+                if session.id != sessions.last?.id {
+                    Divider()
+                        .padding(.leading, 74)
                 }
             }
-            .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.12), lineWidth: 1)
-            )
         }
+        .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.secondary.opacity(0.12), lineWidth: 1)
+        )
     }
 }
 
@@ -702,10 +791,13 @@ private struct HomeFeaturedSkeleton: View {
 }
 
 private struct HomeHeader: View {
-    let filter: HomeFeedFilter
+    let store: HomeStore
     let region: String?
+    let openAll: (() -> Void)?
     let select: (HomeFeedFilter) -> Void
-    let onRegionTap: () -> Void
+    let selectRegion: (HomeRegionSelection) -> Void
+    @State private var isShowingRegionSheet = false
+    private var filter: HomeFeedFilter { store.selectedFilter }
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var minimumTabWidth: CGFloat = 48
@@ -729,14 +821,20 @@ private struct HomeHeader: View {
         .background(alignment: .bottom) { Cinema.line.frame(height: 0.6) }
         .padding(.horizontal, 18)
         .padding(.top, 11)
+        .sheet(isPresented: $isShowingRegionSheet) {
+            HomeRegionSelectionSheet(selection: store.regionSelection, effectiveRegion: store.effectiveRegion,
+                                     onSelect: selectRegion)
+        }
     }
 
     private var compact: some View {
         VStack(spacing: 0) {
-            HStack {
-                title
-                Spacer()
-                controls
+            if openAll != nil || region != nil {
+                HStack {
+                    title
+                    Spacer()
+                    controls
+                }
             }
             ViewThatFits(in: .horizontal) {
                 tabs
@@ -745,14 +843,17 @@ private struct HomeHeader: View {
         }
     }
 
-    private var title: some View {
-        Text("探索").font(Cinema.heading(23)).accessibilityAddTraits(.isHeader)
+    @ViewBuilder private var title: some View {
+        if let openAll {
+            HomeSectionButton(title: "探索", action: openAll)
+                .accessibilityIdentifier("explore.all")
+        }
     }
 
     private var controls: some View {
         HStack(spacing: 12) {
             if let region {
-                Button(action: onRegionTap) {
+                Button { isShowingRegionSheet = true } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "globe")
                         Text(region).lineLimit(1)
@@ -789,7 +890,7 @@ private struct HomeHeader: View {
     }
 }
 
-private struct HomeFilmList: View {
+struct HomeFilmList<Accessory: View>: View {
     let items: [HomePosterItem]
     let ratingSource: String
     let isRefreshing: Bool
@@ -798,6 +899,8 @@ private struct HomeFilmList: View {
     let artwork: LineupArtwork
     let onSelect: (HomePosterItem) -> Void
     let onLastItemAppear: () -> Void
+    var ranked = true
+    @ViewBuilder let accessory: (Int) -> Accessory
 
     @State private var expanded: String?
     @State private var visible = Set<Int>()
@@ -806,13 +909,16 @@ private struct HomeFilmList: View {
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
-                LineupPreviewRow(item: .explore(item, source: ratingSource), number: index + 1,
-                                 active: expanded == item.exploreKey,
-                                 followsActive: index > 0 && expanded == items[index - 1].exploreKey,
-                                 api: api, baseURL: imageBaseURL,
-                                 artwork: artwork, expand: { expanded = item.exploreKey },
-                                 open: { onSelect(item) })
-                    .accessibilityIdentifier("explore.row.\(index + 1)")
+                HStack(spacing: 0) {
+                    LineupPreviewRow(item: .explore(item, source: ratingSource), number: ranked ? index + 1 : nil,
+                                     active: expanded == item.exploreKey,
+                                     followsActive: index > 0 && expanded == items[index - 1].exploreKey,
+                                     api: api, baseURL: imageBaseURL,
+                                     artwork: artwork, expand: { expanded = item.exploreKey },
+                                     open: { onSelect(item) })
+                        .accessibilityIdentifier("explore.row.\(index + 1)")
+                    accessory(index)
+                }
                     .onAppear {
                         visible.insert(index)
                         if index == items.count - 1 { onLastItemAppear() }
@@ -1229,7 +1335,7 @@ enum HomeDetailActionLayout: Equatable {
     }
 }
 
-private struct HomeRegionSelectionSheet: View {
+struct HomeRegionSelectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
@@ -1342,7 +1448,7 @@ enum HomeImageURLResolver {
             return nil
         }
         if let absoluteURL = URL(string: path), absoluteURL.scheme != nil {
-            if let proxiedURL = tmdbProxyURL(for: absoluteURL, baseURL: baseURL) {
+            if let proxiedURL = posterProxyURL(for: absoluteURL, baseURL: baseURL) {
                 return proxiedURL
             }
             return absoluteURL
@@ -1364,16 +1470,19 @@ enum HomeImageURLResolver {
         return URL(string: path, relativeTo: baseURL)?.absoluteURL
     }
 
-    private static func tmdbProxyURL(for url: URL, baseURL: URL?) -> URL? {
-        guard let baseURL,
-              let host = url.host,
-              ["image.tmdb.org", "media.themoviedb.org"].contains(host),
-              url.path.hasPrefix("/t/p/"),
+    private static func posterProxyURL(for url: URL, baseURL: URL?) -> URL? {
+        guard let baseURL, let host = url.host, ["https", "http"].contains(url.scheme),
               var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         else {
             return nil
         }
-        components.path = "/tmdb/image"
+        if ["image.tmdb.org", "media.themoviedb.org"].contains(host), url.path.hasPrefix("/t/p/") {
+            components.path = "/tmdb/image"
+        } else if host.hasSuffix(".doubanio.com"), url.path.hasPrefix("/view/photo/") {
+            components.path = "/douban/image"
+        } else {
+            return nil
+        }
         components.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
         return components.url
     }

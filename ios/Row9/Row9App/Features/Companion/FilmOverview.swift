@@ -200,6 +200,7 @@ struct SimilarFilms: View {
 }
 
 struct FilmPosterButton: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let year: String?
     let image: String?
@@ -241,7 +242,8 @@ struct FilmPosterButton: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Cinema.ink).lineLimit(2)
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Cinema.ink)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
             if let year = year?.filmText {
                 Text(year).font(.caption).monospacedDigit().foregroundStyle(Cinema.quiet)
             }

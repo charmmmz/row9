@@ -46,6 +46,31 @@ struct WeeklyFestival {
     }
 }
 
+// Match FestivalShelf.vue using the card's width, including in iPad split view.
+struct FestivalPosterLayout {
+    let width: CGFloat
+    let spacing: CGFloat
+    let center: CGFloat
+
+    init(cardWidth: CGFloat) {
+        let spread: CGFloat
+        if cardWidth <= 440 {
+            width = min(62, max(min(44, cardWidth * 0.155), cardWidth * 0.145))
+            spread = cardWidth <= 310 ? 0.9 : 0.98
+        } else if cardWidth <= 610 {
+            width = min(72, cardWidth * 0.125)
+            spread = 1.025
+        } else {
+            width = min(112, cardWidth * 0.114)
+            spread = 1.075
+        }
+        spacing = width * spread
+        let gutter = cardWidth <= 310 ? 8 : min(24, max(12, cardWidth * 0.0195))
+        let extent = spacing + width * 0.53
+        center = min(cardWidth * 0.83, cardWidth - extent - gutter)
+    }
+}
+
 // Match festivalSlide.ts. The active film moves to the leading or trailing slot at the ends.
 struct FestivalPosterPosition {
     let x: CGFloat
@@ -57,8 +82,8 @@ struct FestivalPosterPosition {
         func slot(_ focus: Int) -> (x: CGFloat, opacity: CGFloat) {
             let offset = index - max(1, min(focus, count - 2))
             if abs(offset) > 1 { return (offset < 0 ? -1.48 : 1.48, 0) }
-            if focus == 0 { return ([-0.61, 0.37, 1.06][offset + 1], 1) }
-            if focus == count - 1 { return ([-1.06, -0.37, 0.61][offset + 1], 1) }
+            if focus == 0 { return ([-0.965, 0.015, 0.97][offset + 1], 1) }
+            if focus == count - 1 { return ([-0.97, -0.015, 0.965][offset + 1], 1) }
             return (CGFloat(offset), 1)
         }
         let from = slot(Int(floor(position)))
@@ -78,6 +103,7 @@ struct FestivalShelf: View {
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
     let artwork: LineupArtwork
+    let openAll: (String) -> Void
     let show: (ForYouItem) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -96,41 +122,37 @@ struct FestivalShelf: View {
         GeometryReader { proxy in
             let size = proxy.size
             let margin = max(12, size.width * 0.045)
-            let center = size.width * (wide ? 0.77 : 0.74)
-            let width = min(size.width * (wide ? 0.138 : 0.159), wide ? 94 : 55)
+            let layout = FestivalPosterLayout(cardWidth: size.width)
             ZStack(alignment: .topLeading) {
                 copy(item)
-                    .frame(width: size.width * (wide ? 0.49 : 0.45), height: size.height - 85, alignment: .topLeading)
-                    .padding(.top, 16).padding(.leading, margin)
-                posters(width: width)
-                    .position(x: center, y: size.height * (wide ? 0.42 : 0.34))
+                    .frame(width: size.width * (wide ? 0.49 : 0.45), height: size.height - 72, alignment: .topLeading)
+                    .padding(.top, 3).padding(.leading, margin)
+                posters(layout)
+                    .position(x: layout.center, y: size.height / 2)
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
-            .background(alignment: .top) {
+            .background {
                 FestivalSwipe { pan in
-                    let stride = max(44, width * 0.84)
+                    let stride = max(40, layout.width * 0.72)
                     let distance = -pan.translation(in: pan.view).x
                     switch pan.state {
                     case .changed:
-                        if !reduced { drag = max(-1, min(1, distance / stride)) }
+                        if !reduced { drag = distance / stride }
                     case .ended:
                         drag = 0
-                        if abs(distance) >= stride * 0.38 || abs(pan.velocity(in: pan.view).x) > 350 {
-                            select(index + (distance > 0 ? 1 : -1))
+                        let flick = abs(distance) >= 8 && abs(pan.velocity(in: pan.view).x) > 350
+                        if flick || abs(distance) >= min(16, stride * 0.39) {
+                            let steps = max(1, Int((abs(distance) / stride).rounded()))
+                            select(max(0, min(last, index + (distance > 0 ? steps : -steps))))
                         }
                     default:
                         drag = 0
                     }
                 }
-                .frame(height: size.height - 60)
             }
             .overlay(alignment: .bottomLeading) {
                 FestivalActions(item: item)
                     .padding(.horizontal, margin).padding(.bottom, 15)
-            }
-            .overlay {
-                controls
-                    .position(x: center, y: wide ? size.height - 22 : size.height * 0.64)
             }
             .background {
                 FestivalBackdrop(item: item, api: api, baseURL: baseURL, artwork: artwork)
@@ -152,15 +174,22 @@ struct FestivalShelf: View {
         let duration = item.runtimeMinutes > 0 ? "\(item.runtimeMinutes) 分钟" : nil
         let note = wide ? item.secondTitle ?? duration ?? "已入库" : "已入库"
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: wide ? 10 : 6) {
-                Cinema.accent.frame(width: wide ? 23 : 15, height: 2)
-                Text("本周影展").font(.footnote.weight(.semibold)).tracking(0.6)
-                    .layoutPriority(1).accessibilityAddTraits(.isHeader)
-                Rectangle().fill(.white.opacity(0.4)).frame(width: 1, height: 12)
-                Text(festival.label).font(.caption).opacity(0.9)
+            Button { openAll(item.key) } label: {
+                HStack(spacing: wide ? 10 : 5) {
+                    Cinema.accent.frame(width: wide ? 23 : 12, height: 2)
+                    HomeSectionTitle(title: "本周影展", compact: true)
+                        .font(.footnote.weight(.semibold)).tracking(0.6).layoutPriority(1)
+                    Rectangle().fill(.white.opacity(0.4)).frame(width: 1, height: 12)
+                    Text(festival.label).font(.caption).opacity(0.9)
+                }
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityLabel("本周影展，\(festival.label)")
+            .accessibilityIdentifier("festival.all")
             Spacer(minLength: 4)
             Button { show(item) } label: {
                 Text(item.headline)
@@ -184,27 +213,27 @@ struct FestivalShelf: View {
         .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
     }
 
-    private func posters(width: CGFloat) -> some View {
+    private func posters(_ layout: FestivalPosterLayout) -> some View {
         let position = max(0, min(CGFloat(last), CGFloat(index) + drag))
         return ZStack {
             ForEach(Array(festival.films.enumerated()), id: \.element.key) { i, item in
                 let slot = FestivalPosterPosition(index: i, position: position, count: festival.films.count)
                 let visible = abs(i - max(1, min(index, last - 1))) <= 1
                 Button { select(i) } label: {
-                    FestivalPrint(item: item, api: api, baseURL: baseURL, artwork: artwork, width: width)
-                        .overlay(.black.opacity(slot.depth * 0.24))
+                    FestivalPrint(item: item, api: api, baseURL: baseURL, artwork: artwork, width: layout.width)
+                        .overlay(.black.opacity(slot.depth * 0.146))
                         .clipShape(RoundedRectangle(cornerRadius: wide ? 7 : 4))
                         .shadow(color: .black.opacity(0.4), radius: 6, y: 4)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("第 \(i + 1) 部，\(item.headline)")
+                .accessibilityLabel("第 \(i + 1) 部，共 \(festival.films.count) 部，\(item.headline)")
                 .accessibilityIdentifier("festival.poster.\(i + 1)")
                 .accessibilityAddTraits(i == index ? .isSelected : [])
                 .accessibilityHidden(!visible)
                 .allowsHitTesting(visible)
-                .scaleEffect(1 - slot.depth * 0.19)
+                .scaleEffect(1 - slot.depth * 0.136)
                 .rotationEffect(.degrees(slot.tilt))
-                .offset(x: width * slot.x, y: slot.depth * width * 0.045)
+                .offset(x: layout.spacing * slot.x, y: slot.depth * layout.width * 1.5 * 0.014)
                 .opacity(slot.opacity)
                 .zIndex(3 - slot.depth)
             }
@@ -215,29 +244,6 @@ struct FestivalShelf: View {
     private func select(_ next: Int) {
         guard festival.films.indices.contains(next) else { return }
         selected = festival.films[next].key
-    }
-
-    private var controls: some View {
-        HStack(spacing: 7) {
-            if wide { arrow(-1) }
-            Text(String(format: "%02d / %02d", index + 1, last + 1))
-                .font(.caption2.weight(.medium)).monospacedDigit().lineLimit(1)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                .accessibilityLabel("第 \(index + 1) 部，共 \(last + 1) 部")
-            if wide { arrow(1) }
-        }
-        .fixedSize()
-    }
-
-    private func arrow(_ step: Int) -> some View {
-        Button { select(index + step) } label: {
-            Image(systemName: step < 0 ? "chevron.left" : "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(step < 0 ? "上一部" : "下一部")
-        .disabled(!festival.films.indices.contains(index + step))
     }
 }
 
@@ -275,7 +281,8 @@ private struct FestivalSwipe: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            bounds.contains(touch.location(in: self))
+            let point = touch.location(in: self)
+            return bounds.contains(point) && (point.x >= bounds.midX || point.y < bounds.height - 60)
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -388,7 +395,7 @@ private struct FestivalPrint: View {
             }
             .task(id: path) {
                 poster = nil
-                let image = await artwork.thumbnail(path, size: 144, scale: scale, api: api)
+                let image = await artwork.thumbnail(path, size: 168, scale: scale, api: api)
                 if !Task.isCancelled { poster = image }
             }
     }

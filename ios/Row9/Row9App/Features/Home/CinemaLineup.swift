@@ -88,19 +88,8 @@ struct CinemaLineup: View {
                     controls(active)
                 }
                 .padding(.leading, 18).padding(.trailing, 6)
-                VStack(spacing: 0) {
-                    ForEach(Array(lineup.visible.enumerated()), id: \.element.key) { offset, item in
-                        let selected = active.key == item.key
-                        LineupPreviewRow(item: .library(item), number: offset + 1, active: selected,
-                                         followsActive: offset > 0 && lineup.visible[offset - 1].key == active.key,
-                                         api: api, baseURL: baseURL, artwork: artwork,
-                                         expand: { selection = item.key }, open: { show(item) })
-                            .accessibilityLabel([String(offset + 1), item.headline, item.secondTitle,
-                                                 selected ? item.programFacts : item.year]
-                                .compactMap { $0 }.joined(separator: "，"))
-                            .accessibilityIdentifier("cinema.row.\(offset + 1)")
-                    }
-                }
+                LineupRows(lineup: lineup, selection: $selection, api: api, baseURL: baseURL,
+                           artwork: artwork, identifier: "cinema", show: show)
             } else if !store.canUndoFeedback {
                 ContentUnavailableView("暂无推荐影片", systemImage: "film")
             }
@@ -125,15 +114,13 @@ struct CinemaLineup: View {
                     Text("共 \(count) 部").monospacedDigit()
                 }
                 .font(.caption.weight(.semibold)).tracking(1.4).foregroundStyle(Cinema.accent)
-                HStack(spacing: 6) {
-                    Text(store.lineupTitle).font(Cinema.heading())
-                    Image(systemName: "chevron.right").font(.body.weight(.semibold))
-                }
-                .foregroundStyle(Cinema.ink)
+                HomeSectionTitle(title: store.lineupTitle)
+                    .font(Cinema.heading()).foregroundStyle(Cinema.ink)
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(store.lineupTitle)，查看全部 \(count) 部电影")
+        .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("cinema.all")
     }
 
@@ -169,6 +156,84 @@ struct CinemaLineup: View {
     }
 }
 
+struct HomeSectionFilms: View {
+    enum Source {
+        case continueWatching([ForYouItem])
+        case festival(WeeklyFestival, start: String)
+
+        func lineup(selection: String?) -> LineupSelection {
+            switch self {
+            case .continueWatching(let items):
+                LineupSelection(items: items, selection: selection, full: true)
+            case .festival(let festival, let start):
+                LineupSelection(items: festival.films, selection: selection ?? start, full: true)
+            }
+        }
+    }
+
+    let source: Source
+    let api: any AuthenticatedImageAPI
+    let baseURL: URL?
+    let artwork: LineupArtwork
+    let show: (MediaDetailItem) -> Void
+    @State private var selection: String?
+
+    var body: some View {
+        let lineup = source.lineup(selection: selection)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if case .festival(let festival, _) = source { Text(festival.label) }
+                Text("共 \(lineup.visible.count) 部")
+            }
+            .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.horizontal, 18)
+            LineupRows(lineup: lineup, selection: $selection, api: api, baseURL: baseURL,
+                       artwork: artwork, identifier: showsProgress ? "continue" : "festival",
+                       showsProgress: showsProgress, show: { show($0.resumeDetailItem) })
+        }
+    }
+
+    private var showsProgress: Bool {
+        if case .continueWatching = source { return true }
+        return false
+    }
+}
+
+private struct LineupRows: View {
+    let lineup: LineupSelection
+    @Binding var selection: String?
+    let api: any AuthenticatedImageAPI
+    let baseURL: URL?
+    let artwork: LineupArtwork
+    let identifier: String
+    var showsProgress = false
+    let show: (ForYouItem) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(lineup.visible.enumerated()), id: \.element.key) { offset, item in
+                let selected = lineup.current?.key == item.key
+                let progress = min(100, max(0, item.progressPercent))
+                LineupPreviewRow(item: .library(item), number: offset + 1, active: selected,
+                                 followsActive: offset > 0 && lineup.visible[offset - 1].key == lineup.current?.key,
+                                 api: api, baseURL: baseURL, artwork: artwork,
+                                 expand: { selection = item.key }, open: { show(item) })
+                    .overlay(alignment: .bottom) {
+                        if showsProgress && progress > 0 {
+                            ProgressView(value: progress, total: 100)
+                                .tint(Cinema.vermilion).padding(.horizontal, 18)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel([String(offset + 1), item.headline, item.secondTitle,
+                                         selected ? item.programFacts : item.year,
+                                         showsProgress && progress > 0 ? "已看 \(Int(progress))%" : nil]
+                        .compactMap { $0 }.joined(separator: "，"))
+                    .accessibilityIdentifier("\(identifier).row.\(offset + 1)")
+            }
+        }
+    }
+}
+
 struct LineupPreviewRow: View {
     enum Item {
         case library(ForYouItem)
@@ -183,7 +248,7 @@ struct LineupPreviewRow: View {
     }
 
     let item: Item
-    let number: Int
+    let number: Int?
     let active: Bool
     var followsActive = false
     let api: any AuthenticatedImageAPI
@@ -213,8 +278,10 @@ struct LineupPreviewRow: View {
                 // The trailing inset, chevron and spacing already reserve 44 points.
                 let titleInset = max(0, width * 0.48 - 44)
                 HStack(spacing: 11) {
-                    Text(String(format: "%02d", number)).font(.custom("Baskerville-Italic", fixedSize: 19))
-                        .foregroundStyle(active ? Cinema.accent : Cinema.quiet).fixedSize().frame(minWidth: 23)
+                    if let number {
+                        Text(String(format: "%02d", number)).font(.custom("Baskerville-Italic", fixedSize: 19))
+                            .foregroundStyle(active ? Cinema.accent : Cinema.quiet).fixedSize().frame(minWidth: 23)
+                    }
                     // Each title stays at its own origin, even while the other layout fades away.
                     ZStack(alignment: .leading) {
                         HStack(spacing: 11) {
@@ -525,11 +592,14 @@ struct ContinueRail: View {
     let items: [ForYouItem]
     let api: any AuthenticatedImageAPI
     let baseURL: URL?
+    let openAll: () -> Void
     let show: (MediaDetailItem) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("继续观看").font(Cinema.heading(23)).padding(.horizontal, 18)
+            HomeSectionButton(title: "继续观看", action: openAll)
+                .accessibilityIdentifier("continue.all")
+                .padding(.horizontal, 18)
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 12) {
                     ForEach(items) { item in

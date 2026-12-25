@@ -124,6 +124,24 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertNil(LineupSelection(items: [], selection: nil, full: true).current)
     }
 
+    func testSectionListsPreserveOrderAndOpenTheSelectedFestivalFilm() throws {
+        let films = (1...12).map { index in
+            ForYouItem(key: "local:\(index)", local: true, itemID: "\(index)", tmdbID: "\(index)",
+                       title: "Film \(index)", genres: ["Drama"])
+        }
+        let resume = HomeSectionFilms.Source.continueWatching(films)
+        XCTAssertEqual(Array(resume.lineup(selection: nil).visible), films)
+        XCTAssertEqual(resume.lineup(selection: films[11].key).current, films[11])
+
+        let section = ForYouSection(id: "recent", title: "", subtitle: nil, items: films)
+        let festival = try XCTUnwrap(WeeklyFestival(sections: [section], available: Set(films.map(\.key))))
+        let last = try XCTUnwrap(festival.films.last)
+        let program = HomeSectionFilms.Source.festival(festival, start: last.key)
+        XCTAssertEqual(Array(program.lineup(selection: nil).visible), festival.films)
+        XCTAssertEqual(program.lineup(selection: nil).current, last)
+        XCTAssertEqual(program.lineup(selection: festival.films[1].key).current, festival.films[1])
+    }
+
     func testExploreAndLibraryRowsMatchAtPhoneAndTabletWidths() throws {
         let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://example.invalid")))
         let artwork = LineupArtwork()
@@ -268,6 +286,8 @@ final class HomeStoreTests: XCTestCase {
                 let slots = (0..<count).map { FestivalPosterPosition(index: $0, position: CGFloat(focus), count: count) }
                 let center = max(1, min(focus, count - 2))
                 XCTAssertEqual(slots.indices.filter { slots[$0].opacity > 0 }, [center - 1, center, center + 1])
+                XCTAssertLessThanOrEqual(slots[center - 1].x, -0.96)
+                XCTAssertGreaterThanOrEqual(slots[center + 1].x, 0.96)
                 XCTAssertEqual(slots[focus].depth, 0)
                 XCTAssertEqual(slots[focus].tilt, 0)
                 if focus == center { XCTAssertEqual(slots[focus].x, 0) }
@@ -276,6 +296,20 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(FestivalPosterPosition(index: 0, position: 1.5, count: 6).opacity, 0.5)
         XCTAssertEqual(FestivalPosterPosition(index: 3, position: 1.5, count: 6).opacity, 0.5)
         XCTAssertEqual(FestivalPosterPosition(index: 1, position: 1.5, count: 6).x, -0.5)
+    }
+
+    func testFestivalPosterGroupUsesTheRightSideWithoutClipping() {
+        let wide = FestivalPosterLayout(cardWidth: 1292)
+        XCTAssertEqual(wide.width, 112)
+        XCTAssertEqual(wide.center, 1292 * 0.83, accuracy: 0.01)
+        XCTAssertGreaterThan(wide.spacing, wide.width)
+        for width: CGFloat in [284, 310, 311, 357, 440, 441, 512, 530, 610, 611, 798, 988, 1292] {
+            let layout = FestivalPosterLayout(cardWidth: width)
+            let extent = layout.spacing + layout.width * 0.53
+            let textEnd = width * (width >= 530 ? 0.535 : 0.495)
+            XCTAssertGreaterThan(layout.center - extent, textEnd)
+            XCTAssertLessThanOrEqual(layout.center + extent, width - 8 + 0.01)
+        }
     }
 
     func testFestivalAndRelatedPostersFitNarrowAndSplitLayoutsWithoutArtwork() throws {
@@ -288,7 +322,8 @@ final class HomeStoreTests: XCTestCase {
         let program = try XCTUnwrap(WeeklyFestival(sections: [section], available: Set(films.map(\.key))))
         XCTAssertEqual(program.label, "科幻")
         for width: CGFloat in [320, 393, 548, 834] {
-            let shelf = FestivalShelf(festival: program, api: api, baseURL: nil, artwork: LineupArtwork(), show: { _ in })
+            let shelf = FestivalShelf(festival: program, api: api, baseURL: nil, artwork: LineupArtwork(),
+                                      openAll: { _ in }, show: { _ in })
             for size in [DynamicTypeSize.large, .accessibility2] {
                 let measured = UIHostingController(rootView: shelf.dynamicTypeSize(size))
                     .sizeThatFits(in: CGSize(width: width, height: 1600))
@@ -338,6 +373,16 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(film.media_server_url, link.absoluteString)
     }
 
+    func testContinueWatchingOpensSeriesWithTheirLibraryIdentity() {
+        let series = ForYouItem(key: "local:tv", local: true, itemID: "tv", tmdbID: "12",
+                                title: "Series", isTV: true, progressPercent: 25)
+        let detail = series.resumeDetailItem
+        XCTAssertEqual(detail.id, "TV-12")
+        XCTAssertTrue(CompanionFilm(home: detail).isTV)
+        XCTAssertEqual(detail.libraryItemID, "tv")
+        XCTAssertTrue(detail.inProgress)
+    }
+
     func testContinueWatchingAlwaysProvidesDetailsWithoutACatalogMatch() {
         let item = ForYouItem(key: "local:5", local: true, itemID: "5", tmdbID: "", title: "本地影片",
                               mediaServer: "jellyfin", mediaServerURL: URL(string: "https://media.example.com/play/5"))
@@ -373,16 +418,6 @@ final class HomeStoreTests: XCTestCase {
     }
 
     func testPendingFileDecodesDisplayModeAndKeepsOriginalPath() throws {
-    func testContinueWatchingOpensSeriesWithTheirLibraryIdentity() {
-        let series = ForYouItem(key: "local:tv", local: true, itemID: "tv", tmdbID: "12",
-                                title: "Series", isTV: true, progressPercent: 25)
-        let detail = series.resumeDetailItem
-        XCTAssertEqual(detail.id, "TV-12")
-        XCTAssertTrue(CompanionFilm(home: detail).isTV)
-        XCTAssertEqual(detail.libraryItemID, "tv")
-        XCTAssertTrue(detail.inProgress)
-    }
-
         let data = Data(#"{"code":0,"data":{"items":[{"id":5,"path":"/in/a.mkv","to":"/movies","sync_mode":"硬链接"}]}}"#.utf8)
         let response = try JSONDecoder().decode(ReviewResponse.self, from: data)
         let file = try XCTUnwrap(response.data?.items.first)

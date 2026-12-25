@@ -35,6 +35,7 @@ struct CompanionFilm: Decodable, Identifiable {
     let task: FilmJob?
     let pending: Bool?
     var calendarNote: String?
+    var weekday: String?
     var rating: HomeMediaRating?
     var favoriteKey: String? {
         if let mid = catalogID { return type + ":" + mid }
@@ -581,12 +582,13 @@ final class CompanionSession {
     private(set) var unifiedSearch = false
     private(set) var streamSpecs = false
     private(set) var releaseCalendar = false
-    private(set) var subscriptionSettings = false
     private(set) var calendarSnapshot = false
+    private(set) var subscriptionSettings = false
     private(set) var activityTools = false
     private(set) var watchableActivity = false
     private(set) var libraryMetadata = false
     private(set) var logoPreload = false
+    private(set) var charts: [DiscoveryChart] = []
     private(set) var subtitleManagement = false
     private(set) var subtitleCenter = false
     private var connectionFailure: Error?
@@ -620,12 +622,13 @@ final class CompanionSession {
             let unifiedSearch: Bool?
             let streamSpecs: Bool?
             let releaseCalendar: Bool?
+            let calendarSnapshot: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
-            let calendarSnapshot: Bool?
             let watchableActivity: Bool?
             let libraryMetadata: Bool?
             let logoPreload: Bool?
+            let charts: [DiscoveryChart]?
             let subtitleManagement: Bool?
             let subtitleCenter: Bool?
         }
@@ -637,6 +640,7 @@ final class CompanionSession {
             watchableActivity = access.watchableActivity == true
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
+            charts = can("探索") ? DiscoveryChart.available(access.charts ?? []) : []
             subtitleManagement = access.subtitleManagement == true && can("我的媒体库")
             subtitleCenter = subtitleManagement && access.subtitleCenter == true
             canWatchLater = access.watchLater == true && can("探索") && can("我的媒体库")
@@ -649,17 +653,18 @@ final class CompanionSession {
             unifiedSearch = access.unifiedSearch == true
             streamSpecs = access.streamSpecs == true
             releaseCalendar = access.releaseCalendar == true && can("订阅管理")
+            calendarSnapshot = access.calendarSnapshot == true && (can("订阅管理") || can("探索"))
             subscriptionSettings = access.subscriptionSettings == true && can("资源搜索") && can("订阅管理")
             legacy = false
             connectionFailure = nil
             if !hasInbox { unread = 0 }
-            calendarSnapshot = access.calendarSnapshot == true && (can("订阅管理") || can("探索"))
         } catch NastoolAPIError.httpStatus(404), NastoolAPIError.httpStatus(405) {
             legacy = true
             activityTools = false
             watchableActivity = false
             libraryMetadata = false
             logoPreload = false
+            charts = []
             subtitleManagement = false
             subtitleCenter = false
             canWatchLater = false
@@ -672,23 +677,24 @@ final class CompanionSession {
             unifiedSearch = false
             streamSpecs = false
             releaseCalendar = false
+            calendarSnapshot = false
             subscriptionSettings = false
             permissions = nil
             unread = 0
             connectionFailure = nil
         } catch {
-            calendarSnapshot = false
             guard !Task.isCancelled, !error.isRequestCancellation else { return }
             canWatchLater = false
             subtitleManagement = false
             subtitleCenter = false
             releaseCalendar = false
+            calendarSnapshot = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionFailure = error
             if case NastoolAPIError.authorizationFailure = error {
                 permissions = nil
-            calendarSnapshot = false
+                charts = []
                 legacy = false
                 unread = 0
             }

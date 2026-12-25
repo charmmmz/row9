@@ -4,6 +4,49 @@ import XCTest
 
 final class NastoolAPIClientTests: XCTestCase {
     @MainActor
+    func testPersonalChartCatalogAndLegacyFallback() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let session = CompanionSession(api: api)
+        let options = #"[{"id":"week","provider":"TMDB","title":"本周趋势","kinds":["all","MOV","TV"],"regional":false,"interleave":false}]"#
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            return try authReply(request, 200, #"{"permissions":["探索"],"charts":\#(options)}"#)
+        }
+        await session.connect()
+        let chart = try XCTUnwrap(session.charts.first)
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/mobile/companion/discover/browse")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            let query = URLComponents(url: try XCTUnwrap(request.url), resolvingAgainstBaseURL: false)?.queryItems
+            XCTAssertEqual(Set(query ?? []), [URLQueryItem(name: "source", value: "week"),
+                                              URLQueryItem(name: "kind", value: "all"), URLQueryItem(name: "page", value: "1")])
+            return try authReply(request, 200, #"{"items":[{"key":"TV:2","title":"剧","type":"TV","tmdbid":"2"}],"more":false}"#)
+        }
+        let store = DiscoveryChartStore()
+        await store.load(ChartSelection(chart).query(region: nil), fetch: api.discoveryChart)
+        XCTAssertEqual(store.films.first?.catalogID, "2")
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":[],"charts":\#(options)}"#) }
+        await session.connect()
+        XCTAssertTrue(session.charts.isEmpty)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":["探索"]}"#) }
+        await session.connect()
+        XCTAssertTrue(session.charts.isEmpty && session.can("探索") && !session.legacy)
+        MockURLProtocol.requestHandler = { try authReply($0, 404, "") }
+        await session.connect()
+        XCTAssertTrue(session.charts.isEmpty && session.legacy)
+    }
+
+    @MainActor
     func testReconnectingRestoresPermissionsAndLaterTimeoutKeepsWorkspace() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
