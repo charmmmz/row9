@@ -3,6 +3,7 @@ import { computed, ref, useId, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Check, ChevronDown } from '@lucide/vue'
 import { request } from './api'
+import MovieReleaseHint from './MovieReleaseHint.vue'
 import FollowConditions from './FollowConditions.vue'
 import InlineReveal from './InlineReveal.vue'
 import LegacySubscription from './LegacySubscription.vue'
@@ -76,6 +77,7 @@ async function submit() {
       <template v-else-if="data && draft">
         <p v-if="cancelling" class="question">{{ draft.tv ? '取消第 ' + season + ' 季的订阅？' : '取消这部电影的订阅？' }}</p>
         <template v-else>
+          <MovieReleaseHint v-if="!draft.tv && !entry" :mid="mid" />
           <button v-if="draft.tv && draft.rows.length > 1 && data.entries.some(e => e.number === season)"
             class="hot" :disabled="saving" @click="reset(!!entry)">
             {{ entry ? '订阅其他季' : '返回第 ' + season + ' 季订阅' }}

@@ -3,6 +3,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from threading import Thread
 from time import time
 
 from sqlalchemy.dialects.sqlite import insert
@@ -19,6 +20,7 @@ from app.utils.types import MediaType
 from config import Config
 
 RELEASES = {"3": "影院上映", "4": "数字发行", "5": "实体发行"}
+DETAIL_RELEASES = {**RELEASES, "1": "首映", "2": "限定上映", "6": "电视播出"}
 
 
 def language():
@@ -58,23 +60,25 @@ def _episodes(media, mid, start, end):
                 yield ep
 
 
-def movie_dates(payload):
+def movie_dates(payload, *, details=False):
     """One date per market and format, plus the first worldwide date of each format."""
     if not payload or payload.get("results") is None:
         raise ValueError("release data unavailable")
     digital = first_digital_release(payload)
+    formats = DETAIL_RELEASES if details else RELEASES
     dates = {}
     for country in payload.get("results") or []:
         region = country.get("iso_3166_1") or ""
+        include = re.fullmatch("[A-Z]{2}", region) if details else region in UP_NEXT_REGIONS
         for release in country.get("release_dates") or []:
             kind = str(release.get("type"))
             day = calendar_day(release.get("release_date"))
-            if kind not in RELEASES or not day:
+            if kind not in formats or not day:
                 continue
-            for market in ("GLOBAL", region) if region in UP_NEXT_REGIONS else ("GLOBAL",):
+            for market in ("GLOBAL", region) if include else ("GLOBAL",):
                 key = market, kind
                 dates[key] = min(day, dates.get(key, day))
-    return [dict(date=day, season=0, n=0, name=RELEASES[kind], region=region, digital_date=digital)
+    return [dict(date=day, season=0, n=0, name=formats[kind], region=region, digital_date=digital)
             for (region, kind), day in dates.items()]
 
 
@@ -84,6 +88,12 @@ def timeline(dates):
     for event in dates:
         result.setdefault(event["region"], {})[event["name"]] = event["date"]
     return result
+
+
+def movie_releases(mid):
+    """Use the same cached TMDB response as subscriptions, independent of the calendar window."""
+    payload = Media().get_tmdb_movie_release_dates(mid)
+    return dict(today=server_now().date().isoformat(), dates=timeline(movie_dates(payload, details=True)))
 
 
 def _events(media, card, start, end, dates=None):
@@ -187,8 +197,15 @@ def _schedule(media, key):
     return [result[n] for n in sorted(result)]
 
 
-def refresh_calendar():
-    """Rebuild once per server day. A short SQLite claim also covers multiple workers."""
+def refreshing():
+    """Poll the shared claim without loading the calendar or calling providers."""
+    with Session(_Engine) as db:
+        lease = db.query(CalendarSnapshot.LEASE).filter_by(LANGUAGE=language()).scalar()
+        return (lease or 0) > time()
+
+
+def refresh_calendar(*, manual=False):
+    """Claim before dispatch so manual requests and scheduled jobs cannot overlap."""
     now, lang = server_now(), language()
     day = (now - timedelta(hours=3)).date()
     epoch = int(time())
@@ -197,7 +214,7 @@ def refresh_calendar():
         row = db.get(CalendarSnapshot, lang)
         if row and row.LEASE > epoch:
             return
-        daily = not row or row.DAY != day.isoformat()
+        daily = manual or not row or row.DAY != day.isoformat()
         retry_at = row.RETRY_AT if not daily else 0
         retry = 0 < retry_at <= epoch
         keys = subscription_keys(db)
@@ -214,51 +231,64 @@ def refresh_calendar():
         if not db.execute(claim).rowcount:
             return
 
-    # Never keep a DB transaction open during a provider call.
-    updates = {"DAY": day.isoformat()}
-    try:
-        media = Media()
-        schedules = {k: v for k, v in old.items() if k in keys}
-        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_sub") as pool:
-            tasks = {k: pool.submit(_schedule, media, k) for k in needed}
-            for key, task in tasks.items():
-                try:
-                    schedules[key] = task.result()
-                    failed.discard(key)
-                except Exception as exc:
-                    failed.add(key)
-                    log.warn(f"【日历】保留上次订阅排期：{type(exc).__name__}")
-        updates["SCHEDULES"] = json.dumps(schedules, ensure_ascii=False)
-        updates["FAILED"] = json.dumps(sorted(failed))
-        if public:
-            start = (day.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
-            end = (day + timedelta(days=100)).isoformat()
-            events, partial = collect(media, start, end, stored.get("events", []),
-                                      {k: v for k, v in schedules.items() if k not in failed})
-            if not events:
-                raise ValueError("public feed unavailable")
-            # Store one copy per movie. Reused events retain their last successful timeline.
-            releases = {}
-            previous = stored.get("releases", {})
-            for event in events:
-                if event["type"] == "MOV":
-                    mid = event["tmdbid"]
-                    dates = event.pop("releases", None) or previous.get(mid)
-                    if dates:
-                        releases[mid] = dates
-            updates.update(UPDATED=server_now().isoformat(timespec="seconds"),
-                           PARTIAL=int(partial), PUBLIC=json.dumps(
-                               dict(day=day.isoformat(), start=start, end=end, events=events, releases=releases),
-                               ensure_ascii=False))
-        updates["RETRY_AT"] = retry_at if retry_at > epoch else (epoch + 3600 if failed else 0)
-    except Exception as exc:
-        log.warn(f"【日历】排期更新未完成，保留上次结果：{type(exc).__name__}")
-        updates.update(PARTIAL=1, RETRY_AT=epoch + 3600)
-    finally:
+    def finish(updates):
         with Session(_Engine) as db, db.begin():
             if language() != lang:
                 updates.clear()
             db.query(CalendarSnapshot).filter_by(LANGUAGE=lang, LEASE=lease).update({**updates, "LEASE": 0})
+
+    def run():
+        # Never keep a DB transaction open during a provider call.
+        updates = {"DAY": day.isoformat()}
+        try:
+            media = Media()
+            schedules = {k: v for k, v in old.items() if k in keys}
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_sub") as pool:
+                tasks = {k: pool.submit(_schedule, media, k) for k in needed}
+                for key, task in tasks.items():
+                    try:
+                        schedules[key] = task.result()
+                        failed.discard(key)
+                    except Exception as exc:
+                        failed.add(key)
+                        log.warn(f"【日历】保留上次订阅排期：{type(exc).__name__}")
+            updates["SCHEDULES"] = json.dumps(schedules, ensure_ascii=False)
+            updates["FAILED"] = json.dumps(sorted(failed))
+            if public:
+                start = (day.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+                end = (day + timedelta(days=100)).isoformat()
+                events, partial = collect(media, start, end, stored.get("events", []),
+                                          {k: v for k, v in schedules.items() if k not in failed})
+                if not events:
+                    raise ValueError("public feed unavailable")
+                # Store one copy per movie. Reused events retain their last successful timeline.
+                releases = {}
+                previous = stored.get("releases", {})
+                for event in events:
+                    if event["type"] == "MOV":
+                        mid = event["tmdbid"]
+                        dates = event.pop("releases", None) or previous.get(mid)
+                        if dates:
+                            releases[mid] = dates
+                updates.update(UPDATED=server_now().isoformat(timespec="seconds"),
+                               PARTIAL=int(partial), PUBLIC=json.dumps(
+                                   dict(day=day.isoformat(), start=start, end=end, events=events, releases=releases),
+                                   ensure_ascii=False))
+            updates["RETRY_AT"] = retry_at if retry_at > epoch else (epoch + 3600 if failed else 0)
+        except Exception as exc:
+            log.warn(f"【日历】排期更新未完成，保留上次结果：{type(exc).__name__}")
+            updates.update(PARTIAL=1, RETRY_AT=epoch + 3600)
+        finally:
+            finish(updates)
+
+    if manual:
+        try:
+            Thread(target=run, name="calendar_refresh", daemon=True).start()
+        except RuntimeError:
+            finish({})
+            raise
+    else:
+        run()
 
 
 def snapshot(db, *, discover, follow):

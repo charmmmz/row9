@@ -27,6 +27,7 @@ import { useComparisonLibrary } from './resourceData'
 import type { Candidate } from './resourceScore'
 import { useSeasonData } from './followData'
 import {
+  calendarRefreshMessage,
   code,
   dayName,
   key,
@@ -50,13 +51,40 @@ const cache = useQueryClient()
 const router = useRouter(),
   route = useRoute()
 const canFollow = allowed('订阅管理')
+const refreshing = ref(false)
+const refreshNote = ref('')
+const refreshController = new AbortController()
 const { data: calendar, isFetching: fetchingCalendar, error: calendarError, refetch: reloadCalendar } = useQuery({
   queryKey: ['following', 'agenda'],
   queryFn: ({ signal }) => request<CalendarFeed>('following/agenda', signal),
   staleTime: 60000,
   refetchOnWindowFocus: true,
-  refetchInterval: query => query.state.data?.pending ? 10000 : 60000,
+  refetchInterval: query => refreshing.value ? false : query.state.data?.pending ? 10000 : 60000,
 })
+
+async function refreshAgenda() {
+  if (!calendar.value?.canRefresh || refreshing.value) return
+  const previous = calendar.value.updated
+  const path = 'following/agenda/refresh'
+  const { signal } = refreshController
+  refreshing.value = true
+  refreshNote.value = ''
+  try {
+    let status = await request<{ refreshing: boolean }>(path, signal, {})
+    while (status.refreshing) {
+      await new Promise(resolve => setTimeout(resolve, 3000))
+      if (signal.aborted) return
+      status = await request(path, signal)
+    }
+    await cache.invalidateQueries({ queryKey: ['movie-releases'] })
+    const result = await reloadCalendar()
+    if (!result.error && result.data) refreshNote.value = calendarRefreshMessage(result.data, previous)
+  } catch (error) {
+    if (!signal.aborted) refreshNote.value = (error as Error).message
+  } finally {
+    refreshing.value = false
+  }
+}
 const {
   data: subscriptions,
   error,
@@ -428,6 +456,7 @@ onMounted(() => {
   document.addEventListener('keydown', keyboard)
 })
 onUnmounted(() => {
+  refreshController.abort()
   resize.disconnect()
   document.removeEventListener('keydown', keyboard)
 })
@@ -452,6 +481,12 @@ onUnmounted(() => {
         <div class="f-mast">
           <h1>日历</h1>
           <RouterLink to="/subscriptions" class="link" v-show="tab === 2">高级订阅<ChevronRight/></RouterLink>
+          <button v-if="tab === 0 && calendar?.canRefresh" class="f-soft f-refresh"
+            type="button" :disabled="refreshing" :aria-busy="refreshing" @click="refreshAgenda"
+            :aria-label="refreshing ? '正在刷新排期' : '立即刷新'" title="立即刷新日历排期">
+            <LoadingStatus v-if="refreshing" label="正在刷新排期" />
+            <template v-else><RefreshCw /><span>立即刷新</span></template>
+          </button>
           <button class="f-primary" v-if="canFollow && allowed('资源搜索')" :disabled="busy" @click="open('pick')">
             <Plus />添加订阅
           </button>
@@ -466,6 +501,10 @@ onUnmounted(() => {
               {{ tabs[i] }}<span v-if="i === 2 && items.length">{{ items.length }}</span><span v-if="i === 1 && gaps.length" class="f-count">{{ gaps.length }}</span>
             </button>
           </div>
+        </div>
+        <div v-if="tab === 0 && refreshNote" class="f-line alert" role="status">
+          {{ refreshNote }}
+          <button class="ico" aria-label="关闭刷新提示" @click="refreshNote = ''"><X /></button>
         </div>
         <div class="f-line alert ok" role="status" v-if="notice">
           <CircleCheck />{{ notice

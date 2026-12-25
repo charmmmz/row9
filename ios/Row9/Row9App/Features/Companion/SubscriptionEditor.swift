@@ -16,6 +16,9 @@ struct SubscriptionEditor: View {
     @State private var more = false
     @State private var detent: PresentationDetent = .large
 
+    private var showsRelease: Bool {
+        session.movieReleases && !film.isTV && film.mediaID != nil && draft?.entry == nil && !cancelling
+    }
     private var height: CGFloat {
         baseHeight + (draft?.settings.options.selection != nil && draft?.readOnly == false ? 76 : 0)
     }
@@ -23,7 +26,7 @@ struct SubscriptionEditor: View {
         let edit: CGFloat = draft?.entry == nil ? 0 : 50
         if !film.isTV {
             let hasUpgrade = draft == nil || draft?.settings.movieOwned == true || draft?.entry?.upgrade == true
-            return (hasUpgrade ? 388 : 316) + edit
+            return (hasUpgrade ? 388 : 316) + edit + (showsRelease ? 42 : 0)
         }
         guard let draft else { return 610 }
         if draft.rows.count == 1 { return 380 + edit }
@@ -36,6 +39,10 @@ struct SubscriptionEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if showsRelease {
+                MovieReleaseHint(session: session, film: film)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 10)
+            }
             Divider()
             if let binding = Binding($request.draft) {
                 contents(binding)

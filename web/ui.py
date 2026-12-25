@@ -37,10 +37,10 @@ from web import security
 from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
-from web.backend import subscription_settings
+from web.backend import calendar_feed, subscription_settings
 from web.backend.library import library_poster, search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
-from web.backend.film_detail import catalog, holdings, inspect_streams
+from web.backend.film_detail import catalog, holdings, inspect_streams, search_release_movies
 from web.backend.logo_warmup import ready_logos
 from web.backend.film_search import add_library, add_subscriptions, add_task_identity, search_films
 from app.viewing_profiles import ViewingProfiles
@@ -146,6 +146,7 @@ def index(resource_id=None):
             "source": source,
             "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
             "logoPreload": True,
+            "movieReleases": True,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
     )
@@ -600,6 +601,7 @@ def companion_capabilities():
             "unifiedSearch": True, "streamSpecs": True, "searchTasks": True, "favorites": True,
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "releaseCalendar": FOLLOW in allowed,
+            "movieReleases": True,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
@@ -745,6 +747,18 @@ def film_info(kind, mid):
     except Exception as err:
         log.warn(f"【影片详情】读取资料失败：{type(err).__name__}")
     return {"msg": "暂时无法补充影片资料"}, 503
+
+
+@ui.get("/api/web/films/MOV/<mid>/releases")
+@access(*PAGE_PERMISSIONS, mobile="films/MOV/<mid>/releases")
+def film_releases(mid):
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+        return {"msg": "无效的电影编号"}, 400
+    try:
+        return calendar_feed.movie_releases(mid)
+    except Exception as err:
+        log.warn(f"【影片详情】读取发行日程失败：{type(err).__name__}")
+        return {"msg": "发行日程暂不可用"}, 503
 
 
 @ui.get("/api/web/films/<kind>/ratings/<imdb_id>")
@@ -1042,12 +1056,43 @@ def following_board():
     return follow.board()
 
 
+@ui.get("/api/web/following/agenda/search")
+@access(FOLLOW, DISCOVER, mobile="following/agenda/search")
+def search_agenda():
+    if SEARCH not in permissions(request_user()):
+        return {"msg": "没有搜索权限"}, 403
+    word = request.args.get("q", "").strip()
+    page = request.args.get("page", "1")
+    if not 0 < len(word) <= 120 or not re.fullmatch(r"[1-9][0-9]{0,2}", page):
+        return {"msg": "请检查片名和页码"}, 400
+    try:
+        items, more = search_release_movies(word, int(page))
+        return {"items": items, "more": more and int(page) < 999}
+    except Exception as err:
+        log.warn(f"【日历】搜索电影失败：{type(err).__name__}")
+        return {"msg": "暂时无法搜索电影，请稍后重试"}, 503
+
+
+@ui.route("/api/web/following/agenda/refresh", methods=["GET", "POST"])
+@access(FOLLOW, DISCOVER, mobile="following/agenda/refresh", mobile_methods=("GET", "POST"))
+def refresh_agenda():
+    if not is_admin():
+        return {"msg": "仅管理员可以刷新排期"}, 403
+    if request.method == "POST":
+        try:
+            calendar_feed.refresh_calendar(manual=True)
+        except (RuntimeError, SQLAlchemyError):
+            return {"msg": "无法启动排期刷新，请稍后重试"}, 503
+    return {"refreshing": calendar_feed.refreshing()}
+
+
 @ui.get("/api/web/following/agenda")
 @access(FOLLOW, DISCOVER, mobile="following/agenda")
 def following_agenda():
     rights = permissions(request_user())
     data = follow.agenda(discover=DISCOVER in rights, follow=FOLLOW in rights,
                          history=request.args.get("history") == "1")
+    data["canRefresh"] = is_admin()
     if LIBRARY in rights:
         ids = {e["tmdbid"] for e in data["events"] if e["type"] == "MOV"}
         server = MediaServer().get_type() if ids else None

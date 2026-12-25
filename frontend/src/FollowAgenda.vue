@@ -5,7 +5,8 @@ import {
   ArrowUpRight, Bell, CalendarCheck, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight,
   CircleCheck, Clock, Info, SlidersHorizontal,
 } from '@lucide/vue'
-import { allowed, type Film } from './api'
+import CalendarMovieSearch from './CalendarMovieSearch.vue'
+import { allowed, session, type Film } from './api'
 import { calendarEvent } from './discoverModel'
 import {
   calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseLabel, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
@@ -32,6 +33,7 @@ const only = defineModel<boolean>('only', { required: true })
 const emit = defineEmits<{ select: [day: string]; details: [film: Film]; retry: [] }>()
 const route = useRoute()
 const region = ref('US')
+const movieQuery = ref('')
 const format = ref('')
 const days = ref(45)
 const list = ref(false)
@@ -141,7 +143,8 @@ function download(e: CalendarEvent) {
 }
 </script>
 <template>
-  <div class="calendar-tools">
+  <CalendarMovieSearch v-if="session.movieReleases && allowed('资源搜索')" v-model="movieQuery" @details="emit('details', $event)" />
+  <div v-show="!movieQuery.trim()" class="calendar-tools">
     <div class="calendar-types" role="group" aria-label="日程类型">
       <button v-for="k in ['all', 'MOV', 'TV'] as const" :key="k" :aria-pressed="kind === k" @click="setKind(k)">
         <i v-if="k !== 'all'" class="cal-dot" :class="{ tv: k === 'TV' }"></i>
@@ -176,7 +179,7 @@ function download(e: CalendarEvent) {
       </component>
     </div>
   </div>
-  <div class="release-agenda">
+  <div v-show="!movieQuery.trim()" class="release-agenda">
     <section class="cal-picker">
       <FollowCalendar :day="day" :today="today" :narrow="narrow" :counts="marks" @select="select" />
       <button v-if="!narrow && catalog?.updated" class="cal-sync" :class="{ stale }" @click="modal = 'update'">

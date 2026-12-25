@@ -1,8 +1,42 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  calendarRefreshMessage, digitalReleaseHint, hasReleaseDates, releasePhase,
   calendarFeature, releaseLabel, releaseTimeline, calendarDays, calendarEvents, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
 } from '../src/following.ts'
+
+test('movie overview advances through theatrical, digital and physical release days using the server date', () => {
+  const dates = { GLOBAL: { 影院上映: '2026-12-26', 数字发行: '2026-12-28', 实体发行: '2027-01-02' } }
+  const phase = day => releasePhase(dates, 'GLOBAL', day)
+  assert.deepEqual(phase('2026-12-25'), { name: '影院上映', day: '2026-12-26', countdown: '明天' })
+  assert.equal(phase('2026-12-26').countdown, '今天')
+  assert.equal(phase('2026-12-27').name, '数字发行')
+  assert.equal(phase('2026-12-28').countdown, '今天')
+  assert.deepEqual(phase('2026-12-29'), { name: '实体发行', day: '2027-01-02', countdown: '4 天后' })
+  assert.equal(phase('2027-01-02').countdown, '今天')
+  assert.equal(phase('2027-01-03'), undefined)
+  assert.equal(hasReleaseDates(dates), true)
+  assert.equal(releaseTimeline(dates, 'GLOBAL', '2027-01-03').points[2].day, '2027-01-02')
+})
+
+test('only digital can be pending after cinema, and missing or finished schedules do not add a row', () => {
+  const phase = GLOBAL => releasePhase({ GLOBAL }, 'GLOBAL', '2026-12-26')
+  assert.deepEqual(phase({ 影院上映: '2026-12-25' }), { name: '数字发行', day: undefined, countdown: '' })
+  assert.equal(phase({ 数字发行: '2026-12-25' }), undefined)
+  assert.equal(phase({ 影院上映: '2026-12-01', 实体发行: '2026-12-25' }), undefined)
+  assert.equal(phase({ 影院上映: '2026-12-26', 数字发行: '2026-12-26' }).name, '数字发行')
+  assert.equal(phase({ 首映: '2027-02-01', 电视播出: '2027-05-01' }), undefined)
+  assert.equal(hasReleaseDates({ GLOBAL: { 限定上映: '2027-02-01' } }), false)
+  assert.equal(hasReleaseDates({}), false)
+})
+
+test('refresh feedback distinguishes partial results from an unchanged calendar', () => {
+  const fresh = { updated: '2026-12-26T02:41:43+08:00', partial: false }
+  assert.equal(calendarRefreshMessage(fresh), '日历已刷新')
+  assert.equal(calendarRefreshMessage({ ...fresh, partial: true }), '日历已刷新，部分排期未能更新')
+  assert.equal(calendarRefreshMessage({ ...fresh, partial: true }, fresh.updated), '日历未更新，请稍后重试')
+  assert.equal(calendarRefreshMessage({ partial: true }), '日历未更新，请稍后重试')
+})
 
 test('resource selection is independent of resolution and freezes the chosen score weight', () => {
   const options = { order: 'seeder', weight: 5 }
@@ -142,24 +176,40 @@ test('calendar hero follows the filtered server ranking without reordering rows 
   assert.equal(calendarFeature([{ work: { backdrop: '/old' } }]).work.backdrop, '/old')
 })
 
-test('release timeline keeps global search independent of display region and marks one next milestone', () => {
+test('release timeline keeps global search independent and counts down only to local digital release', () => {
   const today = '2026-12-26'
   const dates = {
     GLOBAL: { 数字发行: '2026-12-29' },
-    US: { 影院上映: '2026-11-25', 数字发行: '2026-12-29', 实体发行: '2026-12-29' },
+    US: { 影院上映: '2026-12-27', 数字发行: '2026-12-29', 实体发行: '2026-12-29' },
     GB: { 数字发行: '2027-01-01' },
   }
   const us = releaseTimeline(dates, 'US', today)
   assert.equal(us.global, undefined)
-  assert.deepEqual(us.points.map(p => p.active), [false, true, false])
-  assert.deepEqual(us.points.map(p => p.status), ['已上映', '3 天后', '3 天后'])
+  assert.deepEqual(us.points.map(p => p.countdown), ['', '3 天后', ''])
+  assert.deepEqual(us.points.map(p => p.year), ['', '', ''])
+  assert.equal(releaseTimeline(dates, 'US', '2026-12-29').points[1].countdown, '今天')
+  assert.equal(releaseTimeline(dates, 'US', '2026-12-30').points[1].countdown, '')
   const gb = releaseTimeline(dates, 'GB', today)
   assert.equal(gb.global, '2026-12-29')
   assert.equal(gb.digital, us.digital)
-  assert.equal(gb.points[1].status, '6 天后')
+  assert.equal(gb.points[1].year, '2027')
+  assert.equal(gb.points[1].countdown, '6 天后')
   const missing = releaseTimeline(dates, 'HK', today)
-  assert.ok(missing.points.every(p => !p.day && !p.active))
+  assert.ok(missing.points.every(p => !p.day && !p.countdown && !p.year))
   assert.equal(missing.global, '2026-12-29')
   assert.equal(releaseLabel('2026-12-27', today, '实体发行'), '明天')
   assert.equal(releaseLabel(today, today, '数字发行'), '今天')
+})
+
+test('release lookup keeps digital dates separate from other releases and uses the earliest worldwide date', () => {
+  const today = '2026-12-26'
+  const dates = { GLOBAL: { 首映: '2026-10-10', 限定上映: '2026-12-01', 影院上映: today, 电视播出: '2027-03-15' } }
+  assert.equal(digitalReleaseHint(dates, today), '数字发行日期待定')
+  dates.GLOBAL.数字发行 = '2026-12-30'
+  dates.FR = { 数字发行: '2027-02-23' }
+  assert.equal(digitalReleaseHint(dates, today), '全球最早数字发行 2026-12-30 · 4 天后')
+  assert.equal(releaseTimeline(dates, 'FR', today).global, '2026-12-30')
+  const global = releaseTimeline(dates, 'GLOBAL', today)
+  assert.deepEqual(global.points.map(p => p.name), ['影院上映', '数字发行', '实体发行'])
+  assert.equal(global.points[2].day, undefined)
 })

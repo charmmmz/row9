@@ -24,17 +24,24 @@ const { session } = await server.ssrLoadModule('/src/api.ts')
 delete globalThis.document
 const { provideFilmFeed, useFilmFeed } = await server.ssrLoadModule('/src/filmDetail.ts')
 const { default: Panel } = await server.ssrLoadModule('/src/FilmPanel.vue')
+const { default: Timeline } = await server.ssrLoadModule('/src/FilmReleaseTimeline.vue')
 
-async function render({ start = '概览', local = false, versions = [], episodes = {}, tv = false,
+async function render({ releases, schedule, start = '概览', local = false, libraryItem, versions = [], episodes = {}, tv = false,
   subs = [], items = [], history = [], live, permissions = ['订阅管理', '我的媒体库', '媒体整理'] } = {}) {
   session.permissions = permissions
+  session.movieReleases = !!releases
   const type = tv ? 'TV' : 'MOV'
   const key = type + ':42'
   const seed = { key, type, tmdbid: '42', title: 'Sicario', overview: 'Synopsis' }
   const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } })
+  if (schedule) seed.releaseSchedule = schedule
+  if (libraryItem) seed.item_id = libraryItem
+  if (releases) queryClient.setQueryData(['movie-releases', '42'], releases)
   queryClient.setQueryData(['film-info', key], seed)
-  queryClient.setQueryData(['film-library', type, '42', undefined, 1, 'metadata'],
-    { local, complete: true, versions, episodes })
+  if (permissions.includes('我的媒体库')) {
+    queryClient.setQueryData(['film-library', type, '42', libraryItem, 1, 'metadata'],
+      { local, complete: true, versions, episodes })
+  }
   queryClient.setQueryData(['film-subscriptions', key], { items: subs })
   queryClient.setQueryData(['activity', 'film', key], { pages: [{ items, history }], pageParams: [0] })
   const Detail = {
@@ -110,4 +117,43 @@ test('a live download alone opens tasks only for the exact title with queue acce
   assert.match(await render({ live, permissions, start: '任务记录' }), /下载中 · 37%/)
   assert.doesNotMatch(await render({ live, permissions, tv: true }), /任务记录/)
   assert.doesNotMatch(await render({ live, permissions: ['下载管理'] }), /任务记录/)
+})
+
+test('movie overview starts with one digital release row and retains the calendar region', async () => {
+  const today = '2026-12-26'
+  const releases = { today, dates: { GLOBAL: { 首映: '2026-10-10', 数字发行: '2026-12-29' },
+    US: { 数字发行: '2027-01-03' }, FR: { 电视播出: '2027-12-01' } } }
+  const html = await render({ releases, permissions: ['我的媒体库'] })
+  assert.match(html, /发行日程.*aria-expanded="false".*数字发行.*2026-12-29.*3 天后/s)
+  assert.doesNotMatch(html, /电影发行地区|影院上映|实体发行|首映|限定上映/)
+  const calendar = await render({ releases, schedule: { region: 'US', dates: {}, today, status: '已入库' } })
+  assert.match(calendar, /数字发行.*美国.*2027-01-03.*8 天后/s)
+  const missing = await render({ releases, schedule: { region: 'FR', dates: {}, today } })
+  assert.match(missing, /数字发行.*法国.*待定/s)
+  assert.doesNotMatch(missing, /电视播出|2026-12-29/)
+  assert.doesNotMatch(await render({ releases, tv: true }), /发行日程/)
+})
+
+test('overview hides library and completed schedules, full details render dates without another toggle', async () => {
+  const today = '2026-12-26'
+  const dates = { GLOBAL: { 影院上映: '2026-11-13', 数字发行: '2026-12-24', 实体发行: '2027-01-03' } }
+  const releases = { dates, today }
+  assert.match(await render({ releases }), /实体发行.*2027-01-03.*8 天后/s)
+  assert.match(await render({ releases: { dates, today: '2026-11-12' } }), /影院上映.*2026-11-13.*明天/s)
+  const finished = { dates, today: '2027-01-04' }
+  assert.match(await render({ releases, libraryItem: 'previous', local: false }), /实体发行/)
+  for (const options of [{ releases, local: true }, { releases, libraryItem: 'owned', permissions: ['探索'] },
+    { releases: finished }, { releases: { today, dates: {} } }]) {
+    const html = await render(options)
+    assert.doesNotMatch(html, /发行日程|数字发行|实体发行/)
+    assert.match(html, /完整资料/)
+  }
+  const archive = await renderToString(createSSRApp(Timeline, { schedule: { region: 'GLOBAL', ...finished } }))
+  assert.match(archive, /发行日程.*电影发行地区.*影院上映.*2026-11-13.*数字发行.*2026-12-24.*实体发行.*2027-01-03/s)
+  assert.doesNotMatch(archive, /aria-expanded|aria-current|自动搜索|待定/)
+  for (const [date, name] of [['2026-11-12', '影院上映'], ['2026-12-24', '数字发行'], [today, '实体发行']]) {
+    const html = await renderToString(createSSRApp(Timeline, { schedule: { region: 'GLOBAL', dates, today: date } }))
+    assert.equal(html.match(/aria-current="step"/g)?.length, 1)
+    assert.ok(html.split('aria-current="step"')[1].split('</li>')[0].includes(name))
+  }
 })

@@ -398,13 +398,81 @@ struct CalendarDot: View {
 }
 
 private struct CalendarRule: View {
-    var dashed = true
-
     var body: some View {
         GeometryReader { bounds in
             Path { $0.move(to: .zero); $0.addLine(to: CGPoint(x: bounds.size.width, y: 0)) }
-                .stroke(Cinema.line, style: StrokeStyle(lineWidth: 1, dash: dashed ? [3, 3] : []))
+                .stroke(Cinema.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         }.frame(minWidth: 4, maxWidth: .infinity).frame(height: 1).layoutPriority(-1).accessibilityHidden(true)
+    }
+}
+
+/// One response per detail screen, independent of the selected tab and library status.
+struct MovieReleaseQuery: DynamicProperty {
+    @State private var response: MovieReleaseSchedule.Response?
+    @State private(set) var failed = false
+    @State private(set) var retry = 0
+
+    func schedule(for film: CompanionFilm) -> MovieReleaseSchedule? {
+        response?.schedule(preserving: film.releaseSchedule) ?? film.releaseSchedule
+    }
+
+    func reload() {
+        failed = false
+        retry += 1
+    }
+
+    func load(_ mid: String?, session: CompanionSession) async {
+        guard let mid, response == nil else { return }
+        do {
+            let data: MovieReleaseSchedule.Response = try await session.api.companion("films/MOV/\(mid)/releases")
+            try Task.checkCancellation()
+            response = data
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
+    }
+}
+
+struct MovieReleaseHint: View {
+    let session: CompanionSession
+    let film: CompanionFilm
+    var releases = MovieReleaseQuery()
+
+    var body: some View {
+        let mid = session.movieReleases && film.type == "MOV" ? film.mediaID : nil
+        Group {
+            if let schedule = releases.schedule(for: film) {
+                Text(schedule.digitalHint).font(.footnote).monospacedDigit().foregroundStyle(Cinema.quiet)
+            } else if mid != nil {
+                if releases.failed {
+                    Text("发行日程暂不可用").font(.footnote).foregroundStyle(Cinema.quiet)
+                } else {
+                    CinemaLoading("正在查询发行日程")
+                }
+            }
+        }.task(id: mid) { await releases.load(mid, session: session) }
+    }
+}
+
+struct MovieReleaseInfo: View {
+    let schedule: MovieReleaseSchedule?
+    let phase: MovieReleaseSchedule.Phase?
+    let subscription: FilmSubscription?
+    let checked: Bool
+    let note: String?
+    let failed: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        if let schedule {
+            FilmReleaseTimeline(schedule: schedule, subscription: subscription, checked: checked, phase: phase)
+        } else if let note {
+            Label(note, systemImage: "calendar").font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
+        } else if failed {
+            Button("发行日程暂不可用，重试", action: retry).font(.subheadline).frame(minHeight: 44)
+        } else {
+            CinemaLoading("正在查询发行日程").padding(.vertical, 12)
+        }
     }
 }
 
@@ -412,19 +480,26 @@ struct FilmReleaseTimeline: View {
     let schedule: MovieReleaseSchedule
     let subscription: FilmSubscription?
     let checked: Bool
+    let phase: MovieReleaseSchedule.Phase?
     @State private var market: String?
-    @State private var expanded = true
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var region: String { market ?? schedule.region }
-    private var dates: [String: String] { schedule.dates[region] ?? [:] }
+    private var open: Bool { phase == nil || expanded }
+    private var summaryPhase: MovieReleaseSchedule.Phase? {
+        market == nil ? phase : schedule.phase(in: region)
+    }
     private var paused: Bool { subscription?.state == "P" || subscription?.state == "Q" }
     private var searching: Bool {
-        (checked ? subscription != nil && !paused : schedule.activeSubscription) &&
+        phase != nil && (checked ? subscription != nil && !paused : schedule.activeSubscription) &&
             (schedule.digital ?? "") > schedule.today
     }
     private var note: String {
         let other = schedule.otherDigitalDate(in: region)
+        guard phase != nil else {
+            return other.map { "全球最早数字发行 " + schedule.dateLabel($0, full: true) } ?? ""
+        }
         var parts = [String]()
         if checked && ["", "已订阅", "订阅已暂停"].contains(schedule.status) {
             if subscription != nil { parts.append(paused ? "订阅已暂停" : "已订阅") }
@@ -435,38 +510,18 @@ struct FilmReleaseTimeline: View {
     }
 
     var body: some View {
-        VStack(spacing: 7) {
-            HStack(spacing: 10) {
-                Text("发行日程").font(Cinema.heading(18)).padding(.trailing, 22).frame(minHeight: 44)
-                    .accessibilityHidden(true)
-                    .overlay {
-                        CinemaDisclosureButton(expanded: $expanded, title: "发行日程",
-                                               alignment: .trailing, iconOnly: true, color: Cinema.quiet)
-                    }
-                CalendarRule()
-                Menu {
-                    Picker("电影发行地区", selection: Binding(get: { region }, set: { market = $0 })) {
-                        ForEach(CalendarEntry.regions, id: \.self) { key in
-                            Text(CalendarEntry.markets[key] ?? key).tag(key)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "globe")
-                        Text(CalendarEntry.markets[region] ?? region)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }.font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
-                }.accessibilityLabel("电影发行地区").accessibilityValue(CalendarEntry.markets[region] ?? region)
-            }
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-            VStack(spacing: 7) {
-                layout {
-                    ForEach(CalendarEntry.formats, id: \.self) { format in
-                        milestone(format, day: dates[format])
-                    }
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if let phase {
+                    toggle(summaryPhase ?? phase)
+                } else {
+                    Text("发行日程").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
                 }
+                if open { regionPicker.transition(.identity) }
+            }
+            VStack(spacing: 12) {
+                FilmReleaseColumns(schedule: schedule, region: region)
                 if !note.isEmpty {
                     HStack(spacing: 6) {
                         if searching { Image(systemName: "bell").accessibilityHidden(true) }
@@ -474,55 +529,113 @@ struct FilmReleaseTimeline: View {
                         Text(note)
                     }.font(.footnote).foregroundStyle(Cinema.quiet)
                 }
-            }.padding(.bottom, 5).cinemaReveal(expanded)
-            if !expanded {
-                let day = dates["数字发行"]
-                HStack {
-                    Text(day == nil ? "数字发行日期待定" : schedule.dateLabel(day, full: true) + " · 数字发行")
-                    Spacer()
-                    if let day {
-                        Text(MovieReleaseSchedule.relative(day, today: schedule.today, cinema: false))
-                            .foregroundStyle(Cinema.accent)
-                    } else if let digital = schedule.digital {
-                        Text("全球最早 " + schedule.dateLabel(digital, full: true)).foregroundStyle(Cinema.accent)
-                    }
-                }.font(.subheadline).transition(.identity)
             }
-            Divider().padding(.top, 7)
-        }.foregroundStyle(Cinema.ink).padding(.top, 8)
+            .padding(.top, 5).padding(.bottom, 20)
+            .cinemaReveal(open)
+            Divider()
+        }.foregroundStyle(Cinema.ink)
     }
 
-    private func milestone(_ format: String, day: String?) -> some View {
-        let active = schedule.nextFormat(in: region) == format
-        let past = day.map { $0 < schedule.today } ?? false
-        let tone = active ? Cinema.accent : Cinema.quiet
-        let relative = MovieReleaseSchedule.relative(day, today: schedule.today, cinema: format == "影院上映")
-        return VStack(spacing: 5) {
-            Text(format).font(.footnote.weight(active ? .semibold : .regular))
-            if !typeSize.isAccessibilitySize {
-                ZStack {
-                    HStack(spacing: 0) {
-                        CalendarRule(dashed: day == nil || dates[format == "实体发行" ? "数字发行" : "影院上映"] == nil)
-                            .opacity(format == "影院上映" ? 0 : 1)
-                        CalendarRule(dashed: day == nil || dates[format == "影院上映" ? "数字发行" : "实体发行"] == nil)
-                            .opacity(format == "实体发行" ? 0 : 1)
-                    }
-                    Circle().fill(past || active ? tone : Cinema.paper)
-                        .stroke(tone, lineWidth: 1).frame(width: 8, height: 8)
-                        .padding(4).background(Cinema.paper, in: Circle())
-                        .overlay { if active { Circle().stroke(tone, lineWidth: 1.5) } }
-                }.frame(height: 21).accessibilityHidden(true)
+    private func toggle(_ current: MovieReleaseSchedule.Phase) -> some View {
+        Button {
+            if expanded && summaryPhase == nil { market = nil }
+            withAnimation(CinemaDisclosure.motion(reduceMotion: reduceMotion)) { expanded.toggle() }
+        } label: {
+            HStack(spacing: 7) {
+                Text(expanded ? "发行日程" : current.name)
+                    .font(.subheadline.weight(.medium))
+                    .contentTransition(.identity)
+                    .layoutPriority(1)
+                Image(systemName: "chevron.down").font(.caption2.bold())
+                    .foregroundStyle(Cinema.quiet)
+                    .rotationEffect(.degrees(expanded ? 180 : 0))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                if !expanded { summary(current).transition(.identity) }
             }
-            Text(schedule.dateLabel(day)).font(.subheadline.weight(.semibold))
-                .monospacedDigit().foregroundStyle(day == nil || active ? tone : Cinema.ink)
-                .minimumScaleFactor(0.8)
-            if let day {
-                Text(day.prefix(4) == schedule.today.prefix(4) ? relative : "\(day.prefix(4)) 年")
-                    .font(.caption.weight(active ? .semibold : .regular))
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CinemaDisclosure.PressStyle(color: Cinema.ink))
+        .accessibilityValue(expanded ? "已展开" : "已收起")
+    }
+
+    private func summary(_ current: MovieReleaseSchedule.Phase) -> some View {
+        HStack(spacing: 6) {
+            if region != "GLOBAL" {
+                Text(schedule.regionName(region)).font(.footnote).foregroundStyle(Cinema.quiet)
+            }
+            Text(schedule.dateLabel(current.day, full: true))
+            if let countdown = current.countdown {
+                Text("·").foregroundStyle(Cinema.quiet)
+                Text(countdown).font(.footnote.weight(.medium)).foregroundStyle(Cinema.accent)
             }
         }
-        .foregroundStyle(tone)
-        .frame(maxWidth: .infinity, alignment: typeSize.isAccessibilitySize ? .leading : .center)
+        .font(.subheadline).monospacedDigit()
+        .multilineTextAlignment(.trailing)
+        .minimumScaleFactor(0.82)
+    }
+
+    private var regionPicker: some View {
+        Menu {
+            Picker("电影发行地区", selection: Binding(get: { region }, set: { market = $0 })) {
+                ForEach(schedule.regions, id: \.self) { key in
+                    Text(schedule.regionName(key)).tag(key)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(schedule.regionName(region))
+                Image(systemName: "chevron.down").font(.caption2)
+            }.font(.footnote).foregroundStyle(Cinema.quiet).frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("电影发行地区").accessibilityValue(schedule.regionName(region))
+    }
+}
+
+struct FilmReleaseColumns: View {
+    let schedule: MovieReleaseSchedule
+    let region: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let current = schedule.phase(in: region)?.name
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 6))
+        layout {
+            ForEach(CalendarEntry.formats, id: \.self) { format in
+                column(format, current: format == current)
+            }
+        }
+    }
+
+    private func column(_ format: String, current: Bool) -> some View {
+        let day = schedule.dates[region]?[format]
+        let detail = schedule.columnDetail(format, in: region)
+        let alignment: HorizontalAlignment = typeSize.isAccessibilitySize || format == "影院上映"
+            ? .leading : format == "数字发行" ? .center : .trailing
+        return VStack(alignment: alignment, spacing: 6) {
+            HStack(spacing: 0) {
+                Text(format)
+                if let detail { Text(" · " + detail) }
+            }
+            .font(.footnote.weight(current ? .semibold : .regular))
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.78)
+            if let date = BroadcastDay.parse(day) {
+                let parts = BroadcastDay.calendar.dateComponents([.month, .day], from: date)
+                let font = Font.custom(current ? "Baskerville-SemiBold" : "Baskerville", size: 22, relativeTo: .title2)
+                let month = Text(String(parts.month ?? 0)).font(font)
+                let number = Text(String(parts.day ?? 0)).font(font)
+                Text("\(month) 月 \(number) 日")
+                    .font(.footnote.weight(.medium))
+                    .minimumScaleFactor(0.8)
+            } else {
+                Text("待定").font(.subheadline)
+            }
+        }
+        .foregroundStyle(current ? Cinema.ink : Cinema.quiet)
+        .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
+        .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityElement(children: .combine)
     }
 }

@@ -348,6 +348,102 @@ class FollowingTest(TestCase):
             getattr(media, name).return_value = movies
         return clock, media
 
+    def test_manual_refresh_shares_the_lease_and_preserves_the_last_good_calendar(self):
+        clock, media = self.calendar_fixture()
+        url = "/api/web/following/agenda"
+        refresh = url + "/refresh"
+        mobile = "/api/v1/mobile/companion/following/agenda/refresh"
+        csrf = {"X-UI-CSRF": "test"}
+        token = {"Authorization": "personal-test"}
+        self.login("探索,订阅管理")
+        self.assertFalse(self.client.get(url).json["canRefresh"])
+        self.assertEqual(self.client.post(refresh, json={}, headers=csrf).status_code, 403)
+        with patch("web.security.token_user", return_value=self.users.get.return_value):
+            self.assertEqual(self.client.post(mobile, json={}, headers=token).status_code, 403)
+        self.users.get.return_value.id = 0
+        self.assertEqual(self.client.post(refresh, json={}).status_code, 403)
+        calendar_feed.refresh_calendar()
+        saved = self.client.get(url).json
+        self.assertTrue(saved["canRefresh"])
+        media.reset_mock()
+        clock.return_value = datetime(2026, 1, 27, 2, 59, 30)
+        with patch.object(calendar_feed, "Thread") as thread:
+            self.assertTrue(self.client.post(refresh, json={}, headers=csrf).json["refreshing"])
+            with patch("web.security.token_user", return_value=self.users.get.return_value):
+                self.assertTrue(self.client.post(mobile, json={}, headers=token).json["refreshing"])
+            calendar_feed.refresh_calendar()
+            thread.assert_called_once()
+            self.assertEqual(self.client.get(url).json["events"], saved["events"])
+            self.assertFalse(media.method_calls)
+            thread.call_args.kwargs["target"]()
+            self.assertFalse(self.client.get(refresh).json["refreshing"])
+            media.get_tmdb_hot_movies.assert_called_once()
+            updated = self.client.get(url).json["updated"]
+            self.assertNotEqual(saved["updated"], updated)
+            with patch.object(calendar_feed, "collect", side_effect=ValueError()):
+                self.client.post(refresh, json={}, headers=csrf)
+                thread.call_args.kwargs["target"]()
+            failed = self.client.get(url).json
+            self.assertEqual((failed["updated"], failed["events"]), (updated, saved["events"]))
+            self.assertTrue(failed["partial"])
+            self.assertFalse(calendar_feed.refreshing())
+            thread.return_value.start.side_effect = RuntimeError()
+            self.assertEqual(self.client.post(refresh, json={}, headers=csrf).status_code, 503)
+            self.assertFalse(calendar_feed.refreshing())
+
+    def test_movie_releases_outside_the_calendar_are_shared_by_all_detail_views(self):
+        _, media = self.calendar_fixture()
+        dates = media.get_tmdb_movie_release_dates
+        dates.return_value["results"].append({"iso_3166_1": "FR", "release_dates": [
+            {"type": 1, "release_date": "2025-10-12"}, {"type": 2, "release_date": "2025-10-25"},
+            {"type": "4", "release_date": "2026-01-26T00:00:00Z"}, {"type": 6, "release_date": "2028-03-01"},
+            {"type": 4, "release_date": "unknown"}, {"type": 9, "release_date": "2025-01-01"}]})
+        path = "films/MOV/10001/releases"
+        url = "/api/web/" + path
+        self.login("我的媒体库")
+        self.assertEqual(self.client.get("/api/web/films/MOV/DB:1/releases").status_code, 400)
+        dates.assert_not_called()
+        data = self.client.get(url).json
+        dates.assert_called_once_with("10001")
+        self.assertEqual(data["today"], "2026-01-27")
+        self.assertEqual(data["dates"]["GLOBAL"], {"影院上映": "2026-01-27", "数字发行": "2026-01-26",
+                         "实体发行": "2026-01-30", "首映": "2025-10-12", "限定上映": "2025-10-25", "电视播出": "2028-03-01"})
+        self.assertEqual(data["dates"]["US"]["数字发行"], "2026-01-30")
+        self.assertEqual(data["dates"]["FR"]["数字发行"], "2026-01-26")
+        with patch("web.security.token_user", return_value=self.users.get.return_value):
+            response = self.client.get("/api/v1/mobile/companion/" + path, headers={"Authorization": "personal-test"})
+            self.assertEqual(response.json, data)
+        dates.return_value = {"results": []}
+        self.assertEqual(self.client.get(url).json["dates"], {})
+        dates.return_value = {}
+        self.assertEqual(self.client.get(url).status_code, 503)
+        self.login("")
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_agenda_search_requires_both_permissions_and_returns_tmdb_movies(self):
+        url = "/api/web/following/agenda/search"
+        with patch("web.backend.film_detail.Media") as media:
+            search = media.return_value.search.movies
+            for permissions in ["探索", "资源搜索", "订阅管理"]:
+                self.login(permissions)
+                self.assertEqual(self.client.get(url + "?q=Film").status_code, 403)
+            self.login("探索,资源搜索")
+            self.assertEqual(self.client.get(url + "?q=Film&page=0").status_code, 400)
+            self.assertEqual(self.client.get(url + "?q= ").status_code, 400)
+            search.assert_not_called()
+            search.return_value = [AsObj(id=10001, title="译名", original_title="Film", release_date="2028-01-01"),
+                                   {"id": "DB:12", "title": "Unknown"}, {"id": 10001, "title": "译名"}]
+            response = self.client.get(url + "?q=Film(2028)&page=2")
+            search.assert_called_once_with({"query": "Film", "year": "2028", "page": 2})
+            self.assertEqual([item["key"] for item in response.json["items"]], ["MOV:10001"])
+            self.assertEqual(response.json["items"][0]["title"], "译名")
+            with patch("web.security.token_user", return_value=self.users.get.return_value):
+                mobile = self.client.get("/api/v1/mobile/companion/following/agenda/search?q=Film(2028)&page=2",
+                                         headers={"Authorization": "personal-test"})
+            self.assertEqual(mobile.json, response.json)
+            search.side_effect = ValueError()
+            self.assertEqual(self.client.get(url + "?q=Film").status_code, 503)
+
     def test_snapshot_rollover_failure_and_incremental_subscriptions(self):
         clock, media = self.calendar_fixture()
         def read():

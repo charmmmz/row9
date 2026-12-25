@@ -705,6 +705,7 @@ final class CompanionSession {
     private(set) var streamSpecs = false
     private(set) var releaseCalendar = false
     private(set) var calendarSnapshot = false
+    private(set) var movieReleases = false
     private(set) var subscriptionSettings = false
     private(set) var activityTools = false
     private(set) var sharedDownloads = false
@@ -749,6 +750,7 @@ final class CompanionSession {
             let streamSpecs: Bool?
             let releaseCalendar: Bool?
             let calendarSnapshot: Bool?
+            let movieReleases: Bool?
             let subscriptionSettings: Bool?
             let activityTools: Bool?
             let sharedDownloads: Bool?
@@ -782,6 +784,7 @@ final class CompanionSession {
             unifiedSearch = access.unifiedSearch == true
             streamSpecs = access.streamSpecs == true
             releaseCalendar = access.releaseCalendar == true && can("订阅管理")
+            movieReleases = access.movieReleases == true
             calendarSnapshot = access.calendarSnapshot == true && (can("订阅管理") || can("探索"))
             subscriptionSettings = access.subscriptionSettings == true && can("资源搜索") && can("订阅管理")
             legacy = false
@@ -809,6 +812,7 @@ final class CompanionSession {
             streamSpecs = false
             releaseCalendar = false
             calendarSnapshot = false
+            movieReleases = false
             subscriptionSettings = false
             permissions = nil
             unread = 0
@@ -820,6 +824,7 @@ final class CompanionSession {
             subtitleCenter = false
             releaseCalendar = false
             calendarSnapshot = false
+            movieReleases = false
             subscriptionSettings = false
             watchLater.setAccess(false)
             connectionFailure = error

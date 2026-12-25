@@ -159,7 +159,8 @@ class Movie(TMDb):
         :param movie_id:
         :return:
         """
-        return AsObj(**self._call(self._urls['release_dates'] % movie_id, ''))
+        # Media owns the expiring release-date cache and explicit refreshes.
+        return AsObj(**self._call(self._urls['release_dates'] % movie_id, '', call_cached=False))
 
     def reviews(self, movie_id, page=1):
         """

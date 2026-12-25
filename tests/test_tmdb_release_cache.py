@@ -2,8 +2,10 @@
 
 import json
 from unittest import TestCase
+from unittest.mock import patch
 
 from app.media.media import Media
+from app.media.tmdbv3api import Movie
 from app.media.tmdb_release_cache import (
     TMDB_RELEASE_DATES_CACHE_TYPE,
     TMDBReleaseDatesCache,
@@ -49,6 +51,12 @@ class FakeMovie:
 
 
 class TMDBReleaseDatesCacheTest(TestCase):
+    def test_release_queries_bypass_the_unbounded_lifetime_http_cache(self):
+        movie = Movie()
+        with patch.object(movie, "_call", return_value={"results": []}) as call:
+            movie.release_dates(278)
+            call.assert_called_once_with("/movie/278/release_dates", "", call_cached=False)
+
     def test_persists_movie_release_dates_with_stable_key_and_ttl(self):
         dict_helper = FakeDictHelper()
         cache = TMDBReleaseDatesCache(dict_helper=dict_helper,

@@ -188,6 +188,7 @@ struct CalendarMonth: Decodable {
 
     let today: String
     let start, end, updated, nextUpdate: String?
+    let canRefresh: Bool?
     let stale: Bool?
     let schedules: [String: [Air]]?
     let releases: [String: MovieReleaseSchedule.Dates]?
@@ -195,6 +196,11 @@ struct CalendarMonth: Decodable {
     let events: [Listing]
     let searches: [Search]
     let history: [Log]
+
+    func refreshMessage(previous: String?) -> String {
+        guard let updated, updated != previous else { return "日历未更新，请稍后重试" }
+        return partial ? "日历已刷新，部分排期未能更新" : "日历已刷新"
+    }
 }
 
 struct MovieReleaseSchedule: Decodable {
@@ -205,12 +211,73 @@ struct MovieReleaseSchedule: Decodable {
     let status: String
     let activeSubscription: Bool
 
+    struct Response: Decodable {
+        let dates: Dates
+        let today: String
+
+        func schedule(preserving seed: MovieReleaseSchedule?) -> MovieReleaseSchedule {
+            if let seed, dates["GLOBAL"] == nil { return seed }
+            return MovieReleaseSchedule(dates: dates, region: seed?.region ?? "GLOBAL", today: today,
+                                        status: seed?.status ?? "", activeSubscription: seed?.activeSubscription ?? false)
+        }
+    }
+
+    var digitalHint: String {
+        guard let digital else { return "数字发行日期待定" }
+        return "全球最早数字发行 \(digital) · \(Self.relative(digital, today: today, cinema: false))"
+    }
+    var regions: [String] {
+        CalendarEntry.regions + dates.keys.filter { CalendarEntry.markets[$0] == nil }.sorted()
+    }
+    func regionName(_ key: String) -> String {
+        CalendarEntry.markets[key] ?? Locale(identifier: "zh_CN").localizedString(forRegionCode: key) ?? key
+    }
     var digital: String? { dates["GLOBAL"]?["数字发行"] }
+    var hasReleaseDates: Bool {
+        dates.values.contains { market in
+            CalendarEntry.formats.contains { market[$0]?.isEmpty == false }
+        }
+    }
+
+    struct Phase: Equatable {
+        let name: String
+        let day: String?
+        let countdown: String?
+    }
+
+    func phase(in market: String) -> Phase? {
+        let local = dates[market] ?? [:]
+        // Prefer digital when two formats arrive on the same day.
+        let upcoming = ["数字发行", "影院上映", "实体发行"].compactMap { name -> (String, String)? in
+            guard let day = local[name], day >= today else { return nil }
+            return (name, day)
+        }
+        if let (name, day) = upcoming.min(by: { $0.1 < $1.1 }) {
+            return Phase(name: name, day: day, countdown: Self.relative(day, today: today, cinema: name == "影院上映"))
+        }
+        if local["数字发行"] == nil, local["实体发行"] == nil,
+           local["影院上映"] != nil || (digital ?? "") >= today {
+            return Phase(name: "数字发行", day: nil, countdown: nil)
+        }
+        return nil
+    }
+
+    func overviewPhase(owned: Bool) -> Phase? {
+        owned ? nil : phase(in: region)
+    }
+
     func otherDigitalDate(in market: String) -> String? {
         digital == dates[market]?["数字发行"] ? nil : digital
     }
-    func nextFormat(in market: String) -> String? {
-        CalendarEntry.formats.first { (dates[market]?[$0] ?? "") >= today }
+    func digitalCountdown(in market: String) -> String? {
+        guard let day = dates[market]?["数字发行"], day >= today else { return nil }
+        let label = Self.relative(day, today: today, cinema: false)
+        return label.isEmpty ? nil : label
+    }
+    func columnDetail(_ format: String, in market: String) -> String? {
+        guard let day = dates[market]?[format], BroadcastDay.parse(day) != nil else { return nil }
+        if day.prefix(4) != today.prefix(4) { return String(day.prefix(4)) }
+        return format == "数字发行" ? digitalCountdown(in: market) : nil
     }
     func dateLabel(_ day: String?, full: Bool = false) -> String {
         guard let day, let date = BroadcastDay.parse(day) else { return "待定" }

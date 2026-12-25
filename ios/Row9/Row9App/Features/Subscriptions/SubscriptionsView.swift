@@ -11,6 +11,11 @@ struct SubscriptionsView: View {
     @State private var selectedDay = BroadcastDay.calendar.startOfDay(for: .now)
     @State private var filter = "schedule"
     @State private var calendarKind = "all"
+    @State private var movieQuery = ""
+    private var movieTerm: String { movieQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canLookUpMovies: Bool {
+        filter == "schedule" && snapshot && companion?.movieReleases == true && companion?.can("资源搜索") == true
+    }
     @State private var region = "US"
     @State private var releaseFormat = ""
     @State private var showFilters = false
@@ -22,6 +27,10 @@ struct SubscriptionsView: View {
     @State private var failed = false
     @State private var busy = false
     @State private var history = false
+    private enum RefreshPhase { case idle, starting, waiting }
+    private struct RefreshStatus: Decodable { let refreshing: Bool }
+    @State private var refreshPhase = RefreshPhase.idle
+    @State private var refreshNote: String?
     private var snapshot: Bool { companion?.calendarSnapshot == true }
     private var enabled: Bool { snapshot || companion?.releaseCalendar == true }
     private var canFollow: Bool { !snapshot || companion?.can("订阅管理") == true }
@@ -84,6 +93,23 @@ struct SubscriptionsView: View {
             HStack {
                 Text("日历").font(Cinema.heading()).accessibilityAddTraits(.isHeader)
                 Spacer()
+                if filter == "schedule", snapshot, feed?.canRefresh == true {
+                    Button(action: startRefresh) {
+                        Group {
+                            if refreshPhase == .idle {
+                                Image(systemName: "arrow.clockwise")
+                            } else {
+                                CinemaLoading("正在刷新排期", iconOnly: true)
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .background(Cinema.ink.opacity(0.08), in: Circle())
+                    }
+                    .foregroundStyle(Cinema.ink)
+                    .disabled(refreshPhase != .idle)
+                    .accessibilityLabel(refreshPhase == .idle ? "立即刷新" : "正在刷新排期")
+                    .accessibilityHint("重新获取电影和剧集排期")
+                }
                 if canAdd {
                     Button { isShowingAddSheet = true } label: {
                         Image(systemName: "plus").frame(width: 44, height: 44)
@@ -98,47 +124,69 @@ struct SubscriptionsView: View {
                 .padding(.horizontal, 18).padding(.bottom, 6)
             }
             Divider().padding(.horizontal, 18)
-            if filter != "missing" { tools }
-            if canFollow, let message = store.errorMessage {
-                ServerNotice(message: message) { await store.load(refresh: true) }
-                    .padding(.horizontal, 18)
+            if filter == "schedule", let refreshNote {
+                HStack {
+                    Text(refreshNote).font(.subheadline).foregroundStyle(Cinema.quiet)
+                    Spacer()
+                    Button { self.refreshNote = nil } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }.accessibilityLabel("关闭刷新提示")
+                }.padding(.horizontal, 18)
             }
-            if filter == "schedule" || !canFollow {
-                SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries, snapshot: snapshot,
-                                     feed: feed, canFollow: canFollow,
-                                     serverDay: feed.flatMap { BroadcastDay.parse($0.today) },
-                                     loading: busy, failed: failed || (!snapshot && !onlySubscribed && feed?.partial == true),
-                                     only: onlySubscribed, refresh: { retry += 1 },
-                                     selection: $selectedDay, open: calendarAction, resetFilters: resetFilters)
-            } else if history {
-                historyList
-            } else if shows.isEmpty && movies.isEmpty {
-                ScrollView {
-                    if store.isLoading {
-                        CinemaLoading("正在加载订阅").frame(maxWidth: .infinity).padding(.top, 44)
-                    } else if store.errorMessage == nil {
-                        if filter == "missing" {
-                            SubscriptionEmpty(title: "没有缺集", symbol: "checkmark.circle", text: "当前没有需要补齐的剧集。")
-                        } else {
-                            SubscriptionEmpty(title: subscriptionKind == "TV" ? "暂无剧集订阅" : subscriptionKind == "MOV" ? "暂无电影订阅" : "暂无订阅",
-                                              symbol: "bookmark", text: canAdd ? "添加想追的电影或剧集。" : "",
-                                              add: canAdd ? { isShowingAddSheet = true } : nil)
-                        }
-                    }
-                }
-                .refreshable { await store.load(refresh: true) }
+            if canLookUpMovies {
+                CompanionField(text: $movieQuery, placeholder: "搜索电影，查看发行日期")
+                    .padding(.top, 6)
+            }
+            if canLookUpMovies, !movieTerm.isEmpty, let companion {
+                CalendarMovieSearch(session: companion, term: movieTerm, updated: feed?.updated) { detail = $0 }
+                    .id(movieTerm)
             } else {
-                List {
-                    if !movies.isEmpty { rows(movies, kind: .movie) }
-                    if !shows.isEmpty { rows(shows, kind: .tv) }
-                }
-                .listStyle(.plain).scrollContentBackground(.hidden)
-                .refreshable { await store.load(refresh: true) }
+                scheduleContent
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .foregroundStyle(Cinema.ink)
         .background(Cinema.paper.ignoresSafeArea())
+    }
+
+    @ViewBuilder private var scheduleContent: some View {
+        if filter != "missing" { tools }
+        if canFollow, let message = store.errorMessage {
+            ServerNotice(message: message) { await store.load(refresh: true) }
+                .padding(.horizontal, 18)
+        }
+        if filter == "schedule" || !canFollow {
+            SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries, snapshot: snapshot,
+                                 feed: feed, canFollow: canFollow,
+                                 serverDay: feed.flatMap { BroadcastDay.parse($0.today) },
+                                 loading: busy, failed: failed || (!snapshot && !onlySubscribed && feed?.partial == true),
+                                 only: onlySubscribed, refresh: { retry += 1 },
+                                 selection: $selectedDay, open: calendarAction, resetFilters: resetFilters)
+        } else if history {
+            historyList
+        } else if shows.isEmpty && movies.isEmpty {
+            ScrollView {
+                if store.isLoading {
+                    CinemaLoading("正在加载订阅").frame(maxWidth: .infinity).padding(.top, 44)
+                } else if store.errorMessage == nil {
+                    if filter == "missing" {
+                        SubscriptionEmpty(title: "没有缺集", symbol: "checkmark.circle", text: "当前没有需要补齐的剧集。")
+                    } else {
+                        SubscriptionEmpty(title: subscriptionKind == "TV" ? "暂无剧集订阅" : subscriptionKind == "MOV" ? "暂无电影订阅" : "暂无订阅",
+                                          symbol: "bookmark", text: canAdd ? "添加想追的电影或剧集。" : "",
+                                          add: canAdd ? { isShowingAddSheet = true } : nil)
+                    }
+                }
+            }
+            .refreshable { await store.load(refresh: true) }
+        } else {
+            List {
+                if !movies.isEmpty { rows(movies, kind: .movie) }
+                if !shows.isEmpty { rows(shows, kind: .tv) }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden)
+            .refreshable { await store.load(refresh: true) }
+        }
     }
 
     @ViewBuilder private var addSheet: some View {
@@ -164,13 +212,43 @@ struct SubscriptionsView: View {
         return { detail = $0 }
     }
 
+    private func startRefresh() {
+        guard let companion, feed?.canRefresh == true, refreshPhase == .idle else { return }
+        refreshPhase = .starting
+        refreshNote = nil
+        Task {
+            do {
+                let _: RefreshStatus = try await companion.api.companion("following/agenda/refresh", body: [:])
+                refreshPhase = .waiting
+                retry += 1
+            } catch {
+                refreshPhase = .idle
+                refreshNote = "未能确认排期刷新，请稍后重试"
+            }
+        }
+    }
+
     private func refreshCalendar() async {
         guard let companion, enabled else { month = nil; busy = false; failed = false; return }
         let key = monthKey
-        busy = true
+        let waiting = refreshPhase == .waiting
+        let previous = feed?.updated
+        busy = !waiting
         failed = false
-        defer { if !Task.isCancelled { busy = false } }
+        defer {
+            if !Task.isCancelled {
+                busy = false
+                if waiting { refreshPhase = .idle }
+            }
+        }
         do {
+            if waiting {
+                while true {
+                    let status: RefreshStatus = try await companion.api.companion("following/agenda/refresh")
+                    if !status.refreshing { break }
+                    try await Task.sleep(for: .seconds(3))
+                }
+            }
             for _ in 0..<40 {
                 var query = ["history": history ? "1" : "0"]
                 if !snapshot { query["month"] = key }
@@ -181,6 +259,7 @@ struct SubscriptionsView: View {
                 loadedMonth = key
                 month = result
                 if snapshot && canFollow { store.applySchedule(result.schedules ?? [:]) }
+                if waiting { refreshNote = result.refreshMessage(previous: previous) }
                 if !result.pending || history { return }
                 try await Task.sleep(for: .seconds(snapshot ? 10 : 3))
             }
@@ -493,5 +572,76 @@ private struct AddSubscriptionSheet: View {
     private func emptyToNil(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+private struct CalendarMovieSearch: View {
+    let session: CompanionSession
+    let term: String
+    let updated: String?
+    let open: (CompanionFilm) -> Void
+
+    @State private var items: [CompanionFilm] = []
+    @State private var limit = 5
+    @State private var page = 1
+    @State private var more = false
+    @State private var loading = true
+    @State private var failed = false
+    @State private var retry = 0
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Text("数字发行日仅供参考，资源可能更晚出现。")
+                    .font(.footnote).foregroundStyle(Cinema.quiet)
+                ForEach(items.prefix(limit)) { film in
+                    Button { open(film) } label: {
+                        HStack(spacing: 12) {
+                            HomeAuthenticatedRemoteImage(path: film.image, baseURL: session.api.baseURL, api: session.api)
+                                .frame(width: 46, height: 69).clipShape(RoundedRectangle(cornerRadius: 6))
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(filmLine(film.title, film.released)).font(.headline)
+                                MovieReleaseHint(session: session, film: film)
+                                    .id(updated)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Cinema.quiet)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    Divider()
+                }
+                if loading {
+                    CinemaLoading("正在搜索电影")
+                } else if failed {
+                    Button("暂时无法搜索电影，重试") { retry += 1 }.frame(minHeight: 44)
+                } else if limit < items.count || more {
+                    Button("更多电影") {
+                        if limit >= items.count { page += 1 }
+                        limit += 5
+                    }.frame(maxWidth: .infinity, minHeight: 44)
+                } else if items.isEmpty {
+                    Text("没有找到相关电影，试试原名或在片名后加上（年份）。").foregroundStyle(Cinema.quiet)
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: "\(page)-\(retry)") {
+            loading = true
+            failed = false
+            do {
+                if page == 1 { try await Task.sleep(for: .milliseconds(450)) }
+                let response: CompanionPage = try await session.api.companion(
+                    "following/agenda/search", query: ["q": term, "page": String(page)])
+                try Task.checkCancellation()
+                var seen = Set(items.map(\.id))
+                items.append(contentsOf: response.items.filter { seen.insert($0.id).inserted })
+                more = response.more == true
+            } catch {
+                if Task.isCancelled { return }
+                failed = true
+            }
+            loading = false
+        }
     }
 }

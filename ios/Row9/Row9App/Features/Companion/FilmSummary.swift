@@ -223,6 +223,24 @@ struct FilmSummary: View {
     @State private var libraryLogo: String?
     @State private var checkedLibrary = false
     @State private var holdings: FilmHoldings?
+    var releases = MovieReleaseQuery()
+    private var releaseID: String? { session.movieReleases && film.type == "MOV" ? film.mediaID : nil }
+
+    private func releaseInfo(inFacts: Bool) -> MovieReleaseInfo? {
+        guard !film.isTV else { return nil }
+        let owned = holdings?.local ?? film.local ?? (film.item_id?.filmText != nil)
+        let schedule = releases.schedule(for: film)
+        let phase = schedule?.overviewPhase(owned: owned)
+        if let schedule {
+            guard inFacts == (phase == nil), schedule.hasReleaseDates else { return nil }
+        } else {
+            guard inFacts == owned, releaseID != nil || film.calendarNote != nil else { return nil }
+        }
+        return MovieReleaseInfo(schedule: schedule, phase: phase, subscription: subscription,
+                                checked: subscriptions != nil, note: film.calendarNote,
+                                failed: releases.failed, retry: releases.reload)
+    }
+
     private var libraryInfo: FilmCatalog? {
         session.can("我的媒体库") ? holdings?.metadata : nil
     }
@@ -477,6 +495,7 @@ struct FilmSummary: View {
                         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art ?? path?.filmText }
                     }
                     .task(id: LoadKey(season: number, permissions: session.permissions, legacy: session.legacy)) { await load() }
+                    .task(id: "\(releaseID ?? "")-\(releases.retry)") { await releases.load(releaseID, session: session) }
                     .task(id: recordRequest) {
                         if let recordRequest { await records.load(recordRequest, session: session) }
                     }
@@ -552,9 +571,9 @@ struct FilmSummary: View {
         return layout {
             DetailCard(cover: cover, columnWidth: sidebar, close: detent == nil ? nil : close) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let schedule = film.releaseSchedule, !film.isTV {
-                        FilmReleaseTimeline(schedule: schedule, subscription: subscription, checked: subscriptions != nil)
-                    } else if let note = film.calendarNote, !film.isTV || number == film.specSeason {
+                    if !film.isTV && (detent?.wrappedValue == .medium || section == .overview) {
+                        releaseInfo(inFacts: false)
+                    } else if film.isTV, let note = film.calendarNote, number == film.specSeason {
                         Label(note, systemImage: "calendar")
                             .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
                     }
@@ -702,7 +721,7 @@ struct FilmSummary: View {
                 }.padding(.top, 18)
             }
             FilmOverview(session: session, film: film, catalog: info, home: home, detail: libraryInfo == nil ? detail : nil,
-                         additionalScores: scores.facts) { related = $0 }
+                         additionalScores: scores.facts, releaseHistory: releaseInfo(inFacts: true)) { related = $0 }
             if !fetching && info == nil && film.catalogID != nil && home == nil && !session.legacy {
                 Button("重新获取影片资料") { Task { await load() } }.padding(.vertical)
             }

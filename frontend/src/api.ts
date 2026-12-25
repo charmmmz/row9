@@ -61,6 +61,7 @@ export type DiscoveryChart = {
 export const session: {
   charts: DiscoveryChart[]
   logoPreload?: boolean
+  movieReleases?: boolean
   subtitleCenter?: boolean
   permissions: string[]
   csrf: string

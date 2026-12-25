@@ -297,6 +297,82 @@ private func makeSubscription(id: String, name: String, season: String? = nil, m
 }
 
 final class ReleaseCalendarTests: XCTestCase {
+    func testMovieOverviewAdvancesThroughReleaseDaysAndKeepsOwnedAndPastDatesInFacts() {
+        let dates = ["GLOBAL": ["影院上映": "2026-12-26", "数字发行": "2026-12-28", "实体发行": "2027-01-02"]]
+        func schedule(_ today: String) -> MovieReleaseSchedule {
+            MovieReleaseSchedule(dates: dates, region: "GLOBAL", today: today, status: "", activeSubscription: false)
+        }
+        XCTAssertEqual(schedule("2026-12-25").overviewPhase(owned: false),
+                       .init(name: "影院上映", day: "2026-12-26", countdown: "明天"))
+        XCTAssertEqual(schedule("2026-12-26").overviewPhase(owned: false)?.countdown, "今天")
+        XCTAssertEqual(schedule("2026-12-27").overviewPhase(owned: false)?.name, "数字发行")
+        XCTAssertEqual(schedule("2026-12-28").overviewPhase(owned: false)?.countdown, "今天")
+        XCTAssertEqual(schedule("2026-12-29").overviewPhase(owned: false),
+                       .init(name: "实体发行", day: "2027-01-02", countdown: "4 天后"))
+        XCTAssertEqual(schedule("2027-01-02").overviewPhase(owned: false)?.countdown, "今天")
+        XCTAssertNil(schedule("2027-01-03").overviewPhase(owned: false))
+        XCTAssertNil(schedule("2026-12-27").overviewPhase(owned: true))
+        XCTAssertTrue(schedule("2027-01-03").hasReleaseDates)
+        XCTAssertEqual(schedule("2027-01-03").dates, dates)
+    }
+
+    func testMovieOverviewOnlyWaitsForDigitalAndIgnoresUnrelatedDates() {
+        func schedule(_ market: [String: String]) -> MovieReleaseSchedule {
+            MovieReleaseSchedule(dates: ["GLOBAL": market], region: "GLOBAL", today: "2026-12-26",
+                                 status: "", activeSubscription: false)
+        }
+        XCTAssertEqual(schedule(["影院上映": "2026-12-25"]).overviewPhase(owned: false),
+                       .init(name: "数字发行", day: nil, countdown: nil))
+        XCTAssertNil(schedule(["数字发行": "2026-12-25"]).overviewPhase(owned: false))
+        XCTAssertNil(schedule(["影院上映": "2026-12-01", "实体发行": "2026-12-25"]).overviewPhase(owned: false))
+        XCTAssertEqual(schedule(["数字发行": "2026-12-26", "影院上映": "2026-12-26"])
+            .overviewPhase(owned: false)?.name, "数字发行")
+        XCTAssertFalse(schedule(["首映": "2027-01-03", "电视播出": "2027-05-01"]).hasReleaseDates)
+        XCTAssertFalse(schedule([:]).hasReleaseDates)
+    }
+
+    func testMovieDetailUsesTMDBOutsideTheCalendarAndRetainsRegionalContext() throws {
+        let response = try JSONDecoder().decode(MovieReleaseSchedule.Response.self, from: Data("""
+        {"today":"2026-12-26","dates":{"GLOBAL":{"首映":"2026-09-01","限定上映":"2026-10-02","影院上映":"2026-12-05",
+          "数字发行":"2026-12-30","实体发行":"2027-01-17","电视播出":"2028-01-01"},"FR":{"影院上映":"2026-10-10"}}}
+        """.utf8))
+        let detail = response.schedule(preserving: nil)
+        XCTAssertEqual(detail.region, "GLOBAL")
+        XCTAssertEqual(detail.digitalHint, "全球最早数字发行 2026-12-30 · 4 天后")
+        XCTAssertTrue(detail.regions.contains("FR"))
+        XCTAssertEqual(CalendarEntry.formats, ["影院上映", "数字发行", "实体发行"])
+        XCTAssertEqual(CalendarEntry.formats.map { detail.columnDetail($0, in: "GLOBAL") }, [nil, "4 天后", "2027"])
+        XCTAssertNil(detail.digitalCountdown(in: "FR"))
+        let seed = MovieReleaseSchedule(dates: ["FR": ["影院上映": "2026-10-10"]], region: "FR",
+                                        today: response.today, status: "已订阅", activeSubscription: true)
+        XCTAssertEqual(seed.digitalHint, "数字发行日期待定")
+        let fromCalendar = response.schedule(preserving: seed)
+        XCTAssertEqual(fromCalendar.overviewPhase(owned: false), .init(name: "数字发行", day: nil, countdown: nil))
+        XCTAssertEqual(fromCalendar.region, "FR")
+        XCTAssertEqual(fromCalendar.status, "已订阅")
+        XCTAssertTrue(fromCalendar.activeSubscription)
+        XCTAssertEqual(fromCalendar.otherDigitalDate(in: "FR"), "2026-12-30")
+        XCTAssertEqual(MovieReleaseSchedule.Response(dates: [:], today: response.today)
+            .schedule(preserving: seed).dates, seed.dates)
+    }
+
+    func testManualCalendarRefreshRequiresPermissionAndDistinguishesRetainedDates() throws {
+        func feed(_ options: String) throws -> CalendarMonth {
+            try JSONDecoder().decode(CalendarMonth.self, from: Data("""
+                {"today":"2026-12-26","pending":false,"events":[],"searches":[],"history":[],
+                 "updated":"2026-12-26T02:41:43+08:00",\(options)}
+                """.utf8))
+        }
+        XCTAssertNil(try feed(#""partial":false"#).canRefresh)
+        XCTAssertEqual(try feed(#""partial":false,"canRefresh":false"#).canRefresh, false)
+        let updated = try feed(#""partial":false,"canRefresh":true"#)
+        XCTAssertEqual(updated.canRefresh, true)
+        XCTAssertEqual(updated.refreshMessage(previous: nil), "日历已刷新")
+        let partial = try feed(#""partial":true,"canRefresh":true"#)
+        XCTAssertEqual(partial.refreshMessage(previous: nil), "日历已刷新，部分排期未能更新")
+        XCTAssertEqual(partial.refreshMessage(previous: updated.updated), "日历未更新，请稍后重试")
+    }
+
     func testFeatureUsesVisibleRankAndKeepsOtherMarketsAndYears() throws {
         let feed = try JSONDecoder().decode(CalendarMonth.self, from: Data("""
         {"today":"2026-12-26","pending":false,"partial":false,
@@ -320,26 +396,52 @@ final class ReleaseCalendarTests: XCTestCase {
         XCTAssertNil(releases.otherDigitalDate(in: "US"))
         XCTAssertEqual(releases.otherDigitalDate(in: "GB"), "2026-12-29")
         XCTAssertEqual(releases.otherDigitalDate(in: "HK"), "2026-12-29")
-        XCTAssertEqual(releases.nextFormat(in: "US"), "数字发行")
-        XCTAssertNil(releases.nextFormat(in: "HK"))
+        XCTAssertEqual(releases.digitalCountdown(in: "US"), "3 天后")
+        XCTAssertNil(releases.digitalCountdown(in: "HK"))
+        XCTAssertEqual(releases.columnDetail("数字发行", in: "GB"), "2027")
+        XCTAssertEqual(releases.digitalCountdown(in: "GB"), "13 天后")
         XCTAssertEqual(releases.dateLabel(releases.dates["GB"]?["数字发行"], full: true), "2027 年 1 月 8 日")
         XCTAssertEqual(MovieReleaseSchedule.relative(releases.digital, today: releases.today, cinema: false), "3 天后")
         XCTAssertEqual(releases.dateLabel(nil), "待定")
     }
 
+    func testOnlyDigitalReleaseCountsDownEvenWhenCinemaIsNext() {
+        let releases = MovieReleaseSchedule(dates: [
+            "GLOBAL": ["影院上映": "2026-12-27", "数字发行": "2026-12-30"],
+            "US": ["数字发行": "2026-12-26"], "FR": ["数字发行": "2026-12-25"]
+        ], region: "GLOBAL", today: "2026-12-26", status: "", activeSubscription: false)
+        XCTAssertEqual(CalendarEntry.formats.map { releases.columnDetail($0, in: "GLOBAL") }, [nil, "4 天后", nil])
+        XCTAssertEqual(releases.digitalCountdown(in: "US"), "今天")
+        XCTAssertNil(releases.digitalCountdown(in: "FR"))
+    }
+
     @MainActor
     func testTimelineLayoutAtCompactAndSplitWidths() {
         let data = MovieReleaseSchedule(dates: ["GLOBAL": ["数字发行": "2026-12-29"],
-                                               "US": ["影院上映": "2026-11-25", "数字发行": "2027-01-08"]],
+                                               "US": ["影院上映": "2026-11-25", "数字发行": "2027-01-08",
+                                                      "首映": "2026-10-10", "限定上映": "2026-11-20", "电视播出": "2028-11-10"]],
                                         region: "US", today: "2026-12-26", status: "已订阅", activeSubscription: true)
         for width: CGFloat in [284, 361, 540] {
-            let view = FilmReleaseTimeline(schedule: data, subscription: nil, checked: false)
+            let typeSize: DynamicTypeSize = width == 540 ? .accessibility1 : .large
+            let view = FilmReleaseTimeline(schedule: data, subscription: nil, checked: false, phase: data.overviewPhase(owned: false))
                 .environment(\.colorScheme, width == 361 ? .dark : .light)
-                .environment(\.dynamicTypeSize, width == 540 ? .accessibility1 : .large)
+                .environment(\.dynamicTypeSize, typeSize)
             let host = UIHostingController(rootView: view)
             let size = host.sizeThatFits(in: CGSize(width: width, height: 2000))
-            XCTAssertGreaterThan(size.height, 100)
+            XCTAssertGreaterThanOrEqual(size.height, 44)
+            if !typeSize.isAccessibilitySize { XCTAssertLessThan(size.height, 60) }
             XCTAssertLessThanOrEqual(size.width, width + 1)
+            let archive = FilmReleaseTimeline(schedule: data, subscription: nil, checked: false, phase: nil)
+                .environment(\.dynamicTypeSize, typeSize)
+            let history = UIHostingController(rootView: archive).sizeThatFits(in: CGSize(width: width, height: 2000))
+            XCTAssertGreaterThan(history.height, size.height + 35)
+            XCTAssertLessThanOrEqual(history.width, width + 1)
+            let columns = FilmReleaseColumns(schedule: data, region: data.region)
+                .environment(\.dynamicTypeSize, typeSize)
+            let expanded = UIHostingController(rootView: columns).sizeThatFits(in: CGSize(width: width, height: 2000))
+            XCTAssertLessThanOrEqual(expanded.width, width + 1)
+            XCTAssertGreaterThan(expanded.height, 35)
+            if !typeSize.isAccessibilitySize { XCTAssertLessThan(expanded.height, 75) }
         }
     }
 

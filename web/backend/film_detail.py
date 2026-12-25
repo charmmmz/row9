@@ -36,6 +36,22 @@ def _art(path, size="w500"):
     return ""
 
 
+def search_release_movies(keyword, page):
+    # Keep TMDB's original/alternate-title matches even when the localized title differs.
+    year = re.fullmatch(r"(.+?)\s*[(（]([12][0-9]{3})[)）]", keyword)
+    params = {"query": year[1], "year": year[2]} if year else {"query": keyword}
+    rows = Media().search.movies({**params, "page": page})
+    results = {}
+    for row in rows:
+        mid = str(row.get("id"))
+        title = row.get("title") or row.get("original_title")
+        if title and re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+            results[mid] = dict(key=f"MOV:{mid}", type="MOV", tmdbid=mid, title=title,
+                                original_title=row.get("original_title"), year=(row.get("release_date") or "")[:4],
+                                image=_art(row.get("poster_path")), backdrop=_art(row.get("backdrop_path"), "w780"))
+    return list(results.values()), len(rows) == 20
+
+
 def _related(info, kind, mid):
     related = []
     for row in (info.get("recommendations") or {}).get("results") or []:

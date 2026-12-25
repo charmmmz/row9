@@ -194,6 +194,17 @@ export function useFilmSubscriptions(film: () => Film | undefined) {
   })
 }
 
+export function useMovieReleases(mid: string) {
+  return useQuery({
+    queryKey: ['movie-releases', mid],
+    enabled: !!session.movieReleases && /^[1-9]\d{0,15}$/.test(mid),
+    queryFn: ({ signal }) => request<Pick<NonNullable<Film['releaseSchedule']>, 'dates' | 'today'>>(
+      'films/MOV/' + mid + '/releases', signal),
+    staleTime: 300000,
+    retry: false,
+  })
+}
+
 export function useFilmDetail(seed: Film, season: Ref<number>) {
   const media = useFilmMedia(seed, season)
   const { kind, valid } = media

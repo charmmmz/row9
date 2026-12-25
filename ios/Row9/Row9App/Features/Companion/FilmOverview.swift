@@ -7,6 +7,7 @@ struct FilmOverview: View {
     let home: MediaDetailItem?
     let detail: HomeMediaDetail?
     let additionalScores: [HomeDetailRatingBadge]
+    var releaseHistory: MovieReleaseInfo?
     let onMovie: (CompanionFilm) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showFacts = false
@@ -57,11 +58,13 @@ struct FilmOverview: View {
         let summary = catalog?.overview?.filmText ?? home?.overview?.filmText
         let rows = facts
         let hasFacts = !rows.isEmpty || !additionalScores.isEmpty || detail?.link != nil || detail?.doubanLink != nil
+            || releaseHistory != nil
+        let collapsible = hasFacts && (summary != nil || releaseHistory != nil)
         let cast = people
         VStack(alignment: .leading, spacing: 18) {
             if summary != nil || hasFacts {
                 VStack(alignment: .leading, spacing: 0) {
-                    heading(summary == nil ? "影片资料" : "简介", toggle: hasFacts && summary != nil ? $showFacts : nil,
+                    heading(summary == nil ? "影片资料" : "简介", toggle: collapsible ? $showFacts : nil,
                             label: showFacts ? "收起资料" : "完整资料")
                     if let summary {
                         Text(summary).font(.callout).lineSpacing(5).foregroundStyle(Cinema.ink.opacity(0.86))
@@ -79,9 +82,10 @@ struct FilmOverview: View {
                                 if let url = detail?.link { Link("TMDB ↗", destination: url) }
                                 if let url = detail?.doubanLink { Link("豆瓣 ↗", destination: url) }
                             }.tint(Cinema.accent)
+                            releaseHistory
                         }
                         .padding(.top, 12).font(.subheadline)
-                        .cinemaReveal(showFacts || summary == nil)
+                        .cinemaReveal(showFacts || !collapsible)
                     }
                 }
             }
