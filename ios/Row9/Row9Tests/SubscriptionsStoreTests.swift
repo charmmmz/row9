@@ -300,7 +300,7 @@ final class ReleaseCalendarTests: XCTestCase {
     func testMovieOverviewAdvancesThroughReleaseDaysAndKeepsOwnedAndPastDatesInFacts() {
         let dates = ["GLOBAL": ["影院上映": "2026-12-26", "数字发行": "2026-12-28", "实体发行": "2027-01-02"]]
         func schedule(_ today: String) -> MovieReleaseSchedule {
-            MovieReleaseSchedule(dates: dates, region: "GLOBAL", today: today, status: "", activeSubscription: false)
+            MovieReleaseSchedule(dates: dates, region: "GLOBAL", today: today, status: "")
         }
         XCTAssertEqual(schedule("2026-12-25").overviewPhase(owned: false),
                        .init(name: "影院上映", day: "2026-12-26", countdown: "明天"))
@@ -319,7 +319,7 @@ final class ReleaseCalendarTests: XCTestCase {
     func testMovieOverviewOnlyWaitsForDigitalAndIgnoresUnrelatedDates() {
         func schedule(_ market: [String: String]) -> MovieReleaseSchedule {
             MovieReleaseSchedule(dates: ["GLOBAL": market], region: "GLOBAL", today: "2026-12-26",
-                                 status: "", activeSubscription: false)
+                                 status: "")
         }
         XCTAssertEqual(schedule(["影院上映": "2026-12-25"]).overviewPhase(owned: false),
                        .init(name: "数字发行", day: nil, countdown: nil))
@@ -338,22 +338,33 @@ final class ReleaseCalendarTests: XCTestCase {
         """.utf8))
         let detail = response.schedule(preserving: nil)
         XCTAssertEqual(detail.region, "GLOBAL")
-        XCTAssertEqual(detail.digitalHint, "全球最早数字发行 2026-12-30 · 4 天后")
+        XCTAssertEqual(detail.digitalHint(), "全球最早数字发行 12月30日 · 4 天后")
+        XCTAssertEqual(detail.digitalHint(twoLines: true), "全球最早数字发行\n12月30日 · 4 天后")
+        let nextYear = MovieReleaseSchedule(dates: ["GLOBAL": ["数字发行": "2027-01-01"]],
+                                            region: "GLOBAL", today: response.today, status: "")
+        XCTAssertEqual(nextYear.digitalHint(), "全球最早数字发行 2027-01-01 · 6 天后")
         XCTAssertTrue(detail.regions.contains("FR"))
         XCTAssertEqual(CalendarEntry.formats, ["影院上映", "数字发行", "实体发行"])
         XCTAssertEqual(CalendarEntry.formats.map { detail.columnDetail($0, in: "GLOBAL") }, [nil, "4 天后", "2027"])
         XCTAssertNil(detail.digitalCountdown(in: "FR"))
         let seed = MovieReleaseSchedule(dates: ["FR": ["影院上映": "2026-10-10"]], region: "FR",
-                                        today: response.today, status: "已订阅", activeSubscription: true)
-        XCTAssertEqual(seed.digitalHint, "数字发行日期待定")
+                                        today: response.today, status: "已订阅")
+        XCTAssertEqual(seed.digitalHint(), "数字发行日期待定")
         let fromCalendar = response.schedule(preserving: seed)
         XCTAssertEqual(fromCalendar.overviewPhase(owned: false), .init(name: "数字发行", day: nil, countdown: nil))
         XCTAssertEqual(fromCalendar.region, "FR")
         XCTAssertEqual(fromCalendar.status, "已订阅")
-        XCTAssertTrue(fromCalendar.activeSubscription)
         XCTAssertEqual(fromCalendar.otherDigitalDate(in: "FR"), "2026-12-30")
         XCTAssertEqual(MovieReleaseSchedule.Response(dates: [:], today: response.today)
             .schedule(preserving: seed).dates, seed.dates)
+    }
+
+    func testReleaseDetailOnlyShowsPausesAndSearchResultsForSubscriptions() {
+        XCTAssertNil(MovieReleaseSchedule.detailStatus("已订阅"))
+        XCTAssertEqual(MovieReleaseSchedule.detailStatus("已订阅", paused: true), "订阅已暂停")
+        XCTAssertEqual(MovieReleaseSchedule.detailStatus("订阅已暂停"), "订阅已暂停")
+        XCTAssertNil(MovieReleaseSchedule.detailStatus("订阅已暂停", paused: false))
+        XCTAssertEqual(MovieReleaseSchedule.detailStatus("自动搜索失败"), "自动搜索失败")
     }
 
     func testManualCalendarRefreshRequiresPermissionAndDistinguishesRetainedDates() throws {
@@ -409,7 +420,7 @@ final class ReleaseCalendarTests: XCTestCase {
         let releases = MovieReleaseSchedule(dates: [
             "GLOBAL": ["影院上映": "2026-12-27", "数字发行": "2026-12-30"],
             "US": ["数字发行": "2026-12-26"], "FR": ["数字发行": "2026-12-25"]
-        ], region: "GLOBAL", today: "2026-12-26", status: "", activeSubscription: false)
+        ], region: "GLOBAL", today: "2026-12-26", status: "")
         XCTAssertEqual(CalendarEntry.formats.map { releases.columnDetail($0, in: "GLOBAL") }, [nil, "4 天后", nil])
         XCTAssertEqual(releases.digitalCountdown(in: "US"), "今天")
         XCTAssertNil(releases.digitalCountdown(in: "FR"))
@@ -420,7 +431,7 @@ final class ReleaseCalendarTests: XCTestCase {
         let data = MovieReleaseSchedule(dates: ["GLOBAL": ["数字发行": "2026-12-29"],
                                                "US": ["影院上映": "2026-11-25", "数字发行": "2027-01-08",
                                                       "首映": "2026-10-10", "限定上映": "2026-11-20", "电视播出": "2028-11-10"]],
-                                        region: "US", today: "2026-12-26", status: "已订阅", activeSubscription: true)
+                                        region: "US", today: "2026-12-26", status: "已订阅")
         for width: CGFloat in [284, 361, 540] {
             let typeSize: DynamicTypeSize = width == 540 ? .accessibility1 : .large
             let view = FilmReleaseTimeline(schedule: data, subscription: nil, checked: false, phase: data.overviewPhase(owned: false))
@@ -531,7 +542,9 @@ final class ReleaseCalendarTests: XCTestCase {
         XCTAssertEqual(rows.first?.film.spec_episode, 7)
         XCTAssertEqual(rows.first?.film.specSeason, 2)
         XCTAssertEqual(rows.first?.status, "已订阅")
-        XCTAssertTrue(rows.first { !$0.film.isTV }?.film.calendarNote?.contains("暂无匹配资源") == true)
+        let movie = try XCTUnwrap(rows.first { !$0.film.isTV })
+        XCTAssertEqual(movie.status, "暂无匹配资源")
+        XCTAssertEqual(movie.film.calendarNote, "数字发行 · 2026-01-27 · 暂无匹配资源")
         XCTAssertEqual(month.history.first?.label, "数字发行日自动搜索")
         XCTAssertEqual(CalendarEntry.merge(month: month, scheduled: [], movies: [], shows: [show],
                                             kind: "TV", only: true, digitalOnly: true).count, 1)

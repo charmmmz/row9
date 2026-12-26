@@ -204,8 +204,14 @@ export type CalendarEvent = {
 export const releaseStatus: Record<SearchStatus, string> = {
   searching: '正在自动搜索',
   matched: '自动搜索已匹配',
-  unmatched: '已自动搜索 1 次',
+  unmatched: '暂无匹配资源',
   failed: '自动搜索失败',
+}
+
+// The film's subscription button already reports an active subscription.
+export function releaseDetailStatus(status = '', paused?: boolean) {
+  if (status && status !== '已订阅' && status !== '订阅已暂停') return status
+  return (paused ?? (status === '订阅已暂停')) ? '订阅已暂停' : ''
 }
 
 export function calendarFeature(rows: CalendarEvent[]) {
@@ -227,7 +233,8 @@ export function releaseLabel(date: string, today: string, format: string) {
 export function digitalReleaseHint(dates: ReleaseDates, today: string) {
   const day = dates.GLOBAL?.['数字发行']
   if (!day) return '数字发行日期待定'
-  return '全球最早数字发行 ' + day + ' · ' + releaseLabel(day, today, '数字发行')
+  const date = day.slice(0, 4) === today.slice(0, 4) ? shortDay(day).replaceAll(' ', '') : day
+  return '全球最早数字发行 ' + date + ' · ' + releaseLabel(day, today, '数字发行')
 }
 
 export function releasePhase(dates: ReleaseDates, region: string, today: string) {

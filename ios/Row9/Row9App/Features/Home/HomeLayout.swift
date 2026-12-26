@@ -184,10 +184,7 @@ private struct HomeLayoutEditor: View {
                     }.buttonStyle(.borderless)
                 }
             } header: {
-                Text("首页栏目")
-            } footer: {
-                Text(sync ? "栏目顺序和显示设置与同一账号的 Web 端同步。没有内容的栏目自动隐藏。"
-                          : "当前服务器不支持同步，栏目设置保存在本机。没有内容的栏目自动隐藏。")
+                LabeledContent("首页栏目", value: sync ? "同账号同步" : "仅本机")
             }
             Section {
                 Picker("海报密度", selection: $draftDensity) {
@@ -196,9 +193,7 @@ private struct HomeLayoutEditor: View {
                     }
                 }.pickerStyle(.segmented)
             } header: {
-                Text("海报密度")
-            } footer: {
-                Text("仅影响本机首页的海报视图。")
+                LabeledContent("海报密度", value: "仅本机")
             }
             Button("恢复默认") {
                 draft = HomeLayout()

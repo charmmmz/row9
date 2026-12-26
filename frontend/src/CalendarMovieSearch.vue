@@ -48,12 +48,11 @@ function clear() {
   <div class="movie-lookup">
     <div class="lookup-input">
       <Search />
-      <input ref="field" v-model="query" type="search" placeholder="搜索电影，查看发行日期"
+      <input ref="field" v-model="query" type="search" placeholder="搜索电影发行日期"
         aria-label="搜索电影，查看发行日期" maxlength="120" @keydown.esc.stop="clear" />
       <button v-if="query" aria-label="清除搜索" @click="clear"><X /></button>
     </div>
     <section v-if="query.trim()" aria-label="电影发行日期">
-      <p>数字发行日仅供参考，资源可能更晚出现。</p>
       <button v-for="film in items.slice(0, limit)" :key="film.key" class="cal-item lookup-film" @click="emit('details', film)">
         <Poster :src="film.image" />
         <span class="grow">

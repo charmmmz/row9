@@ -2,7 +2,7 @@ export type ReleaseDates = Record<string, Record<string, string>>
 export type Film = {
   initialTab?: import('./filmDetail').FilmTab
   calendarNote?: string
-  releaseSchedule?: { dates: ReleaseDates; region: string; today: string; status?: string; subscribed?: boolean }
+  releaseSchedule?: { dates: ReleaseDates; region: string; today: string; status?: string }
   key: string
   originTaskId?: number
   initialVersion?: { fileKey?: string; index: number }

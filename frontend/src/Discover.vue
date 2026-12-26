@@ -231,10 +231,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           恢复已移除的记录
         </button>
       </div>
-      <p v-if="mode === 'festival'" class="db-note">
-        从片库推荐中选取至少三部同类型影片，每周轮换。{{ activeList?.subtitle }}
-      </p>
-      <p v-else-if="!personal && activeList?.subtitle" class="db-note">{{ activeList.subtitle }}</p>
+      <p v-if="!personal && activeList?.subtitle" class="db-note">{{ activeList.subtitle }}</p>
       <template v-if="watchList || mode === 'continue'">
         <Notice
           v-if="watchList && !queue.length"
@@ -255,7 +252,6 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         </p>
         <template v-if="queue.length">
           <h2 v-if="!watchList">待播</h2>
-          <p class="db-note">手动加入的影片和剧集。移出待播不会改变播放进度。</p>
           <FilmCollection :items="queueItems" :list="libraryList" :summary="resumeSummary"
             @details="detailFor($event, 'continue')">
             <template #actions="{ film }">

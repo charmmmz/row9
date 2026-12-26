@@ -164,7 +164,7 @@ struct CalendarMonth: Decodable {
         var label: String {
             switch status {
             case "matched": "自动搜索已匹配"
-            case "unmatched": "已自动搜索 1 次"
+            case "unmatched": "暂无匹配资源"
             case "searching": "正在自动搜索"
             case "failed": "自动搜索失败"
             default: ""
@@ -209,7 +209,6 @@ struct MovieReleaseSchedule: Decodable {
     let region: String
     let today: String
     let status: String
-    let activeSubscription: Bool
 
     struct Response: Decodable {
         let dates: Dates
@@ -218,13 +217,15 @@ struct MovieReleaseSchedule: Decodable {
         func schedule(preserving seed: MovieReleaseSchedule?) -> MovieReleaseSchedule {
             if let seed, dates["GLOBAL"] == nil { return seed }
             return MovieReleaseSchedule(dates: dates, region: seed?.region ?? "GLOBAL", today: today,
-                                        status: seed?.status ?? "", activeSubscription: seed?.activeSubscription ?? false)
+                                        status: seed?.status ?? "")
         }
     }
 
-    var digitalHint: String {
+    func digitalHint(twoLines: Bool = false) -> String {
         guard let digital else { return "数字发行日期待定" }
-        return "全球最早数字发行 \(digital) · \(Self.relative(digital, today: today, cinema: false))"
+        let date = digital.prefix(4) == today.prefix(4) ? dateLabel(digital).replacingOccurrences(of: " ", with: "") : digital
+        let timing = date + " · " + Self.relative(digital, today: today, cinema: false)
+        return "全球最早数字发行" + (twoLines ? "\n" : " ") + timing
     }
     var regions: [String] {
         CalendarEntry.regions + dates.keys.filter { CalendarEntry.markets[$0] == nil }.sorted()
@@ -269,6 +270,12 @@ struct MovieReleaseSchedule: Decodable {
     func otherDigitalDate(in market: String) -> String? {
         digital == dates[market]?["数字发行"] ? nil : digital
     }
+
+    static func detailStatus(_ status: String, paused: Bool? = nil) -> String? {
+        if !status.isEmpty, status != "已订阅", status != "订阅已暂停" { return status }
+        return (paused ?? (status == "订阅已暂停")) ? "订阅已暂停" : nil
+    }
+
     func digitalCountdown(in market: String) -> String? {
         guard let day = dates[market]?["数字发行"], day >= today else { return nil }
         let label = Self.relative(day, today: today, cinema: false)
@@ -344,17 +351,15 @@ struct CalendarEntry: Identifiable {
             else if let search { status = search.label }
             if !film.isTV, listing == nil, merged[id] != nil { return }
             var detail = merged[id]?.film ?? film
-            let outcome = search?.status == "unmatched" ? "已自动搜索 1 次，暂无匹配资源" : status
-            var notes = [label, day, outcome]
-            if let digital, !film.isTV {
-                if digital != day || fallback != "数字发行" { notes.append("全球最早数字发行 " + digital) }
-                if sub?.isPaused == false, let month, digital > month.today { notes.append("届时自动搜索 1 次") }
-            }
             if !film.isTV, let month, let dates = month.releases?[mid], !dates.isEmpty {
-                detail.releaseSchedule = MovieReleaseSchedule(dates: dates, region: market, today: month.today,
-                                                            status: outcome, activeSubscription: sub?.isPaused == false)
+                detail.releaseSchedule = MovieReleaseSchedule(dates: dates, region: market, today: month.today, status: status)
             } else {
-                detail.calendarNote = notes.filter { !$0.isEmpty }.joined(separator: " · ")
+                var notes = [label, day]
+                if let detail = MovieReleaseSchedule.detailStatus(status) { notes.append(detail) }
+                if let digital, !film.isTV, digital != day || fallback != "数字发行" {
+                    notes.append("全球最早数字发行 " + digital)
+                }
+                detail.calendarNote = notes.joined(separator: " · ")
             }
             merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,
                               subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched",

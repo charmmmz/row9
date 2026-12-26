@@ -8,11 +8,21 @@ const { data, error, isFetching } = useMovieReleases(props.mid)
 </script>
 
 <template>
-  <span v-if="data" class="digital-hint">{{ digitalReleaseHint(data.dates, data.today) }}</span>
+  <span v-if="data" class="digital-hint" :class="{ upcoming: data.dates.GLOBAL?.['数字发行'] >= data.today }">
+    {{ digitalReleaseHint(data.dates, data.today) }}
+  </span>
   <LoadingStatus v-else-if="isFetching" label="正在查询发行日" />
   <span v-else-if="error" class="digital-hint">发行日程暂不可用</span>
 </template>
 
 <style scoped>
-.digital-hint { color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+.digital-hint {
+  display: block;
+  color: var(--quiet);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+  word-break: keep-all;
+}
+.digital-hint.upcoming { color: var(--ink); font-weight: 500; }
 </style>

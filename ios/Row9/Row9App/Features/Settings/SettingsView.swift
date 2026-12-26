@@ -673,12 +673,10 @@ struct ReleaseAlertSettings: View {
         DetailSection("热门上线提醒") {
             VStack(alignment: .leading, spacing: 0) {
                 if let values {
-                    toggle("热门电影数字发行", "MOV", values.MOV)
-                    toggle("热门剧集新季开播", "TV", values.TV)
-                    Text("从开启当天起，按 TMDB 热度每天最多推荐 3 部，保留 7 天。电影以全球最早数字发行日为准，剧集每季只提醒一次。")
+                    toggle("电影数字发行", "MOV", values.MOV)
+                    toggle("剧集新季开播", "TV", values.TV)
+                    Text("仅在「动态」显示，每天最多 3 部，保留 7 天。")
                         .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 12)
-                    Text("仅显示在「动态」，可直接发起订阅。设置随当前账号同步。")
-                        .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 8)
                 } else if failure == nil {
                     CinemaLoading("正在读取提醒设置")
                 }

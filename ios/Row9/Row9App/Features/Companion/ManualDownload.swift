@@ -208,7 +208,7 @@ struct ManualDownload: View {
         } header: {
             Text("下载来源")
         } footer: {
-            Text("支持 magnet:? 链接或不超过 3 MB 的 v1 种子文件。仅下载到所选目录。")
+            Text("仅支持 v1 种子，最大 3 MB。")
         }.disabled(store.busy != nil)
     }
 
@@ -258,7 +258,7 @@ struct ManualDownload: View {
                 }
             }
         } footer: {
-            Text("仅下载，文件保留在下载目录。")
+            Text("仅下载，不自动入库。")
         }
     }
 }

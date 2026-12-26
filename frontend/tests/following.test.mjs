@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  calendarRefreshMessage, digitalReleaseHint, hasReleaseDates, releasePhase,
+  calendarRefreshMessage, digitalReleaseHint, hasReleaseDates, releaseDetailStatus, releasePhase, releaseStatus,
   calendarFeature, releaseLabel, releaseTimeline, calendarDays, calendarEvents, dayName, episodes, key, matchesPart, moveDay, pickEpisode, ruleLabel, selection,
 } from '../src/following.ts'
 
@@ -176,6 +176,15 @@ test('calendar hero follows the filtered server ranking without reordering rows 
   assert.equal(calendarFeature([{ work: { backdrop: '/old' } }]).work.backdrop, '/old')
 })
 
+test('release details omit ordinary subscriptions but keep pauses and search outcomes', () => {
+  assert.equal(releaseDetailStatus('已订阅'), '')
+  assert.equal(releaseDetailStatus('已订阅', true), '订阅已暂停')
+  assert.equal(releaseDetailStatus('订阅已暂停'), '订阅已暂停')
+  assert.equal(releaseDetailStatus('订阅已暂停', false), '')
+  assert.equal(releaseDetailStatus(releaseStatus.unmatched), '暂无匹配资源')
+  assert.equal(releaseDetailStatus(releaseStatus.failed), '自动搜索失败')
+})
+
 test('release timeline keeps global search independent and counts down only to local digital release', () => {
   const today = '2026-12-26'
   const dates = {
@@ -207,7 +216,8 @@ test('release lookup keeps digital dates separate from other releases and uses t
   assert.equal(digitalReleaseHint(dates, today), '数字发行日期待定')
   dates.GLOBAL.数字发行 = '2026-12-30'
   dates.FR = { 数字发行: '2027-02-23' }
-  assert.equal(digitalReleaseHint(dates, today), '全球最早数字发行 2026-12-30 · 4 天后')
+  assert.equal(digitalReleaseHint(dates, today), '全球最早数字发行 12月30日 · 4 天后')
+  assert.equal(digitalReleaseHint({ GLOBAL: { 数字发行: '2027-01-01' } }, today), '全球最早数字发行 2027-01-01 · 6 天后')
   assert.equal(releaseTimeline(dates, 'FR', today).global, '2026-12-30')
   const global = releaseTimeline(dates, 'GLOBAL', today)
   assert.deepEqual(global.points.map(p => p.name), ['影院上映', '数字发行', '实体发行'])

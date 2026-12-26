@@ -80,7 +80,6 @@ function toggle(key: ShelfId) {
             {{ v }}
           </button>
         </div>
-        <small class="dc-hint">本周影展需要至少三部同类型影片。没有内容的栏目会自动收起。</small>
         <RouterLink v-if="Object.keys(settings.removed).length" class="link" to="/discover?list=continue"
           >管理已移除的续播记录</RouterLink
         >
@@ -143,9 +142,8 @@ function toggle(key: ShelfId) {
   color: var(--quiet);
   text-decoration: line-through;
 }
-.dc-hint {
-  display: block;
-  margin: 18px 0;
+.db-chips {
+  margin-bottom: 18px;
 }
 .dc-preview h2 {
   margin-top: 0;

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { request } from './api'
 import LoadingStatus from './LoadingStatus.vue'
 
-const labels = { MOV: '热门电影数字发行', TV: '热门剧集新季开播' }
+const labels = { MOV: '电影数字发行', TV: '剧集新季开播' }
 type Kind = keyof typeof labels
 type Preferences = Record<Kind, boolean>
 const cache = useQueryClient()
@@ -42,8 +42,7 @@ async function toggle(kind: Kind) {
       :aria-checked="data[kind]" :disabled="!!saving" @click="toggle(kind)">
       {{ label }}<small v-if="saving === kind">保存中…</small><span class="switch" />
     </button>
-    <p>从开启当天起，按 TMDB 热度每天最多推荐 3 部，保留 7 天。电影以全球最早数字发行日为准，剧集每季只提醒一次。</p>
-    <p>仅显示在「动态」，可直接发起订阅。设置随当前账号同步。</p>
+    <p>仅在「动态」显示，每天最多 3 部，保留 7 天。</p>
     <p v-if="failure" role="alert">{{ failure }}</p>
   </template>
   <button v-else class="link" @click="refetch()">提醒设置读取失败，重试</button>

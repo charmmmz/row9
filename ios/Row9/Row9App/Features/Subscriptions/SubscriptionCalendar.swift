@@ -197,9 +197,12 @@ struct SubscriptionCalendar: View {
     }
 
     private var updateMessage: String {
-        let info = outdated ? "部分日程未更新，将沿用上次可用的排期。" : "更新失败时保留上次排期。"
-        let next = feed?.nextUpdate.map { "下次更新　" + $0.replacingOccurrences(of: "T", with: " ") + "\n" } ?? ""
-        return "上次保存　\(updated)\n" + next + "每天凌晨 3 点按服务器时间更新。\n" + info
+        var lines = ["上次保存　\(updated)"]
+        if let next = feed?.nextUpdate {
+            lines.append("下次更新　" + next.replacingOccurrences(of: "T", with: " "))
+        }
+        if outdated { lines.append(feed?.partial == true ? "部分排期未更新" : "排期尚未更新") }
+        return lines.joined(separator: "\n")
     }
 
     private var updateButton: some View {
@@ -442,7 +445,13 @@ struct MovieReleaseHint: View {
         let mid = session.movieReleases && film.type == "MOV" ? film.mediaID : nil
         Group {
             if let schedule = releases.schedule(for: film) {
-                Text(schedule.digitalHint).font(.footnote).monospacedDigit().foregroundStyle(Cinema.quiet)
+                let upcoming = (schedule.digital ?? "") >= schedule.today
+                ViewThatFits(in: .horizontal) {
+                    Text(schedule.digitalHint()).fixedSize(horizontal: true, vertical: false)
+                    Text(schedule.digitalHint(twoLines: true))
+                }
+                .font(.footnote.weight(upcoming ? .medium : .regular)).monospacedDigit()
+                .foregroundStyle(upcoming ? Cinema.ink : Cinema.quiet)
             } else if mid != nil {
                 if releases.failed {
                     Text("发行日程暂不可用").font(.footnote).foregroundStyle(Cinema.quiet)
@@ -491,22 +500,9 @@ struct FilmReleaseTimeline: View {
         market == nil ? phase : schedule.phase(in: region)
     }
     private var paused: Bool { subscription?.state == "P" || subscription?.state == "Q" }
-    private var searching: Bool {
-        phase != nil && (checked ? subscription != nil && !paused : schedule.activeSubscription) &&
-            (schedule.digital ?? "") > schedule.today
-    }
-    private var note: String {
-        let other = schedule.otherDigitalDate(in: region)
-        guard phase != nil else {
-            return other.map { "全球最早数字发行 " + schedule.dateLabel($0, full: true) } ?? ""
-        }
-        var parts = [String]()
-        if checked && ["", "已订阅", "订阅已暂停"].contains(schedule.status) {
-            if subscription != nil { parts.append(paused ? "订阅已暂停" : "已订阅") }
-        } else if !schedule.status.isEmpty { parts.append(schedule.status) }
-        if let other { parts.append("全球最早数字发行 " + schedule.dateLabel(other, full: true)) }
-        if searching { parts.append((other == nil ? "数字发行当天" : "当天") + "自动搜索 1 次") }
-        return parts.joined(separator: " · ")
+    private var status: String? {
+        guard phase != nil else { return nil }
+        return MovieReleaseSchedule.detailStatus(schedule.status, paused: checked ? paused : nil)
     }
 
     var body: some View {
@@ -522,11 +518,13 @@ struct FilmReleaseTimeline: View {
             }
             VStack(spacing: 12) {
                 FilmReleaseColumns(schedule: schedule, region: region)
-                if !note.isEmpty {
+                let global = schedule.otherDigitalDate(in: region)
+                let status = self.status
+                if global != nil || status != nil {
                     HStack(spacing: 6) {
-                        if searching { Image(systemName: "bell").accessibilityHidden(true) }
-                        else if schedule.otherDigitalDate(in: region) != nil { Image(systemName: "globe").accessibilityHidden(true) }
-                        Text(note)
+                        if global != nil { Image(systemName: "globe").accessibilityHidden(true) }
+                        Text([global.map { "全球最早数字发行 " + schedule.dateLabel($0, full: true) }, status]
+                            .compactMap { $0 }.joined(separator: " · "))
                     }.font(.footnote).foregroundStyle(Cinema.quiet)
                 }
             }

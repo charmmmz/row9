@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Bell, ChevronDown, Globe } from '@lucide/vue'
+import { ChevronDown, Globe } from '@lucide/vue'
 import type { Film } from './api'
-import { releaseMarkets, releasePhase, releaseTimeline, shortDay } from './following'
+import { releaseDetailStatus, releaseMarkets, releasePhase, releaseTimeline, shortDay } from './following'
 import InlineReveal from './InlineReveal.vue'
 
 const props = defineProps<{
@@ -29,15 +29,8 @@ const markets = computed(() => {
   return { ...releaseMarkets, ...Object.fromEntries(extra.map(key => [key, names.of(key) || key])) }
 })
 const timeline = computed(() => releaseTimeline(props.schedule.dates, region.value, props.schedule.today))
-const search = computed(() => props.phase && (props.subscribed ?? props.schedule.subscribed) && !props.paused &&
-  !!timeline.value.digital && timeline.value.digital > props.schedule.today)
-const status = computed(() => {
-  if (!props.phase) return ''
-  const text = props.schedule.status
-  if (text && !['已订阅', '订阅已暂停'].includes(text)) return text
-  if (props.paused) return '订阅已暂停'
-  return props.subscribed === undefined ? text : props.subscribed ? '已订阅' : ''
-})
+const status = computed(() => props.phase
+  ? releaseDetailStatus(props.schedule.status, props.subscribed === undefined ? undefined : props.paused) : '')
 function date(day: string) {
   return (day.slice(0, 4) !== props.schedule.today.slice(0, 4) ? day.slice(0, 4) + ' 年 ' : '') + shortDay(day)
 }
@@ -76,10 +69,9 @@ function date(day: string) {
           <span v-else>待定</span>
         </li>
       </ol>
-      <p v-if="timeline.global || search || status">
-        <Bell v-if="search" /><Globe v-else-if="timeline.global" />
-        {{ [status, timeline.global && '全球最早数字发行 ' + date(timeline.global),
-          search && (timeline.global ? '当天' : '数字发行当天') + '自动搜索 1 次'].filter(Boolean).join(' · ') }}
+      <p v-if="timeline.global || status">
+        <Globe v-if="timeline.global" aria-hidden="true" />
+        {{ [timeline.global && '全球最早数字发行 ' + date(timeline.global), status].filter(Boolean).join(' · ') }}
       </p>
     </InlineReveal>
   </section>

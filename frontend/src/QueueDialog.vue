@@ -138,7 +138,7 @@ function back() {
             ><button type="button" :aria-pressed="!!mode" @click="mode = 1"><FileUp />种子文件</button>
           </div>
           <label v-if="mode"
-            >{{ file?.name || '选择 .torrent 文件（最大 3 MB）'
+            >{{ file?.name || '选择 v1 种子文件（最大 3 MB）'
             }}<input
               type="file"
               accept=".torrent"
@@ -210,7 +210,7 @@ function back() {
             {{ review?.client }} · {{ review?.disk }} ·
             {{ review?.size ? bytes(review.size) : '获取元数据后才能确认大小' }}
           </p>
-          <p>仅下载到独立目录，不自动入库。{{ paused ? '添加后暂停。' : '按下载器队列开始。' }}</p>
+          <p>{{ paused ? '添加后暂停' : '按队列下载' }} · 不自动入库</p>
         </template>
         <template v-else>
           <strong>{{ remove?.name }}</strong>

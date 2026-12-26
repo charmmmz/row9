@@ -9,7 +9,7 @@ import CalendarMovieSearch from './CalendarMovieSearch.vue'
 import { allowed, session, type Film } from './api'
 import { calendarEvent } from './discoverModel'
 import {
-  calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseLabel, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
+  calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseDetailStatus, releaseLabel, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
   type CalendarFeed, type CalendarType, type CalendarEvent, type Episode, type Sub,
 } from './following'
 import FollowCalendar from './FollowCalendar.vue'
@@ -110,19 +110,17 @@ function status(e: CalendarEvent) {
 function open(e: CalendarEvent) {
   const tv = e.work.type === 'TV'
   const digital = e.ep.digital_date
-  const search = digital && e.sub && e.sub.state !== 'P' && digital > props.today
-  const detail = e.status === 'unmatched' ? '已自动搜索 1 次，暂无匹配资源' : status(e)
+  const detail = status(e)
   const dates = !tv && props.catalog?.releases?.[e.work.tmdbid]
   emit('details', {
     ...e.work,
     key: e.work.type + ':' + e.work.tmdbid,
     episode: tv ? code(e.work, e.ep.n) : undefined,
     spec_episode: tv ? e.ep.n : undefined,
-    releaseSchedule: dates ? { dates, region: region.value, today: props.today,
-      status: detail, subscribed: !!e.sub && e.sub.state !== 'P' } : undefined,
-    calendarNote: dates ? undefined : [label(e), e.ep.date, detail,
+    releaseSchedule: dates ? { dates, region: region.value, today: props.today, status: detail } : undefined,
+    calendarNote: dates ? undefined : [label(e), e.ep.date, releaseDetailStatus(detail),
       digital && (digital !== e.ep.date || e.ep.name !== '数字发行') && '全球最早数字发行 ' + digital,
-      search && '届时自动搜索 1 次'].filter(Boolean).join(' · '),
+    ].filter(Boolean).join(' · '),
   })
 }
 function remind(e: CalendarEvent) {
@@ -172,10 +170,7 @@ function download(e: CalendarEvent) {
           </label>
         </template>
         <button v-if="canFilter" class="cal-link" :aria-pressed="only" @click="only = !only"><Bell />只看已订阅</button>
-        <template v-if="narrow">
-          <p>地区仅筛选电影。已订阅电影仍按全球最早数字发行日自动搜索。</p>
-          <button class="f-primary" @click="modal = undefined">完成</button>
-        </template>
+        <button v-if="narrow" class="f-primary" @click="modal = undefined">完成</button>
       </component>
     </div>
   </div>
@@ -257,9 +252,7 @@ function download(e: CalendarEvent) {
   <ResourceModal v-if="modal === 'update'" title="排期更新" class="cal-fields" @close="modal = undefined">
     <p>上次保存　{{ catalog?.updated?.slice(0, 16).replace('T', ' ') || '尚未生成' }}</p>
     <p v-if="catalog?.nextUpdate">下次更新　{{ catalog.nextUpdate.replace('T', ' ') }}</p>
-    <p>每天凌晨 3 点按服务器时间更新，失败时保留上次排期。</p>
-    <p v-if="catalog?.partial" role="status">部分排期未能更新。</p>
-    <p v-if="canFilter">地区筛选不影响全球最早数字发行日的订阅搜索。</p>
+    <p v-if="stale" role="status">{{ catalog?.partial ? '部分排期未更新' : '排期尚未更新' }}</p>
     <button class="f-primary" @click="modal = undefined">知道了</button>
   </ResourceModal>
   <ResourceModal v-if="modal === 'reminder' && reminder" title="提醒我" class="cal-fields" @close="modal = undefined">

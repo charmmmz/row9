@@ -134,7 +134,7 @@ struct SubscriptionsView: View {
                 }.padding(.horizontal, 18)
             }
             if canLookUpMovies {
-                CompanionField(text: $movieQuery, placeholder: "搜索电影，查看发行日期")
+                CompanionField(text: $movieQuery, placeholder: "搜索电影发行日期")
                     .padding(.top, 6)
             }
             if canLookUpMovies, !movieTerm.isEmpty, let companion {
@@ -170,10 +170,10 @@ struct SubscriptionsView: View {
                     CinemaLoading("正在加载订阅").frame(maxWidth: .infinity).padding(.top, 44)
                 } else if store.errorMessage == nil {
                     if filter == "missing" {
-                        SubscriptionEmpty(title: "没有缺集", symbol: "checkmark.circle", text: "当前没有需要补齐的剧集。")
+                        SubscriptionEmpty(title: "没有缺集", symbol: "checkmark.circle")
                     } else {
                         SubscriptionEmpty(title: subscriptionKind == "TV" ? "暂无剧集订阅" : subscriptionKind == "MOV" ? "暂无电影订阅" : "暂无订阅",
-                                          symbol: "bookmark", text: canAdd ? "添加想追的电影或剧集。" : "",
+                                          symbol: "bookmark",
                                           add: canAdd ? { isShowingAddSheet = true } : nil)
                     }
                 }
@@ -357,8 +357,6 @@ struct SubscriptionsView: View {
                     }
                     .onChange(of: releaseFormat) { calendarKind = releaseFormat.isEmpty ? "all" : "MOV" }
                     if canFollow && companion?.can("探索") == true { Toggle("只看已订阅", isOn: $onlySubscribed) }
-                } footer: {
-                    Text("地区仅筛选电影。已订阅电影仍按全球最早数字发行日自动搜索。")
                 }
             }
             .navigationTitle("筛选日程").navigationBarTitleDisplayMode(.inline)
@@ -444,7 +442,6 @@ struct SubscriptionsView: View {
 struct SubscriptionEmpty: View {
     let title: String
     let symbol: String
-    let text: String
     var add: (() -> Void)?
 
     var body: some View {
@@ -452,7 +449,6 @@ struct SubscriptionEmpty: View {
             Image(systemName: symbol).font(.system(size: 30, weight: .light))
                 .foregroundStyle(Cinema.accent).accessibilityHidden(true).padding(.bottom, 6)
             Text(title).font(Cinema.heading(23))
-            Text(text).font(.subheadline).foregroundStyle(Cinema.quiet)
             if let add {
                 Button(action: add) {
                     Label("添加订阅", systemImage: "plus")
@@ -592,8 +588,6 @@ private struct CalendarMovieSearch: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                Text("数字发行日仅供参考，资源可能更晚出现。")
-                    .font(.footnote).foregroundStyle(Cinema.quiet)
                 ForEach(items.prefix(limit)) { film in
                     Button { open(film) } label: {
                         HStack(spacing: 12) {
