@@ -12,12 +12,12 @@ struct SubscriptionCalendar: View {
     let loading, failed, only: Bool
     let refresh: () -> Void
     @Binding var selection: Date
+    @Binding var showFuture: Bool
+    @Binding var span: Int
     let open: ((CompanionFilm) -> Void)?
     var resetFilters: (() -> Void)? = nil
     @State private var expanded = false
-    @State private var showFuture = false
     @State private var showMore = false
-    @State private var span = 45
     @State private var showUpdate = false
     @State private var reminder: CalendarEntry?
     @State private var saved: Set<String> = []

@@ -7,11 +7,12 @@ import {
   CircleCheck, Clock, Info, SlidersHorizontal,
 } from '@lucide/vue'
 import CalendarMovieSearch from './CalendarMovieSearch.vue'
+import type { createCalendarPreferences } from './calendarPreferences'
 import { allowed, session, type Film } from './api'
 import { calendarEvent } from './discoverModel'
 import {
   calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseDetailStatus, releaseLabel, releaseStatus, releaseFormats, releaseRanges,
-  type CalendarFeed, type CalendarType, type CalendarEvent, type Episode, type Sub,
+  type CalendarFeed, type CalendarEvent, type Episode, type Sub,
 } from './following'
 import FollowCalendar from './FollowCalendar.vue'
 import Poster from './Poster.vue'
@@ -20,6 +21,7 @@ import InlineReveal from './InlineReveal.vue'
 import ResourceModal from './ResourceModal.vue'
 
 const props = defineProps<{
+  filters: ReturnType<typeof createCalendarPreferences>
   day: string
   today: string
   narrow: boolean
@@ -29,40 +31,20 @@ const props = defineProps<{
   loading: boolean
   failed: boolean
 }>()
-const kind = defineModel<CalendarType>('kind', { required: true })
-const only = defineModel<boolean>('only', { required: true })
+const { kind, format, only, days, list, setKind, canFilter, reset: resetFilters } = props.filters
 const emit = defineEmits<{ select: [day: string]; details: [film: Film]; retry: [] }>()
 const route = useRoute()
 const movieQuery = ref('')
-const format = ref('')
-const days = ref(45)
-const list = ref(false)
 const expanded = ref(false)
 const modal = ref<'filters' | 'update' | 'reminder'>()
 const reminder = ref<CalendarEvent>()
 const downloaded = ref(new Set<string>())
-const canFilter = allowed('探索') && allowed('订阅管理')
-watch(() => route.query.view, view => {
-  if (view !== 'upcoming') {
-    list.value = false
-    return
-  }
-  const query = route.query
-  days.value = releaseRanges.includes(Number(query.days)) ? Number(query.days) : 45
-  kind.value = 'MOV'
-  list.value = true
-  emit('select', props.today)
+watch([() => route.query.view, () => route.query.days], ([view, range]) => {
+  props.filters.openView(view, range)
+  if (view === 'upcoming') emit('select', props.today)
 }, { immediate: true })
 watch([kind, region, format, only, days, list], () => { expanded.value = false })
-function setKind(value: CalendarType) {
-  kind.value = value
-  if (value !== 'MOV') format.value = ''
-}
 const filtered = computed(() => only.value || kind.value !== 'all')
-function resetFilters() {
-  setKind('all')
-  only.value = false
-}
 function select(day: string) {
   list.value = false
   emit('select', day)
@@ -153,7 +135,7 @@ function download(e: CalendarEvent) {
         :title="narrow ? '筛选日程' : undefined" class="cal-fields" @close="modal = undefined">
         <template v-if="kind !== 'TV'">
           <label><span v-if="narrow">发行类型</span>
-            <select v-model="format" aria-label="电影发行类型" @change="kind = format ? 'MOV' : 'all'">
+            <select v-model="format" aria-label="电影发行类型">
               <option value="">全部发行</option>
               <option v-for="value in releaseFormats" :key="value">{{ value }}</option>
             </select><ChevronDown />

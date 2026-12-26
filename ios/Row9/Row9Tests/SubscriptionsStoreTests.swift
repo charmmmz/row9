@@ -297,6 +297,56 @@ private func makeSubscription(id: String, name: String, season: String? = nil, m
 }
 
 final class ReleaseCalendarTests: XCTestCase {
+    func testCalendarFiltersRestoreDigitalReleasesForThisServerAndAccount() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func key(_ account: String, _ host: String = "a.invalid") -> String? {
+            NastoolAPIClient(baseURL: URL(string: "https://" + host)!, accountName: account).calendarFiltersKey
+        }
+        let owner = try XCTUnwrap(key("viewer"))
+        var filters = CalendarFilters(key: owner, defaults: defaults)
+        filters.selectFormat("数字发行")
+        filters.onlySubscribed = true
+        filters.showFuture = true
+        filters.days = 14
+        filters.subscriptionKind = "TV"
+        filters.save(key: owner, defaults: defaults)
+
+        var restored = CalendarFilters(key: key("viewer"), defaults: defaults)
+        XCTAssertEqual(restored, filters)
+        XCTAssertEqual(restored.kind, "MOV")
+        XCTAssertEqual(restored.format, "数字发行")
+        XCTAssertEqual(CalendarFilters(key: key("other"), defaults: defaults), CalendarFilters(key: nil))
+        XCTAssertEqual(CalendarFilters(key: key("viewer", "b.invalid"), defaults: defaults), CalendarFilters(key: nil))
+
+        restored.reset()
+        restored.save(key: owner, defaults: defaults)
+        let cleared = CalendarFilters(key: owner, defaults: defaults)
+        XCTAssertEqual(cleared.kind, "all")
+        XCTAssertTrue(cleared.format.isEmpty)
+        XCTAssertFalse(cleared.onlySubscribed)
+        XCTAssertEqual(cleared.subscriptionKind, "TV")
+        XCTAssertTrue(cleared.showFuture)
+        XCTAssertEqual(cleared.days, 14)
+    }
+
+    func testInvalidCalendarSettingsCannotHideResults() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["kind": "TV", "format": "数字发行", "days": -1, "subscriptionKind": "bad"], forKey: "test")
+        var filters = CalendarFilters(key: "test", defaults: defaults)
+        XCTAssertEqual(filters.kind, "TV")
+        XCTAssertTrue(filters.format.isEmpty)
+        XCTAssertEqual(filters.days, 45)
+        XCTAssertEqual(filters.subscriptionKind, "all")
+        filters.selectFormat("数字发行")
+        filters.selectKind("TV")
+        XCTAssertEqual(filters.kind, "TV")
+        XCTAssertTrue(filters.format.isEmpty)
+    }
+
     func testMovieOverviewAdvancesThroughReleaseDaysAndKeepsCompletedDatesVisible() {
         let dates = ["GLOBAL": ["影院上映": "2026-12-26", "数字发行": "2026-12-28", "实体发行": "2027-01-02"]]
         func schedule(_ today: String) -> MovieReleaseSchedule {
@@ -465,7 +515,8 @@ final class ReleaseCalendarTests: XCTestCase {
         let view = SubscriptionCalendar(store: SubscriptionsStore(api: SubscriptionsAPISpy()), imageBaseURL: nil,
                                         entries: rows, snapshot: true, feed: feed, canFollow: true,
                                         serverDay: today, loading: false, failed: false, only: false, refresh: {},
-                                        selection: .constant(today), open: { _ in })
+                                        selection: .constant(today), showFuture: .constant(false),
+                                        span: .constant(45), open: { _ in })
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true }

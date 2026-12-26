@@ -20,6 +20,7 @@ import { region } from './tmdbPreferences'
 import DownloadConfirm from './DownloadConfirm.vue'
 import FollowBadge from './FollowBadge.vue'
 import FollowAgenda from './FollowAgenda.vue'
+import { createCalendarPreferences } from './calendarPreferences'
 import FollowDetail from './FollowDetail.vue'
 import FollowPicker from './FollowPicker.vue'
 import Notice from './Notice.vue'
@@ -102,9 +103,8 @@ const {
 const board = computed<Board | undefined>(() => subscriptions.value || (calendar.value
   ? { items: [], history: [], today: calendar.value.today } : undefined))
 const tabs = ['日程', '缺集', '订阅']
-const kind = ref<'all' | 'MOV' | 'TV'>('all')
-const only = ref(false)
-const subKind = ref<'all' | 'MOV' | 'TV'>('all')
+const calendarFilters = createCalendarPreferences(session.scope, canFollow && allowed('探索'))
+const { subKind } = calendarFilters
 const tab = ref(0),
   date = ref(''),
   keyword = ref('')
@@ -523,7 +523,7 @@ onUnmounted(() => {
             <History />{{ tab === 3 ? '返回订阅' : '执行历史' }}
           </button>
         </div>
-        <FollowAgenda v-if="tab === 0 && !focused" v-model:kind="kind" v-model:only="only"
+        <FollowAgenda v-if="tab === 0 && !focused" :filters="calendarFilters"
           :day="day" :today="today" :narrow="phone" :scheduled="events" :items="items"
           :catalog="calendar" :loading="!calendar && fetchingCalendar" :failed="!!calendarError"
           @retry="reloadCalendar()" @select="chooseDate" @details="emit('details',$event)" />

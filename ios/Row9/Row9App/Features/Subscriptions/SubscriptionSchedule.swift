@@ -280,6 +280,52 @@ struct MovieReleaseSchedule: Decodable {
     }
 }
 
+struct CalendarFilters: Equatable {
+    private(set) var kind: String
+    private(set) var format: String
+    var onlySubscribed: Bool
+    var showFuture: Bool
+    var days: Int
+    var subscriptionKind: String
+
+    init(key: String?, defaults: UserDefaults = .standard) {
+        let saved = key.flatMap { defaults.dictionary(forKey: $0) } ?? [:]
+        func mediaKind(_ field: String) -> String {
+            guard let value = saved[field] as? String, ["MOV", "TV"].contains(value) else { return "all" }
+            return value
+        }
+        kind = mediaKind("kind")
+        subscriptionKind = mediaKind("subscriptionKind")
+        let release = saved["format"] as? String ?? ""
+        format = kind == "MOV" && CalendarEntry.formats.contains(release) ? release : ""
+        onlySubscribed = saved["onlySubscribed"] as? Bool ?? false
+        showFuture = saved["showFuture"] as? Bool ?? false
+        let span = saved["days"] as? Int ?? 45
+        days = CalendarEntry.ranges.contains(span) ? span : 45
+    }
+
+    func save(key: String?, defaults: UserDefaults = .standard) {
+        guard let key else { return }
+        defaults.set(["kind": kind, "format": format, "onlySubscribed": onlySubscribed,
+                      "showFuture": showFuture, "days": days, "subscriptionKind": subscriptionKind], forKey: key)
+    }
+
+    mutating func selectKind(_ value: String) {
+        kind = value
+        if kind != "MOV" { format = "" }
+    }
+
+    mutating func selectFormat(_ value: String) {
+        format = value
+        kind = value.isEmpty ? "all" : "MOV"
+    }
+
+    mutating func reset() {
+        selectKind("all")
+        onlySubscribed = false
+    }
+}
+
 struct CalendarEntry: Identifiable {
     static let formats = ["影院上映", "数字发行", "实体发行"]
     static let ranges = [7, 14, 30, 45, 60, 90]

@@ -111,11 +111,13 @@ test('refresh leaves the list and its real title visible', async () => {
 
 test('calendar keeps saved days during refresh and separates first load, errors and empty filters', async () => {
   const { default: Agenda } = await server.ssrLoadModule('/src/FollowAgenda.vue')
+  const { createCalendarPreferences } = await server.ssrLoadModule('/src/calendarPreferences.ts')
+  const filters = createCalendarPreferences('', true)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/following', component: Agenda }] })
   await router.push('/following')
   const today = '2026-12-25'
   const renderAgenda = props => renderToString(createSSRApp(Agenda, {
-    day: today, today, narrow: false, kind: 'all', only: false, scheduled: [], items: [], ...props,
+    day: today, today, narrow: false, filters, scheduled: [], items: [], ...props,
   }).use(router))
   const first = await renderAgenda({ loading: true })
   assert.match(first, /正在读取日程/)
@@ -128,7 +130,8 @@ test('calendar keeps saved days during refresh and separates first load, errors 
   assert.match(saved, /日程刷新失败，重试/)
   assert.match(saved, /Cinema/)
   assert.doesNotMatch(saved, /正在读取日程|暂无符合/)
-  const empty = await renderAgenda({ kind: 'TV', narrow: true })
+  filters.setKind('TV')
+  const empty = await renderAgenda({ narrow: true })
   assert.match(empty, /暂无符合条件的日程.*重置筛选/s)
   assert.match(empty, /展开月历/)
   assert.doesNotMatch(empty, /正在读取日程|读取日程失败/)

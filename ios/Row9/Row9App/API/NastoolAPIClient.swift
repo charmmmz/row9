@@ -18,6 +18,10 @@ final class NastoolAPIClient: @unchecked Sendable {
         accountScope().map { "discovery.layout." + $0 }
     }
 
+    var calendarFiltersKey: String? {
+        accountScope().map { "calendar.filters." + $0 }
+    }
+
     func notificationScope(deviceID: String) -> String? {
         accountScope(deviceID: deviceID)
     }
