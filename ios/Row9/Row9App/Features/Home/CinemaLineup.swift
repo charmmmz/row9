@@ -200,7 +200,7 @@ struct HomeSectionFilms: View {
     }
 }
 
-private struct LineupRows: View {
+struct LineupRows: View {
     let lineup: LineupSelection
     @Binding var selection: String?
     let api: any AuthenticatedImageAPI

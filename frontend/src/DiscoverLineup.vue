@@ -12,6 +12,7 @@ const props = defineProps<{
   section: Section
   lineup: ReturnType<typeof lineupView>
   full: boolean
+  showLayout: boolean
   preview?: boolean
   saved: (film: Film) => boolean
   busy: boolean
@@ -71,7 +72,7 @@ onUnmounted(() => {
         </DiscoverSectionLink>
       </h2>
       <output v-if="single" class="position" aria-label="当前影片">{{ display.index + 1 }} / {{ section.items.length }}</output>
-      <FilmLayout v-model="list" />
+      <FilmLayout v-if="showLayout" v-model="list" />
       <div v-if="!spotlight" class="controls" :class="{ 'in-row': list }">
         <button :aria-label="selectedSaved ? '取消收藏' : '收藏'" :title="selectedSaved ? '取消收藏' : '收藏'"
           :aria-pressed="selectedSaved" :disabled="busy" @click="emit('save')"><Heart /></button>
@@ -121,6 +122,7 @@ h2 small { margin-left: 5px; font: 400 13px/1.4 system-ui; letter-spacing: 0; wh
 .position + .film-layout { margin-left: 2px }
 @media (pointer: coarse) { .pages button { width: 44px; height: 44px } }
 .controls { color: var(--quiet) }
+h2 + .controls { margin-left: auto }
 .controls :is(button, a) { width: 44px; height: 44px }
 .controls [aria-pressed=true] svg { fill: var(--signal); color: var(--signal) }
 .controls :disabled { opacity: .3; cursor: default }

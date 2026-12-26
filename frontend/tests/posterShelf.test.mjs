@@ -23,10 +23,15 @@ globalThis.ResizeObserver = class {}
 const { default: Shelf } = await server.ssrLoadModule('/src/PosterShelf.vue')
 const { default: Discover } = await server.ssrLoadModule('/src/Discover.vue')
 
-async function home(layout, { withPicks = true, all = false, list = '' } = {}) {
+async function home(layout, { withPicks = true, all = false, list = '', custom = false, views = {} } = {}) {
   const opposite = layout === 'rows' ? 'cards' : 'rows'
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-    getItem: key => key === 'row9:test:layout:top-picks' ? layout : opposite,
+    getItem(key) {
+      if (key === 'row9:test:layout:top-picks') return layout
+      if (key.startsWith('row9:test:layout:home.')) return views[key.split('.').at(-1)] ?? null
+      if (key === 'row9:test:layout:recommendations') return null
+      return opposite
+    },
   } })
   const items = [1, 2, 3].map(id => ({ key: String(id), title: 'Film ' + id, local: true, genres: ['Drama'] }))
   const ids = ['continue', 'recent', 'trending']
@@ -39,11 +44,11 @@ async function home(layout, { withPicks = true, all = false, list = '' } = {}) {
     items: all ? items.map(item => ({ ...item, title: id + ' ' + item.title })) : items,
   })) })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/discover', component: Discover }] })
-  await router.push(list ? '/discover?list=' + list : '/discover')
+  await router.push(custom ? '/discover?customize=1' : list ? '/discover?list=' + list : '/discover')
   return renderToString(createSSRApp(Discover).use(router).use(VueQueryPlugin, { queryClient }))
 }
 
-test('Today uses one top picks preference for every shelf, ignoring old per-shelf choices', async () => {
+test('Today inherits the last shared layout until individual shelves are customized', async () => {
   const rows = await home('rows')
   assert.equal(rows.match(/aria-label="浏览方式"/g)?.length, 1)
   assert.match(rows, /class="picks".*?aria-label="列表"[^>]*aria-pressed="true"/s)
@@ -61,6 +66,29 @@ test('Today uses one top picks preference for every shelf, ignoring old per-shel
     assert.doesNotMatch(cards, /收起片单|展开片单/)
     assert.doesNotMatch(cards, /class="film-collection"/)
   }
+})
+
+test('customizing a shelf changes only its home layout and hides the whole-page switch', async () => {
+  const views = { top_picks: 'cards', continue: 'rows', festival: 'cards', trending: 'cards', saved: 'rows' }
+  const html = await home('rows', { all: true, views })
+  assert.doesNotMatch(html, /aria-label="浏览方式"|class="db-resume"/)
+  assert.match(html, /class="showcase"/)
+  assert.match(html, /aria-label="海报选片，第 2 部，共 3 部"/)
+  assert.equal(html.match(/class="film-collection"/g)?.length, 5)
+  assert.match(html, /href="\/discover\?customize=1"[^>]*aria-label="定制首页"[^>]*><svg.*?<\/svg><\/a>/)
+  const noPicks = await home('rows', { all: true, views, withPicks: false })
+  assert.doesNotMatch(noPicks, /aria-label="浏览方式"/)
+  const full = await home('rows', { all: true, views, list: 'top_picks' })
+  assert.match(full, /aria-label="浏览方式".*?aria-label="列表"[^>]*aria-pressed="true"/s)
+})
+
+test('home editor has a named pair of icons for each shelf and previews mixed layouts', async () => {
+  const html = await home('cards', { all: true, custom: true, views: { recent: 'rows', festival: 'rows' } })
+  assert.equal(html.match(/class="film-layout paired"/g)?.length, 8)
+  assert.equal(html.match(/aria-label="上移/g)?.length, 7)
+  assert.match(html, /aria-label="最近入库浏览方式".*?aria-label="列表"[^>]*aria-pressed="true"/s)
+  assert.equal(html.match(/class="dc-list"/g)?.length, 2)
+  assert.equal(html.match(/class="dc-grid"/g)?.length, 6)
 })
 
 test('Today still offers the shared switch when there are no top picks', async () => {

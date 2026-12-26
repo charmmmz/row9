@@ -351,7 +351,7 @@ struct DiscoveryCharts: View {
                              isRefreshing: false, imageBaseURL: session.api.baseURL, api: session.api, artwork: artwork,
                              onSelect: { item in
                                  if let film = films.first(where: { $0.key == item.id }) { open(film) }
-                             }, onLastItemAppear: { next(request) }, ranked: selection.ranked)
+                             }, onLastItemAppear: { next(request) }, ranked: selection.ranked, homePreview: openAll != nil)
             }
         }
         if let failure = store.failure {

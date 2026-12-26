@@ -37,12 +37,12 @@
   margin-left: auto;
 }
 .db-edit {
-  font-size: 14px;
-  min-height: 42px;
-  padding: 0 18px;
+  width: 44px;
+  height: 44px;
   background: var(--wash);
-  border-radius: 40px;
+  border-radius: 50%;
 }
+.db-edit svg { width: 19px; height: 19px }
 .db-tabs {
   gap: clamp(20px, 3vw, 46px);
   border-bottom: 1px solid var(--line);
@@ -211,8 +211,7 @@
   white-space: nowrap;
   gap: 4px;
 }
-.r9-discover .link svg,
-.db-edit svg {
+.r9-discover .link svg {
   width: 16px;
 }
 @media (width > 550px) {
@@ -263,10 +262,6 @@
     gap: 0;
     justify-content: space-between;
     font-size: 14px;
-  }
-  .db-edit {
-    font-size: 13px;
-    padding-inline: 13px;
   }
   .db-chips button {
     padding-inline: 13px;

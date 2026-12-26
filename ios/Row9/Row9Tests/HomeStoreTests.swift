@@ -5,6 +5,55 @@ import XCTest
 
 @MainActor
 final class HomeStoreTests: XCTestCase {
+    func testHomeViewsFollowShelfIdentityAndStayLocalToTheAccount() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func store(_ user: String = "me", host: String = "library.example") -> HomeLayoutStore {
+            HomeLayoutStore(api: NastoolAPIClient(baseURL: URL(string: "https://" + host)!,
+                                                  accountName: user), defaults: defaults)
+        }
+        XCTAssertEqual(store().posters, HomeShelfViews())
+        defaults.set(false, forKey: "discovery.home.posters")
+        let home = store()
+        XCTAssertTrue(home.posters.uniform)
+        XCTAssertEqual(home.posters, HomeShelfViews(all: false))
+        var draft = home.posters
+        draft.picks = true
+        draft.explore = true
+        draft[.resume] = true
+        draft[.recent] = true
+        XCTAssertFalse(draft.uniform)
+        XCTAssertFalse(home.posters[.recent])
+        home.setPosters(draft)
+        var order = home.layout
+        order.move(.recent, by: 1)
+        order.hidden.insert(.resume)
+        try await home.save(order, sync: false)
+        XCTAssertEqual(store().posters, draft)
+        XCTAssertFalse(store().posters[.trending])
+        XCTAssertFalse(store().posters[.festival])
+        XCTAssertFalse(store("other").posters[.recent])
+        XCTAssertFalse(store(host: "second.example").posters.picks)
+        home.setPosters(HomeShelfViews())
+        XCTAssertTrue(store().posters.uniform)
+        XCTAssertTrue(store().posters[.saved])
+    }
+
+    func testHomeLayoutRowWrapsInsteadOfCompressingItsControls() {
+        func size(_ width: CGFloat, _ type: DynamicTypeSize) -> CGSize {
+            let row = HomeLayoutRow(title: "最近入库", posters: .constant(false)) {
+                ForEach(0..<3, id: \.self) { _ in Color.clear.frame(width: 44, height: 44) }
+            }.dynamicTypeSize(type).fixedSize(horizontal: false, vertical: true)
+            return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 1000))
+        }
+        let wide = size(420, .large)
+        let narrow = size(240, .large)
+        XCTAssertLessThanOrEqual(narrow.width, 240)
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        XCTAssertGreaterThan(size(320, .accessibility3).height, wide.height)
+    }
+
     func testHomeLayoutCachesByAccountAndServerAndNeverReusesRevision() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -68,7 +117,7 @@ final class HomeStoreTests: XCTestCase {
         let lineup = CinemaLineup(store: store, api: api, baseURL: nil, display: .preview { _ in },
                                   artwork: LineupArtwork(), posterDensity: .standard, show: { _ in })
         let recent = HomeRecommendationShelf(shelf: .recent, store: store, api: api, baseURL: nil,
-                                             density: .standard, show: { _ in })
+                                             density: .standard, artwork: LineupArtwork(), show: { _ in })
         for width: CGFloat in [320, 402, 834] {
             for size in [DynamicTypeSize.xSmall, .large, .xxxLarge] {
                 func height(_ shelf: some View) -> CGFloat {

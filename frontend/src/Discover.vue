@@ -51,12 +51,28 @@ const mode = computed(() => {
 })
 const watchList = computed(() => mode.value === 'watch-later')
 const libraryList = useFilmLayout('personal')
-const homeList = useFilmLayout('top-picks', false)
+// Use the old shared choice only as a starting point, including for hidden shelves.
+const previousList = useFilmLayout('top-picks', false).value
+const collectionList = useFilmLayout('recommendations', previousList)
+const shelfLists = Object.fromEntries(
+  ['top_picks', ...Object.keys(shelfNames)].map(id => [id, useFilmLayout('home.' + id, previousList)]),
+)
+const uniform = computed(() => Object.values(shelfLists).every(list => list.value === shelfLists.top_picks.value))
+function setAllLists(list: boolean) {
+  for (const choice of Object.values(shelfLists)) choice.value = list
+}
 const personal = computed(() => watchList.value || mode.value === 'continue' || mode.value === 'saved')
 const selections = ref<Record<string, string>>({})
 const railOffsets = new Map<string, number>()
 const home = computed(() => tab.value === 'today' && !custom.value)
 const fullLineup = computed(() => home.value && mode.value === 'top_picks')
+const lineupList = computed({
+  get: () => fullLineup.value ? collectionList.value : shelfLists.top_picks.value,
+  set: (list: boolean) => {
+    if (fullLineup.value) collectionList.value = list
+    else setAllLists(list)
+  },
+})
 const {
   settings,
   layout,
@@ -215,13 +231,14 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
 </script>
 <template>
   <div class="r9-discover" :data-density="layout.density" :inert="preview">
-    <DiscoveryCustomize v-if="custom" :rows="shelves" :available="available" @done="closeList" />
+    <DiscoveryCustomize v-if="custom" :picks="main" :rows="shelves" :available="available" :lists="shelfLists"
+      @reset="setAllLists(false)" @done="closeList" />
     <template v-else-if="listTitle">
       <button class="link" @click="closeList"><ChevronLeft />返回发现</button>
       <div class="db-heading">
         <h1>{{ listTitle }} <small v-if="!personal && listItems.length">共 {{ listItems.length }} 部</small></h1>
         <FilmLayout v-if="personal" v-model="libraryList" />
-        <FilmLayout v-else v-model="homeList" />
+        <FilmLayout v-else v-model="collectionList" />
         <button
           v-if="mode === 'continue' && resumeHidden"
           class="link"
@@ -279,7 +296,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
       </p>
       <p v-if="message" role="alert" class="error">{{ message }}</p>
       <FilmCollection v-if="mode && listItems.length" :key="mode" v-model:selected="fullSelection"
-        :items="listItems" :list="personal ? libraryList : homeList"
+        :items="listItems" :list="personal ? libraryList : collectionList"
         :summary="listSummary" :ranked="!personal" @details="detailFor($event, mode)">
         <template v-if="mode === 'continue' || mode === 'saved'" #actions="{ film }">
           <button v-if="mode === 'continue'" class="link" :disabled="busy"
@@ -307,8 +324,10 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
       <button v-if="fullLineup" class="link" @click="closeList"><ChevronLeft />返回发现</button>
       <div v-else class="db-heading">
         <h1>发现</h1>
-        <FilmLayout v-if="home && !current && shelves.length" v-model="homeList" class="home-layout" />
-        <RouterLink class="db-edit" to="/discover?customize=1"><SlidersHorizontal />定制首页</RouterLink>
+        <FilmLayout v-if="home && uniform && !current && shelves.length" v-model="lineupList" class="home-layout" />
+        <RouterLink class="db-edit" to="/discover?customize=1" aria-label="定制首页" title="定制首页">
+          <SlidersHorizontal aria-hidden="true" />
+        </RouterLink>
       </div>
       <div v-if="!fullLineup" class="db-tabs" aria-label="发现栏目">
         <RouterLink
@@ -334,7 +353,8 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <DiscoverLineup
           v-if="main && current"
-          v-model="homeList"
+          v-model="lineupList"
+          :show-layout="fullLineup || uniform"
           :section="main"
           :lineup="lineup"
           :full="fullLineup"
@@ -360,7 +380,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
                 <DiscoverSectionLink :section="row" /> <small>{{ serverName(row.items[0]) }}</small>
               </h2>
             </div>
-            <FilmCollection v-if="homeList" v-model:selected="selections[row.id]" :items="row.items.slice(0, 3)"
+            <FilmCollection v-if="shelfLists.continue.value" v-model:selected="selections[row.id]" :items="row.items.slice(0, 3)"
               list continuous :summary="resumeSummary" @details="detailFor($event, row.id)" />
             <div v-else class="db-resume">
               <button v-for="f in row.items.slice(0, 3)" :key="f.key" type="button"
@@ -379,11 +399,11 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
               </button>
             </div>
           </section>
-          <FestivalShelf v-else-if="row.id === 'festival'" :section="row" :list="homeList"
+          <FestivalShelf v-else-if="row.id === 'festival'" :section="row" :list="shelfLists.festival.value"
             v-model:selected="selections[row.id]"
             :saved="saved" :busy="!settings || busy || refreshing || !!settings.favorites_error || !!prefError"
             @save="toggle" @details="detailFor($event, row.id)" />
-          <PosterShelf v-else :section="row" :list="homeList" v-model:selected="selections[row.id]"
+          <PosterShelf v-else :section="row" :list="shelfLists[row.id].value" v-model:selected="selections[row.id]"
             :offset="railOffsets.get(row.id)" @leave="railOffsets.set(row.id, $event)"
             @details="detailFor($event, row.id)">
             <RouterLink v-if="row.id === 'trending'" to="/discover?tab=ranking&source=week&kind=MOV" class="link"

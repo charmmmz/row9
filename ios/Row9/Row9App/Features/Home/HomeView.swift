@@ -51,9 +51,9 @@ struct HomeView: View {
     @State private var selectedItem: MediaDetailItem?
     @State private var destination: HomeDestination?
     @State private var customizing = false
-    @AppStorage("discovery.home.posters") private var posters = true
+    @AppStorage("discovery.home.posters") private var legacyPosters = true
     @AppStorage("discovery.home.density") private var density = HomeDensity.standard
-    private var posterDensity: HomeDensity? { posters ? density : nil }
+    private var posters: HomeShelfViews { companion?.homeLayout.posters ?? HomeShelfViews(all: legacyPosters) }
     private var shelves: [HomeShelf] { companion?.homeLayout.layout.visible ?? HomeShelf.allCases }
     private var shouldLoadFavorites: Bool {
         guard let companion, companion.canFavorite, shelves.contains(.saved) else { return false }
@@ -116,7 +116,7 @@ struct HomeView: View {
                 if !forYouStore.lineup.isEmpty || forYouStore.canUndoFeedback {
                     CinemaLineup(store: forYouStore, api: authenticatedImageAPI, baseURL: imageBaseURL,
                                  display: .preview { destination = .lineup(start: $0) }, artwork: lineupArtwork,
-                                 posterDensity: posterDensity, show: openFilm)
+                                 posterDensity: posters.picks ? density : nil, show: openFilm)
                 } else if forYouStore.isLoading {
                     LineupPlaceholder()
                 } else if featuredStore.movie != nil || featuredStore.isLoading {
@@ -167,7 +167,10 @@ struct HomeView: View {
         .foregroundStyle(Cinema.ink)
         .sheet(isPresented: $customizing) {
             if let companion {
-                HomeCustomization(store: companion.homeLayout, sync: companion.canSyncHome, density: $density)
+                HomeCustomization(store: companion.homeLayout, sync: companion.canSyncHome,
+                                  picksTitle: forYouStore.lineup.isEmpty ? "片库精选" : forYouStore.lineupTitle,
+                                  exploreTitle: companion.charts.isEmpty && !usesLegacyExplore ? nil : sectionTitle(.explore),
+                                  density: $density)
             }
         }
         .onChange(of: companion?.tmdbPreferences?.effectiveLanguage) { previous, current in
@@ -227,17 +230,23 @@ struct HomeView: View {
             if let companion {
                 Button { customizing = true } label: {
                     Label("定制首页", systemImage: "slider.horizontal.3")
-                        .font(.subheadline).frame(minHeight: 44)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(companion.permissions == nil && !companion.legacy)
                 .accessibilityIdentifier("home.customize")
             }
-            Button { posters.toggle() } label: {
-                Image(systemName: posters ? "list.bullet" : "square.grid.2x2")
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            if posters.uniform {
+                Button {
+                    if let companion { companion.homeLayout.setPosters(HomeShelfViews(all: !posters.picks)) }
+                    else { legacyPosters.toggle() }
+                } label: {
+                    Image(systemName: posters.picks ? "list.bullet" : "square.grid.2x2")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(posters.picks ? "首页切换到列表" : "首页切换到海报墙")
+                .accessibilityIdentifier("home.layout")
             }
-            .accessibilityLabel(posters ? "首页切换到列表" : "首页切换到海报墙")
-            .accessibilityIdentifier("home.layout")
         }
     }
 
@@ -259,12 +268,13 @@ struct HomeView: View {
     }
 
     @ViewBuilder private func homeShelf(_ shelf: HomeShelf) -> some View {
+        let posterDensity = posters[shelf] ? density : nil
         switch shelf {
         case .resume:
             let items = forYouStore.inProgress
             if !items.isEmpty {
-                if posters {
-                    ContinueRail(items: items, density: density, api: authenticatedImageAPI, baseURL: imageBaseURL,
+                if let posterDensity {
+                    ContinueRail(items: items, density: posterDensity, api: authenticatedImageAPI, baseURL: imageBaseURL,
                                  openAll: { destination = .continueWatching }, show: showDetail)
                 } else {
                     HomeSectionButton(title: shelf.title) { destination = .continueWatching }
@@ -276,7 +286,7 @@ struct HomeView: View {
             }
         case .festival:
             if let festival = forYouStore.festival {
-                if posters {
+                if posterDensity != nil {
                     FestivalShelf(festival: festival, api: authenticatedImageAPI, baseURL: imageBaseURL,
                                   artwork: lineupArtwork, openAll: { destination = .festival(start: $0) },
                                   show: { showDetail($0.resumeDetailItem) })
@@ -291,11 +301,11 @@ struct HomeView: View {
             }
         case .saved:
             if let companion, companion.canFavorite {
-                HomeFavoritesShelf(session: companion, density: posterDensity) { destination = .saved }
+                HomeFavoritesShelf(session: companion, density: posterDensity, artwork: lineupArtwork) { destination = .saved }
             }
         case .recent, .trending, .similar, .rated:
             HomeRecommendationShelf(shelf: shelf, store: forYouStore, api: authenticatedImageAPI,
-                                    baseURL: imageBaseURL, density: posterDensity, show: showDetail)
+                                    baseURL: imageBaseURL, density: posterDensity, artwork: lineupArtwork, show: showDetail)
         }
     }
 
@@ -353,7 +363,7 @@ struct HomeView: View {
     @ViewBuilder private func exploreSection(openAll: (() -> Void)?) -> some View {
         if let companion, let selection = charts.current(in: companion.charts) {
             DiscoveryCharts(session: companion, store: charts, selection: selection,
-                            artwork: lineupArtwork, openAll: openAll, homeDensity: posterDensity)
+                            artwork: lineupArtwork, openAll: openAll, homeDensity: posters.explore ? density : nil)
                 .id(ObjectIdentifier(charts))
         } else if usesLegacyExplore {
             legacyExplore(openAll: openAll).task(id: companion?.tmdbRegion) {
@@ -388,13 +398,13 @@ struct HomeView: View {
                         itemCount: store.items.count
                     ),
                     imageBaseURL: imageBaseURL, api: authenticatedImageAPI, artwork: lineupArtwork,
-                    posterDensity: openAll == nil ? nil : posterDensity,
+                    posterDensity: openAll != nil && posters.explore ? density : nil,
                     onSelect: { showDetail($0.mediaDetailItem) },
                     onLastItemAppear: {
                         Task {
                             await store.loadMore()
                         }
-                    }
+                    }, homePreview: openAll != nil
                 )
                 .id(store.loadedFeedKey)
                 if let errorMessage = store.errorMessage, store.failedLoadingMore {
@@ -822,6 +832,7 @@ struct HomeFilmList: View {
     let onSelect: (HomePosterItem) -> Void
     let onLastItemAppear: () -> Void
     var ranked = true
+    var homePreview = false
 
     @State private var expanded: String?
     @State private var visible = Set<Int>()
@@ -856,11 +867,13 @@ struct HomeFilmList: View {
     }
 
     private var rows: some View {
-        LazyVStack(spacing: 0) {
+        let current = homePreview && !items.contains(where: { $0.exploreKey == expanded })
+            ? items.first?.exploreKey : expanded
+        return LazyVStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.exploreKey) { index, item in
                 LineupPreviewRow(item: .explore(item, source: ratingSource), number: ranked ? index + 1 : nil,
-                                 active: expanded == item.exploreKey,
-                                 followsActive: index > 0 && expanded == items[index - 1].exploreKey,
+                                 active: current == item.exploreKey,
+                                 followsActive: index > 0 && current == items[index - 1].exploreKey,
                                  api: api, baseURL: imageBaseURL,
                                  artwork: artwork, expand: { expanded = item.exploreKey },
                                  open: { onSelect(item) })

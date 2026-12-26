@@ -34,6 +34,29 @@ struct HomeLayout: Codable, Equatable {
     }
 }
 
+// The fixed recommendations and charts have views but never enter the server's shelf order.
+struct HomeShelfViews: Codable, Equatable {
+    var picks: Bool
+    var explore: Bool
+    private var shelves: Set<HomeShelf>
+
+    init(all: Bool = true) {
+        picks = all
+        explore = all
+        shelves = all ? Set(HomeShelf.allCases) : []
+    }
+
+    subscript(_ shelf: HomeShelf) -> Bool {
+        get { shelves.contains(shelf) }
+        set {
+            if newValue { shelves.insert(shelf) }
+            else { shelves.remove(shelf) }
+        }
+    }
+
+    var uniform: Bool { picks == explore && HomeShelf.allCases.allSatisfy { self[$0] == picks } }
+}
+
 enum HomeDensity: String, CaseIterable {
     case spacious, standard, compact
 
@@ -68,6 +91,7 @@ final class HomeLayoutStore {
     private let api: NastoolAPIClient
     private let defaults: UserDefaults
     private(set) var layout = HomeLayout()
+    private(set) var posters: HomeShelfViews
     private(set) var loading = false
     private(set) var saving = false
     private(set) var loadFailed = false
@@ -75,10 +99,22 @@ final class HomeLayoutStore {
     init(api: NastoolAPIClient, defaults: UserDefaults = .standard) {
         self.api = api
         self.defaults = defaults
+        if let key = api.homeLayoutKey, let data = defaults.data(forKey: key + ".posters"),
+           let saved = try? JSONDecoder().decode(HomeShelfViews.self, from: data) {
+            posters = saved
+        } else {
+            posters = HomeShelfViews(all: defaults.object(forKey: "discovery.home.posters") as? Bool ?? true)
+        }
         if let key = api.homeLayoutKey, let data = defaults.data(forKey: key),
            let cached = try? JSONDecoder().decode(HomeLayout.self, from: data), cached.complete {
             layout = cached
         }
+    }
+
+    func setPosters(_ value: HomeShelfViews) {
+        posters = value
+        guard let key = api.homeLayoutKey else { return }
+        defaults.set(try? JSONEncoder().encode(value), forKey: key + ".posters")
     }
 
     private func apply(_ value: HomeLayout) {
@@ -122,6 +158,8 @@ final class HomeLayoutStore {
 struct HomeCustomization: View {
     let store: HomeLayoutStore
     let sync: Bool
+    let picksTitle: String
+    let exploreTitle: String?
     @Binding var density: HomeDensity
     @Environment(\.dismiss) private var dismiss
 
@@ -135,8 +173,9 @@ struct HomeCustomization: View {
                         CinemaLoading("正在读取首页设置")
                     }
                 } else {
-                    HomeLayoutEditor(store: store, sync: sync, density: $density,
-                                     draft: store.layout, draftDensity: density)
+                    HomeLayoutEditor(store: store, sync: sync, picksTitle: picksTitle, exploreTitle: exploreTitle,
+                                     density: $density, draft: store.layout, draftDensity: density,
+                                     draftPosters: store.posters)
                 }
             }
             .navigationTitle("定制首页")
@@ -158,20 +197,22 @@ struct HomeCustomization: View {
 private struct HomeLayoutEditor: View {
     let store: HomeLayoutStore
     let sync: Bool
+    let picksTitle: String
+    let exploreTitle: String?
     @Binding var density: HomeDensity
     @State var draft: HomeLayout
     @State var draftDensity: HomeDensity
+    @State var draftPosters: HomeShelfViews
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Form {
             Section {
+                HomeLayoutRow(title: picksTitle, posters: $draftPosters.picks) { EmptyView() }
                 ForEach(draft.order, id: \.self) { shelf in
-                    HStack(spacing: 0) {
-                        let hidden = draft.hidden.contains(shelf)
-                        Text(shelf.title).foregroundStyle(hidden ? .secondary : .primary)
-                        Spacer(minLength: 4)
+                    let hidden = draft.hidden.contains(shelf)
+                    HomeLayoutRow(title: shelf.title, hidden: hidden, posters: $draftPosters[shelf]) {
                         moveButton(shelf, up: true)
                         moveButton(shelf, up: false)
                         Button {
@@ -181,10 +222,13 @@ private struct HomeLayoutEditor: View {
                                 .frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .accessibilityLabel((hidden ? "显示" : "隐藏") + shelf.title)
-                    }.buttonStyle(.borderless)
+                    }
+                }
+                if let exploreTitle {
+                    HomeLayoutRow(title: exploreTitle, posters: $draftPosters.explore) { EmptyView() }
                 }
             } header: {
-                LabeledContent("首页栏目", value: sync ? "同账号同步" : "仅本机")
+                LabeledContent("首页栏目", value: sync ? "仅同步顺序和显隐" : "仅本机")
             }
             Section {
                 Picker("海报密度", selection: $draftDensity) {
@@ -193,11 +237,12 @@ private struct HomeLayoutEditor: View {
                     }
                 }.pickerStyle(.segmented)
             } header: {
-                LabeledContent("海报密度", value: "仅本机")
+                Text("海报密度")
             }
             Button("恢复默认") {
                 draft = HomeLayout()
                 draftDensity = .standard
+                draftPosters = HomeShelfViews()
             }
         }
         .disabled(store.saving)
@@ -224,6 +269,7 @@ private struct HomeLayoutEditor: View {
                 try await store.save(draft, sync: sync)
             }
             density = draftDensity
+            store.setPosters(draftPosters)
             dismiss()
         } catch { failed = true }
     }
@@ -235,5 +281,54 @@ private struct HomeLayoutEditor: View {
         }
         .accessibilityLabel((up ? "上移" : "下移") + shelf.title)
         .disabled(shelf == (up ? draft.order.first : draft.order.last))
+    }
+}
+
+struct HomeLayoutRow<Actions: View>: View {
+    let title: String
+    var hidden = false
+    @Binding var posters: Bool
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                name.fixedSize()
+                Spacer(minLength: 6)
+                HStack(spacing: 0) {
+                    picker
+                    actions()
+                }
+                // Align the picker even on fixed rows without move and visibility actions.
+                .frame(minWidth: 88 + 3 * 44, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                name
+                HStack(spacing: 0) {
+                    picker
+                    Spacer(minLength: 0)
+                    actions()
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+    }
+
+    private var name: some View {
+        Text(title).foregroundStyle(hidden ? .secondary : .primary)
+    }
+
+    private var picker: some View {
+        Picker(title + "浏览方式", selection: $posters) {
+            Label("海报墙", systemImage: "square.grid.2x2").tag(true)
+            Label("列表", systemImage: "list.bullet").tag(false)
+        }
+        .labelStyle(.iconOnly)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 88)
+        .accessibilityLabel(title + "浏览方式")
+        .accessibilityValue(posters ? "海报墙" : "列表")
     }
 }
