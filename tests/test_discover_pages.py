@@ -335,8 +335,19 @@ class DiscoveryPagesTest(TestCase):
             self.assertEqual(fetch.call_args.args[0]["params"]["watch_region"], "ES")
             self.web.user.id = 0
             self.assertIn("trakt-watched", [o["id"] for o in phone("capabilities").json["charts"]])
-            self.assertEqual(phone(path + "source=trakt-watched&kind=TV").status_code, 200)
+            fetch.return_value = {"code": 0, "Items": [
+                {"id": 12, "orgid": 731, "title": "Show", "type": "TV", "vote": 8},
+                {"id": 31, "orgid": "7/ratings", "title": "Bad ID", "type": "TV", "vote": 7},
+                {"id": 32, "title": "No ID", "type": "TV", "vote": 6}
+            ]}
+            response = phone(path + "source=trakt-watched&kind=TV")
+            self.assertEqual(response.status_code, 200)
             self.assertEqual(fetch.call_args.args[0]["chart"], "watched")
+            self.assertEqual(response.json["items"][0]["key"], "TV:12")
+            self.assertEqual([i["rating"].get("trakt_id") for i in response.json["items"]], ["731", None, None])
+            self.assertNotIn("trakt_id", phone(path + "source=week&kind=TV").json["items"][0]["rating"])
+            self.web.login()
+            self.assertNotIn("trakt_id", self.get("browse?source=trakt-watched&kind=TV").json["items"][0]["rating"])
 
     @patch.object(discover_pages, "WebAction")
     def test_chart_catalog_and_permissions_share_the_same_allowlist(self, action):

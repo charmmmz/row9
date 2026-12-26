@@ -78,12 +78,25 @@ struct RatingDestination {
         webURL = url
         let source = HomeRatingLogo.normalizedSource(for: badge.source.nilIfEmpty ?? badge.label)
         appURL = scheme == "https" && parts.user == nil && parts.password == nil && parts.port == nil
-            ? Self.universalLink(source: source, host: host, path: parts.percentEncodedPath) : nil
+            ? Self.universalLink(source: source, host: host, parts: parts, traktID: badge.traktID) : nil
     }
 
     // Match only title pages. Keep query parameters and fragments on the original web link.
-    private static func universalLink(source: String, host: String, path: String) -> URL? {
+    private static func universalLink(source: String, host: String, parts: URLComponents, traktID: String?) -> URL? {
+        let path = parts.percentEncodedPath
         switch (source, host) {
+        case ("trakt", "trakt.tv"), ("trakt", "app.trakt.tv"):
+            // The app associates app.trakt.tv title pages, not the TMDB search web fallback.
+            if let title = path.wholeMatch(of: /\/(movies|shows)\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?/) {
+                return URL(string: "https://app.trakt.tv/\(title.1)/\(title.2)")
+            }
+            guard host == "trakt.tv", path.wholeMatch(of: /\/search\/tmdb\/[1-9][0-9]{0,15}/) != nil,
+                  let traktID, traktID.wholeMatch(of: /[1-9][0-9]{0,15}/) != nil else { return nil }
+            switch parts.percentEncodedQuery {
+            case "id_type=movie": return URL(string: "https://app.trakt.tv/movies/\(traktID)")
+            case "id_type=show": return URL(string: "https://app.trakt.tv/shows/\(traktID)")
+            default: return nil
+            }
         case ("douban", "movie.douban.com"):
             guard let match = path.wholeMatch(of: /\/subject\/([1-9][0-9]{0,15})\/?/) else { return nil }
             // www.douban.com/apple-app-site-association registers /doubanapp/dispatch*.

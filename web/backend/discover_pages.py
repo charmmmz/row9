@@ -233,7 +233,7 @@ def _update(db, owner, revision, data, profiles, favorites):
         return {"msg": "无效的操作"}, 400
 
 
-def _card(row, source, fallback):
+def _card(row, source, fallback, *, native=False):
     if not row.get("title"):
         return None
     provider = SOURCES[source].provider
@@ -255,6 +255,10 @@ def _card(row, source, fallback):
         card["event_id"] = row["event_id"]
     if row.get("vote"):
         card["rating"] = {"label": label, "display": str(row["vote"])}
+        if native and provider == "trakt":
+            trakt_id = str(row.get("orgid") or "")
+            if re.fullmatch(r"[1-9][0-9]{0,15}", trakt_id):
+                card["rating"]["trakt_id"] = trakt_id
     return card
 
 
@@ -481,8 +485,8 @@ def register(ui, access):
         page = _number("page", 1)
         region = request.args.get("region", g.tmdb_region)
         # Native discovery also accepts the device's two-letter region, as in mobile/home.
-        native_region = (chart.regional and request.endpoint == "ui.companion_discovery_browse"
-                         and re.fullmatch(r"[A-Z]{2}", region))
+        native = request.endpoint == "ui.companion_discovery_browse"
+        native_region = chart.regional and native and re.fullmatch(r"[A-Z]{2}", region)
         days = _number("days", 45)
         weekday = _number("weekday", 0)
         if (kind not in chart.kinds or not 1 <= page <= 500
@@ -493,7 +497,8 @@ def register(ui, access):
             result = _browse(source, kind, page, region, days, weekday)
             if result.get("code") != 0:
                 return {"msg": "来源暂时不可用"}, 503
-            items = [_card(row, source, "TV" if kind == "TV" else "MOV") for row in result.get("Items") or []]
+            items = [_card(row, source, "TV" if kind == "TV" else "MOV", native=native)
+                     for row in result.get("Items") or []]
             items = [item for item in items if item]
             if source == "upcoming":
                 items.sort(key=lambda t: t.get("event_date", ""))

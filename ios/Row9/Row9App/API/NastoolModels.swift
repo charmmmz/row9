@@ -1463,6 +1463,7 @@ struct HomeMediaRating: Decodable, Equatable, Hashable {
     let maxValue: Double?
     let displayText: String
     let url: URL?
+    var traktID: String?
 
     enum CodingKeys: String, CodingKey {
         case source
@@ -1471,6 +1472,7 @@ struct HomeMediaRating: Decodable, Equatable, Hashable {
         case maxValue = "max"
         case displayText = "display"
         case url
+        case traktID = "trakt_id"
     }
 
     init(
@@ -1499,6 +1501,7 @@ struct HomeMediaRating: Decodable, Equatable, Hashable {
             ?? HomeMediaRating.defaultDisplayText(for: value)
             ?? ""
         url = HomeMediaRating.ratingURL(from: try container.decodeFlexibleStringIfPresent(forKey: .url))
+        traktID = try? container.decodeFlexibleStringIfPresent(forKey: .traktID)
     }
 
     private static func defaultDisplayText(for value: Double?) -> String? {
@@ -1542,6 +1545,7 @@ struct HomePosterItem: Decodable, Equatable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id
         case tmdbID = "tmdbid"
+        case originalID = "orgid"
         case title
         case type
         case mediaType = "media_type"
@@ -1594,7 +1598,14 @@ struct HomePosterItem: Decodable, Equatable, Hashable, Identifiable {
         mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
         year = try container.decodeFlexibleStringIfPresent(forKey: .year)
         voteText = try container.decodeFlexibleStringIfPresent(forKey: .vote)
-        ratings = try container.decodeIfPresent([HomeMediaRating].self, forKey: .ratings) ?? []
+        var scores = try container.decodeIfPresent([HomeMediaRating].self, forKey: .ratings) ?? []
+        // Legacy mobile/home carries Trakt's ID on the card. Older servers may copy the TMDB ID here.
+        if let index = scores.firstIndex(where: { $0.visibleSource == "trakt" }), scores[index].traktID == nil,
+           let original = try? container.decodeFlexibleStringIfPresent(forKey: .originalID),
+           original != tmdbID, original != id {
+            scores[index].traktID = original
+        }
+        ratings = scores
         posterPath = try container.decodeIfPresent(String.self, forKey: .posterPath)
         backdropPath = try container.decodeIfPresent(String.self, forKey: .backdropPath)
         overview = try container.decodeIfPresent(String.self, forKey: .overview)

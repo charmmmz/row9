@@ -939,6 +939,7 @@ struct HomeDetailRatingBadge: Equatable, Hashable, Identifiable {
     let displayText: String
     let logoAssetName: String?
     let url: URL?
+    var traktID: String?
 
     var id: String { "\(source)-\(title)" }
     var isWordmark: Bool { logoAssetName == "rating-imdb" }
@@ -1156,7 +1157,8 @@ enum HomeDetailRating {
                 title: title,
                 displayText: displayText,
                 logoAssetName: HomeRatingLogo.assetName(for: key),
-                url: rating.url ?? fallbackURL(rating)
+                url: rating.url ?? fallbackURL(rating),
+                traktID: rating.url == nil ? rating.traktID : nil
             )
         }
         if !explicitBadges.isEmpty {

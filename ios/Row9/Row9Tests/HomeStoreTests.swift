@@ -1640,6 +1640,54 @@ final class RatingDestinationTests: XCTestCase {
         XCTAssertEqual(attempts, ["https://www.douban.com/doubanapp/dispatch/movie/1292052", original])
     }
 
+    func testTraktChartUsesProviderIDAndPreservesOriginalSearchFallback() async throws {
+        for (kind, path, query) in [("MOV", "movies", "movie"), ("TV", "shows", "show")] {
+            let data = Data("""
+            {"key":"\(kind):12","tmdbid":"12","title":"Example","type":"\(kind)",
+             "rating":{"label":"Trakt","display":"8.1","trakt_id":"731"}}
+            """.utf8)
+            let film = try JSONDecoder().decode(CompanionFilm.self, from: data)
+            let scores = FilmDetailScores(film: film, home: nil, vote: 7, douban: nil, external: [])
+            let badge = try XCTUnwrap(scores.primary.first { $0.label == "Trakt" })
+            let route = try XCTUnwrap(RatingDestination(badge))
+            for installed in [true, false] {
+                var attempts: [String] = []
+                await route.open { url in
+                    attempts.append(url.absoluteString)
+                    return installed
+                } openWeb: { attempts.append($0.absoluteString) }
+                let app = "https://app.trakt.tv/\(path)/731"
+                let web = "https://trakt.tv/search/tmdb/12?id_type=\(query)"
+                XCTAssertEqual(attempts, installed ? [app] : [app, web])
+            }
+        }
+    }
+
+    func testTraktRecommendationSurvivesLoadingDetailsWithoutGuessingFromTMDB() throws {
+        for original in [731, 12, 0] {
+            let data = Data("""
+            {"id":12,"orgid":\(original),"tmdbid":12,"title":"Show","type":"TV",
+             "ratings":[{"source":"trakt","display":"8.1"}]}
+            """.utf8)
+            let card = try JSONDecoder().decode(HomePosterItem.self, from: data)
+            let route = try XCTUnwrap(HomeDetailRating.badges(for: card).first.flatMap(RatingDestination.init))
+            XCTAssertEqual(route.appURL?.absoluteString, original == 731 ? "https://app.trakt.tv/shows/731" : nil)
+            guard original == 731 else { continue }
+            let detail = HomeMediaDetail(tmdbID: "12", ratings: [.init(source: "tmdb", label: "TMDB", displayText: "7")])
+            let merged = card.mediaDetailItem.merged(with: detail)
+            let badge = try XCTUnwrap(HomeDetailRating.badges(for: merged).first { $0.source == "trakt" })
+            XCTAssertEqual(RatingDestination(badge)?.appURL, route.appURL)
+        }
+    }
+
+    func testTraktDirectTitleLinksUseTheAssociatedAppDomain() throws {
+        let film = try XCTUnwrap(destination("Trakt", "https://trakt.tv/movies/tron-legacy-2010/?ref=share"))
+        XCTAssertEqual(film.appURL?.absoluteString, "https://app.trakt.tv/movies/tron-legacy-2010")
+        XCTAssertEqual(film.webURL.absoluteString, "https://trakt.tv/movies/tron-legacy-2010/?ref=share")
+        let tv = try XCTUnwrap(destination("trakt", "https://app.trakt.tv/shows/hacks-2021"))
+        XCTAssertEqual(tv.appURL, tv.webURL)
+    }
+
     func testOtherAssociatedSitesUseTheirOwnDetailPages() throws {
         for (source, link) in [
             ("IMDb", "https://www.imdb.com/title/tt0111161/"),
@@ -1670,6 +1718,11 @@ final class RatingDestinationTests: XCTestCase {
             ("letterboxd", "https://letterboxd.com/film/man-on-fire/reviews/"),
             ("rotten_tomatoes", "https://www.rottentomatoes.com/"),
             ("trakt", "https://trakt.tv/search/tmdb/278?id_type=movie"),
+            ("trakt", "https://app.trakt.tv/shows/hacks-2021/seasons/4"),
+            ("trakt", "https://app.trakt.tv/movies/"),
+            ("trakt", "https://app.trakt.tv.example.org/movies/731"),
+            ("trakt", "https://trakt.tv/movies/73%2F1"),
+            ("tmdb", "https://trakt.tv/movies/731"),
             ("tmdb", "https://www.themoviedb.org/movie/278"),
             ("unknown", "https://movie.douban.com/subject/1292052/")
         ] {

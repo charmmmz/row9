@@ -146,6 +146,7 @@ class RecommendationServiceTest(TestCase):
         self.assertTrue(result["more"])
         item = result["Items"][0]
         self.assertEqual((item["source"], item["tmdbid"], item["fav"]), ("trakt", 10, "exists-10"))
+        self.assertIsNone(item.get("orgid"))  # Missing Trakt IDs must never be replaced by TMDB IDs.
         self.assertTrue(item["image"].endswith("poster-10.jpg"))
 
     def test_search_reports_library_state_even_for_subscribed_titles(self):

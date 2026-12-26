@@ -269,7 +269,8 @@ class RecommendationService:
             card["tmdbid"] = int(card.get("id"))
         if card.get("tmdb_id") and not card.get("tmdbid"):
             card["tmdbid"] = card.get("tmdb_id")
-        if not card.get("orgid"):
+        # Trakt's id/source_id is a TMDB ID. Only orgid from the provider identifies a Trakt title.
+        if source != "trakt" and not card.get("orgid"):
             card["orgid"] = source_id
         card["year"] = str(card.get("year") or "")
         ensure_card_ratings(card=card, default_source=source)

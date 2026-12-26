@@ -85,7 +85,13 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
     }
 
     func merged(with detail: HomeMediaDetail) -> MediaDetailItem {
-        MediaDetailItem(
+        var scores = detail.ratings.isEmpty ? ratings : detail.ratings
+        // The lazy TMDB detail response doesn't carry the recommendation's Trakt rating.
+        if detail.tmdbID == tmdbID, !scores.contains(where: { $0.visibleSource == "trakt" }),
+           let trakt = ratings.first(where: { $0.visibleSource == "trakt" && $0.traktID != nil }) {
+            scores.append(trakt)
+        }
+        return MediaDetailItem(
             tmdbID: detail.tmdbID.nilIfEmpty ?? tmdbID,
             mediaType: mediaType,
             title: detail.title?.nilIfEmpty ?? title,
@@ -94,7 +100,7 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
             backdropPath: detail.backdropPath?.nilIfEmpty ?? backdropPath,
             overview: detail.overview?.nilIfEmpty ?? overview,
             voteText: detail.voteText?.nilIfEmpty ?? voteText,
-            ratings: detail.ratings.isEmpty ? ratings : detail.ratings,
+            ratings: scores,
             isFavorite: detail.isFavorite ?? isFavorite,
             rssID: detail.rssID ?? rssID, libraryItemID: libraryItemID, libraryServer: libraryServer,
             libraryURL: libraryURL, inProgress: inProgress
