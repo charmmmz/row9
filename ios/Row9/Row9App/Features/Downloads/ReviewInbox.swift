@@ -78,6 +78,7 @@ final class ReviewInbox {
     }
 }
 
+#if os(iOS)
 struct ReviewFileSheet: View {
     let file: ReviewFile
     let baseURL: URL?
@@ -120,3 +121,4 @@ struct ReviewFileSheet: View {
         return components.url
     }
 }
+#endif

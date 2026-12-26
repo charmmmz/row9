@@ -155,6 +155,7 @@ final class HomeLayoutStore {
     }
 }
 
+#if os(iOS)
 struct HomeCustomization: View {
     let store: HomeLayoutStore
     let sync: Bool
@@ -332,3 +333,4 @@ struct HomeLayoutRow<Actions: View>: View {
         .accessibilityValue(posters ? "海报墙" : "列表")
     }
 }
+#endif

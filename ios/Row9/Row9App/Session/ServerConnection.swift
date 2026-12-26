@@ -73,6 +73,7 @@ extension Error {
     }
 }
 
+#if os(iOS)
 struct ServerUnavailableView: View {
     let issue: ServerConnectionIssue
     @Environment(CompanionSession.self) private var companion
@@ -199,3 +200,4 @@ struct ServerNotice: View {
         .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 14))
     }
 }
+#endif

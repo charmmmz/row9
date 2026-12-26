@@ -76,6 +76,7 @@ enum ShelfSort: String, CaseIterable {
     }
 }
 
+#if os(iOS)
 struct FilmBrowser: View {
     let session: CompanionSession
     let library: Bool
@@ -357,6 +358,7 @@ struct FilmBrowser: View {
         }
     }
 }
+#endif
 
 extension CompanionSession {
     func filmPage(_ term: String, library: Bool, page: Int, filters: [String: String] = [:]) async throws -> CompanionPage {
@@ -368,6 +370,7 @@ extension CompanionSession {
     }
 }
 
+#if os(iOS)
 @MainActor @Observable
 private final class FilmResults {
     var items: [CompanionFilm] = []
@@ -403,3 +406,4 @@ struct ResourceWorkspace: View {
         }
     }
 }
+#endif

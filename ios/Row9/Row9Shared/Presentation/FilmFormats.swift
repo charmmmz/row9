@@ -240,8 +240,12 @@ struct FilmListFormats: View {
     var singleLine = false
     var constrained = false
     private var scale: CGFloat {
+        #if os(tvOS)
+        return detail ? 23 : 19
+        #else
         if constrained { return min(markSize, 9.3) }
         return min(detail ? markSize * 1.25 : markSize, detail ? 17 : 14)
+        #endif
     }
     private var cap: CGFloat { scale * (FilmMarkMetrics.shared?.list.capHeight ?? 1) }
     private var height: CGFloat {

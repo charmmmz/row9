@@ -10,6 +10,7 @@
   <a href="docker/readme.md">Docker 部署</a> ·
   <a href="frontend/README.md">Web 使用指南</a> ·
   <a href="#iphone-和-ipad">iPhone 和 iPad</a> ·
+  <a href="#apple-tv">Apple TV</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
@@ -67,6 +68,10 @@ docker run -d --name row9 \
 点开[「推荐分」](docs/images/screenshots/row9-phone-score.webp)，可以把库内版本和最多两个候选放在一起比较。以《星际穿越》为例，库里的 1080p 版带 DTS 5.1 音轨，占 12.6 GB。候选的 4K 版带 TrueHD Atmos 音轨，占 67.8 GB。
 
 [iPad 界面](docs/images/screenshots/row9-pad-home.webp) · [构建说明](docs/ios-testflight.md) · [隐私说明](docs/ios-privacy.md)
+
+## Apple TV
+
+[Row 9 电视客户端](ios/Row9TV)支持 tvOS 17 及以上版本，目前可用 Xcode 自行构建。用遥控器搜索资源、比较版本、确认下载和查看入库进度。日历可直接进入单集。片库里选定文件后可以搜索字幕、另存并查看校准结果。已入库的作品还可在 Infuse 中打开，多版本由你在 Infuse 中选择。
 
 ## 版本沿革
 

@@ -1,0 +1,344 @@
+import SwiftUI
+
+@main
+struct Row9TVApp: App {
+    @State private var session: SessionStore
+    @State private var restored = false
+
+    init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        var keychain: any CredentialStore = KeychainStore(service: "com.charm.row9.tv")
+        #if DEBUG && targetEnvironment(simulator)
+        if TVFixture.enabled {
+            configuration.protocolClasses = [TVFixture.self]
+            keychain = VolatileCredentialStore()
+        }
+        #endif
+        let transport = URLSession(configuration: configuration, delegate: Row9RedirectPolicy.shared, delegateQueue: nil)
+        _session = State(initialValue: SessionStore(credentialStore: keychain, session: transport) { url, user, password, remember in
+            let response = try await NastoolAPIClient(baseURL: url, session: transport)
+                .login(username: user, password: password, remember: remember)
+            guard !response.data.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NastoolAPIError.invalidResponse
+            }
+            // A shared TV only keeps the user's session, never a fallback server API key.
+            let personal = LoginSession(token: response.data.token, refreshToken: response.data.refreshToken,
+                                        expiresIn: response.data.expiresIn, apiKey: "", user: response.data.user)
+            return LoginResponse(code: response.code, success: response.success, message: response.message, data: personal)
+        })
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if !restored {
+                    CinemaLoading("正在连接")
+                } else if let api = session.apiClient {
+                    TVWorkspace(api: api).id(session.workspaceID)
+                } else {
+                    TVLogin()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Cinema.paper.ignoresSafeArea())
+            .preferredColorScheme(.dark)
+            .tint(Cinema.accent)
+            .environment(session)
+            .task {
+                guard !restored else { return }
+                do { try session.restore() } catch { session.errorMessage = "无法读取已保存的登录信息。" }
+                #if DEBUG && targetEnvironment(simulator)
+                if TVFixture.enabled, ProcessInfo.processInfo.environment["ROW9_TV_MANUAL_LOGIN"] != "1",
+                   let url = URL(string: "https://row9.invalid") {
+                    await session.login(serverURL: url, username: "模拟器", password: "fixture", remember: false)
+                }
+                #endif
+                restored = true
+            }
+        }
+    }
+}
+
+struct TVLogin: View {
+    @Environment(SessionStore.self) private var session
+    @State private var discovery = ServerDiscovery()
+    @State private var address = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var remember = true
+    @State private var scan = 0
+    @State private var check: NearbyServer?
+    @State private var note: String?
+    @FocusState private var addressFocus: Bool
+
+    private var url: URL? { ServerAddress.parse(address) }
+
+    var body: some View {
+        HStack(spacing: 100) {
+            VStack(alignment: .leading, spacing: 35) {
+                TVBrand(width: 280)
+                Text("连接你的服务器").font(Cinema.heading(58))
+                Text("选择局域网内的 Row 9，或输入完整地址。\n下载和整理都在服务器上进行。")
+                    .foregroundStyle(Cinema.quiet)
+                if discovery.searching {
+                    CinemaLoading("正在查找附近的服务器")
+                } else {
+                    ForEach(discovery.nearby.prefix(3)) { server in
+                        Button {
+                            address = server.local.absoluteString
+                            password = ""
+                            check = server
+                        } label: {
+                            Label(filmLine(server.name, server.local.host), systemImage: "externaldrive.connected.to.line.below")
+                                .lineLimit(1)
+                        }
+                    }
+                    if let problem = discovery.problem { Text(problem).font(.caption) }
+                    Button("重新查找", systemImage: "arrow.clockwise") { scan += 1 }
+                }
+                if let server = check, let preferred = server.preferred {
+                    Button("改用 \(ServerAddress.label(preferred))") {
+                        Task {
+                            let matches = await server.matchesPreferred()
+                            guard check?.id == server.id, url == server.local else { return }
+                            if matches { address = preferred.absoluteString }
+                            else { note = "无法核对服务器地址，请确认后手动输入。" }
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .frame(width: 700, alignment: .leading)
+            VStack(alignment: .leading, spacing: 32) {
+                Text("个人账号").font(Cinema.heading(45))
+                TextField("https://服务器地址", text: $address)
+                    .keyboardType(.URL).textContentType(.URL).accessibilityIdentifier("address")
+                    .focused($addressFocus)
+                    .onChange(of: address) {
+                        password = ""
+                        note = nil
+                        if check?.local != url { check = nil }
+                    }
+                TextField("用户名", text: $username).textContentType(.username).accessibilityIdentifier("username")
+                SecureField("密码", text: $password).textContentType(.password).accessibilityIdentifier("password")
+                Toggle("在这台 Apple TV 上保持登录", isOn: $remember)
+                if let error = note ?? session.errorMessage {
+                    Text(error).foregroundStyle(Cinema.accent)
+                } else if url?.scheme == "http" {
+                    Text("当前连接未加密，仅在可信局域网中使用。").foregroundStyle(Cinema.accent)
+                }
+                Button(session.isLoading ? "登录中…" : "登录") {
+                    guard let url else { note = "请输入有效的服务器地址。"; return }
+                    note = nil
+                    Task {
+                        await session.login(serverURL: url, username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            password: password, remember: remember)
+                    }
+                }
+                .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                          password.isEmpty || address.isEmpty || session.isLoading)
+                .accessibilityIdentifier("login")
+            }
+            .frame(width: 730)
+            .disabled(session.isLoading)
+        }
+        .padding(.vertical, 75)
+        .task(id: scan) { await discovery.browse() }
+        .onAppear {
+            let hint = session.loginHint
+            address = hint?.serverURL.absoluteString ?? session.servers.first?.url.absoluteString ?? ""
+            username = hint?.username ?? session.servers.first?.username ?? ""
+            remember = hint?.remember ?? true
+            addressFocus = address.isEmpty
+        }
+    }
+}
+
+enum TVTab: String, Identifiable, CaseIterable {
+    case home = "发现", search = "搜索", calendar = "日历", library = "片库", activity = "动态"
+    var id: Self { self }
+    var icon: String {
+        switch self {
+        case .home: "safari"
+        case .search: "magnifyingglass"
+        case .calendar: "calendar"
+        case .library: "books.vertical"
+        case .activity: "arrow.down.circle"
+        }
+    }
+
+    @MainActor static func available(in session: CompanionSession) -> [Self] {
+        allCases.filter {
+            switch $0 {
+            case .home: session.can("探索")
+            case .search: session.can("资源搜索") || (session.unifiedSearch && session.can("我的媒体库"))
+            case .calendar: session.calendarSnapshot
+            case .library: session.can("我的媒体库")
+            case .activity: session.hasInbox
+            }
+        }
+    }
+}
+
+struct TVRoute: Hashable {
+    enum Screen {
+        case detail(CompanionFilm, episode: Int? = nil, filters: ShelfFilters? = nil)
+        case versions(VersionEntry)
+        case confirm(DownloadPlan)
+        case subtitles(SubtitleTarget, String, String)
+        case player(TVPlayerTarget)
+        case account
+    }
+    let id = UUID()
+    let screen: Screen
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+@MainActor @Observable
+final class TVNavigation {
+    let artwork = TVArtworkCache()
+    var tab: TVTab = .home
+    var path: [TVRoute] = []
+    var taskID: Int?
+
+    func push(_ screen: TVRoute.Screen) { path.append(TVRoute(screen: screen)) }
+
+    func activity(_ id: Int? = nil) {
+        taskID = id
+        tab = .activity
+        path = []
+    }
+}
+
+struct TVWorkspace: View {
+    @Environment(SessionStore.self) private var account
+    @Environment(\.scenePhase) private var phase
+    @State private var session: CompanionSession
+    @State private var nav = TVNavigation()
+    @State private var activity = TVActivityStore()
+    @State private var connecting = true
+    @State private var logoutError: String?
+    @FocusState private var focused: TVTab?
+
+    init(api: NastoolAPIClient) {
+        _session = State(initialValue: CompanionSession(api: api))
+    }
+
+    private var tabs: [TVTab] { TVTab.available(in: session) }
+
+    var body: some View {
+        NavigationStack(path: $nav.path) {
+            VStack(spacing: 32) {
+                header
+                Group {
+                    if connecting { CinemaLoading("正在读取账号权限") }
+                    else if tabs.isEmpty {
+                        VStack(spacing: 36) {
+                            Text(session.connectionError ?? (session.legacy ? "请更新 Row 9 服务器。" : "当前账号没有可用的页面。"))
+                            Button("重新连接") { Task { await connect() } }
+                        }
+                    } else {
+                        switch nav.tab {
+                        case .home: TVHome(session: session)
+                        case .search: TVSearch(session: session, username: account.credentials?.username ?? "")
+                        case .calendar: TVCalendar(session: session)
+                        case .library: TVLibrary()
+                        case .activity: TVActivity()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .tvPage()
+            .navigationDestination(for: TVRoute.self) { route in
+                Group {
+                    switch route.screen {
+                    case let .detail(film, episode, filters): TVDetail(film: film, episode: episode, filters: filters)
+                    case .versions(let entry): TVVersions(session: session, entry: entry)
+                    case .confirm(let plan): TVConfirmation(plan: plan)
+                    case let .subtitles(target, title, file):
+                        TVSubtitles(session: session, target: target, title: title, file: file)
+                    case .player(let target): TVPlayer(target: target)
+                    case .account: accountPage
+                    }
+                }
+                .tvPage()
+            }
+        }
+        .environment(nav).environment(session).environment(activity)
+        .onChange(of: connecting) {
+            if !connecting { focused = tabs.first }
+        }
+        .task { await connect() }
+        .task(id: phase == .active && !connecting && session.hasInbox) {
+            guard phase == .active, !connecting, session.hasInbox else { return }
+            await activity.monitor(session)
+        }
+    }
+
+    private func connect() async {
+        connecting = true
+        await session.connect()
+        guard !Task.isCancelled else { return }
+        nav.tab = tabs.first ?? .home
+        connecting = false
+    }
+
+    private var header: some View {
+        HStack(spacing: 26) {
+            TVBrand(width: 204)
+            Spacer()
+            HStack(spacing: 10) {
+                ForEach(tabs) { tab in
+                    Button {
+                        nav.tab = tab
+                    } label: {
+                        Label(tab.rawValue, systemImage: tab.icon).font(.system(size: 29, weight: .medium))
+                    }
+                    .buttonStyle(TVButton(selected: tab == nav.tab))
+                    .focused($focused, equals: tab)
+                    .accessibilityIdentifier("tab." + tab.rawValue)
+                }
+            }
+            .padding(7).background(Cinema.surface, in: .capsule)
+            .focusSection()
+            Spacer()
+            HStack(spacing: 24) {
+                if session.can("下载管理"), session.activityTools {
+                    Button { nav.activity() } label: {
+                        ZStack {
+                            Circle().stroke(Cinema.line, lineWidth: 5)
+                            Circle().trim(from: 0, to: activity.progress).stroke(Cinema.accent, lineWidth: 5)
+                                .rotationEffect(.degrees(-90))
+                            Text("\(activity.queue.entries.count)").font(.system(size: 24)).monospacedDigit()
+                        }.frame(width: 54, height: 54)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("下载队列，\(activity.queue.entries.count) 个任务")
+                }
+                Button("账号", systemImage: "person.crop.circle") { nav.push(.account) }
+                    .labelStyle(.iconOnly).buttonStyle(TVButton())
+                    .disabled(connecting)
+                    .accessibilityIdentifier("account")
+            }.frame(width: 204, alignment: .trailing)
+        }.frame(height: 90)
+    }
+
+    private var accountPage: some View {
+        VStack(alignment: .leading, spacing: 36) {
+            TVBrand(width: 240)
+            Text("连接与账号").font(Cinema.heading(54))
+            Text(account.credentials?.username ?? "")
+            Text(ServerAddress.label(session.api.baseURL)).foregroundStyle(Cinema.quiet)
+            if let logoutError { Text(logoutError).foregroundStyle(Cinema.accent) }
+            Button("退出登录", role: .destructive) {
+                do { try account.logout() } catch { logoutError = "无法移除登录信息，请重试。" }
+            }.accessibilityIdentifier("logout")
+            Button("返回") { nav.path.removeLast() }
+        }
+    }
+}

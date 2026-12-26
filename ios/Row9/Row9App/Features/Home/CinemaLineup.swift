@@ -38,6 +38,7 @@ extension ForYouItem {
     }
 }
 
+#if os(iOS)
 struct LineupSelection {
     static let previewCount = 5
     let visible: ArraySlice<ForYouItem>
@@ -633,3 +634,4 @@ struct ContinueRail: View {
         }
     }
 }
+#endif

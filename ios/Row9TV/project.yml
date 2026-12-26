@@ -1,0 +1,106 @@
+name: Row9TV
+options:
+  deploymentTarget:
+    tvOS: "17.0"
+  createIntermediateGroups: false
+  bundleIdPrefix: com.charm
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.1.0"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: 3MSS7DJGVR
+targets:
+  Row9TV:
+    type: application
+    platform: tvOS
+    sources:
+      - path: TV
+      - path: TestSupport
+      - path: ../Row9/Row9App
+        name: Shared client
+        includes:
+          - API/NastoolAPIClient.swift
+          - API/NastoolModels.swift
+          - Cinema.swift
+          - Features/Companion/ActivityQueue.swift
+          - Features/Companion/CompanionModels.swift
+          - Features/Companion/DownloadReview.swift
+          - Features/Companion/FilmBrowser.swift
+          - Features/Companion/FilmFavorites.swift
+          - Features/Companion/FilmEpisodes.swift
+          - Features/Companion/FilmSummary.swift
+          - Features/Companion/FilmTracks.swift
+          - Features/Companion/WatchLater.swift
+          - Features/Downloads/ReviewInbox.swift
+          - Features/Home/CinemaLineup.swift
+          - Features/Home/DiscoveryCharts.swift
+          - Features/Home/FilmEditions.swift
+          - Features/Home/HomeLayout.swift
+          - Features/Home/HomeStore.swift
+          - Features/Home/HomeView.swift
+          - Features/Home/SmartFraming.swift
+          - Features/Home/WeeklyFestival.swift
+          - Features/Playback/PlaybackStore.swift
+          - Features/Search/GlobalSearchStore.swift
+          - Features/Subscriptions/SubscriptionSchedule.swift
+          - Features/Subscriptions/SubscriptionsStore.swift
+          - Features/Subtitles/SubtitleStore.swift
+          - Features/Versions/DownloadPlan.swift
+          - Features/Versions/VersionScore.swift
+          - Features/Versions/VersionStore.swift
+          - Session/KeychainStore.swift
+          - Session/ServerConnection.swift
+          - Session/ServerDiscovery.swift
+          - Session/SessionStore.swift
+          - Session/SessionStoreFactory.swift
+          - Assets.xcassets
+          - PrivacyInfo.xcprivacy
+      - path: ../Row9/Row9Shared/Presentation/FilmFormats.swift
+      - path: ../../frontend/src/assets/formats/format-metrics.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.charm.row9.tv
+        ASSETCATALOG_COMPILER_APPICON_NAME: Row9
+    info:
+      path: TV/Info.plist
+      properties:
+        CFBundleDisplayName: Row 9
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: Row 9 使用本地网络发现并连接你的媒体服务器。
+        NSBonjourServices: [_row9._tcp]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        LSApplicationQueriesSchemes: [infuse]
+        UILaunchScreen: {}
+  Row9TVTests:
+    type: bundle.unit-test
+    platform: tvOS
+    sources: [Tests]
+    dependencies:
+      - target: Row9TV
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  Row9TVUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [UITests]
+    dependencies:
+      - target: Row9TV
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Row9TV:
+    build:
+      targets:
+        Row9TV: all
+    test:
+      targets:
+        - Row9TVTests
+        - Row9TVUITests

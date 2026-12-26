@@ -597,6 +597,7 @@ final class NastoolAPIClient: @unchecked Sendable {
         )
     }
 
+    #if os(iOS)
     func fetchMobileSettings() async throws -> MobileSettingsResponse {
         try await postForm(
             path: "/api/v1/mobile/settings",
@@ -663,6 +664,7 @@ final class NastoolAPIClient: @unchecked Sendable {
             ]
         )
     }
+    #endif
 
     func fetchCurrentPlayback() async throws -> MobilePlaybackResponse {
         try await postForm(
@@ -701,6 +703,7 @@ final class NastoolAPIClient: @unchecked Sendable {
         )
     }
 
+    #if os(iOS)
     func setMobilePushPreference(_ preference: MobilePushPreference, enabled: Bool) async throws -> NastoolCommandResponse {
         if preference == .device {
             return try await postForm(
@@ -715,6 +718,7 @@ final class NastoolAPIClient: @unchecked Sendable {
             ]
         )
     }
+    #endif
 
     func downloadSearchResult(
         id: String,

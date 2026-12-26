@@ -4,6 +4,7 @@ import UIKit
 typealias HomeViewAPI = HomeAPI & HomeFeaturedAPI & HomeDetailAPI
     & ForYouAPI & AuthenticatedImageAPI
 
+#if os(iOS)
 private enum HomeDestination: Hashable {
     case lineup(start: String)
     case continueWatching
@@ -961,6 +962,7 @@ struct HomeRatingMark: View {
         }
     }
 }
+#endif
 
 enum HomeRatingLogo {
     static func assetName(for source: String) -> String? {
@@ -1050,6 +1052,7 @@ extension HomeMediaRating {
     }
 }
 
+#if os(iOS)
 enum HomePosterRating {
     static func badge(for item: HomePosterItem, source: String?) -> HomeDetailRatingBadge? {
         let requestedSource = HomeRatingLogo.normalizedSource(for: source ?? "")
@@ -1292,6 +1295,7 @@ private struct HomeEmptyState: View {
         }
     }
 }
+#endif
 
 enum HomeImageURLResolver {
     static func resolvedURL(path: String?, baseURL: URL?) -> URL? {
@@ -1339,6 +1343,7 @@ enum HomeImageURLResolver {
     }
 }
 
+#if os(iOS)
 enum HomeRemoteImageContentMode: Equatable {
     case fill
     case fit
@@ -1517,3 +1522,4 @@ struct HomeAuthenticatedRemoteImage: View {
         HomeImageURLResolver.resolvedURL(path: path, baseURL: baseURL)
     }
 }
+#endif

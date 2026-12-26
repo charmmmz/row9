@@ -22,6 +22,7 @@ struct DiscoveryChart: Decodable, Hashable, Identifiable {
     }
 }
 
+#if os(iOS)
 struct ChartSelection: Hashable {
     let chart: DiscoveryChart
     var kind: String
@@ -378,3 +379,4 @@ struct DiscoveryCharts: View {
         Task { await store.load(request, .next, fetch: session.api.discoveryChart) }
     }
 }
+#endif

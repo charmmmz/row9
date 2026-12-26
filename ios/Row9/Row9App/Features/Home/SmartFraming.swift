@@ -33,6 +33,7 @@ final class StillImage: Sendable {
     }
 }
 
+#if os(iOS)
 enum StillMode { case lineup, ticket, cover, detail, portrait }
 
 // Same top-left normalized coordinates and crop constraints as frontend/src/framing.ts.
@@ -280,3 +281,4 @@ private struct LineupStill: View {
         }
     }
 }
+#endif

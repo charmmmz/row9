@@ -30,6 +30,7 @@ struct DownloadLocation: Decodable, Identifiable {
     }
 }
 
+#if os(iOS)
 struct DownloadReview: View {
     let choice: DownloadChoice
     let client: NastoolAPIClient?
@@ -136,3 +137,4 @@ struct DownloadReview: View {
         if failure == nil { dismiss() }
     }
 }
+#endif

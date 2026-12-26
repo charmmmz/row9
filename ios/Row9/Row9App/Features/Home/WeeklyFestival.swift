@@ -3,7 +3,9 @@ import SwiftUI
 struct WeeklyFestival {
     let genre: String
     let films: [ForYouItem]
+    #if os(iOS)
     var label: String { HomeDetailSubtitle.genres([genre]) ?? genre }
+    #endif
 
     func index(for key: String?) -> Int {
         films.firstIndex { $0.key == key } ?? (films.count - 1) / 2
@@ -46,6 +48,7 @@ struct WeeklyFestival {
     }
 }
 
+#if os(iOS)
 // Match FestivalShelf.vue using the card's width, including in iPad split view.
 struct FestivalPosterLayout {
     let width: CGFloat
@@ -389,3 +392,4 @@ private struct FestivalPrint: View {
             }
     }
 }
+#endif

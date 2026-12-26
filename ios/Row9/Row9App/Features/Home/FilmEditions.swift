@@ -49,6 +49,7 @@ extension FilmHoldings.Version {
     }
 }
 
+#if os(iOS)
 // A single logo within the technical video or audio rows.
 struct FilmFormatMark: View {
     let mark: FilmFormat
@@ -272,3 +273,4 @@ struct FilmEditions: View {
         }.foregroundStyle(Cinema.mark).font(.subheadline.weight(.semibold))
     }
 }
+#endif

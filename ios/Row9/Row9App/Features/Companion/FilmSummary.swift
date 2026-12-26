@@ -170,6 +170,7 @@ struct FilmLogoChoice {
     }
 }
 
+#if os(iOS)
 struct FilmSummary: View {
     let session: CompanionSession
     let film: CompanionFilm
@@ -1307,3 +1308,4 @@ struct FilmTaskList: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+#endif

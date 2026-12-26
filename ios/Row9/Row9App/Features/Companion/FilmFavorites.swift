@@ -68,6 +68,7 @@ final class FilmFavorites {
     }
 }
 
+#if os(iOS)
 struct FavoriteHeart: View {
     let session: CompanionSession
     let film: CompanionFilm
@@ -171,3 +172,4 @@ struct MovieSheet: View {
         .detailSheet(detent: $size)
     }
 }
+#endif

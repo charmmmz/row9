@@ -485,7 +485,9 @@ enum ForYouDrawBuilder {
 @Observable
 final class ForYouStore {
     // Shared by the lineup and the ticket sheet for this signed-in workspace only.
+    #if os(iOS)
     let artwork = LineupArtwork()
+    #endif
 
     private struct HiddenCard {
         let card: ForYouDeckCard

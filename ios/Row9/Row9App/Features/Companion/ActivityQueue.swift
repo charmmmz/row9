@@ -236,6 +236,7 @@ struct QueueTransfer: Decodable, Identifiable {
                             audioCodec: specs?.audio?.filmText ?? task.audioCodec)
     }
 
+    #if os(iOS)
     @MainActor func ticket(api: NastoolAPIClient, readOnly: Bool) -> DownloadTicket {
         let snapshot = liveTask
         let controllable = !readOnly && manageable && ["pause", "resume"].contains(action ?? "")
@@ -247,6 +248,7 @@ struct QueueTransfer: Decodable, Identifiable {
             range: snapshot.effectText, audio: snapshot.audioCodec?.contains("/") == true ? nil : snapshot.audioCodec,
             readOnly: !controllable)
     }
+    #endif
 }
 
 @MainActor @Observable
