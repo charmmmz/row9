@@ -37,6 +37,7 @@ class FollowingTest(TestCase):
         self.addCleanup(sessions.remove)
         self.replace("app.db.main_db._Session", sessions)
         self.replace("web.backend.following._Engine", self.engine)
+        self.replace("app.viewing_profiles._Engine", self.engine)
         self.replace("web.backend.calendar_feed._Engine", self.engine)
         self.replace("web.backend.following.Sites").return_value.get_site_names.return_value = ["A", "url?api=secret"]
         self.replace("web.backend.following.Indexer").return_value.get_indexer_names.return_value = ["B"]
@@ -347,6 +348,35 @@ class FollowingTest(TestCase):
         for name in ("get_tmdb_trending", "get_tmdb_upcoming_movies", "get_tmdb_hot_movies", "get_tmdb_discover"):
             getattr(media, name).return_value = movies
         return clock, media
+
+    def test_account_calendar_language_is_carried_to_background_workers_and_deduplicated(self):
+        from app.media.tmdb_locale import display_language
+        clock, media = self.calendar_fixture()
+        media.get_tmdb_trending.side_effect = lambda *a, **kw: [
+            dict(type="MOV", title=display_language(), tmdbid="99")]
+        workers = set()
+
+        def episode_info(*args, **kwargs):
+            workers.add(display_language())
+            return AsObj(season_number=2, episodes=[])
+
+        media.get_tmdb_tv_season_detail.side_effect = episode_info
+        self.login("探索,订阅管理")
+        with patch.object(calendar_feed, "Thread") as thread:
+            for _ in range(2):
+                result = self.client.post("/api/web/tmdb-preferences", json={"language": "ja-JP"},
+                                          headers={"X-UI-CSRF": "test"})
+                self.assertEqual(result.status_code, 200)
+            thread.assert_called_once()
+            thread.call_args.kwargs["target"]()
+        self.assertIn("ja-JP", workers)
+        calendar_feed.refresh_calendars()
+        def titles():
+            return {e["title"] for e in self.client.get("/api/web/following/agenda").json["events"]
+                    if e["tmdbid"] == "99"}
+        self.assertEqual(titles(), {"ja-JP"})
+        self.client.post("/api/web/tmdb-preferences", json={"language": "inherit"}, headers={"X-UI-CSRF": "test"})
+        self.assertEqual(titles(), {display_language()})
 
     def test_manual_refresh_shares_the_lease_and_preserves_the_last_good_calendar(self):
         clock, media = self.calendar_fixture()

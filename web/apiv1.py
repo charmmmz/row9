@@ -14,6 +14,7 @@ from config import Config
 from web import mobile_sessions
 from web.action import WebAction
 from web.backend.user import User
+from web.backend.account_options import localized
 from web.security import require_auth, login_required, start_session, end_session, extract_authorization_value, \
     account_key, is_admin, request_user
 
@@ -1298,10 +1299,11 @@ class MobileHome(ClientResource):
     parser.add_argument('group', type=str, help='首页分组（recommend/trending/popular）', location='form', required=True)
     parser.add_argument('filter', type=str, help='首页筛选（trakt/today/week/streaming/theaters）', location='form')
     parser.add_argument('region', type=str, help='地区代码，如 CN/US', location='form')
-    parser.add_argument('language', type=str, help='兼容旧客户端，忽略此值。TMDB 使用服务端的资料语言。', location='form')
+    parser.add_argument('language', type=str, help='兼容旧客户端，忽略此值。资料语言由账号设置决定。', location='form')
     parser.add_argument('page', type=int, help='页码', location='form', required=True)
 
     @mobile.doc(parser=parser)
+    @localized
     def post(self):
         """
         移动端首页海报墙
@@ -1883,6 +1885,7 @@ class MediaSearch(ClientResource):
     parser.add_argument('searchtype', type=str, help='搜索源（tmdb/douban）', location='form')
 
     @media.doc(parser=parser)
+    @localized
     def post(self):
         """
         搜索TMDB/豆瓣词条
@@ -1978,6 +1981,7 @@ class MediaDetail(ClientResource):
     parser.add_argument('tmdbid', type=str, help='TMDBID/DB:豆瓣ID', location='form')
 
     @media.doc(parser=parser)
+    @localized
     def post(self):
         """
         查询TMDB媒体详情
@@ -1993,6 +1997,7 @@ class MediaSimilar(ClientResource):
     parser.add_argument('page', type=int, help='页码', location='form')
 
     @media.doc(parser=parser)
+    @localized
     def post(self):
         """
         根据TMDBID查询类似媒体
@@ -2008,6 +2013,7 @@ class MediaRecommendations(ClientResource):
     parser.add_argument('page', type=int, help='页码', location='form')
 
     @media.doc(parser=parser)
+    @localized
     def post(self):
         """
         根据TMDBID查询推荐媒体
@@ -2023,6 +2029,7 @@ class MediaPersonList(ClientResource):
     parser.add_argument('page', type=int, help='页码', location='form')
 
     @media.doc(parser=parser)
+    @localized
     def post(self):
         """
         查询TMDB演员参演作品

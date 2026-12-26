@@ -7,7 +7,6 @@ struct FilmOverview: View {
     let home: MediaDetailItem?
     let detail: HomeMediaDetail?
     let additionalScores: [HomeDetailRatingBadge]
-    var releaseHistory: MovieReleaseInfo?
     let onMovie: (CompanionFilm) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showFacts = false
@@ -45,8 +44,8 @@ struct FilmOverview: View {
             rows.append(HomeMediaFact(title: title, value: value))
         }
         if let original = catalog?.original_title ?? film.original_title, original != (catalog?.title ?? film.title) { add("原名", original) }
-        add("首映", catalog?.premiere)
-        add("地区", catalog?.countries?.joined(separator: "、"))
+        if film.isTV { add("首映", catalog?.premiere) }
+        add("制片地区", catalog?.countries?.joined(separator: "、"))
         add("语言", catalog?.languages?.joined(separator: "、"))
         for credit in HomeDetailCredit.credits(for: detail?.crews ?? []) {
             rows.append(HomeMediaFact(title: credit.jobs.joined(separator: " / "), value: credit.person))
@@ -58,8 +57,7 @@ struct FilmOverview: View {
         let summary = catalog?.overview?.filmText ?? home?.overview?.filmText
         let rows = facts
         let hasFacts = !rows.isEmpty || !additionalScores.isEmpty || detail?.link != nil || detail?.doubanLink != nil
-            || releaseHistory != nil
-        let collapsible = hasFacts && (summary != nil || releaseHistory != nil)
+        let collapsible = hasFacts && summary != nil
         let cast = people
         VStack(alignment: .leading, spacing: 18) {
             if summary != nil || hasFacts {
@@ -82,7 +80,6 @@ struct FilmOverview: View {
                                 if let url = detail?.link { Link("TMDB ↗", destination: url) }
                                 if let url = detail?.doubanLink { Link("豆瓣 ↗", destination: url) }
                             }.tint(Cinema.accent)
-                            releaseHistory
                         }
                         .padding(.top, 12).font(.subheadline)
                         .cinemaReveal(showFacts || !collapsible)

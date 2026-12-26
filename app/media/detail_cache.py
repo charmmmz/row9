@@ -4,6 +4,7 @@ import json
 import time
 
 from app.helper import DictHelper
+from app.media.tmdb_locale import display_language
 
 MOBILE_MEDIA_DETAIL_CACHE_TYPE = "MobileMediaDetailCache"
 MOBILE_MEDIA_DETAIL_CACHE_TTL = 7 * 24 * 60 * 60
@@ -64,4 +65,4 @@ class MobileMediaDetailCache:
         tmdb_text = str(tmdbid or "").strip()
         if not media_text or not tmdb_text:
             return ""
-        return "mobile_detail:%s:%s" % (media_text, tmdb_text)
+        return "mobile_detail:%s:%s:%s" % (display_language(), media_text, tmdb_text)

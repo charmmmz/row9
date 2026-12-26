@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { region } from './tmdbPreferences'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -9,7 +10,7 @@ import CalendarMovieSearch from './CalendarMovieSearch.vue'
 import { allowed, session, type Film } from './api'
 import { calendarEvent } from './discoverModel'
 import {
-  calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseDetailStatus, releaseLabel, releaseStatus, releaseMarkets, releaseFormats, releaseRanges,
+  calendarEvents, calendarFeature, dayName, shortDay, moveDay, code, releaseDetailStatus, releaseLabel, releaseStatus, releaseFormats, releaseRanges,
   type CalendarFeed, type CalendarType, type CalendarEvent, type Episode, type Sub,
 } from './following'
 import FollowCalendar from './FollowCalendar.vue'
@@ -32,7 +33,6 @@ const kind = defineModel<CalendarType>('kind', { required: true })
 const only = defineModel<boolean>('only', { required: true })
 const emit = defineEmits<{ select: [day: string]; details: [film: Film]; retry: [] }>()
 const route = useRoute()
-const region = ref('US')
 const movieQuery = ref('')
 const format = ref('')
 const days = ref(45)
@@ -48,7 +48,6 @@ watch(() => route.query.view, view => {
     return
   }
   const query = route.query
-  if (typeof query.region === 'string' && Object.hasOwn(releaseMarkets, query.region)) region.value = query.region
   days.value = releaseRanges.includes(Number(query.days)) ? Number(query.days) : 45
   kind.value = 'MOV'
   list.value = true
@@ -59,11 +58,10 @@ function setKind(value: CalendarType) {
   kind.value = value
   if (value !== 'MOV') format.value = ''
 }
-const filtered = computed(() => only.value || kind.value !== 'all' || region.value !== 'US')
+const filtered = computed(() => only.value || kind.value !== 'all')
 function resetFilters() {
   setKind('all')
   only.value = false
-  region.value = 'US'
 }
 function select(day: string) {
   list.value = false
@@ -98,7 +96,7 @@ const empty = computed(() => {
   return only.value ? '暂无已订阅的日程' : '暂无符合条件的日程'
 })
 const label = ({ work, ep }: CalendarEvent) => work.type === 'MOV'
-  ? [ep.name || '数字发行', releaseMarkets[ep.region || 'GLOBAL']].join(' · ')
+  ? ep.name || '数字发行'
   : '第 ' + work.season + ' 季 · 第 ' + ep.n + ' 集'
 function status(e: CalendarEvent) {
   if (e.state === 'have') return '已入库'
@@ -109,7 +107,6 @@ function status(e: CalendarEvent) {
 }
 function open(e: CalendarEvent) {
   const tv = e.work.type === 'TV'
-  const digital = e.ep.digital_date
   const detail = status(e)
   const dates = !tv && props.catalog?.releases?.[e.work.tmdbid]
   emit('details', {
@@ -118,9 +115,7 @@ function open(e: CalendarEvent) {
     episode: tv ? code(e.work, e.ep.n) : undefined,
     spec_episode: tv ? e.ep.n : undefined,
     releaseSchedule: dates ? { dates, region: region.value, today: props.today, status: detail } : undefined,
-    calendarNote: dates ? undefined : [label(e), e.ep.date, releaseDetailStatus(detail),
-      digital && (digital !== e.ep.date || e.ep.name !== '数字发行') && '全球最早数字发行 ' + digital,
-    ].filter(Boolean).join(' · '),
+    calendarNote: dates ? undefined : [label(e), e.ep.date, releaseDetailStatus(detail)].filter(Boolean).join(' · '),
   })
 }
 function remind(e: CalendarEvent) {
@@ -152,16 +147,11 @@ function download(e: CalendarEvent) {
     <div class="cal-options">
       <button v-if="canFilter && narrow" class="cal-link" aria-label="只看已订阅" :aria-pressed="only" @click="only = !only"><Bell /></button>
       <button v-if="narrow && kind !== 'TV'" class="cal-link" aria-label="筛选日程" :aria-pressed="!!format" @click="modal = 'filters'">
-        {{ releaseMarkets[region] }}<SlidersHorizontal />
+        <SlidersHorizontal />
       </button>
       <component :is="narrow ? ResourceModal : 'div'" v-if="!narrow || modal === 'filters'"
         :title="narrow ? '筛选日程' : undefined" class="cal-fields" @close="modal = undefined">
         <template v-if="kind !== 'TV'">
-          <label><span v-if="narrow">电影发行地区</span>
-            <select v-model="region" aria-label="电影发行地区">
-              <option v-for="(value, key) in releaseMarkets" :key="key" :value="key">{{ value }}</option>
-            </select><ChevronDown />
-          </label>
           <label><span v-if="narrow">发行类型</span>
             <select v-model="format" aria-label="电影发行类型" @change="kind = format ? 'MOV' : 'all'">
               <option value="">全部发行</option>

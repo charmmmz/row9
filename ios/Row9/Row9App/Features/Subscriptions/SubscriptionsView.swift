@@ -16,7 +16,7 @@ struct SubscriptionsView: View {
     private var canLookUpMovies: Bool {
         filter == "schedule" && snapshot && companion?.movieReleases == true && companion?.can("资源搜索") == true
     }
-    @State private var region = "US"
+    private var region: String { companion?.tmdbRegion ?? "US" }
     @State private var releaseFormat = ""
     @State private var showFilters = false
     @State private var subscriptionKind = "all"
@@ -198,10 +198,9 @@ struct SubscriptionsView: View {
     }
 
     private var resetFilters: (() -> Void)? {
-        guard snapshot && (onlySubscribed || calendarKind != "all" || region != "US") else { return nil }
+        guard snapshot && (onlySubscribed || calendarKind != "all") else { return nil }
         return {
             onlySubscribed = false
-            region = "US"
             calendarKind = "all"
             releaseFormat = ""
         }
@@ -318,15 +317,12 @@ struct SubscriptionsView: View {
                 }
                 if calendarKind != "TV" {
                     Button { showFilters = true } label: {
-                        HStack(spacing: 5) {
-                            Text(CalendarEntry.markets[region] ?? region)
-                            Image(systemName: "slider.horizontal.3")
-                        }
+                        Image(systemName: "slider.horizontal.3")
                         .font(.footnote).foregroundStyle(releaseFormat.isEmpty ? Cinema.quiet : Cinema.accent)
-                        .frame(minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel("筛选日程")
-                    .accessibilityValue([CalendarEntry.markets[region] ?? region, releaseFormat].joined(separator: " "))
+                    .accessibilityValue(releaseFormat)
                 }
             }.fixedSize(horizontal: true, vertical: false)
         } else if enabled && schedule && companion?.can("探索") == true {
@@ -346,11 +342,6 @@ struct SubscriptionsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("电影发行地区", selection: $region) {
-                        ForEach(CalendarEntry.regions, id: \.self) { code in
-                            Text(CalendarEntry.markets[code] ?? code).tag(code)
-                        }
-                    }
                     Picker("发行类型", selection: $releaseFormat) {
                         Text("全部发行").tag("")
                         ForEach(CalendarEntry.formats, id: \.self) { Text($0).tag($0) }
@@ -407,10 +398,16 @@ struct SubscriptionsView: View {
 
     private func release(_ item: SubscriptionItem, movie: Bool) -> String? {
         guard movie && enabled else { return nil }
-        guard let entry = store.events.first(where: { $0.source.isMovie && $0.item.id == item.id && $0.broadcast.label == "数字发行" }) else {
-            return store.isLoadingSchedule ? nil : "数字发行日期待定"
+        let date: Date?
+        if snapshot, companion?.tmdbPreferences != nil {
+            let digital = item.tmdbID.flatMap { feed?.releases?[$0]?[region]?["数字发行"] }
+            date = BroadcastDay.parse(digital)
+        } else {
+            date = store.events.first {
+                $0.source.isMovie && $0.item.id == item.id && $0.broadcast.label == "数字发行"
+            }?.broadcast.date
         }
-        let date = entry.broadcast.date
+        guard let date else { return store.isLoadingSchedule ? nil : "数字发行日期待定" }
         let status = month?.searches.first { $0.tmdbid == item.tmdbID && $0.date == BroadcastDay.iso(date) }
         return [BroadcastDay.label(date) + "数字发行", status?.label].compactMap { $0 }.joined(separator: " · ")
     }

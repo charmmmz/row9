@@ -24,7 +24,7 @@ const { session } = await server.ssrLoadModule('/src/api.ts')
 delete globalThis.document
 const { provideFilmFeed, useFilmFeed } = await server.ssrLoadModule('/src/filmDetail.ts')
 const { default: Panel } = await server.ssrLoadModule('/src/FilmPanel.vue')
-const { default: Timeline } = await server.ssrLoadModule('/src/FilmReleaseTimeline.vue')
+const { tmdb } = await server.ssrLoadModule('/src/tmdbPreferences.ts')
 
 async function render({ releases, schedule, start = '概览', local = false, libraryItem, versions = [], episodes = {}, tv = false,
   subs = [], items = [], history = [], live, permissions = ['订阅管理', '我的媒体库', '媒体整理'] } = {}) {
@@ -130,41 +130,34 @@ test('a live download alone opens tasks only for the exact title with queue acce
   assert.doesNotMatch(await render({ live, permissions: ['下载管理'] }), /任务记录/)
 })
 
-test('movie overview starts with one digital release row and retains the calendar region', async () => {
+test('movie overview uses the current account region even with a stale calendar seed', async () => {
   const today = '2026-12-26'
   const releases = { today, dates: { GLOBAL: { 首映: '2026-10-10', 数字发行: '2026-12-29' },
-    US: { 数字发行: '2027-01-03' }, FR: { 电视播出: '2027-12-01' } } }
+    US: { 数字发行: '2027-01-03' }, JP: { 电视播出: '2027-12-01' } } }
   const html = await render({ releases, permissions: ['我的媒体库'] })
-  assert.match(html, /发行日程.*aria-expanded="false".*数字发行.*2026-12-29.*3 天后/s)
-  assert.doesNotMatch(html, /电影发行地区|影院上映|实体发行|首映|限定上映/)
-  const calendar = await render({ releases, schedule: { region: 'US', dates: {}, today, status: '已入库' } })
-  assert.match(calendar, /数字发行.*美国.*2027-01-03.*8 天后/s)
-  const missing = await render({ releases, schedule: { region: 'FR', dates: {}, today } })
-  assert.match(missing, /数字发行.*法国.*待定/s)
-  assert.doesNotMatch(missing, /电视播出|2026-12-29/)
+  assert.match(html, /发行日程.*aria-expanded="false".*数字发行.*2027-01-03.*8 天后/s)
+  assert.doesNotMatch(html, /美国|电影发行地区|影院上映|实体发行|首映|限定上映|2026-12-29/)
+  const calendar = await render({ releases, schedule: { region: 'GLOBAL', dates: {}, today, status: '已入库' } })
+  assert.match(calendar, /数字发行.*2027-01-03.*8 天后/s)
+  tmdb.value = { region: 'JP', language: 'inherit', serverLanguage: 'zh-CN' }
+  const missing = await render({ releases, schedule: { region: 'US', dates: releases.dates, today } })
+  assert.doesNotMatch(missing, /发行日程|电视播出|2026-12-29|2027-01-03/)
+  tmdb.value = undefined
   assert.doesNotMatch(await render({ releases, tv: true }), /发行日程/)
 })
 
-test('overview hides library and completed schedules, full details render dates without another toggle', async () => {
-  const today = '2026-12-26'
-  const dates = { GLOBAL: { 影院上映: '2026-11-13', 数字发行: '2026-12-24', 实体发行: '2027-01-03' } }
-  const releases = { dates, today }
+test('owned and completed movies keep one collapsed row above the synopsis', async () => {
+  const dates = { US: { 影院上映: '2026-11-13', 数字发行: '2026-12-24', 实体发行: '2027-01-03' } }
+  const releases = { dates, today: '2026-12-26' }
   assert.match(await render({ releases }), /实体发行.*2027-01-03.*8 天后/s)
   assert.match(await render({ releases: { dates, today: '2026-11-12' } }), /影院上映.*2026-11-13.*明天/s)
   const finished = { dates, today: '2027-01-04' }
-  assert.match(await render({ releases, libraryItem: 'previous', local: false }), /实体发行/)
   for (const options of [{ releases, local: true }, { releases, libraryItem: 'owned', permissions: ['探索'] },
-    { releases: finished }, { releases: { today, dates: {} } }]) {
+    { releases: finished }, { releases: finished, local: true }]) {
     const html = await render(options)
-    assert.doesNotMatch(html, /发行日程|数字发行|实体发行/)
-    assert.match(html, /完整资料/)
+    assert.equal(html.match(/aria-label="发行日程"/g)?.length, 1)
+    assert.match(html, /发行日程.*aria-expanded="false".*实体发行.*2027-01-03.*完整资料/s)
+    assert.doesNotMatch(html, /电影发行地区|影院上映|数字发行|首映/)
   }
-  const archive = await renderToString(createSSRApp(Timeline, { schedule: { region: 'GLOBAL', ...finished } }))
-  assert.match(archive, /发行日程.*电影发行地区.*影院上映.*2026-11-13.*数字发行.*2026-12-24.*实体发行.*2027-01-03/s)
-  assert.doesNotMatch(archive, /aria-expanded|aria-current|自动搜索|待定/)
-  for (const [date, name] of [['2026-11-12', '影院上映'], ['2026-12-24', '数字发行'], [today, '实体发行']]) {
-    const html = await renderToString(createSSRApp(Timeline, { schedule: { region: 'GLOBAL', dates, today: date } }))
-    assert.equal(html.match(/aria-current="step"/g)?.length, 1)
-    assert.ok(html.split('aria-current="step"')[1].split('</li>')[0].includes(name))
-  }
+  assert.doesNotMatch(await render({ releases: { today: releases.today, dates: {} } }), /发行日程/)
 })

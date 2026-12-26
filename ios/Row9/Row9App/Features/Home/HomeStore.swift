@@ -740,13 +740,16 @@ struct HomeMediaDetailCacheKey: Hashable {
     let tmdbID: String
     let mediaType: String
 
-    init(tmdbID: String, mediaType: String) {
+    let language: String?
+
+    init(tmdbID: String, mediaType: String, language: String? = nil) {
+        self.language = language
         self.tmdbID = tmdbID.trimmingCharacters(in: .whitespacesAndNewlines)
         self.mediaType = mediaType.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
-    init(item: MediaDetailItem) {
-        self.init(tmdbID: item.tmdbID, mediaType: item.mediaType)
+    init(item: MediaDetailItem, language: String? = nil) {
+        self.init(tmdbID: item.tmdbID, mediaType: item.mediaType, language: language)
     }
 
     init(item: HomePosterItem) {
@@ -942,62 +945,6 @@ final class HomeFeaturedStore {
     }
 }
 
-enum HomeRegionSelection: Equatable, Hashable {
-    case automatic
-    case region(String)
-
-    var storedRegionCode: String? {
-        switch self {
-        case .automatic:
-            nil
-        case .region(let code):
-            Self.normalizedRegionCode(code)
-        }
-    }
-
-    static func normalizedRegionCode(_ code: String?) -> String? {
-        guard let code else {
-            return nil
-        }
-
-        let normalized = code
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased()
-
-        guard normalized.count == 2, normalized.allSatisfy(\.isLetter) else {
-            return nil
-        }
-        return normalized
-    }
-}
-
-protocol HomeRegionStorage {
-    func loadRegionCode() -> String?
-    func saveRegionCode(_ regionCode: String?)
-}
-
-struct UserDefaultsHomeRegionStorage: HomeRegionStorage {
-    private let defaults: UserDefaults
-    private let key: String
-
-    init(defaults: UserDefaults = .standard, key: String = "home.region.override") {
-        self.defaults = defaults
-        self.key = key
-    }
-
-    func loadRegionCode() -> String? {
-        HomeRegionSelection.normalizedRegionCode(defaults.string(forKey: key))
-    }
-
-    func saveRegionCode(_ regionCode: String?) {
-        if let regionCode = HomeRegionSelection.normalizedRegionCode(regionCode) {
-            defaults.set(regionCode, forKey: key)
-        } else {
-            defaults.removeObject(forKey: key)
-        }
-    }
-}
-
 extension HomeFeedFilter {
     static let exploreTabs: [Self] = [.today, .week, .streaming, .theaters, .trakt]
 
@@ -1028,18 +975,12 @@ extension HomePosterItem {
 @Observable
 final class HomeStore {
     private let api: HomeAPI
-    private let localeRegionProvider: () -> String?
-    private let regionStorage: HomeRegionStorage
     private var loadGeneration = 0
     private(set) var loadedFeedKey: HomeFeedRequestKey?
 
     var selectedGroup: HomeFeedGroup = .trending
     var selectedFilter: HomeFeedFilter = .today
-    var regionSelection: HomeRegionSelection {
-        didSet {
-            regionStorage.saveRegionCode(regionSelection.storedRegionCode)
-        }
-    }
+    var region = "US"
 
     private(set) var items: [HomePosterItem] = []
     private(set) var page = 0
@@ -1049,22 +990,8 @@ final class HomeStore {
     private(set) var failedLoadingMore = false
     var errorMessage: String?
 
-    init(
-        api: HomeAPI,
-        localeRegionProvider: @escaping () -> String? = {
-            Locale.autoupdatingCurrent.region?.identifier
-        },
-        regionStorage: HomeRegionStorage = UserDefaultsHomeRegionStorage()
-    ) {
+    init(api: HomeAPI) {
         self.api = api
-        self.localeRegionProvider = localeRegionProvider
-        self.regionStorage = regionStorage
-
-        if let storedRegionCode = regionStorage.loadRegionCode() {
-            regionSelection = .region(storedRegionCode)
-        } else {
-            regionSelection = .automatic
-        }
     }
 
     var filters: [HomeFeedFilter] {
@@ -1078,21 +1005,12 @@ final class HomeStore {
         }
     }
 
-    var effectiveRegion: String? {
-        switch regionSelection {
-        case .automatic:
-            HomeRegionSelection.normalizedRegionCode(localeRegionProvider())
-        case .region(let code):
-            HomeRegionSelection.normalizedRegionCode(code)
-        }
-    }
-
     var requestRegion: String? {
         switch selectedGroup {
         case .recommend, .trending:
             nil
         case .popular:
-            effectiveRegion
+            region
         }
     }
 

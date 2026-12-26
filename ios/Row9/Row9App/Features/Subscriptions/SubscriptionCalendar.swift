@@ -415,8 +415,11 @@ struct MovieReleaseQuery: DynamicProperty {
     @State private(set) var failed = false
     @State private(set) var retry = 0
 
-    func schedule(for film: CompanionFilm) -> MovieReleaseSchedule? {
-        response?.schedule(preserving: film.releaseSchedule) ?? film.releaseSchedule
+    func schedule(for film: CompanionFilm, region: String) -> MovieReleaseSchedule? {
+        let seed = film.releaseSchedule
+        if let response { return response.schedule(preserving: seed, region: region) }
+        guard let seed else { return nil }
+        return MovieReleaseSchedule(dates: seed.dates, region: region, today: seed.today, status: seed.status)
     }
 
     func reload() {
@@ -444,7 +447,7 @@ struct MovieReleaseHint: View {
     var body: some View {
         let mid = session.movieReleases && film.type == "MOV" ? film.mediaID : nil
         Group {
-            if let schedule = releases.schedule(for: film) {
+            if let schedule = releases.schedule(for: film, region: session.tmdbRegion) {
                 let upcoming = (schedule.digital ?? "") >= schedule.today
                 ViewThatFits(in: .horizontal) {
                     Text(schedule.digitalHint()).fixedSize(horizontal: true, vertical: false)
@@ -464,8 +467,8 @@ struct MovieReleaseHint: View {
 }
 
 struct MovieReleaseInfo: View {
+    @Binding var expanded: Bool
     let schedule: MovieReleaseSchedule?
-    let phase: MovieReleaseSchedule.Phase?
     let subscription: FilmSubscription?
     let checked: Bool
     let note: String?
@@ -474,7 +477,10 @@ struct MovieReleaseInfo: View {
 
     var body: some View {
         if let schedule {
-            FilmReleaseTimeline(schedule: schedule, subscription: subscription, checked: checked, phase: phase)
+            if let phase = schedule.overviewPhase {
+                FilmReleaseTimeline(schedule: schedule, subscription: subscription, checked: checked, phase: phase,
+                                    expanded: $expanded)
+            }
         } else if let note {
             Label(note, systemImage: "calendar").font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
         } else if failed {
@@ -489,54 +495,30 @@ struct FilmReleaseTimeline: View {
     let schedule: MovieReleaseSchedule
     let subscription: FilmSubscription?
     let checked: Bool
-    let phase: MovieReleaseSchedule.Phase?
-    @State private var market: String?
-    @State private var expanded = false
+    let phase: MovieReleaseSchedule.Phase
+    @Binding var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var region: String { market ?? schedule.region }
-    private var open: Bool { phase == nil || expanded }
-    private var summaryPhase: MovieReleaseSchedule.Phase? {
-        market == nil ? phase : schedule.phase(in: region)
-    }
     private var paused: Bool { subscription?.state == "P" || subscription?.state == "Q" }
     private var status: String? {
-        guard phase != nil else { return nil }
         return MovieReleaseSchedule.detailStatus(schedule.status, paused: checked ? paused : nil)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if let phase {
-                    toggle(summaryPhase ?? phase)
-                } else {
-                    Text("发行日程").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
-                }
-                if open { regionPicker.transition(.identity) }
-            }
+            toggle(phase)
             VStack(spacing: 12) {
-                FilmReleaseColumns(schedule: schedule, region: region)
-                let global = schedule.otherDigitalDate(in: region)
-                let status = self.status
-                if global != nil || status != nil {
-                    HStack(spacing: 6) {
-                        if global != nil { Image(systemName: "globe").accessibilityHidden(true) }
-                        Text([global.map { "全球最早数字发行 " + schedule.dateLabel($0, full: true) }, status]
-                            .compactMap { $0 }.joined(separator: " · "))
-                    }.font(.footnote).foregroundStyle(Cinema.quiet)
-                }
+                FilmReleaseColumns(schedule: schedule, region: schedule.region)
+                if let status { Text(status).font(.footnote).foregroundStyle(Cinema.quiet) }
             }
             .padding(.top, 5).padding(.bottom, 20)
-            .cinemaReveal(open)
+            .cinemaReveal(expanded)
             Divider()
         }.foregroundStyle(Cinema.ink)
     }
 
     private func toggle(_ current: MovieReleaseSchedule.Phase) -> some View {
         Button {
-            if expanded && summaryPhase == nil { market = nil }
             withAnimation(CinemaDisclosure.motion(reduceMotion: reduceMotion)) { expanded.toggle() }
         } label: {
             HStack(spacing: 7) {
@@ -544,12 +526,12 @@ struct FilmReleaseTimeline: View {
                     .font(.subheadline.weight(.medium))
                     .contentTransition(.identity)
                     .layoutPriority(1)
+                Spacer(minLength: 0)
+                if !expanded { summary(current).transition(.identity) }
                 Image(systemName: "chevron.down").font(.caption2.bold())
                     .foregroundStyle(Cinema.quiet)
                     .rotationEffect(.degrees(expanded ? 180 : 0))
                     .accessibilityHidden(true)
-                Spacer(minLength: 0)
-                if !expanded { summary(current).transition(.identity) }
             }
             .frame(minHeight: 52)
             .contentShape(Rectangle())
@@ -560,9 +542,6 @@ struct FilmReleaseTimeline: View {
 
     private func summary(_ current: MovieReleaseSchedule.Phase) -> some View {
         HStack(spacing: 6) {
-            if region != "GLOBAL" {
-                Text(schedule.regionName(region)).font(.footnote).foregroundStyle(Cinema.quiet)
-            }
             Text(schedule.dateLabel(current.day, full: true))
             if let countdown = current.countdown {
                 Text("·").foregroundStyle(Cinema.quiet)
@@ -574,20 +553,6 @@ struct FilmReleaseTimeline: View {
         .minimumScaleFactor(0.82)
     }
 
-    private var regionPicker: some View {
-        Menu {
-            Picker("电影发行地区", selection: Binding(get: { region }, set: { market = $0 })) {
-                ForEach(schedule.regions, id: \.self) { key in
-                    Text(schedule.regionName(key)).tag(key)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(schedule.regionName(region))
-                Image(systemName: "chevron.down").font(.caption2)
-            }.font(.footnote).foregroundStyle(Cinema.quiet).frame(minWidth: 44, minHeight: 44)
-        }.accessibilityLabel("电影发行地区").accessibilityValue(schedule.regionName(region))
-    }
 }
 
 struct FilmReleaseColumns: View {
@@ -631,7 +596,7 @@ struct FilmReleaseColumns: View {
                 Text("待定").font(.subheadline)
             }
         }
-        .foregroundStyle(current ? Cinema.ink : Cinema.quiet)
+        .foregroundStyle(current ? (schedule.overviewPhase?.countdown == nil ? Cinema.ink : Cinema.accent) : Cinema.quiet)
         .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .top))
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityElement(children: .combine)

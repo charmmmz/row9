@@ -15,16 +15,17 @@ from app.db.models import CalendarSnapshot, RSSMOVIES, RSSTVS
 from app.digital_release import calendar_day, first_digital_release, server_now
 from app.media import Media
 from app.media.tmdb_cache import image_url
+from app.media.tmdb_locale import display_language, using_language
 from app.media.upnext import UP_NEXT_REGIONS
 from app.utils.types import MediaType
-from config import Config
+from web.backend.account_options import active_languages
 
 RELEASES = {"3": "影院上映", "4": "数字发行", "5": "实体发行"}
 DETAIL_RELEASES = {**RELEASES, "1": "首映", "2": "限定上映", "6": "电视播出"}
 
 
 def language():
-    return Config().get_config("app").get("tmdb_language") or "zh-CN"
+    return display_language()
 
 
 def window(month):
@@ -154,7 +155,8 @@ def collect(media, start, end, previous=(), schedules=None):
 
     events = []
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_title") as workers:
-        tasks = {key: workers.submit(_events, media, c, start, end, (schedules or {}).get(f"MOV:{key[1]}:0"))
+        events_for_card = using_language(language())(_events)
+        tasks = {key: workers.submit(events_for_card, media, c, start, end, (schedules or {}).get(f"MOV:{key[1]}:0"))
                  for key, c in cards.items()}
         for key, task in tasks.items():
             try:
@@ -204,7 +206,24 @@ def refreshing():
         return (lease or 0) > time()
 
 
-def refresh_calendar(*, manual=False):
+def refresh_calendars():
+    """Generate at most one snapshot per language, regardless of account count."""
+    refresh_calendar()
+    for lang in sorted(active_languages() - {language()}):
+        with using_language(lang):
+            refresh_calendar()
+
+
+def prepare_calendar(lang):
+    """Prime a newly selected language once. Existing snapshots keep their normal schedule."""
+    with Session(_Engine) as db:
+        if db.get(CalendarSnapshot, lang):
+            return
+    with using_language(lang):
+        refresh_calendar(background=True)
+
+
+def refresh_calendar(*, manual=False, background=False):
     """Claim before dispatch so manual requests and scheduled jobs cannot overlap."""
     now, lang = server_now(), language()
     day = (now - timedelta(hours=3)).date()
@@ -237,6 +256,7 @@ def refresh_calendar(*, manual=False):
                 updates.clear()
             db.query(CalendarSnapshot).filter_by(LANGUAGE=lang, LEASE=lease).update({**updates, "LEASE": 0})
 
+    @using_language(lang)
     def run():
         # Never keep a DB transaction open during a provider call.
         updates = {"DAY": day.isoformat()}
@@ -244,7 +264,8 @@ def refresh_calendar(*, manual=False):
             media = Media()
             schedules = {k: v for k, v in old.items() if k in keys}
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix="calendar_sub") as pool:
-                tasks = {k: pool.submit(_schedule, media, k) for k in needed}
+                schedule = using_language(lang)(_schedule)
+                tasks = {k: pool.submit(schedule, media, k) for k in needed}
                 for key, task in tasks.items():
                     try:
                         schedules[key] = task.result()
@@ -281,7 +302,7 @@ def refresh_calendar(*, manual=False):
         finally:
             finish(updates)
 
-    if manual:
+    if manual or background:
         try:
             Thread(target=run, name="calendar_refresh", daemon=True).start()
         except RuntimeError:

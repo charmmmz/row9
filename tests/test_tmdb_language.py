@@ -35,6 +35,26 @@ class TmdbLanguageTest(TestCase):
         app["tmdb_language"] = ""
         self.assertEqual(Media().person.language, "zh-CN")
 
+    def test_simultaneous_display_languages_do_not_mutate_shared_client_or_background(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from app.media.tmdb_locale import using_language
+        from app.media.tmdbv3api import TMDb
+
+        shared = TMDb(language="zh-CN")
+        barrier = Barrier(2)
+
+        def lookup(locale):
+            with using_language(locale):
+                barrier.wait(timeout=5)
+                current = shared.language
+            return current, shared.language
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(lookup, ["ja-JP", "en-US"])),
+                             [("ja-JP", "zh-CN"), ("en-US", "zh-CN")])
+        self.assertEqual(shared.language, "zh-CN")
+
     def test_missing_translation_keeps_original_in_details_and_lists(self):
         media = Media.__new__(Media)
         media.tmdb = Mock(language="ja-JP")

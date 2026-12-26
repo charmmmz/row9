@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import log
 from app.media.media import Media
+from app.media.tmdb_locale import display_language, using_language
 from app.utils.types import MediaType
 from config import TMDB_IMAGE_ORIGINAL_URL
 
@@ -197,9 +198,10 @@ class UpNextService:
         max_workers = min(UP_NEXT_RELEASE_LOOKUP_WORKERS, len(candidates))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = []
+            candidate_events = using_language(display_language())(self.__candidate_events)
             for candidate in candidates:
                 release_media = self._media_factory()
-                futures.append(executor.submit(self.__candidate_events,
+                futures.append(executor.submit(candidate_events,
                                                media=release_media,
                                                candidate=candidate,
                                                region=region,
@@ -405,7 +407,7 @@ class UpNextService:
 
     @staticmethod
     def __cache_key(region, days, limit):
-        return "movie:%s:%s:%s:v1" % (region, days, limit)
+        return "movie:%s:%s:%s:%s:v1" % (display_language(), region, days, limit)
 
     def __today(self):
         now = self._now()

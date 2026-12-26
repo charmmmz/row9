@@ -197,6 +197,7 @@ struct FilmSummary: View {
         let pending: Bool
     }
     private struct LoadKey: Equatable {
+        let language: String?
         let season: Int
         let permissions: Set<String>?
         let legacy: Bool
@@ -223,20 +224,15 @@ struct FilmSummary: View {
     @State private var libraryLogo: String?
     @State private var checkedLibrary = false
     @State private var holdings: FilmHoldings?
+    @State private var releaseExpanded = false
     var releases = MovieReleaseQuery()
     private var releaseID: String? { session.movieReleases && film.type == "MOV" ? film.mediaID : nil }
 
-    private func releaseInfo(inFacts: Bool) -> MovieReleaseInfo? {
+    private var releaseInfo: MovieReleaseInfo? {
         guard !film.isTV else { return nil }
-        let owned = holdings?.local ?? film.local ?? (film.item_id?.filmText != nil)
-        let schedule = releases.schedule(for: film)
-        let phase = schedule?.overviewPhase(owned: owned)
-        if let schedule {
-            guard inFacts == (phase == nil), schedule.hasReleaseDates else { return nil }
-        } else {
-            guard inFacts == owned, releaseID != nil || film.calendarNote != nil else { return nil }
-        }
-        return MovieReleaseInfo(schedule: schedule, phase: phase, subscription: subscription,
+        let schedule = releases.schedule(for: film, region: session.tmdbRegion)
+        guard schedule != nil || releaseID != nil || film.calendarNote != nil else { return nil }
+        return MovieReleaseInfo(expanded: $releaseExpanded, schedule: schedule, subscription: subscription,
                                 checked: subscriptions != nil, note: film.calendarNote,
                                 failed: releases.failed, retry: releases.reload)
     }
@@ -497,7 +493,7 @@ struct FilmSummary: View {
                     .onChange(of: home?.backdropPath, initial: true) { _, path in
                         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art ?? path?.filmText }
                     }
-                    .task(id: LoadKey(season: number, permissions: session.permissions, legacy: session.legacy)) { await load() }
+                    .task(id: LoadKey(language: session.tmdbPreferences?.effectiveLanguage, season: number, permissions: session.permissions, legacy: session.legacy)) { await load() }
                     .task(id: "\(releaseID ?? "")-\(releases.retry)") { await releases.load(releaseID, session: session) }
                     .task(id: recordRequest) {
                         if let recordRequest { await records.load(recordRequest, session: session) }
@@ -580,9 +576,7 @@ struct FilmSummary: View {
         return layout {
             DetailCard(cover: cover, columnWidth: sidebar) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if !film.isTV && (detent?.wrappedValue == .medium || section == .overview) {
-                        releaseInfo(inFacts: false)
-                    } else if film.isTV, let note = film.calendarNote, number == film.specSeason {
+                    if film.isTV, let note = film.calendarNote, number == film.specSeason {
                         Label(note, systemImage: "calendar")
                             .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
                     }
@@ -601,7 +595,10 @@ struct FilmSummary: View {
                     }
                     feedback
                     if let message { Text(message).foregroundStyle(Cinema.accent).font(.footnote) }
-                    if sidebar != nil || detent?.wrappedValue == .medium { ratings }
+                    if sidebar != nil || detent?.wrappedValue == .medium {
+                        if section == .overview || detent?.wrappedValue == .medium { releaseInfo }
+                        ratings
+                    }
                     if let detent, detent.wrappedValue == .medium {
                         Button { detent.wrappedValue = .large } label: {
                             Label("完整详情", systemImage: "chevron.up")
@@ -632,7 +629,7 @@ struct FilmSummary: View {
         let genres = (info?.genres ?? detail?.genres ?? []).compactMap(\.filmText).prefix(2)
         return FilmDetailCover(
             api: session.api, image: waitingForArtwork ? nil : poster, backdrop: art,
-            title: libraryInfo == nil ? home?.title ?? film.title : info?.title ?? film.title,
+            title: info?.title?.filmText ?? home?.title ?? film.title,
             kind: film.kind, year: info?.year?.filmText ?? film.released ?? home?.year,
             genres: genres.joined(separator: " / "), runtime: runtime,
             titleLogo: displayedLogo,
@@ -719,7 +716,10 @@ struct FilmSummary: View {
     @ViewBuilder private func sectionContent(_ active: Section, scroll: ScrollViewProxy, wide: Bool) -> some View {
         switch active {
         case .overview:
-            if !wide { ratings }
+            if !wide {
+                releaseInfo
+                ratings
+            }
             if !film.isTV, session.can("我的媒体库"), let holdings, holdings.local, !holdings.versions.isEmpty {
                 DetailSection("馆藏版本") {
                     FilmEditions(holdings: holdings, open: { index in
@@ -730,7 +730,7 @@ struct FilmSummary: View {
                 }.padding(.top, 18)
             }
             FilmOverview(session: session, film: film, catalog: info, home: home, detail: libraryInfo == nil ? detail : nil,
-                         additionalScores: scores.facts, releaseHistory: releaseInfo(inFacts: true)) { related = $0 }
+                         additionalScores: scores.facts) { related = $0 }
             if !fetching && info == nil && film.catalogID != nil && home == nil && !session.legacy {
                 Button("重新获取影片资料") { Task { await load() } }.padding(.vertical)
             }

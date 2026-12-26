@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from app.media.recommendation import RecommendationPosterCache, RecommendationService
+from app.media.tmdb_locale import using_language
 from app.utils.types import MediaType
 
 
@@ -104,6 +105,11 @@ class FakeTrakt:
 
 
 class RecommendationServiceTest(TestCase):
+    def setUp(self):
+        locale = using_language("zh-CN")
+        locale.__enter__()
+        self.addCleanup(locale.__exit__, None, None, None)
+
     def test_tmdb_combined_chart_keeps_movie_and_show_order_and_drops_people(self):
         from app.media.media import Media
         media = Media.__new__(Media)
@@ -201,12 +207,12 @@ class RecommendationServiceTest(TestCase):
         self.assertEqual(cards[0]["tmdbid"], 123)
         self.assertEqual(cards[0]["image"], "https://image.tmdb.org/t/p/w500/poster-123.jpg")
         self.assertEqual(media.tmdb_info_calls, [(MediaType.MOVIE, 123)])
-        self.assertEqual(cache.values["poster:trakt:电影:123"]["image"], cards[0]["image"])
+        self.assertEqual(cache.values["poster:zh-CN:trakt:电影:123"]["image"], cards[0]["image"])
 
     def test_persisted_poster_cache_is_used_without_calling_tmdb(self):
         media = FakeMedia()
         cache = MemoryPosterCache({
-            "poster:trakt:电影:123": {
+            "poster:zh-CN:trakt:电影:123": {
                 "image": "https://image.tmdb.org/t/p/w500/cached.jpg",
                 "tmdbid": 123,
                 "detail_hydrated": True
@@ -233,7 +239,7 @@ class RecommendationServiceTest(TestCase):
     def test_cached_trakt_detail_can_upgrade_external_ratings_without_tmdb_call(self):
         media = FakeMedia()
         cache = MemoryPosterCache({
-            "poster:trakt:电影:123": {
+            "poster:zh-CN:trakt:电影:123": {
                 "image": "https://image.tmdb.org/t/p/w500/cached.jpg",
                 "backdrop": "https://image.tmdb.org/t/p/original/cached.jpg",
                 "tmdbid": 123,
@@ -295,12 +301,12 @@ class RecommendationServiceTest(TestCase):
                 "display": "86%"
             }
         ])
-        self.assertTrue(cache.values["poster:trakt:电影:123"]["external_ratings_hydrated"])
+        self.assertTrue(cache.values["poster:zh-CN:trakt:电影:123"]["external_ratings_hydrated"])
 
     def test_trakt_poster_hydration_can_skip_external_ratings(self):
         media = FakeMedia()
         cache = MemoryPosterCache({
-            "poster:trakt:电影:123": {
+            "poster:zh-CN:trakt:电影:123": {
                 "image": "https://image.tmdb.org/t/p/w500/cached.jpg",
                 "backdrop": "https://image.tmdb.org/t/p/original/cached.jpg",
                 "tmdbid": 123,
@@ -349,7 +355,7 @@ class RecommendationServiceTest(TestCase):
             "max": 10,
             "display": "7.3"
         }])
-        self.assertNotIn("external_ratings_hydrated", cache.values["poster:trakt:电影:123"])
+        self.assertNotIn("external_ratings_hydrated", cache.values["poster:zh-CN:trakt:电影:123"])
 
     def test_trakt_list_hydration_can_defer_tmdb_detail(self):
         media = FakeMedia()
@@ -378,7 +384,7 @@ class RecommendationServiceTest(TestCase):
     def test_trakt_mobile_list_ignores_cached_external_ratings_when_detail_is_deferred(self):
         media = FakeMedia()
         cache = MemoryPosterCache({
-            "poster:trakt:电影:123": {
+            "poster:zh-CN:trakt:电影:123": {
                 "image": "https://image.tmdb.org/t/p/w500/cached.jpg",
                 "backdrop": "https://image.tmdb.org/t/p/original/cached.jpg",
                 "tmdbid": 123,
@@ -447,7 +453,7 @@ class RecommendationServiceTest(TestCase):
 
         media.get_tmdb_info = get_tmdb_info
         cache = MemoryPosterCache({
-            "poster:trakt:电影:123": {
+            "poster:zh-CN:trakt:电影:123": {
                 "image": "https://image.tmdb.org/t/p/w500/cached.jpg",
                 "tmdbid": 123
             }
@@ -478,8 +484,8 @@ class RecommendationServiceTest(TestCase):
             "url": "https://www.themoviedb.org/movie/123"
         }])
         self.assertEqual(media.tmdb_info_calls, [(MediaType.MOVIE, 123)])
-        self.assertTrue(cache.values["poster:trakt:电影:123"]["detail_hydrated"])
-        self.assertEqual(cache.values["poster:trakt:电影:123"]["image"],
+        self.assertTrue(cache.values["poster:zh-CN:trakt:电影:123"]["detail_hydrated"])
+        self.assertEqual(cache.values["poster:zh-CN:trakt:电影:123"]["image"],
                          "https://image.tmdb.org/t/p/w500/cached.jpg")
 
     def test_cache_failure_does_not_block_tmdb_poster_hydration(self):

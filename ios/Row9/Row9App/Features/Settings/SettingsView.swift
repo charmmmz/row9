@@ -107,6 +107,7 @@ final class SettingsStore {
 
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
     case appearance = "外观与观看"
+    case tmdb = "TMDB"
     case notifications = "通知"
     case downloads = "下载偏好"
     case status = "连接状态"
@@ -116,6 +117,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .appearance: "sun.max"
+        case .tmdb: "film"
         case .notifications: "bell"
         case .downloads: "arrow.down"
         case .status: "antenna.radiowaves.left.and.right"
@@ -233,6 +235,9 @@ struct SettingsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("row9.appearance") private var appearance = "system"
+    private var pages: [SettingsPage] {
+        SettingsPage.allCases.filter { $0 != .tmdb || companion?.tmdbPreferences != nil }
+    }
     @State private var selected = SettingsPage.appearance
     @State private var store: SettingsStore?
     @State private var confirmLogout = false
@@ -284,7 +289,7 @@ struct SettingsView: View {
                         ScrollView {
                             VStack(spacing: 0) {
                                 ticket(compact: true).padding(.bottom, 12)
-                                ForEach(SettingsPage.allCases) { page in
+                                ForEach(pages) { page in
                                     if page == .account { Divider().padding(.vertical, 15) }
                                     navigationRow(page, split: true)
                                 }
@@ -385,10 +390,14 @@ struct SettingsView: View {
                         }
                     } else {
                         VStack(spacing: 0) {
-                            ForEach(SettingsPage.allCases.filter(\.needsServer)) { tab in
+                            ForEach(pages.filter(\.needsServer)) { tab in
                                 navigationRow(tab, split: false).settingsRow()
                             }
                         }
+                    }
+                case .tmdb:
+                    if let companion, let preferences = companion.tmdbPreferences {
+                        TMDBSettings(session: companion, preferences: preferences)
                     }
                 case .account: accountSection
                 default:
@@ -426,6 +435,9 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
                 if active { Circle().fill(Cinema.accent).frame(width: 6, height: 6) }
                 if !split {
+                    if page == .tmdb, let preferences = companion?.tmdbPreferences {
+                        Text(preferences.summary).font(.subheadline).foregroundStyle(Cinema.quiet)
+                    }
                     if let settings = store?.settings, page == .notifications, let allowed = settings.mobilePush.deviceAllowed, settings.mobilePush.pushAvailable {
                         Text(allowed ? "已允许" : "已关闭").font(.subheadline).foregroundStyle(Cinema.quiet)
                     }
@@ -491,7 +503,7 @@ struct SettingsView: View {
             }
         case .notifications:
             notifications(settings, store)
-        case .account, .appearance: EmptyView()
+        case .account, .appearance, .tmdb: EmptyView()
         }
     }
 
@@ -946,5 +958,78 @@ private struct NotificationClientRow: View {
                 }
             }
         }
+    }
+}
+
+private struct TMDBSettings: View {
+    typealias Field = TMDBPreferences.Field
+    let session: CompanionSession
+    let preferences: TMDBPreferences
+    @State private var expanded: Field?
+    @State private var failure: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func reveal(_ field: Field?) {
+        withAnimation(CinemaDisclosure.motion(reduceMotion: reduceMotion)) { expanded = field }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Field.allCases, id: \.self) { field in
+                let open = expanded == field
+                Button { reveal(open ? nil : field) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: field.symbol).frame(width: 22).foregroundStyle(Cinema.quiet)
+                        Text(field.title).fontWeight(.medium)
+                        Spacer(minLength: 0)
+                        Text(preferences[field] == "inherit"
+                             ? "跟随服务器 · " + field.label(preferences.serverLanguage)
+                             : field.label(preferences[field])).foregroundStyle(Cinema.quiet)
+                        Image(systemName: "chevron.down").font(.caption.bold())
+                            .foregroundStyle(Cinema.quiet).rotationEffect(.degrees(open ? 180 : 0))
+                    }.frame(minHeight: 56).contentShape(Rectangle())
+                }
+                .accessibilityHint(open ? "收起" : "展开")
+                .accessibilityIdentifier("tmdb." + field.rawValue)
+                VStack(spacing: 5) {
+                    if field == .language { choice(field, code: "inherit") }
+                    let columns = Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 1 : 2)
+                    LazyVGrid(columns: columns, spacing: 5) {
+                        ForEach(field.choices.filter { $0.code != "inherit" }, id: \.code) { option in
+                            choice(field, code: option.code)
+                        }
+                    }
+                }.padding(.bottom, 14).cinemaReveal(open)
+                Divider()
+            }
+            if let failure { Text(failure).font(.footnote).foregroundStyle(Cinema.accent).padding(.top, 12) }
+        }.buttonStyle(.plain).disabled(session.savingTMDB)
+    }
+
+    private func choice(_ field: Field, code: String) -> some View {
+        let selected = code == preferences[field]
+        return Button {
+            failure = nil
+            Task {
+                do {
+                    try await session.saveTMDB(field, value: code)
+                    reveal(nil)
+                } catch { failure = error.displayMessage }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(field.label(code))
+                Spacer(minLength: 0)
+                if code == "inherit" {
+                    Text(field.label(preferences.serverLanguage)).foregroundStyle(Cinema.quiet)
+                }
+                if selected { Image(systemName: "checkmark").font(.footnote.bold()) }
+            }
+            .font(.subheadline).foregroundStyle(selected ? Cinema.accent : Cinema.ink)
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .background(selected ? Cinema.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }.accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -1,13 +1,11 @@
 """Discovery projections for the Web UI. Never pass provider parameters through from the client."""
 import json
 import re
-import time
 from dataclasses import dataclass
 from itertools import zip_longest
 from urllib.parse import unquote
 
-from flask import request
-from sqlalchemy.dialects.sqlite import insert
+from flask import g, request
 from sqlalchemy.orm import Session
 
 import log
@@ -21,6 +19,7 @@ from app.mediaserver import MediaServer
 from app.viewing_profiles import ViewingProfiles
 from web.action import WebAction
 from web.backend import subtitle_preferences
+from web.backend.account_options import localized, put_option as _put
 from web.backend.film_detail import _art
 from web.security import account_key, is_admin, request_user
 
@@ -98,13 +97,6 @@ def _layout(data):
 def _number(key, default):
     text = request.args.get(key, str(default))
     return int(text) if re.fullmatch(r"[0-9]{1,3}", text) else -1
-
-
-def _put(db, owner, scope, item, value):
-    table = DiscoveryOption
-    fields = {"UPDATED": time.time_ns(), "VALUE": json.dumps(value, ensure_ascii=False)}
-    db.execute(insert(table).values(ACCOUNT=owner, SCOPE=scope, ITEM=item, **fields).on_conflict_do_update(
-        index_elements=[table.ACCOUNT, table.SCOPE, table.ITEM], set_=fields))
 
 
 def _library_allowed():
@@ -474,6 +466,7 @@ def register(ui, access):
 
     @ui.get("/api/web/discover/browse")
     @access("探索", mobile="discover/browse")
+    @localized
     def discovery_browse():
         source = request.args.get("source", "week")
         if source not in SOURCES:
@@ -486,7 +479,7 @@ def register(ui, access):
         if source == "bangumi" and kind == "MOV":
             kind = "TV"
         page = _number("page", 1)
-        region = request.args.get("region", "US")
+        region = request.args.get("region", g.tmdb_region)
         # Native discovery also accepts the device's two-letter region, as in mobile/home.
         native_region = (chart.regional and request.endpoint == "ui.companion_discovery_browse"
                          and re.fullmatch(r"[A-Z]{2}", region))
@@ -519,6 +512,7 @@ def register(ui, access):
 
     @ui.get("/api/web/discover/people/<pid>/profile")
     @access("探索", mobile="discover/people/<pid>/profile")
+    @localized
     def discovery_person_profile(pid):
         if not re.fullmatch(r"[1-9][0-9]{0,12}", pid):
             return {"msg": "人物编号无效"}, 400
@@ -530,6 +524,7 @@ def register(ui, access):
 
     @ui.get("/api/web/discover/people/<pid>")
     @access("探索", mobile="discover/people/<pid>")
+    @localized
     def discovery_people(pid):
         page = _number("page", 1)
         kind = request.args.get("kind", "MOV")

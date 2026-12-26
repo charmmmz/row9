@@ -31,6 +31,47 @@ class DiscoveryPagesTest(TestCase):
         self.get = lambda path: self.web.client.get("/api/web/discover/" + path)
         self.post = lambda body: self.web.post("discover/preferences", body)
 
+    @patch("web.backend.calendar_feed.prepare_calendar")
+    @patch("app.media.tmdb_locale.Config")
+    def test_tmdb_choices_are_account_scoped_partial_and_shared_with_companion(self, config, prepare):
+        from app.media.tmdb_locale import display_language
+        from web.backend.account_options import active_languages
+
+        settings = {"tmdb_language": "zh_CN", "rmt_tmdbkey": "never-expose"}
+        config.return_value.get_config.return_value = settings
+        path = "/api/v1/mobile/companion/tmdb-preferences"
+        headers = {"Authorization": "personal-test"}
+        browser = self.web.client
+        defaults = dict(region="US", language="inherit", serverLanguage="zh-CN")
+        self.assertEqual(browser.get("/api/web/tmdb-preferences").json, defaults)
+        self.assertEqual(self.web.post("tmdb-preferences", {"region": "TW"}, csrf="bad").status_code, 403)
+        for invalid in ({}, {"language": "en"}, {"language": []}, {"region": "GLOBAL"},
+                        {"region": "JP", "apiKey": "secret"}, {"account": "other"}):
+            self.assertEqual(self.web.post("tmdb-preferences", invalid).status_code, 400)
+        self.assertEqual(self.web.post("tmdb-preferences", {"region": "JP"}).json, dict(defaults, region="JP"))
+        with patch("web.security.token_user", return_value=self.web.user):
+            self.assertEqual(browser.get(path, headers=headers).json, dict(defaults, region="JP"))
+            result = browser.post(path, headers=headers, json={"language": "en-US"}).json
+            self.assertEqual(result, dict(defaults, region="JP", language="en-US"))
+        self.assertEqual(active_languages(), {"en-US"})
+        prepare.assert_called_once_with("en-US")
+        with patch("web.ui.catalog", side_effect=lambda *a, **kw: {"title": display_language()}), \
+                patch("web.backend.discover_pages._browse", return_value={"code": 0, "Items": []}) as browse:
+            self.assertEqual(browser.get("/api/web/films/MOV/42/info?language=ja-JP").json["title"], "en-US")
+            self.get("browse?source=streaming&kind=TV")
+            self.assertEqual(browse.call_args.args[3], "JP")
+            self.assertEqual(display_language(), "zh-CN")
+            with patch("web.backend.account_options.account_key", return_value="other-account"):
+                self.assertEqual(browser.get("/api/web/tmdb-preferences").json, defaults)
+                self.assertEqual(browser.get("/api/web/films/MOV/42/info").json["title"], "zh-CN")
+            self.assertEqual(browser.get("/api/web/tmdb-preferences").json, result)
+            self.web.post("tmdb-preferences", {"language": "inherit"})
+            settings["tmdb_language"] = "ja-JP"
+            self.assertEqual(browser.get("/api/web/films/MOV/42/info").json["title"], "ja-JP")
+            self.assertEqual(browser.get("/api/web/tmdb-preferences").json,
+                             dict(defaults, region="JP", serverLanguage="ja-JP"))
+            self.assertEqual(active_languages(), set())
+
     def test_mobile_layout_shares_web_shelves_but_preserves_density_and_favorites(self):
         path = "/api/v1/mobile/companion/discover/layout"
         client = self.web.client

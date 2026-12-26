@@ -122,8 +122,6 @@ struct DiscoveryChartControls: View {
     let options: [DiscoveryChart]
     @Binding var selection: ChartSelection
     @Binding var posters: Bool
-    let region: String
-    let chooseRegion: () -> Void
     let openAll: (() -> Void)?
     private var chart: DiscoveryChart { selection.chart }
     private var charts: [DiscoveryChart] { options.filter { $0.provider == chart.provider } }
@@ -270,11 +268,6 @@ struct DiscoveryChartControls: View {
                         .frame(minHeight: 44)
                 }.accessibilityIdentifier("charts.kind")
             }
-            if chart.regional {
-                Button(action: chooseRegion) {
-                    Label(region, systemImage: "globe").frame(minHeight: 44)
-                }.accessibilityLabel("地区，\(region)").accessibilityIdentifier("charts.region")
-            }
             if chart.id == "bangumi" {
                 Menu {
                     Picker("放送日", selection: $selection.weekday) {
@@ -298,14 +291,12 @@ struct DiscoveryCharts: View {
     let session: CompanionSession
     let store: DiscoveryChartStore
     let selection: ChartSelection
-    let home: HomeStore
     let artwork: LineupArtwork
     let openAll: (() -> Void)?
 
     var homeDensity: HomeDensity?
     @AppStorage("discovery.chart.posters") private var chartPosters = false
     private var posters: Bool { openAll == nil ? chartPosters : homeDensity != nil }
-    @State private var showRegion = false
     @State private var selected: CompanionFilm?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -314,19 +305,14 @@ struct DiscoveryCharts: View {
         metrics.width(openAll == nil ? 108 : (homeDensity?.width ?? 108))
     }
 
-    private var query: DiscoveryChartStore.Query { selection.query(region: home.effectiveRegion) }
-    private var region: String {
-        let code = home.effectiveRegion ?? "US"
-        return Locale(identifier: "zh-Hans").localizedString(forRegionCode: code) ?? code
-    }
+    private var query: DiscoveryChartStore.Query { selection.query(region: session.tmdbPreferences?.region) }
 
     var body: some View {
         let request = query
         VStack(alignment: .leading, spacing: 0) {
             DiscoveryChartControls(options: session.charts,
                                    selection: Binding(get: { selection }, set: { store.selection = $0 }),
-                                   posters: $chartPosters, region: region,
-                                   chooseRegion: { showRegion = true }, openAll: openAll)
+                                   posters: $chartPosters, openAll: openAll)
             if request != store.query || (store.page == 0 && store.failure == nil) {
                 CinemaLoading("正在获取片单").frame(maxWidth: .infinity).padding(.vertical, 40)
             } else {
@@ -334,11 +320,6 @@ struct DiscoveryCharts: View {
             }
         }
         .task(id: request) { await store.load(request, fetch: session.api.discoveryChart) }
-        .sheet(isPresented: $showRegion) {
-            HomeRegionSelectionSheet(selection: home.regionSelection, effectiveRegion: home.effectiveRegion) {
-                home.regionSelection = $0
-            }
-        }
         .sheet(item: $selected) { film in MovieSheet(session: session, film: film, size: .medium) }
     }
 

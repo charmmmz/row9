@@ -754,13 +754,59 @@ struct CompanionReply: Decodable {
     let removed: Int?
 }
 
+struct TMDBPreferences: Decodable, Equatable, Sendable {
+    let region, language, serverLanguage: String
+    var effectiveLanguage: String { language == "inherit" ? serverLanguage : language }
+
+    enum Field: String, CaseIterable {
+        case region, language
+        var title: String { self == .region ? "地区" : "资料语言" }
+        var symbol: String { self == .region ? "globe" : "character.bubble" }
+        var choices: [(code: String, name: String)] {
+            switch self {
+            case .region:
+                [("US", "美国"), ("CN", "中国大陆"), ("HK", "中国香港"),
+                 ("TW", "中国台湾"), ("JP", "日本"), ("GB", "英国")]
+            case .language:
+                [("inherit", "跟随服务器"), ("zh-CN", "简体中文"), ("zh-TW", "繁體中文"),
+                 ("en-US", "English"), ("ja-JP", "日本語")]
+            }
+        }
+        func label(_ code: String) -> String { choices.first { $0.code == code }?.name ?? code }
+    }
+    subscript(field: Field) -> String { field == .region ? region : language }
+    var summary: String { Field.region.label(region) + " · " + Field.language.label(effectiveLanguage) }
+}
+
 @MainActor @Observable
 final class CompanionSession {
     let api: NastoolAPIClient
     let watchLater: WatchLaterStore
     let playback: PlaybackStore
     var canViewPlayback: Bool { can("探索") && can("我的媒体库") }
-    let filmLogos = FilmLogoCache()
+    private(set) var filmLogos = FilmLogoCache()
+    private(set) var tmdbPreferences: TMDBPreferences? {
+        didSet {
+            if oldValue?.effectiveLanguage != tmdbPreferences?.effectiveLanguage {
+                filmLogos = FilmLogoCache()
+                if oldValue != nil { changed() }
+            }
+        }
+    }
+    var tmdbRegion: String { tmdbPreferences?.region ?? "US" }
+    private var preferencesRevision = 0
+    private(set) var savingTMDB = false
+
+    func saveTMDB(_ field: TMDBPreferences.Field, value: String) async throws {
+        guard let prefs = tmdbPreferences, !savingTMDB, value != prefs[field] else { return }
+        savingTMDB = true
+        defer { savingTMDB = false }
+        let next: TMDBPreferences = try await api.companion("tmdb-preferences", body: [field.rawValue: value])
+        guard tmdbPreferences != nil else { return }
+        preferencesRevision += 1
+        tmdbPreferences = next
+    }
+
     private(set) var canWatchLater = false
     let favorites = FilmFavorites()
     let homeLayout: HomeLayoutStore
@@ -812,7 +858,9 @@ final class CompanionSession {
     func connect() async {
         isConnecting = true
         defer { isConnecting = false }
+        let revision = preferencesRevision
         struct Access: Decodable {
+            let tmdbPreferences: TMDBPreferences?
             let homeLayout: Bool?
             let favorites: Bool?
             let watchLater: Bool?
@@ -840,6 +888,7 @@ final class CompanionSession {
         do {
             let access: Access = try await api.companion("capabilities")
             try Task.checkCancellation()
+            if revision == preferencesRevision { tmdbPreferences = access.tmdbPreferences }
             permissions = access.permissions
             activityTools = access.activityTools == true
             sharedDownloads = activityTools && can("下载管理") && access.sharedDownloads == true
@@ -869,6 +918,7 @@ final class CompanionSession {
             if !hasInbox { unread = 0 }
         } catch NastoolAPIError.httpStatus(404), NastoolAPIError.httpStatus(405) {
             legacy = true
+            tmdbPreferences = nil
             activityTools = false
             sharedDownloads = false
             watchableActivity = false
@@ -909,6 +959,7 @@ final class CompanionSession {
             connectionFailure = error
             if case NastoolAPIError.authorizationFailure = error {
                 permissions = nil
+                tmdbPreferences = nil
                 sharedDownloads = false
                 charts = []
                 canSyncHome = false

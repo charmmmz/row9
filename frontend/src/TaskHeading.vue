@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { allowed, request, session, type Film } from './api'
+import { logoScope } from './tmdbPreferences'
+import { allowed, request, type Film } from './api'
 import FilmHeading from './FilmHeading.vue'
 import { useTaskLogo } from './titleLogo'
 
 const props = defineProps<{ film: Film }>()
-const logo = useTaskLogo(props.film, session.scope, allowed('我的媒体库'), request)
+const logo = useTaskLogo(props.film, logoScope.value, allowed('我的媒体库'), request)
 </script>
 
 <template>

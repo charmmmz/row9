@@ -581,6 +581,14 @@ dialog.drawer:has(.detail-wide) {
   padding-top: clamp(16px, 3dvh, 28px);
   border-top: 1px solid var(--line);
 }
+.fd-split .fd-release {
+  flex: none;
+  margin: 12px clamp(18px, 6cqw, 34px) 0;
+}
+.fd-split .fd-release + .fd-ratings {
+  margin-top: 0;
+  border-top: none;
+}
 .fd-split .fd-ratings h3 {
   font: 650 20px/1.4 var(--serif);
 }

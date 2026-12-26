@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { region } from './tmdbPreferences'
 import LoadingStatus from './LoadingStatus.vue'
 import InlineReveal from './InlineReveal.vue'
 import ProviderMark from './ProviderMark.vue'
@@ -58,7 +59,7 @@ import DownloadRing from './DownloadRing.vue'
 import FilmSubscriptionEditor from './FilmSubscriptionEditor.vue'
 import FilmRules from './FilmRules.vue'
 import FilmReleaseTimeline from './FilmReleaseTimeline.vue'
-import { hasReleaseDates, releasePhase } from './following'
+import { releasePhase } from './following'
 import FilmFiles from './FilmFiles.vue'
 import FilmTasks from './FilmTasks.vue'
 import DiscoveryCredits from './DiscoveryCredits.vue'
@@ -97,17 +98,17 @@ const { data: releaseData, error: releaseError, refetch: retryReleases, isFetchi
 const schedule = computed(() => {
   if (tv) return
   const seed = props.seed.releaseSchedule
-  if (!releaseData.value || (seed && !releaseData.value.dates.GLOBAL)) return seed
-  return { region: 'GLOBAL', ...seed, ...releaseData.value }
+  const data = releaseData.value?.dates[region.value] ? releaseData.value : seed ?? releaseData.value
+  if (data) return { ...data, region: region.value, status: seed?.status }
 })
-const movieOwned = computed(() => !tv && (film.value.local ?? !!props.seed.item_id))
-const phase = computed(() => {
+const releaseExpanded = ref(false)
+const timeline = computed(() => {
   const data = schedule.value
-  if (data && !movieOwned.value) return releasePhase(data.dates, data.region, data.today)
-})
-const archivedSchedule = computed(() => {
-  const data = schedule.value
-  if (data && !phase.value && hasReleaseDates(data.dates)) return data
+  if (!data) return
+  const phase = releasePhase(data.dates, data.region, data.today)
+  if (!phase) return
+  return { schedule: data, phase, subscribed: followData.value ? !!currentSub.value : undefined,
+    paused: currentSub.value?.state === 'P' || currentSub.value?.state === 'Q' }
 })
 const { error: metadataError, isFetching: reading } = info
 const { data: stock, error: libraryError, isFetching: syncing } = library
@@ -460,6 +461,8 @@ function finishSwipe(e: TouchEvent) {
           </FilmActions>
         </div>
       </div>
+      <FilmReleaseTimeline v-if="split && timeline" v-show="!manage && tab === '概览'"
+        v-model="releaseExpanded" class="fd-release" v-bind="timeline" />
       <section v-if="split && ratings.length" class="fd-ratings">
         <h3>影片评分</h3>
         <FilmRatings :ratings="ratings" show-all />
@@ -482,14 +485,13 @@ function finishSwipe(e: TouchEvent) {
       <p v-if="searchError || controlError" role="alert" class="fd-warning">
         {{ searchError || controlError }}
       </p>
-      <FilmReleaseTimeline v-if="schedule && phase" v-show="!manage && (half || tab === '概览')"
-        :schedule="schedule" :phase="phase" :subscribed="followData ? !!currentSub : undefined"
-        :paused="currentSub?.state === 'P' || currentSub?.state === 'Q'" />
-      <p v-else-if="!schedule && !movieOwned && seed.calendarNote && !manage && (half || tab === '概览' || tab === '季集')
+      <FilmReleaseTimeline v-if="!split && !half && timeline" v-show="!manage && tab === '概览'"
+        v-model="releaseExpanded" v-bind="timeline" />
+      <p v-else-if="!schedule && seed.calendarNote && !manage && (half || tab === '概览' || tab === '季集')
         && (!tv || (season === seed.season && selected === seed.spec_episode))" class="fd-story">
         {{ seed.calendarNote }}
       </p>
-      <div v-else-if="!tv && !movieOwned && !schedule && !manage && (half || tab === '概览') && (loadingDates || releaseError)" class="fd-story">
+      <div v-else-if="!tv && !schedule && !manage && (half || tab === '概览') && (loadingDates || releaseError)" class="fd-story">
         <LoadingStatus v-if="loadingDates" label="正在查询发行日程" />
         <button v-else class="fd-link" @click="retryReleases()">发行日程暂不可用，重试</button>
       </div>
@@ -527,6 +529,7 @@ function finishSwipe(e: TouchEvent) {
           <ListFilter /><span>第 {{ season }} 季 {{ total ? '· ' + total + ' 集' : '' }}</span
           ><ChevronRight />
         </button>
+        <FilmReleaseTimeline v-if="timeline" v-model="releaseExpanded" v-bind="timeline" />
         <div class="fd-spread">
           <FilmRatings :ratings="ratings" compact /><button
             class="fd-link"
@@ -588,9 +591,9 @@ function finishSwipe(e: TouchEvent) {
             </InlineReveal>
           </section>
           <DiscoveryActions v-if="allowed('探索') && film.media_server === 'emby'" :film="film" />
-          <div v-if="film.overview || valid || metadata || archivedSchedule" class="fd-section-head">
+          <div v-if="film.overview || valid || metadata" class="fd-section-head">
             <h3 class="fd-heading">简介</h3>
-            <button v-if="valid || metadata || archivedSchedule" class="inline-toggle" :aria-expanded="fullInfo" @click="fullInfo = !fullInfo">
+            <button v-if="valid || metadata" class="inline-toggle" :aria-expanded="fullInfo" @click="fullInfo = !fullInfo">
               {{ fullInfo ? '收起资料' : '完整资料' }} <ChevronDown />
             </button>
           </div>
@@ -612,20 +615,14 @@ function finishSwipe(e: TouchEvent) {
                   <template v-else>{{ score.display }}</template></dd>
               </template>
               <template v-for="[label, value] of [
-                ['原名',film.original_title], ['首映',catalog?.premiere || film.year],
-                ['地区',catalog?.countries?.join('、')], ['语言',catalog?.languages?.join('、')],
+                ['原名',film.original_title], ['首映',tv ? catalog?.premiere || film.year : ''],
+                ['制片地区',catalog?.countries?.join('、')], ['语言',catalog?.languages?.join('、')],
                 ['类型',film.genres?.join('、')], [tv?'主创':'导演',catalog?.directors?.join('、')],
                 ['演员',catalog?.cast?.join('、')], ['片长',film.runtime_minutes ? film.runtime_minutes+' 分钟' : '']
               ]" :key="String(label)">
                 <template v-if="value"><dt>{{ label }}</dt><dd>{{ value }}</dd></template>
               </template>
             </dl>
-            <FilmReleaseTimeline v-if="archivedSchedule" :schedule="archivedSchedule" />
-            <template v-else-if="movieOwned && !schedule">
-              <p v-if="seed.calendarNote" class="fd-story">{{ seed.calendarNote }}</p>
-              <LoadingStatus v-else-if="loadingDates" label="正在查询发行日程" />
-              <button v-else-if="releaseError" class="fd-link" @click="retryReleases()">发行日程暂不可用，重试</button>
-            </template>
           </InlineReveal>
           <DiscoveryCredits
             v-if="catalog?.directors?.length || catalog?.cast?.length || catalog?.people?.length"

@@ -10,6 +10,7 @@ from lxml import etree
 
 import log
 from app.media.media import Media
+from app.media.tmdb_locale import display_language, using_language
 from app.media.ratings import build_rating, ensure_card_ratings, fetch_external_ratings, merge_ratings, normalize_rating_source
 from app.mediaserver import MediaServer
 from app.utils import RequestUtils
@@ -282,8 +283,9 @@ class RecommendationService:
                 self.__hydrate_one_poster(card, source=source)
             return
         with ThreadPoolExecutor(max_workers=min(self._max_workers, len(cards))) as executor:
+            hydrate = using_language(display_language())(self.__hydrate_one_poster)
             futures = {
-                executor.submit(self.__hydrate_one_poster, card, source): card
+                executor.submit(hydrate, card, source): card
                 for card in cards
             }
             for future in as_completed(futures):
@@ -486,7 +488,7 @@ def _is_numeric_id(value):
 
 
 def _poster_cache_key(source, mtype, media_id):
-    return "poster:%s:%s:%s" % (source or "", getattr(mtype, "value", mtype) or "", media_id or "")
+    return "poster:%s:%s:%s:%s" % (display_language(), source or "", getattr(mtype, "value", mtype) or "", media_id or "")
 
 
 def _tmdb_poster_url(poster_path):

@@ -58,7 +58,7 @@ struct TonightDraw: View {
 
     private var director: String? {
         guard let film = movie?.mediaDetailItem,
-              let detail = cache.detail(for: HomeMediaDetailCacheKey(item: film)) else { return nil }
+              let detail = cache.detail(for: HomeMediaDetailCacheKey(item: film, language: companion.tmdbPreferences?.effectiveLanguage)) else { return nil }
         return HomeDetailCredit.credits(for: detail.crews).first { $0.jobs.contains("导演") }?.person
     }
 
@@ -110,7 +110,7 @@ struct TonightDraw: View {
             if seat == nil { deal() }
         }
         .onChange(of: seat) { headingFocused = true }
-        .task(id: movie?.key) { await loadCredits() }
+        .task(id: [movie?.key, companion.tmdbPreferences?.effectiveLanguage]) { await loadCredits() }
         .sheet(isPresented: $editing) {
             TicketPreferences(initial: preferences) { choice in
                 preferences = choice
@@ -280,7 +280,7 @@ struct TonightDraw: View {
     private func loadCredits() async {
         guard let item = movie?.mediaDetailItem, CompanionFilm(home: item).catalogID != nil,
               companion.legacy || companion.can("探索") else { return }
-        let key = HomeMediaDetailCacheKey(item: item)
+        let key = HomeMediaDetailCacheKey(item: item, language: companion.tmdbPreferences?.effectiveLanguage)
         guard cache.detail(for: key) == nil,
               let response = try? await api.fetchHomeMediaDetail(tmdbID: item.tmdbID, mediaType: item.mediaType),
               !Task.isCancelled, response.code == 0, let detail = response.data else { return }

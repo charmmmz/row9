@@ -166,9 +166,6 @@ export function matchesPart(row: Resource, work: Work, n: number, total: number)
 }
 
 export type CalendarType = 'MOV' | 'TV' | 'all'
-export const releaseMarkets: Record<string, string> = {
-  US: '美国', CN: '中国大陆', HK: '中国香港', TW: '中国台湾', JP: '日本', GB: '英国', GLOBAL: '全球',
-}
 export const releaseRanges = [7, 14, 30, 45, 60, 90]
 export const releaseFormats = ['影院上映', '数字发行', '实体发行']
 export type SearchStatus = 'searching' | 'matched' | 'unmatched' | 'failed'
@@ -230,11 +227,11 @@ export function releaseLabel(date: string, today: string, format: string) {
   return days === 0 ? '今天' : days === 1 ? '明天' : days + ' 天后'
 }
 
-export function digitalReleaseHint(dates: ReleaseDates, today: string) {
-  const day = dates.GLOBAL?.['数字发行']
+export function digitalReleaseHint(dates: ReleaseDates, today: string, region: string) {
+  const day = dates[region]?.['数字发行']
   if (!day) return '数字发行日期待定'
   const date = day.slice(0, 4) === today.slice(0, 4) ? shortDay(day).replaceAll(' ', '') : day
-  return '全球最早数字发行 ' + date + ' · ' + releaseLabel(day, today, '数字发行')
+  return '数字发行 ' + date + ' · ' + releaseLabel(day, today, '数字发行')
 }
 
 export function releasePhase(dates: ReleaseDates, region: string, today: string) {
@@ -247,28 +244,21 @@ export function releasePhase(dates: ReleaseDates, region: string, today: string)
     const day = local[next]
     return { name: next, day, countdown: releaseLabel(day, today, next) }
   }
-  if (!local['数字发行'] && !local['实体发行'] &&
-      (local['影院上映'] || dates.GLOBAL?.['数字发行'] >= today)) {
-    return { name: '数字发行', day: undefined, countdown: '' }
+  for (const name of ['实体发行', '数字发行']) {
+    if (local[name]) return { name, day: local[name], countdown: '' }
   }
-}
-
-export function hasReleaseDates(dates: ReleaseDates) {
-  return Object.values(dates).some(market => releaseFormats.some(name => !!market[name]))
+  if (local['影院上映']) return { name: '数字发行', day: undefined, countdown: '' }
 }
 
 export function releaseTimeline(dates: ReleaseDates, region: string, today: string) {
   const local = dates[region] || {}
-  const digital = dates.GLOBAL?.['数字发行']
   return {
-    global: digital && digital !== local['数字发行'] ? digital : undefined,
-    digital,
     points: releaseFormats.map(name => {
       const day = local[name]
       const year = day?.slice(0, 4)
       return {
         name, day,
-        year: year && year !== today.slice(0, 4) ? year : '',
+        year: year && (year !== today.slice(0, 4) || day < today) ? year : '',
         countdown: name === '数字发行' && day >= today ? releaseLabel(day, today, name) : '',
       }
     }),

@@ -30,12 +30,12 @@ export function libraryCatalog(seed: Film, online?: Catalog, local?: LibraryMeta
   return catalog
 }
 
-export function filmPresentation(seed: Film, online?: Catalog, local?: LibraryMetadata): Film {
-  const first = local ? online : seed
-  const next = local ? seed : online
+export function filmPresentation(seed: Film, online?: Catalog, local?: LibraryMetadata, preferCatalog = false): Film {
+  const first = local || preferCatalog ? online : seed
+  const next = local || preferCatalog ? seed : online
   const title = local?.title || first?.title || next?.title || '未命名'
   return {
-    ...seed, title, display_title: local ? title : seed.display_title,
+    ...seed, title, display_title: local || (preferCatalog && online?.title) ? title : seed.display_title,
     original_title: local?.original_title || online?.original_title || seed.original_title,
     image: local?.image || seed.image || online?.image,
     backdrop: local?.backdrop || seed.backdrop || online?.backdrop,

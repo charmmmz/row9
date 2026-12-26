@@ -366,8 +366,7 @@ async function act(action: 'save' | 'remove' | 'test' | 'preview') {
     await refetch()
     await cache.invalidateQueries({ queryKey: ['management'] })
     if ('app.tmdb_language' in changes) {
-      const localized = ['films', 'film-info', 'discover', 'discover-browse', 'discover-person', 'person-profile']
-      await cache.invalidateQueries({ predicate: ({ queryKey }) => localized.includes(String(queryKey[0])) })
+      await cache.invalidateQueries({ queryKey: ['tmdb-preferences'] })
     }
     message.value = r.message || '已保存'
   } catch (e) {

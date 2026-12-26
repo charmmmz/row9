@@ -5,6 +5,7 @@ import json
 from unittest import TestCase
 from unittest.mock import patch
 
+from app.media.tmdb_locale import display_language, using_language
 from app.media.detail_cache import MOBILE_MEDIA_DETAIL_CACHE_TYPE, MobileMediaDetailCache
 from app.utils.types import MediaType
 from web.action import WebAction, build_media_detail_ratings
@@ -100,16 +101,26 @@ class MobileMediaDetailCacheTest(TestCase):
 
         self.assertTrue(cache.set(MediaType.MOVIE, 278, detail))
 
-        key = "mobile_detail:%s:278" % MediaType.MOVIE.value
+        key = "mobile_detail:%s:%s:278" % (display_language(), MediaType.MOVIE.value)
         self.assertEqual(dict_helper.set_calls[0][0:2], (MOBILE_MEDIA_DETAIL_CACHE_TYPE, key))
         payload = json.loads(dict_helper.values[(MOBILE_MEDIA_DETAIL_CACHE_TYPE, key)])
         self.assertEqual(payload["expires_at"], 110)
         self.assertEqual(payload["detail"], detail)
         self.assertEqual(cache.get(MediaType.MOVIE, 278), detail)
 
+    def test_legacy_phone_cache_never_reuses_a_different_translation(self):
+        cache = MobileMediaDetailCache(dict_helper=FakeDictHelper())
+        with using_language("en-US"):
+            cache.set(MediaType.MOVIE, 278, {"title": "Birdy"})
+        with using_language("zh-CN"):
+            self.assertIsNone(cache.get(MediaType.MOVIE, 278))
+            cache.set(MediaType.MOVIE, 278, {"title": "鸟人"})
+        with using_language("en-US"):
+            self.assertEqual(cache.get(MediaType.MOVIE, 278)["title"], "Birdy")
+
     def test_expired_detail_is_ignored_and_deleted(self):
         dict_helper = FakeDictHelper()
-        key = "mobile_detail:%s:278" % MediaType.MOVIE.value
+        key = "mobile_detail:%s:%s:278" % (display_language(), MediaType.MOVIE.value)
         dict_helper.values[(MOBILE_MEDIA_DETAIL_CACHE_TYPE, key)] = json.dumps({
             "expires_at": 99,
             "detail": {"title": "Expired"}

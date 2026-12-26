@@ -1287,6 +1287,8 @@ final class HomeStoreTests: XCTestCase {
 
         XCTAssertEqual(cache.detail(for: movieKey)?.title, "The Shawshank Redemption")
         XCTAssertEqual(cache.detail(for: tvKey)?.title, "Different TV")
+        let translated = HomeMediaDetailCacheKey(tmdbID: "278", mediaType: "MOV", language: "ja-JP")
+        XCTAssertNil(cache.detail(for: translated))
     }
 
     func testHomeMediaDetailCacheIgnoresEmptyPayloads() {
@@ -1336,11 +1338,7 @@ final class HomeStoreTests: XCTestCase {
     func testInitialLoadUsesTrendingTodayWithoutRegion() async {
         let api = HomeAPISpy()
         api.pages = [[makeItem(id: "1", title: "Trending Movie")]]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         store.select(group: .trending)
         await store.loadInitial()
@@ -1355,11 +1353,7 @@ final class HomeStoreTests: XCTestCase {
     func testInitialLoadDefaultsToTrendingWithoutRegion() async {
         let api = HomeAPISpy()
         api.pages = [[makeItem(id: "1", title: "Trending Movie")]]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadInitial()
 
@@ -1375,11 +1369,7 @@ final class HomeStoreTests: XCTestCase {
     func testLoadIfNeededSkipsAlreadyLoadedCurrentFeed() async {
         let api = HomeAPISpy()
         api.pages = [[makeItem(id: "1", title: "Recommended Movie")]]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadIfNeeded()
         await store.loadIfNeeded()
@@ -1390,30 +1380,22 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(api.requests.map(\.page), [1, 1])
     }
 
-    func testPopularStreamingUsesAutomaticSystemRegion() async {
+    func testPopularStreamingDefaultsToUS() async {
         let api = HomeAPISpy()
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         store.select(group: .popular)
         store.select(filter: .streaming)
         await store.loadInitial()
 
-        XCTAssertEqual(api.requests.last, HomeAPISpy.Request(group: .popular, filter: .streaming, region: "CN", page: 1))
+        XCTAssertEqual(api.requests.last, HomeAPISpy.Request(group: .popular, filter: .streaming, region: "US", page: 1))
     }
 
     func testHomeFeedSendsSelectedRegionWithoutOverridingServerLanguage() async {
         let api = HomeAPISpy()
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "US" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
-        store.regionSelection = .region("JP")
+        store.region = "JP"
         store.select(group: .popular)
         store.select(filter: .theaters)
         await store.loadInitial()
@@ -1421,27 +1403,22 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(api.requests.last, HomeAPISpy.Request(group: .popular, filter: .theaters, region: "JP", page: 1))
     }
 
-    func testExplicitRegionPersistsAndOverridesAutomaticRegion() async {
+    func testRegionChangeReloadsRegionalFeedOnly() async {
         let api = HomeAPISpy()
-        let storage = InMemoryHomeRegionStorage()
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: storage
-        )
-
-        store.regionSelection = .region("US")
+        let store = HomeStore(api: api)
         store.select(group: .popular)
-        await store.loadInitial()
-
-        XCTAssertEqual(storage.storedRegionCode, "US")
-        XCTAssertEqual(api.requests.last?.region, "US")
+        await store.loadIfNeeded()
+        store.region = "TW"
+        await store.loadIfNeeded()
+        await store.loadIfNeeded()
+        XCTAssertEqual(api.requests.map(\.region), ["US", "TW"])
     }
 
     func testExploreTabsChooseTheRightSourceWithoutAnIntermediateRequest() async {
         XCTAssertEqual(HomeFeedFilter.exploreTabs.map(\.exploreTitle), ["今日", "本周", "流媒体", "院线", "推荐"])
         let api = HomeAPISpy()
-        let store = HomeStore(api: api, localeRegionProvider: { "JP" }, regionStorage: InMemoryHomeRegionStorage())
+        let store = HomeStore(api: api)
+        store.region = "JP"
         for tab in HomeFeedFilter.exploreTabs {
             store.select(explore: tab)
             await store.loadInitial()
@@ -1456,7 +1433,7 @@ final class HomeStoreTests: XCTestCase {
         let movie = makeItem(id: "1", title: "Movie")
         let show = HomePosterItem(id: "1", title: "Series", type: "TV")
         api.pages = [[movie, show], [movie, makeItem(id: "2", title: "Next")]]
-        let store = HomeStore(api: api, regionStorage: InMemoryHomeRegionStorage())
+        let store = HomeStore(api: api)
         await store.loadInitial()
         await store.loadMore()
         XCTAssertEqual(store.items.map(\.exploreKey), ["MOV:1", "TV:1", "MOV:2"])
@@ -1500,11 +1477,7 @@ final class HomeStoreTests: XCTestCase {
             [makeItem(id: "1", title: "First")],
             [makeItem(id: "2", title: "Second")]
         ]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadInitial()
         await store.loadMore()
@@ -1516,11 +1489,7 @@ final class HomeStoreTests: XCTestCase {
     func testRefreshingExistingItemsKeepsOldPostersVisibleWhileLoading() async {
         let api = HomeAPISpy()
         api.pages = [[makeItem(id: "1", title: "First")]]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadInitial()
         api.requestDelayNanoseconds = 120_000_000
@@ -1544,11 +1513,7 @@ final class HomeStoreTests: XCTestCase {
             [makeItem(id: "1", title: "First")],
             [makeItem(id: "2", title: "Second")]
         ]
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadInitial()
         api.requestDelayNanoseconds = 120_000_000
@@ -1568,7 +1533,7 @@ final class HomeStoreTests: XCTestCase {
     func testOfflineRefreshAndPageRetryPreserveExistingFilms() async {
         let api = HomeAPISpy()
         api.pages = [[makeItem(id: "1", title: "First")], [makeItem(id: "2", title: "Second")]]
-        let store = HomeStore(api: api, regionStorage: InMemoryHomeRegionStorage())
+        let store = HomeStore(api: api)
         await store.loadInitial()
         api.error = URLError(.timedOut)
         await store.loadInitial()
@@ -1588,11 +1553,7 @@ final class HomeStoreTests: XCTestCase {
     func testCancelledInitialLoadDoesNotSurfaceError() async {
         let api = HomeAPISpy()
         api.error = URLError(.cancelled)
-        let store = HomeStore(
-            api: api,
-            localeRegionProvider: { "CN" },
-            regionStorage: InMemoryHomeRegionStorage()
-        )
+        let store = HomeStore(api: api)
 
         await store.loadInitial()
 
@@ -1810,18 +1771,6 @@ private final class InMemoryHomeFeaturedPositionStorage: HomeFeaturedPositionSto
 
     func saveOffset(_ offset: Int) {
         self.offset = offset
-    }
-}
-
-private final class InMemoryHomeRegionStorage: HomeRegionStorage {
-    var storedRegionCode: String?
-
-    func loadRegionCode() -> String? {
-        storedRegionCode
-    }
-
-    func saveRegionCode(_ regionCode: String?) {
-        storedRegionCode = regionCode
     }
 }
 

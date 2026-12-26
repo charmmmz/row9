@@ -9,6 +9,7 @@ from requests.exceptions import ConnectionError, Timeout
 import log
 from app.db.media_db import MediaDb
 from app.media import Media
+from app.media.tmdb_locale import display_language, using_language
 from app.media.logo_cache import logo_cache
 from app.mediaserver.client.jellyfin import Jellyfin
 from app.utils import RequestUtils
@@ -23,7 +24,7 @@ _recent = Cache(maxsize=512, ttl=300)
 
 def _public_ref(kind, mid):
     app = Config().get_config("app") or {}
-    return ("tmdb", kind, mid, app.get("tmdb_language"), app.get("tmdb_domain"),
+    return ("tmdb", kind, mid, display_language(), app.get("tmdb_domain"),
             bool((Config().get_config("laboratory") or {}).get("tmdb_proxy")))
 
 
@@ -126,6 +127,11 @@ def _warm_online(media, card):
 
 
 def _warm(cards, scope):
+    with using_language(scope[0]):
+        _warm_cards(cards, scope)
+
+
+def _warm_cards(cards, scope):
     failures = set()
     try:
         handled = set()
@@ -169,7 +175,7 @@ def warm_logos(items, *, library=False):
     library = library and (Config().get_config("media") or {}).get("media_server") == "jellyfin"
     if not items or not (app.get("rmt_tmdbkey") or library):
         return
-    scope = (app.get("tmdb_language"), app.get("tmdb_domain"), library)
+    scope = (display_language(), app.get("tmdb_domain"), library)
     cards = []
     with _guard:
         for item in items[:40]:

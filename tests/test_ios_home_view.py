@@ -52,10 +52,7 @@ class IOSHomeViewSourceTest(TestCase):
         loader = home_view.split(
             "struct HomeAuthenticatedRemoteImage: View",
             1,
-        )[1].split(
-            "private struct HomeRegionOption",
-            1,
-        )[0]
+        )[1]
 
         self.assertIn("GeometryReader { proxy in", loader)
         self.assertIn("width: proxy.size.width", loader)
@@ -169,7 +166,8 @@ class IOSHomeViewSourceTest(TestCase):
     def test_detail_rating_badges_wait_for_lazy_detail_when_missing(self):
         detail = (HOME_DIR / "HomeMediaDetailView.swift").read_text(encoding="utf-8")
         self.assertIn('companion.libraryMetadata && companion.can("我的媒体库") && item.libraryItemID != nil', detail)
-        self.assertIn(".task(id: item.id) { if !useLibrary { await loadDetail() } }", detail)
+        self.assertIn(".task(id: detailKey)", detail)
+        self.assertIn("if !useLibrary { await loadDetail() }", detail)
         self.assertIn("seed.catalogID == nil || useLibrary ? nil : HomeDetailStatus(", detail)
         summary = (HOME_DIR.parent / "Companion/FilmSummary.swift").read_text(encoding="utf-8")
         self.assertIn("FilmSummary(", detail)
@@ -197,7 +195,8 @@ class IOSHomeViewSourceTest(TestCase):
         self.assertIn("@State private var detailCache = HomeMediaDetailCache()", home)
         self.assertIn("detailCache: $detailCache", home)
         self.assertIn("@Binding var detailCache: HomeMediaDetailCache", detail)
-        self.assertIn("let key = HomeMediaDetailCacheKey(item: item)", detail)
+        self.assertIn("HomeMediaDetailCacheKey(item: item, language: companion.tmdbPreferences?.effectiveLanguage)", detail)
+        self.assertIn("let key = detailKey", detail)
         self.assertLess(detail.index("detailCache.detail(for: key)"), detail.index("api.fetchHomeMediaDetail("))
         self.assertIn("detail = cached", detail)
         self.assertIn("detailCache.store(result, for: key)", detail)

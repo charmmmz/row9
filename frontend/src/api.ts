@@ -59,7 +59,10 @@ export type DiscoveryChart = {
   interleave: boolean
 }
 
+export type TMDBPreferences = { region: string; language: string; serverLanguage: string }
+
 export const session: {
+  tmdbPreferences?: TMDBPreferences
   charts: DiscoveryChart[]
   logoPreload?: boolean
   movieReleases?: boolean

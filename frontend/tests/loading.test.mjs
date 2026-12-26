@@ -64,7 +64,7 @@ test('only applicable chart controls are shown, including old source bookmarks',
   assert.match(week, /aria-pressed="true"[^>]*>全部</)
   assert.doesNotMatch(week, /电影 Top 250|榜单地区|放送日|混排/)
   const streaming = await browse('tab=ranking&source=streaming&region=JP&kind=TV')
-  assert.match(streaming, /aria-label="榜单地区"/)
+  assert.doesNotMatch(streaming, /榜单地区|美国|中国大陆/)
   assert.match(streaming, /aria-pressed="true"[^>]*>剧集</)
   assert.doesNotMatch(streaming, /混排|>全部</)
   const top = await browse('tab=ranking&source=top250&kind=TV')

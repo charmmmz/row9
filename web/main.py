@@ -34,6 +34,7 @@ from config import Config
 from web.action import WebAction
 from web.apiv1 import apiv1_bp
 from web.backend import web_home
+from web.backend.account_options import localized
 from web.backend.clearlogo import library_host, library_logo, tmdb_logo
 from web.backend.WXBizMsgCrypt3 import WXBizMsgCrypt
 from web.backend.user import User
@@ -159,6 +160,7 @@ def fanart_image():
 
 @App.route('/tmdb/logo', methods=['GET'])
 @session_or_api_login_required
+@localized
 def tmdb_title_logo():
     user = request_user()
     if user is not None and not permissions(user).intersection(PAGE_PERMISSIONS):

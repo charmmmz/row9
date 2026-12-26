@@ -15,6 +15,7 @@ from app.helper import MetaHelper
 from app.media.meta.metainfo import MetaInfo
 from app.media.ratings import build_rating
 from app.media.tmdb_release_cache import TMDBReleaseDatesCache
+from app.media.tmdb_locale import normalize_language
 from app.media.tmdbv3api import TMDb, Search, Movie, TV, Person, Find, TMDbException, Discover, Trending, Episode
 from app.utils import PathUtils, EpisodeFormat, RequestUtils, NumberUtils, StringUtils, cacheman
 from app.utils.types import MediaType, MatchMode
@@ -48,7 +49,7 @@ class Media:
         laboratory = Config().get_config('laboratory')
         if app:
             if app.get('rmt_tmdbkey'):
-                language = self.__tmdb_language(app.get("tmdb_language"))
+                language = normalize_language(app.get("tmdb_language"))
                 self.tmdb = TMDb(language=language)
                 if laboratory.get('tmdb_proxy'):
                     self.tmdb.domain = DEFAULT_TMDB_PROXY
@@ -491,7 +492,7 @@ class Media:
         给定TMDB号，查询一条媒体信息
         :param mtype: 类型：电影、电视剧、动漫，为空时都查（此时用不上年份）
         :param tmdbid: TMDB的ID，有tmdbid时优先使用tmdbid，否则使用年份和标题
-        :param language: 兼容旧调用，资料语言统一使用服务端配置
+        :param language: 兼容旧调用，资料语言由账号偏好或服务端默认值决定
         :param append_to_response: 附加信息
         :param chinese: 是否转换中文标题
         """
@@ -538,16 +539,6 @@ class Media:
         except Exception as e:
             print(str(e))
             return {}
-
-    @staticmethod
-    def __tmdb_language(language):
-        language = str(language or "").strip().replace("_", "-")
-        if not language:
-            return "zh-CN"
-        parts = language.split("-")
-        if len(parts) == 1:
-            return "zh-CN" if parts[0].lower() == "zh" else parts[0].lower()
-        return "%s-%s" % (parts[0].lower(), parts[1].upper())
 
     def __update_tmdbinfo_cn_title(self, tmdb_info):
         """

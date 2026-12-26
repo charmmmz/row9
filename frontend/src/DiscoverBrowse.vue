@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { region } from './tmdbPreferences'
 import { computed, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
@@ -31,11 +32,6 @@ const kind = computed(() => {
 })
 const mixed = computed(() => chart.value.interleave && kind.value === 'all')
 const kindLabels = computed(() => ({ all: chart.value.interleave ? '混排' : '全部', MOV: '电影', TV: '剧集' }))
-const regions = { US: '美国', CN: '中国大陆', HK: '中国香港', TW: '中国台湾', JP: '日本', GB: '英国' }
-const region = computed(() => {
-  const value = route.query.region
-  return typeof value === 'string' && Object.hasOwn(regions, value) ? value : 'US'
-})
 const weekday = computed(() => /^[1-7]$/.test(String(route.query.weekday)) ? String(route.query.weekday) : '0')
 const page = computed(() => {
   const n = Number(route.query.page)
@@ -51,7 +47,7 @@ function filter(key: string, value: string) {
     const target = charts.find(c => c.id === value)
     if (!target || target.id === source.value) return
     delete query.weekday
-    if (!target.regional) delete query.region
+    delete query.region
     // A fixed-format chart should not force its type onto the next one.
     if (target.provider !== chart.value.provider || chart.value.kinds.length === 1 ||
         !target.kinds.includes(kind.value) || kind.value === 'all') delete query.kind
@@ -117,10 +113,6 @@ function summary(item: BrowseFilm) {
             {{ kindLabels[value] }}
           </button>
         </div>
-        <select v-if="chart.regional" aria-label="榜单地区" :value="region"
-          @change="filter('region', ($event.target as HTMLSelectElement).value)">
-          <option v-for="(label, value) of regions" :key="value" :value="value">{{ label }}</option>
-        </select>
         <select v-if="source === 'bangumi'" aria-label="放送日" :value="weekday"
           @change="filter('weekday', ($event.target as HTMLSelectElement).value)">
           <option v-for="(day, index) of ['全部放送日', '周一', '周二', '周三', '周四', '周五', '周六', '周日']"

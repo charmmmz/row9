@@ -15,7 +15,8 @@ import {
   RefreshCw,
   X,
 } from '@lucide/vue'
-import { allowed, request, type Film } from './api'
+import { allowed, request, session, type Film } from './api'
+import { region } from './tmdbPreferences'
 import DownloadConfirm from './DownloadConfirm.vue'
 import FollowBadge from './FollowBadge.vue'
 import FollowAgenda from './FollowAgenda.vue'
@@ -209,7 +210,9 @@ const selected = (r: Part) =>
 function subtitle({ work: w, ep: e }: Part, mode: string) {
   const prefix = seasonLabel(w)
   if (mode === 'all') {
-    const release = episodes(w).find(entry => entry.name === '数字发行')?.date
+    const release = session.tmdbPreferences
+      ? calendar.value?.releases?.[w.tmdbid]?.[region.value]?.['数字发行']
+      : episodes(w).find(entry => entry.name === '数字发行')?.date
     const when = w.type === 'TV' ? prefix : release ? shortDay(release) + '数字发行' : '数字发行日期待定'
     return when + ' · ' + ruleLabel((w as Sub).rules)
   }

@@ -43,9 +43,20 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(settings.preferences.enabled)
     }
 
+    func testTMDBLanguageFollowsServerUntilExplicitlySet() throws {
+        let inherited = try JSONDecoder().decode(TMDBPreferences.self, from: Data(
+            #"{"region":"TW","language":"inherit","serverLanguage":"en-US"}"#.utf8))
+        XCTAssertEqual(inherited.summary, "中国台湾 · English")
+        XCTAssertEqual(inherited[.language], "inherit")
+        let explicit = TMDBPreferences(region: "JP", language: "zh-TW", serverLanguage: "en-US")
+        XCTAssertEqual(explicit.summary, "日本 · 繁體中文")
+        XCTAssertEqual(explicit.effectiveLanguage, "zh-TW")
+        XCTAssertEqual(TMDBPreferences.Field.allCases, [.region, .language])
+    }
+
     func testSettingsNavigationKeepsLocalChoicesAvailableOffline() {
         XCTAssertEqual(SettingsPage.allCases.filter { !$0.needsServer }, [.appearance, .account])
-        XCTAssertEqual(SettingsPage.allCases.filter(\.needsServer), [.notifications, .downloads, .status])
+        XCTAssertEqual(SettingsPage.allCases.filter(\.needsServer), [.tmdb, .notifications, .downloads, .status])
     }
 
     func testNarrowWindowsAndAccessibilitySizesUseDrillDown() {

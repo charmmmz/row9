@@ -10,6 +10,9 @@ struct HomeMediaDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var detail: HomeMediaDetail?
     @State private var loadFailed = false
+    private var detailKey: HomeMediaDetailCacheKey {
+        HomeMediaDetailCacheKey(item: item, language: companion.tmdbPreferences?.effectiveLanguage)
+    }
     private var useLibrary: Bool {
         companion.libraryMetadata && companion.can("我的媒体库") && item.libraryItemID != nil
     }
@@ -24,13 +27,16 @@ struct HomeMediaDetailView: View {
             legacyActions: companion.legacy && seed.catalogID != nil
                 ? HomeDetailActions(film: film, api: api) : nil
         ) { dismiss() }
-        .task(id: item.id) { if !useLibrary { await loadDetail() } }
+        .task(id: detailKey) {
+            detail = nil
+            if !useLibrary { await loadDetail() }
+        }
         .detailSheet(detent: $selectedDetent)
     }
 
     private func loadDetail() async {
         guard CompanionFilm(home: item).catalogID != nil else { return }
-        let key = HomeMediaDetailCacheKey(item: item)
+        let key = detailKey
         if let cached = detailCache.detail(for: key) {
             detail = cached
             return

@@ -170,6 +170,12 @@ struct HomeView: View {
                 HomeCustomization(store: companion.homeLayout, sync: companion.canSyncHome, density: $density)
             }
         }
+        .onChange(of: companion?.tmdbPreferences?.effectiveLanguage) { previous, current in
+            guard previous != nil, current != nil else { return }
+            let selection = charts.selection
+            charts = DiscoveryChartStore()
+            charts.selection = selection
+        }
         .task(id: companion?.canSyncHome) { await refreshLayout() }
         .onChange(of: phase) {
             if phase == .active && !customizing { Task { await refreshLayout() } }
@@ -341,23 +347,26 @@ struct HomeView: View {
 
     private func refreshCharts() async {
         guard let companion, let selection = charts.current(in: companion.charts) else { return }
-        await charts.load(selection.query(region: store.effectiveRegion), .refresh, fetch: companion.api.discoveryChart)
+        await charts.load(selection.query(region: companion.tmdbPreferences?.region), .refresh, fetch: companion.api.discoveryChart)
     }
 
     @ViewBuilder private func exploreSection(openAll: (() -> Void)?) -> some View {
         if let companion, let selection = charts.current(in: companion.charts) {
-            DiscoveryCharts(session: companion, store: charts, selection: selection, home: store,
+            DiscoveryCharts(session: companion, store: charts, selection: selection,
                             artwork: lineupArtwork, openAll: openAll, homeDensity: posterDensity)
+                .id(ObjectIdentifier(charts))
         } else if usesLegacyExplore {
-            legacyExplore(openAll: openAll).task { await store.loadIfNeeded() }
+            legacyExplore(openAll: openAll).task(id: companion?.tmdbRegion) {
+                store.region = companion?.tmdbRegion ?? "US"
+                await store.loadIfNeeded()
+            }
         }
     }
 
     private func legacyExplore(openAll: (() -> Void)?) -> some View {
         let flushList = !store.items.isEmpty && store.errorMessage == nil
         return VStack(alignment: .leading, spacing: flushList ? 0 : 16) {
-            HomeHeader(store: store, region: store.selectedGroup == .popular ? regionTitle : nil,
-                       openAll: openAll, select: selectFeed, selectRegion: selectRegion)
+            HomeHeader(store: store, openAll: openAll, select: selectFeed)
 
             if let errorMessage = store.errorMessage, !store.failedLoadingMore {
                 ServerNotice(message: errorMessage) { await store.loadInitial() }
@@ -433,19 +442,6 @@ struct HomeView: View {
         Task { await store.loadInitial() }
     }
 
-    private var regionTitle: String {
-        guard let code = store.effectiveRegion else { return "自动" }
-        return Locale(identifier: "zh-Hans").localizedString(forRegionCode: code) ?? code
-    }
-
-    private func selectRegion(_ selection: HomeRegionSelection) {
-        store.regionSelection = selection
-        if store.selectedGroup == .popular {
-            Task {
-                await store.loadInitial()
-            }
-        }
-    }
 
 }
 
@@ -741,11 +737,8 @@ private struct HomeFeaturedSkeleton: View {
 
 private struct HomeHeader: View {
     let store: HomeStore
-    let region: String?
     let openAll: (() -> Void)?
     let select: (HomeFeedFilter) -> Void
-    let selectRegion: (HomeRegionSelection) -> Void
-    @State private var isShowingRegionSheet = false
     private var filter: HomeFeedFilter { store.selectedFilter }
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -759,7 +752,6 @@ private struct HomeHeader: View {
                         title.fixedSize()
                         tabs.frame(width: 400)
                         Spacer(minLength: 0)
-                        controls.fixedSize()
                     }
                     compact
                 }
@@ -770,19 +762,14 @@ private struct HomeHeader: View {
         .background(alignment: .bottom) { Cinema.line.frame(height: 0.6) }
         .padding(.horizontal, 18)
         .padding(.top, 11)
-        .sheet(isPresented: $isShowingRegionSheet) {
-            HomeRegionSelectionSheet(selection: store.regionSelection, effectiveRegion: store.effectiveRegion,
-                                     onSelect: selectRegion)
-        }
     }
 
     private var compact: some View {
         VStack(spacing: 0) {
-            if openAll != nil || region != nil {
+            if openAll != nil {
                 HStack {
                     title
                     Spacer()
-                    controls
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -797,21 +784,6 @@ private struct HomeHeader: View {
             HomeSectionButton(title: "探索", action: openAll)
                 .accessibilityIdentifier("explore.all")
         }
-    }
-
-    private var controls: some View {
-        HStack(spacing: 12) {
-            if let region {
-                Button { isShowingRegionSheet = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "globe")
-                        Text(region).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                    }
-                    .font(.subheadline).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
-                }.accessibilityLabel("地区，\(region)")
-            }
-        }.buttonStyle(.plain)
     }
 
     private var tabs: some View {
@@ -1296,101 +1268,6 @@ enum HomeDetailActionLayout: Equatable {
     }
 }
 
-struct HomeRegionSelectionSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-
-    let selection: HomeRegionSelection
-    let effectiveRegion: String?
-    let onSelect: (HomeRegionSelection) -> Void
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Button {
-                        onSelect(.automatic)
-                        dismiss()
-                    } label: {
-                        HomeRegionRow(
-                            title: "自动",
-                            subtitle: effectiveRegion.map { "跟随系统 · \($0)" },
-                            isSelected: selection == .automatic
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Section("地区") {
-                    ForEach(filteredRegions) { region in
-                        Button {
-                            onSelect(.region(region.code))
-                            dismiss()
-                        } label: {
-                            HomeRegionRow(
-                                title: region.name,
-                                subtitle: region.code,
-                                isSelected: selection.storedRegionCode == region.code
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: "搜索地区")
-            .navigationTitle("地区")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-
-    private var filteredRegions: [HomeRegionOption] {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedQuery.isEmpty else {
-            return HomeRegionOption.all
-        }
-
-        return HomeRegionOption.all.filter { region in
-            region.code.localizedCaseInsensitiveContains(trimmedQuery)
-                || region.name.localizedCaseInsensitiveContains(trimmedQuery)
-        }
-    }
-}
-
-private struct HomeRegionRow: View {
-    let title: String
-    let subtitle: String?
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .foregroundStyle(.primary)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Spacer()
-
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .font(.headline)
-                    .foregroundStyle(.tint)
-            }
-        }
-        .contentShape(Rectangle())
-    }
-}
-
 private struct HomeEmptyState: View {
     let isLoading: Bool
 
@@ -1626,26 +1503,4 @@ struct HomeAuthenticatedRemoteImage: View {
     private var resolvedURL: URL? {
         HomeImageURLResolver.resolvedURL(path: path, baseURL: baseURL)
     }
-}
-
-private struct HomeRegionOption: Identifiable, Hashable {
-    let code: String
-    let name: String
-
-    var id: String { code }
-
-    static let all: [HomeRegionOption] = Locale.Region.isoRegions
-        .map(\.identifier)
-        .filter { code in
-            code.count == 2 && code.allSatisfy(\.isLetter)
-        }
-        .map { code in
-            HomeRegionOption(
-                code: code,
-                name: Locale.autoupdatingCurrent.localizedString(forRegionCode: code) ?? code
-            )
-        }
-        .sorted { lhs, rhs in
-            lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-        }
 }

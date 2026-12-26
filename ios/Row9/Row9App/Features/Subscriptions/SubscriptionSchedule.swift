@@ -214,10 +214,10 @@ struct MovieReleaseSchedule: Decodable {
         let dates: Dates
         let today: String
 
-        func schedule(preserving seed: MovieReleaseSchedule?) -> MovieReleaseSchedule {
-            if let seed, dates["GLOBAL"] == nil { return seed }
-            return MovieReleaseSchedule(dates: dates, region: seed?.region ?? "GLOBAL", today: today,
-                                        status: seed?.status ?? "")
+        func schedule(preserving seed: MovieReleaseSchedule?, region: String) -> MovieReleaseSchedule {
+            let useSeed = dates[region] == nil && seed?.dates[region] != nil
+            return MovieReleaseSchedule(dates: useSeed ? seed?.dates ?? dates : dates, region: region,
+                                        today: today, status: seed?.status ?? "")
         }
     }
 
@@ -225,20 +225,10 @@ struct MovieReleaseSchedule: Decodable {
         guard let digital else { return "数字发行日期待定" }
         let date = digital.prefix(4) == today.prefix(4) ? dateLabel(digital).replacingOccurrences(of: " ", with: "") : digital
         let timing = date + " · " + Self.relative(digital, today: today, cinema: false)
-        return "全球最早数字发行" + (twoLines ? "\n" : " ") + timing
+        return "数字发行" + (twoLines ? "\n" : " ") + timing
     }
-    var regions: [String] {
-        CalendarEntry.regions + dates.keys.filter { CalendarEntry.markets[$0] == nil }.sorted()
-    }
-    func regionName(_ key: String) -> String {
-        CalendarEntry.markets[key] ?? Locale(identifier: "zh_CN").localizedString(forRegionCode: key) ?? key
-    }
-    var digital: String? { dates["GLOBAL"]?["数字发行"] }
-    var hasReleaseDates: Bool {
-        dates.values.contains { market in
-            CalendarEntry.formats.contains { market[$0]?.isEmpty == false }
-        }
-    }
+    var digital: String? { dates[region]?["数字发行"] }
+    var overviewPhase: Phase? { phase(in: region) }
 
     struct Phase: Equatable {
         let name: String
@@ -256,19 +246,10 @@ struct MovieReleaseSchedule: Decodable {
         if let (name, day) = upcoming.min(by: { $0.1 < $1.1 }) {
             return Phase(name: name, day: day, countdown: Self.relative(day, today: today, cinema: name == "影院上映"))
         }
-        if local["数字发行"] == nil, local["实体发行"] == nil,
-           local["影院上映"] != nil || (digital ?? "") >= today {
-            return Phase(name: "数字发行", day: nil, countdown: nil)
+        for name in ["实体发行", "数字发行"] {
+            if let day = local[name] { return Phase(name: name, day: day, countdown: nil) }
         }
-        return nil
-    }
-
-    func overviewPhase(owned: Bool) -> Phase? {
-        owned ? nil : phase(in: region)
-    }
-
-    func otherDigitalDate(in market: String) -> String? {
-        digital == dates[market]?["数字发行"] ? nil : digital
+        return local["影院上映"] == nil ? nil : Phase(name: "数字发行", day: nil, countdown: nil)
     }
 
     static func detailStatus(_ status: String, paused: Bool? = nil) -> String? {
@@ -283,12 +264,12 @@ struct MovieReleaseSchedule: Decodable {
     }
     func columnDetail(_ format: String, in market: String) -> String? {
         guard let day = dates[market]?[format], BroadcastDay.parse(day) != nil else { return nil }
-        if day.prefix(4) != today.prefix(4) { return String(day.prefix(4)) }
+        if day < today || day.prefix(4) != today.prefix(4) { return String(day.prefix(4)) }
         return format == "数字发行" ? digitalCountdown(in: market) : nil
     }
     func dateLabel(_ day: String?, full: Bool = false) -> String {
         guard let day, let date = BroadcastDay.parse(day) else { return "待定" }
-        let year = full && day.prefix(4) != today.prefix(4) ? "\(day.prefix(4)) 年 " : ""
+        let year = full ? "\(day.prefix(4)) 年 " : ""
         return year + BroadcastDay.label(date)
     }
     static func relative(_ raw: String?, today: String, cinema: Bool) -> String {
@@ -300,9 +281,6 @@ struct MovieReleaseSchedule: Decodable {
 }
 
 struct CalendarEntry: Identifiable {
-    static let regions = ["US", "CN", "HK", "TW", "JP", "GB", "GLOBAL"]
-    static let markets = ["US": "美国", "CN": "中国大陆", "HK": "中国香港", "TW": "中国台湾",
-                          "JP": "日本", "GB": "英国", "GLOBAL": "全球"]
     static let formats = ["影院上映", "数字发行", "实体发行"]
     static let ranges = [7, 14, 30, 45, 60, 90]
     let id: String
@@ -344,7 +322,7 @@ struct CalendarEntry: Identifiable {
             let search = !film.isTV && fallback == "数字发行" && digital == day
                 ? month?.searches.first { $0.tmdbid == mid && $0.date == day } : nil
             let label = film.spec_episode.map { "第 \(film.seasonNumber) 季 · 第 \($0) 集" }
-                ?? (listing?.region == nil ? fallback : fallback + " · " + (markets[market] ?? market))
+                ?? fallback
             var status = sub == nil ? "" : "已订阅"
             if film.local == true { status = "已入库" }
             else if sub?.isPaused == true { status = "订阅已暂停" }
@@ -356,9 +334,6 @@ struct CalendarEntry: Identifiable {
             } else {
                 var notes = [label, day]
                 if let detail = MovieReleaseSchedule.detailStatus(status) { notes.append(detail) }
-                if let digital, !film.isTV, digital != day || fallback != "数字发行" {
-                    notes.append("全球最早数字发行 " + digital)
-                }
                 detail.calendarNote = notes.joined(separator: " · ")
             }
             merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,

@@ -16,6 +16,9 @@ import TonightDraw from './TonightDraw.vue'
 import DiscoverMenu from './DiscoverMenu.vue'
 import Row9Lettering from './Row9Lettering.vue'
 
+import { syncTMDBPreferences } from './tmdbPreferences'
+
+syncTMDBPreferences()
 const route = useRoute()
 const router = useRouter()
 provideFilmFeed()

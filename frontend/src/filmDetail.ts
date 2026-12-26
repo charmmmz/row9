@@ -8,6 +8,7 @@ import type { FilmSubscription, Specs } from './filmStatus'
 import type { Caption } from './subtitles'
 import type { Credit } from './discoverModel'
 import { filmPresentation, libraryCatalog, type LibraryMetadata } from './libraryMetadata'
+import { logoScope, tmdb } from './tmdbPreferences'
 import { logoKey, useTitleLogo, type LogoSources } from './titleLogo'
 
 // The search list and the phone sheet can be mounted at the same time.
@@ -164,12 +165,12 @@ export function useFilmMedia(seed: Film, season: Ref<number>) {
     if (canLoad && library.isPending.value) return previous ?? { pending: true }
     return { local: metadata.value?.logo, online: info.data.value?.logo, pending: valid && info.isPending.value }
   })
-  const logo = useTitleLogo(logoKey(seed, session.scope, canLoad), () => logos.value)
+  const logo = useTitleLogo(logoKey(seed, logoScope.value, canLoad), () => logos.value)
   const catalog = computed(() => libraryCatalog(seed, info.data.value, metadata.value))
   const film = computed<Film>(() => {
     const stock = library.data.value
     return {
-      ...filmPresentation(seed, info.data.value, metadata.value),
+      ...filmPresentation(seed, info.data.value, metadata.value, numeric && !!tmdb.value),
       type: kind,
       local: stock?.local ?? seed.local,
       item_id: stock?.item_id ?? seed.item_id,

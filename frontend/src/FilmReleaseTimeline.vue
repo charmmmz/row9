@@ -1,36 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ChevronDown, Globe } from '@lucide/vue'
+import { computed } from 'vue'
+import { ChevronDown } from '@lucide/vue'
 import type { Film } from './api'
-import { releaseDetailStatus, releaseMarkets, releasePhase, releaseTimeline, shortDay } from './following'
+import { releaseDetailStatus, releasePhase, releaseTimeline, shortDay } from './following'
 import InlineReveal from './InlineReveal.vue'
 
 const props = defineProps<{
   schedule: NonNullable<Film['releaseSchedule']>
-  phase?: ReturnType<typeof releasePhase>
+  phase: NonNullable<ReturnType<typeof releasePhase>>
   subscribed?: boolean
   paused?: boolean
 }>()
-const selectedRegion = ref<string>()
-const expanded = ref(false)
-const open = computed(() => !props.phase || expanded.value)
-const region = computed(() => selectedRegion.value ?? props.schedule.region)
-const summary = computed(() => selectedRegion.value || !props.phase
-  ? releasePhase(props.schedule.dates, region.value, props.schedule.today) : props.phase)
-function toggle() {
-  // Browsing a finished market must not strand the user without a way back.
-  if (expanded.value && !summary.value) selectedRegion.value = undefined
-  expanded.value = !expanded.value
-}
-const markets = computed(() => {
-  const names = new Intl.DisplayNames('zh-CN', { type: 'region' })
-  const extra = Object.keys(props.schedule.dates)
-    .filter(key => /^[A-Z]{2}$/.test(key) && !(key in releaseMarkets)).sort()
-  return { ...releaseMarkets, ...Object.fromEntries(extra.map(key => [key, names.of(key) || key])) }
-})
-const timeline = computed(() => releaseTimeline(props.schedule.dates, region.value, props.schedule.today))
-const status = computed(() => props.phase
-  ? releaseDetailStatus(props.schedule.status, props.subscribed === undefined ? undefined : props.paused) : '')
+const expanded = defineModel<boolean>({ default: false })
+const timeline = computed(() => releaseTimeline(props.schedule.dates, props.schedule.region, props.schedule.today))
+const status = computed(() => releaseDetailStatus(props.schedule.status, props.subscribed === undefined ? undefined : props.paused))
 function date(day: string) {
   return (day.slice(0, 4) !== props.schedule.today.slice(0, 4) ? day.slice(0, 4) + ' 年 ' : '') + shortDay(day)
 }
@@ -38,27 +21,20 @@ function date(day: string) {
 
 <template>
   <section class="release-dates" aria-label="发行日程">
-    <div class="release-header">
-      <h4 v-if="!phase">发行日程</h4>
-      <button v-else type="button" class="inline-toggle" :aria-expanded="expanded" @click="toggle">
-        {{ expanded ? '发行日程' : summary?.name }}<ChevronDown />
-        <span v-if="!expanded && summary" class="summary">
-          <span v-if="region !== 'GLOBAL'" class="market">{{ markets[region] || region }}</span>
-          <time v-if="summary.day" :datetime="summary.day">{{ date(summary.day) }}</time>
+    <button type="button" class="inline-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
+      {{ expanded ? '发行日程' : phase.name }}
+      <span class="summary">
+        <template v-if="!expanded">
+          <time v-if="phase.day" :datetime="phase.day">{{ phase.day.slice(0, 4) }} 年 {{ shortDay(phase.day) }}</time>
           <span v-else>待定</span>
-          <span v-if="summary.countdown" class="countdown">{{ summary.countdown }}</span>
-        </span>
-      </button>
-      <label v-if="open">{{ markets[region] || region }}<ChevronDown />
-        <select :value="region" aria-label="电影发行地区"
-          @change="selectedRegion = ($event.target as HTMLSelectElement).value">
-          <option v-for="(name, key) in markets" :key="key" :value="key">{{ name }}</option>
-        </select>
-      </label>
-    </div>
-    <InlineReveal :open="open">
+          <span v-if="phase.countdown" class="countdown">{{ phase.countdown }}</span>
+        </template>
+      </span>
+      <ChevronDown />
+    </button>
+    <InlineReveal :open="expanded">
       <ol aria-live="polite">
-        <li v-for="p in timeline.points" :key="p.name" :aria-current="p.name === summary?.name ? 'step' : undefined">
+        <li v-for="p in timeline.points" :class="{ upcoming: p.name === phase.name && phase.countdown }" :key="p.name" :aria-current="p.name === phase.name ? 'step' : undefined">
           <div class="caption">
             <span>{{ p.name }}</span>
             <span v-if="p.year || p.countdown"> · {{ p.year || p.countdown }}</span>
@@ -69,10 +45,7 @@ function date(day: string) {
           <span v-else>待定</span>
         </li>
       </ol>
-      <p v-if="timeline.global || status">
-        <Globe v-if="timeline.global" aria-hidden="true" />
-        {{ [timeline.global && '全球最早数字发行 ' + date(timeline.global), status].filter(Boolean).join(' · ') }}
-      </p>
+      <p v-if="status">{{ status }}</p>
     </InlineReveal>
   </section>
 </template>
@@ -83,15 +56,13 @@ function date(day: string) {
   border-bottom: 1px solid var(--line);
   color: var(--ink);
 }
-.release-header, .inline-toggle, .summary, label, .release-dates p {
+.inline-toggle, .summary, .release-dates p {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.release-header { min-height: 52px; }
-h4 { margin: 0 auto 0 0; font-size: 15px; font-weight: 550; }
 .inline-toggle {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 52px;
   justify-content: flex-start;
@@ -108,20 +79,8 @@ h4 { margin: 0 auto 0 0; font-size: 15px; font-weight: 550; }
   font-weight: 450;
   font-variant-numeric: tabular-nums;
 }
-.market { overflow: hidden; text-overflow: ellipsis; color: var(--quiet); font-size: 13px; }
 .summary .countdown { color: var(--signal); font-size: 14px; }
 .summary .countdown::before { content: '·'; margin-right: 6px; color: var(--quiet); }
-label {
-  position: relative;
-  min-height: 44px;
-  min-width: 44px;
-  max-width: 60%;
-  justify-content: flex-end;
-  font-size: 13px;
-  color: var(--quiet);
-}
-label:focus-within { outline: 2px solid var(--signal); }
-select { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 ol {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -149,6 +108,7 @@ li time span {
 }
 li time span + span { margin-left: 5px; }
 li[aria-current="step"] { color: var(--ink); }
+li[aria-current="step"].upcoming { color: var(--signal); }
 li[aria-current="step"] .caption, li[aria-current="step"] time span { font-weight: 600; }
 .release-dates p {
   justify-content: center;

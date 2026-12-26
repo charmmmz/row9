@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   Sun,
   Clapperboard,
+  Film,
   Bell,
   Radio,
   Captions,
@@ -40,6 +41,8 @@ import Viewing from './Viewing.vue'
 import ResourceProfile from './ResourceProfile.vue'
 import ResourceModal from './ResourceModal.vue'
 import SubtitlePreferences from './SubtitlePreferences.vue'
+import { tmdbSummary } from './tmdbPreferences'
+import TMDBSettings from './TMDBSettings.vue'
 import ReleasePreferences from './ReleasePreferences.vue'
 const AppearancePreview = defineAsyncComponent(() => import('./AppearancePreview.vue'))
 const preview = ref(false)
@@ -142,6 +145,7 @@ const canCheck = session.admin || allowed('服务')
 const sections = [
   { id: 'appearance', label: '外观与交互', icon: Sun },
   { id: 'viewing', label: '观看与推荐', icon: Clapperboard },
+  { id: 'tmdb', label: 'TMDB', icon: Film, hidden: !session.tmdbPreferences },
   { id: 'notifications', label: '通知', icon: Bell, hidden: !session.releaseAlerts },
   { id: 'subtitles', label: '字幕偏好', icon: Captions, hidden: !allowed('我的媒体库') },
   {
@@ -218,7 +222,9 @@ const {
           :aria-current="current.id === page.id ? 'page' : 'false'"
           :class="{ chosen: current.id === page.id }"
         >
-          <component :is="page.icon" />{{ page.label }}<ChevronRight class="forward" />
+          <component :is="page.icon" />{{ page.label }}
+          <span v-if="page.id === 'tmdb'" class="tmdb-summary">{{ tmdbSummary }}</span>
+          <ChevronRight class="forward" />
         </RouterLink>
         <template v-if="canManage">
           <small>{{ session.admin ? '管理员' : '管理工具' }}</small>
@@ -345,6 +351,7 @@ const {
         <h3>会话</h3>
         <button class="r9-entry accent" @click="logout = true"><LogOut />退出登录</button>
       </template>
+      <TMDBSettings v-else-if="current.id === 'tmdb'" />
       <ReleasePreferences v-else-if="current.id === 'notifications'" />
       <template v-else-if="current.id === 'subtitles'">
         <h3>手动字幕搜索</h3>
@@ -728,6 +735,7 @@ const {
   letter-spacing: 0.06em;
   color: var(--quiet);
 }
+.tmdb-summary,
 .forward,
 .back {
   display: none;
@@ -946,6 +954,8 @@ const {
   .forward {
     margin-left: auto;
   }
+  .tmdb-summary { display: inline; margin-left: auto; color: var(--quiet); font-size: 14px; }
+  .tmdb-summary + .forward { margin-left: 0; }
   .scenes {
     margin: 16px 0 25px;
     gap: 14px;

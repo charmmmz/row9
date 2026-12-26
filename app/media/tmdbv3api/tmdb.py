@@ -8,6 +8,7 @@ from functools import lru_cache
 import requests
 import requests.exceptions
 
+from app.media.tmdb_locale import display_language
 from .as_obj import AsObj
 from .exceptions import TMDbException
 
@@ -23,6 +24,14 @@ class TMDb(object):
     TMDB_PROXIES = "TMDB_PROXIES"
     TMDB_DOMAIN = "TMDB_DOMAIN"
     REQUEST_CACHE_MAXSIZE = 256
+
+    @property
+    def language(self):
+        return display_language(self._language)
+
+    @language.setter
+    def language(self, value):
+        self._language = value
 
     def __init__(self, obj_cached=True, session=None, *, language=None):
         self._session = requests.Session() if session is None else session

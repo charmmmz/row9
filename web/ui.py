@@ -36,6 +36,7 @@ from config import Config
 from web import security
 from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
+from web.backend.account_options import LANGUAGES, TMDB_OPTIONS, localized, tmdb_preferences, tmdb_settings
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
 from web.backend import calendar_feed, release_alerts, subscription_settings
 from web.backend.library import library_poster, search_shelf, shelf
@@ -148,6 +149,7 @@ def index(resource_id=None):
             "charts": discover_pages.chart_options(is_admin()) if DISCOVER in allowed else [],
             "logoPreload": True,
             "movieReleases": True,
+            "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
@@ -304,6 +306,7 @@ def discover_playing():
 
 @ui.post("/api/web/discover/logos")
 @access(DISCOVER, mobile="discover/logos", mobile_methods=("POST",))
+@localized
 def discovery_logos():
     try:
         paths = ready_logos(request.json.get("items"), library=LIBRARY in permissions(request_user()))
@@ -572,6 +575,7 @@ def confirm_download(operation):
 
 @ui.get("/api/web/suggestions")
 @access(SEARCH)
+@localized
 def suggestions():
     source = request.args.get("source")
     if source not in ("tmdb", "douban"):
@@ -585,6 +589,28 @@ def suggestions():
         }
     )
     return result(data, "result")
+
+
+@ui.route("/api/web/tmdb-preferences", methods=["GET", "POST"])
+@access(mobile="tmdb-preferences", mobile_methods=("GET", "POST"))
+def account_tmdb():
+    if not account_key():
+        return {"msg": "请使用个人账号登录"}, 401
+    changes = None
+    if request.method == "POST":
+        changes = request.json
+        if not changes or any(k not in TMDB_OPTIONS or v not in TMDB_OPTIONS[k] for k, v in changes.items()):
+            return {"msg": "请选择有效的地区或资料语言"}, 400
+    try:
+        settings = tmdb_settings(changes)
+    except SQLAlchemyError:
+        return {"msg": "暂时无法读写 TMDB 设置"}, 503
+    if changes and changes.get("language") in LANGUAGES and {DISCOVER, FOLLOW} & permissions(request_user()):
+        try:
+            calendar_feed.prepare_calendar(settings["language"])
+        except (RuntimeError, SQLAlchemyError) as error:
+            log.warn(f"【日历】稍后重试生成排期：{type(error).__name__}")
+    return settings
 
 
 @ui.get("/api/v1/mobile/companion/capabilities")
@@ -604,6 +630,7 @@ def companion_capabilities():
             "filmography": True, "personProfile": True, "subscriptionSettings": True, "activityTools": True,
             "releaseCalendar": FOLLOW in allowed,
             "movieReleases": True,
+            "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
@@ -623,6 +650,7 @@ def films():
     return _online_films(request.endpoint == "ui.companion_films")
 
 
+@localized
 def _online_films(native):
     word, source = request.args.get("q", "").strip(), request.args.get("source")
     page = request.args.get("page", "1")
@@ -739,6 +767,7 @@ def library_search_settings():
 
 @ui.get("/api/web/films/<kind>/<mid>/info")
 @access(*PAGE_PERMISSIONS, mobile="films/<kind>/<mid>/info")
+@localized
 def film_info(kind, mid):
     if kind not in ("MOV", "TV") or not re.fullmatch(r"(DB:)?[1-9][0-9]{0,15}", mid):
         return {"msg": "无效的影片编号"}, 400
@@ -1091,6 +1120,7 @@ def following_board():
 
 @ui.get("/api/web/following/agenda/search")
 @access(FOLLOW, DISCOVER, mobile="following/agenda/search")
+@localized
 def search_agenda():
     if SEARCH not in permissions(request_user()):
         return {"msg": "没有搜索权限"}, 403
@@ -1108,6 +1138,7 @@ def search_agenda():
 
 @ui.route("/api/web/following/agenda/refresh", methods=["GET", "POST"])
 @access(FOLLOW, DISCOVER, mobile="following/agenda/refresh", mobile_methods=("GET", "POST"))
+@localized
 def refresh_agenda():
     if not is_admin():
         return {"msg": "仅管理员可以刷新排期"}, 403
@@ -1121,6 +1152,7 @@ def refresh_agenda():
 
 @ui.get("/api/web/following/agenda")
 @access(FOLLOW, DISCOVER, mobile="following/agenda")
+@localized
 def following_agenda():
     rights = permissions(request_user())
     data = follow.agenda(discover=DISCOVER in rights, follow=FOLLOW in rights,

@@ -131,7 +131,7 @@ struct DiscoveryChartsTests {
         for chart in [streaming, calendar] {
             let view = DiscoveryChartControls(options: [week, streaming, popular, trakt, calendar],
                                               selection: .constant(ChartSelection(chart)), posters: .constant(false),
-                                              region: "中国香港", chooseRegion: {}, openAll: {})
+                                              openAll: {})
             for width: CGFloat in [320, 393, 507, 834] {
                 for size: DynamicTypeSize in [.large, .accessibility3] {
                     let host = UIHostingController(rootView: view.dynamicTypeSize(size))
