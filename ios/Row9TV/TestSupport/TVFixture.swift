@@ -53,15 +53,16 @@ final class TVFixture: URLProtocol {
 
     private func response(for path: String) -> String? {
         let films = """
-        {"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","year":2025,"local":true,"item_id":"spring","backdrop":"/stills/901"},
-        {"key":"TV:902","type":"TV","tmdbid":"902","title":"末班来信","season":2,"spec_episode":3,"local":true,"item_id":"letters","backdrop":"/stills/902"},
-        {"key":"MOV:903","type":"MOV","tmdbid":"903","title":"长夜尽头","year":2026,"local":true,"item_id":"night","backdrop":"/stills/903"}
+        {"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","original_title":"Spring Line","year":2025,"runtime_minutes":106,"genres":["剧情"],"resolution":"4K","effect":"DV","local":true,"item_id":"spring","backdrop":"/stills/901"},
+        {"key":"TV:902","type":"TV","tmdbid":"902","title":"末班来信","original_title":"Night Letter","year":2026,"genres":["悬疑"],"season":2,"spec_episode":3,"local":true,"item_id":"letters","backdrop":"/stills/902"},
+        {"key":"MOV:903","type":"MOV","tmdbid":"903","title":"长夜尽头","original_title":"The Last Meridian","year":2026,"runtime_minutes":134,"genres":["科幻"],"resolution":"1080p","local":true,"item_id":"night","backdrop":"/stills/903"}
         """
         let key = String(repeating: "a", count: 64)
         let uhd = #"{"file":"Spring.Line.2160p.mkv","item_id":"spring","file_key":"\#(key)","size":"34.8 GB","resolution":"4K","effect":"DV","source":"Blu-ray","best_audio":"TrueHD Atmos 7.1"}"#
         let hd = #"{"file":"Spring.Line.1080p.mkv","item_id":"spring","file_key":"\#(String(repeating:"b",count:64))","size":"7.6 GB","resolution":"1080p","source":"WEB-DL"}"#
         if path == "/api/v1/user/login" {
-            return #"{"code":0,"success":true,"data":{"token":"test-session","apikey":"","userinfo":{"userid":1,"username":"模拟器"}}}"#
+            let name = ProcessInfo.processInfo.environment["ROW9_TV_TEST_ACCOUNT"].flatMap(UUID.init(uuidString:))?.uuidString ?? "模拟器"
+            return #"{"code":0,"success":true,"data":{"token":"test-session","apikey":"","userinfo":{"userid":1,"username":"\#(name)"}}}"#
         }
         guard request.value(forHTTPHeaderField: "Authorization") == "test-session" else { return nil }
         switch path.replacingOccurrences(of: "/api/v1/mobile/companion/", with: "") {
@@ -74,8 +75,18 @@ final class TVFixture: URLProtocol {
             }
             return #"{"permissions":["我的媒体库","下载管理","资源搜索","探索"],"calendarSnapshot":true,"activityTools":true,"resourceReview":true,"streamSpecs":true,"unifiedSearch":true,"subtitleManagement":true,"subtitleCenter":true}"#
         case "/api/v1/mobile/for-you":
+            if ProcessInfo.processInfo.environment["ROW9_TV_EXTRA_SHELF"] == "1" {
+                let saved = #"{"key":"MOV:904","type":"MOV","tmdbid":"904","title":"First Light","display_title":"破晓","year":2024,"local":false}"#
+                return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"recent","title":"最近入库","items":[\#(films)]},{"id":"saved","title":"我的收藏","items":[\#(saved)]}]}}"#
+            }
             return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"recent","title":"最近入库","items":[\#(films)]}]}}"#
         case "/api/v1/search/films", "library":
+            if ProcessInfo.processInfo.environment["ROW9_TV_LONG_LIST"] == "1" {
+                let others = (904...922).map { id in
+                    #"{"key":"MOV:\#(id)","type":"MOV","tmdbid":"\#(id)","title":"无海报电影 \#(id)","local":true}"#
+                }.joined(separator: ",")
+                return #"{"items":[\#(films),\#(others)],"more":false}"#
+            }
             if URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
                 .contains(where: { $0.name == "q" && $0.value == "Spring" }) == true {
                 return #"{"items":[{"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","year":2025,"local":true,"item_id":"spring","backdrop":"/stills/901"}],"more":false}"#

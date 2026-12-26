@@ -33,7 +33,7 @@ final class StillImage: Sendable {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 enum StillMode { case lineup, ticket, cover, detail, portrait }
 
 // Same top-left normalized coordinates and crop constraints as frontend/src/framing.ts.

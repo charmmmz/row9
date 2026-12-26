@@ -17,6 +17,7 @@
 		210977A8386A50114AAAC01E /* Calendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67C62B368B0FE35782C05905 /* Calendar.swift */; };
 		23007C16502EEF4430F5FDF1 /* SubtitleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F14DD1EDBB720F01B662082 /* SubtitleStore.swift */; };
 		254BE2C0A445D9BADC0AE49E /* CompanionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6052465069D705A9156D9C0A /* CompanionModels.swift */; };
+		256CDE551945F17C4E26B437 /* FilmList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03134ED3169C5419611FAD80 /* FilmList.swift */; };
 		3A547309D89168388CEA9790 /* Activity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE056350A75F8AF7184A0052 /* Activity.swift */; };
 		4ED894FE435EE677768CC8F7 /* Cinema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C3DE0AB1FAA6956230AB762 /* Cinema.swift */; };
 		50EBB82E2B7D557CEF597469 /* FilmSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCCF5A59F4B3FDB9D9C520C /* FilmSummary.swift */; };
@@ -80,6 +81,7 @@
 
 /* Begin PBXFileReference section */
 		01C1EFEC31A61FD9A562C484 /* SubscriptionSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionSchedule.swift; sourceTree = "<group>"; };
+		03134ED3169C5419611FAD80 /* FilmList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmList.swift; sourceTree = "<group>"; };
 		0C3DE0AB1FAA6956230AB762 /* Cinema.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cinema.swift; sourceTree = "<group>"; };
 		11A679069A950FE58F05E738 /* ActivityQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityQueue.swift; sourceTree = "<group>"; };
 		1AA4665F2C157FC64CE5D532 /* SessionStoreFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStoreFactory.swift; sourceTree = "<group>"; };
@@ -187,6 +189,7 @@
 				7C5E7828DAC2595FCC6B8122 /* Browse.swift */,
 				67C62B368B0FE35782C05905 /* Calendar.swift */,
 				720B50D95C4AF588C6868089 /* Detail.swift */,
+				03134ED3169C5419611FAD80 /* FilmList.swift */,
 				281C1EBB00E3A804F900E277 /* Info.plist */,
 				B5A299F673B0EB0A2DC0E23B /* Player.swift */,
 				8DCE91CB78A4979C20A0F425 /* Resources.swift */,
@@ -509,6 +512,7 @@
 				53A3DF2A21D53F466586492A /* FilmEpisodes.swift in Sources */,
 				9FD4ABC32B08F9A5C7879968 /* FilmFavorites.swift in Sources */,
 				D001C3D50A03E090CE673E65 /* FilmFormats.swift in Sources */,
+				256CDE551945F17C4E26B437 /* FilmList.swift in Sources */,
 				50EBB82E2B7D557CEF597469 /* FilmSummary.swift in Sources */,
 				E016438ACD077B684FFF3C4F /* FilmTracks.swift in Sources */,
 				5E151051D664096D5DFDCD7D /* GlobalSearchStore.swift in Sources */,

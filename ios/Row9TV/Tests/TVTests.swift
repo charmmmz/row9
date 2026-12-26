@@ -5,6 +5,48 @@ import Testing
 struct TVTests {
     private let decoder = JSONDecoder()
 
+    @MainActor @Test func listChoicesBelongToOneScreenAndAccount() throws {
+        let name = "tv-layout-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let server = try #require(URL(string: "https://row9.invalid"))
+        let api = NastoolAPIClient(baseURL: server, accountName: "viewer")
+        let other = NastoolAPIClient(baseURL: server, accountName: "guest")
+        let second = NastoolAPIClient(baseURL: try #require(URL(string: "https://second.invalid")), accountName: "viewer")
+        let home = HomeLayoutStore(api: api, defaults: defaults)
+        var choices = home.posters
+        choices[.recent] = false
+        home.setPosters(choices)
+        defaults.set(true, forKey: TVListPage.library.storageKey(for: api))
+        let restored = HomeLayoutStore(api: api, defaults: defaults).posters
+        #expect(restored.picks && restored[.resume] && !restored[.recent])
+        #expect(!defaults.bool(forKey: TVListPage.search.storageKey(for: api)))
+        for account in [other, second] {
+            #expect(!defaults.bool(forKey: TVListPage.library.storageKey(for: account)))
+            #expect(HomeLayoutStore(api: account, defaults: defaults).posters[.recent])
+        }
+    }
+
+    @Test func listOnlyShowsTheProvidedEpisodeAndFacts() throws {
+        let movie = TVListFilm(film: try film())
+        #expect(movie.season == nil)
+        #expect(movie.facts == "电影")
+        let source = #"{"key":"TV:93","title":"来信","original_title":"Post","type":"TV","season":2,"spec_episode":4,"local":true}"#
+        let show = TVListFilm(film: try decoder.decode(CompanionFilm.self, from: Data(source.utf8)))
+        #expect(show.facts == "剧集 · S02E04")
+        #expect(show.original == "Post")
+        #expect(show.status == "已入库")
+
+        let resume = ForYouItem(key: "MOV:17", local: true, itemID: "17", tmdbID: "17",
+                                title: "Summer", displayTitle: "夏日", year: "2025",
+                                genres: ["剧情"], runtimeMinutes: 112, progressPercent: 32.4)
+        let entry = TVListFilm(film: CompanionFilm(home: resume.resumeDetailItem), program: resume)
+        #expect(entry.original == "Summer")
+        #expect(entry.facts.contains("112 分钟"))
+        #expect(entry.facts.contains("剧情"))
+        #expect(entry.status == "已看 32%")
+    }
+
     private func film(_ type: String = "MOV", mid: String = "157") throws -> CompanionFilm {
         try decoder.decode(CompanionFilm.self, from: Data("""
         {"key":"\(type):\(mid)","type":"\(type)","title":"试映","tmdbid":"\(mid)","season":2}

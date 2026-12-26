@@ -38,6 +38,8 @@ extension ForYouItem {
     }
 }
 
+private let lineupDuration = 0.22
+
 #if os(iOS)
 struct LineupSelection {
     static let previewCount = 5
@@ -50,8 +52,6 @@ struct LineupSelection {
         current = visible.first { $0.key == selection } ?? visible.first
     }
 }
-
-private let lineupDuration = 0.22
 
 struct CinemaLineup: View {
     enum Display {
@@ -416,7 +416,10 @@ struct LineupPreviewRow: View {
     }
 }
 
-private struct LineupBackdrop: View {
+#endif
+
+#if os(iOS) || os(tvOS)
+struct LineupBackdrop: View {
     let scene: StillImage?
     let active: Bool
     let width: CGFloat
@@ -533,6 +536,9 @@ final class LineupArtwork {
     }
 }
 
+#endif
+
+#if os(iOS)
 struct LineupPlaceholder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

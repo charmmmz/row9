@@ -19,13 +19,14 @@ struct TVBrand: View {
 struct TVButton: ButtonStyle {
     var selected = false
     var tile = false
+    var zoom = true
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(selected: selected, tile: tile, configuration: configuration)
+        Face(selected: selected, tile: tile, zoom: zoom, configuration: configuration)
     }
 
     private struct Face: View {
-        let selected, tile: Bool
+        let selected, tile, zoom: Bool
         let configuration: ButtonStyle.Configuration
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
@@ -43,7 +44,7 @@ struct TVButton: ButtonStyle {
                 .contentShape(shape)
                 .overlay(shape.strokeBorder(focused ? Cinema.ink : (selected ? Cinema.accent : .clear),
                                             lineWidth: focused ? 5 : 2))
-                .scaleEffect(configuration.isPressed ? 0.98 : focused && !reduceMotion ? 1.025 : 1)
+                .scaleEffect(!zoom ? 1 : configuration.isPressed ? 0.98 : focused && !reduceMotion ? 1.025 : 1)
                 .opacity(enabled ? 1 : 0.45)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: focused)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -79,6 +80,7 @@ struct TVMessage: View {
 @MainActor
 final class TVArtworkCache {
     let cache = NSCache<NSString, UIImage>()
+    let lineup = LineupArtwork()
     init() { cache.totalCostLimit = 80 * 1024 * 1024 }
 
     nonisolated static func thumbnail(_ data: Data, pixels: Int) async -> UIImage? {
@@ -95,12 +97,23 @@ final class TVArtworkCache {
 }
 
 struct TVArtwork: View {
+    enum Size: Int {
+        case thumbnail = 180, card = 720, large = 1920
+    }
+
     let path: String?
-    var large = false
+    var size: Size = .card
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @State private var image: UIImage?
     @State private var loaded: String?
+
+    static func url(for path: String?, baseURL: URL) -> URL? {
+        guard let url = HomeImageURLResolver.resolvedURL(path: path, baseURL: baseURL),
+              ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil,
+              url.user == nil, url.password == nil else { return nil }
+        return url
+    }
 
     var body: some View {
         GeometryReader { size in
@@ -115,11 +128,8 @@ struct TVArtwork: View {
         }
         .accessibilityHidden(true)
         .task(id: path) {
-            guard let path, path != loaded,
-                  let url = HomeImageURLResolver.resolvedURL(path: path, baseURL: session.api.baseURL),
-                  ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil,
-                  url.user == nil, url.password == nil else { return }
-            let pixels = large ? 1920 : 720
+            guard let path, path != loaded, let url = Self.url(for: path, baseURL: session.api.baseURL) else { return }
+            let pixels = size.rawValue
             let key = "\(pixels):\(url.absoluteString)" as NSString
             let cache = nav.artwork.cache
             if let hit = cache.object(forKey: key) {
@@ -146,7 +156,7 @@ struct TVCover: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            TVArtwork(path: path, large: true)
+            TVArtwork(path: path, size: .large)
             LinearGradient(colors: [.clear, .black.opacity(0.32), .black.opacity(0.93)],
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 19) {
@@ -188,19 +198,27 @@ struct TVFilmCard: View {
 struct TVShelf: View {
     let title: String
     let films: [CompanionFilm]
-    @Environment(TVNavigation.self) private var nav
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title).font(Cinema.heading(36))
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 30) {
-                    ForEach(films) { film in
-                        Button { nav.push(.detail(film)) } label: { TVFilmCard(film: film).frame(width: 392) }
-                            .buttonStyle(TVButton(tile: true))
-                    }
-                }.padding(.vertical, 10)
-            }.scrollClipDisabled().focusSection()
+            TVFilmStrip(films: films)
         }
+    }
+}
+
+struct TVFilmStrip: View {
+    let films: [CompanionFilm]
+    @Environment(TVNavigation.self) private var nav
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 30) {
+                ForEach(films) { film in
+                    Button { nav.push(.detail(film)) } label: { TVFilmCard(film: film).frame(width: 392) }
+                        .buttonStyle(TVButton(tile: true))
+                }
+            }.padding(.vertical, 10)
+        }.scrollClipDisabled().focusSection()
     }
 }

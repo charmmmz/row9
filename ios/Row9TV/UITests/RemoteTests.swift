@@ -22,7 +22,9 @@ final class RemoteTests: XCTestCase {
     private func check(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = app.buttons.matching(identifier: id).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 4), "Missing \(id) \(app.debugDescription)", file: file, line: line)
-        XCTAssertTrue(button.hasFocus, "Wanted \(id) \(app.debugDescription)", file: file, line: line)
+        // A destination can be visible to accessibility before the return transition hands back focus.
+        XCTAssertTrue(button.hasFocus || button.wait(for: \.hasFocus, toEqual: true, timeout: 3),
+                      "Wanted \(id) \(app.debugDescription)", file: file, line: line)
     }
 
     private func capture(_ name: String) {
@@ -30,6 +32,122 @@ final class RemoteTests: XCTestCase {
         screenshot.name = name
         screenshot.lifetime = .keepAlways
         add(screenshot)
+    }
+
+    private func reachLayout(_ page: String) {
+        let id = "layout." + page
+        let button = app.buttons[id]
+        XCTAssertTrue(button.waitForExistence(timeout: 4))
+        for _ in 0..<7 {
+            if button.hasFocus { break }
+            press(.right)
+        }
+        check(id)
+    }
+
+    private func checkExpanded(_ id: String) {
+        check(id)
+        let row = app.buttons[id].frame
+        let viewport = app.scrollViews["films.scroll"].frame
+        XCTAssertGreaterThan(row.height, 200)
+        XCTAssertGreaterThanOrEqual(row.minY, viewport.minY - 1)
+        XCTAssertLessThanOrEqual(row.maxY, viewport.maxY + 1)
+    }
+
+    func testLibraryList() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .right, .right, .select, .down)
+        reachLayout("library")
+        press(.select, .down)
+        checkExpanded("library.MOV:901")
+        capture("21-library")
+        press(.down)
+        checkExpanded("library.TV:902")
+        XCTAssertLessThan(app.buttons["library.MOV:901"].frame.height, 160)
+        capture("22-episode")
+        press(.select)
+        XCTAssertTrue(app.staticTexts["S02E03"].waitForExistence(timeout: 4))
+        press(.menu)
+        checkExpanded("library.TV:902")
+        press(.down)
+        checkExpanded("library.MOV:903")
+        app.launch()
+        XCTAssertTrue(app.buttons["home.featured"].waitForExistence(timeout: 6))
+        press(.right, .right, .right, .select)
+        XCTAssertTrue(app.buttons["layout.library"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["layout.library"].label, "片库切换到网格")
+        press(.down)
+        reachLayout("library")
+        press(.left, .left, .left, .select)
+        XCTAssertTrue(app.buttons["4K"].isSelected)
+        reachLayout("library")
+        press(.select)
+        XCTAssertEqual(app.buttons["layout.library"].label, "片库切换到列表")
+        XCTAssertTrue(app.buttons["4K"].isSelected)
+    }
+
+    func testHomeList() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_EXTRA_SHELF"] = "1"
+        start()
+        press(.down, .down)
+        check("layout.home.recent")
+        press(.select, .down)
+        checkExpanded("home.recent.MOV:901")
+        press(.down)
+        checkExpanded("home.recent.TV:902")
+        XCTAssertEqual(app.buttons["layout.home.saved"].label, "我的收藏切换到列表")
+        capture("23-discover")
+        press(.up, .up)
+        check("layout.home.recent")
+        press(.select)
+        XCTAssertTrue(app.buttons["layout.home.recent"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.buttons["layout.home.recent"].label, "最近入库切换到列表")
+        XCUIRemote.shared.press(.select, forDuration: 1)
+        let menuItem = app.descendants(matching: .any)["首页全部使用列表"]
+        XCTAssertTrue(menuItem.waitForExistence(timeout: 3), app.debugDescription)
+        press(.select)
+        XCTAssertEqual(app.buttons["layout.home.recent"].label, "最近入库切换到海报墙")
+        XCTAssertEqual(app.buttons["layout.home.saved"].label, "我的收藏切换到海报墙")
+    }
+
+    func testLongListNavigation() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_LONG_LIST"] = "1"
+        start(readOnly: true)
+        press(.down)
+        if app.buttons["刷新"].hasFocus { press(.left) }
+        check("layout.library")
+        press(.select, .down)
+        checkExpanded("library.MOV:901")
+        for _ in 0..<9 { press(.down) }
+        checkExpanded("library.MOV:910")
+        press(.up)
+        checkExpanded("library.MOV:909")
+        XCTAssertFalse(app.buttons["tab.搜索"].exists)
+    }
+
+    func testSearchList() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .select, .down, .select)
+        app.typeText("Line\n")
+        XCTAssertTrue(app.staticTexts["我的片库"].waitForExistence(timeout: 6))
+        if app.keyboards.firstMatch.exists { press(.menu) }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        press(.down)
+        reachLayout("search")
+        press(.select, .down)
+        checkExpanded("result.片库.MOV:901")
+        capture("24-search")
+        press(.down)
+        checkExpanded("result.片库.TV:902")
+        press(.up, .up)
+        reachLayout("search")
+        press(.select)
+        XCTAssertTrue(app.buttons["result.片库.MOV:901"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.textFields["query"].value as? String, "Line")
     }
 
     func testLibraryAndSubtitles() {

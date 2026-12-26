@@ -246,7 +246,7 @@ struct TVWorkspace: View {
                         case .home: TVHome(session: session)
                         case .search: TVSearch(session: session, username: account.credentials?.username ?? "")
                         case .calendar: TVCalendar(session: session)
-                        case .library: TVLibrary()
+                        case .library: TVLibrary(api: session.api)
                         case .activity: TVActivity()
                         }
                     }
