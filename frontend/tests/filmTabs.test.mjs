@@ -40,7 +40,7 @@ async function render({ releases, schedule, start = '概览', local = false, lib
   queryClient.setQueryData(['film-info', key], seed)
   if (permissions.includes('我的媒体库')) {
     queryClient.setQueryData(['film-library', type, '42', libraryItem, 1, 'metadata'],
-      { local, complete: true, versions, episodes })
+      { local, complete: true, server: 'jellyfin', versions, episodes })
   }
   queryClient.setQueryData(['film-subscriptions', key], { items: subs })
   queryClient.setQueryData(['activity', 'film', key], { pages: [{ items, history }], pageParams: [0] })
@@ -68,6 +68,17 @@ test('a lone overview needs no tab bar or subscription toolbar, including empty 
   }
   assert.doesNotMatch(await render({ permissions: [] }), /详情栏目|fd-management-head/)
   assert.match(await render({ tv: true }), /详情栏目.*概览.*季集/s)
+})
+
+test('files hide duplicate movie search and keep version actions behind a scoped menu', async () => {
+  const version = { item_id: 'f1', file_key: 'a'.repeat(64), file: 'Sicario.mkv', audio: [], subtitles: [] }
+  const files = { start: '版本与文件', local: true, versions: [version], permissions: ['我的媒体库', '资源搜索'] }
+  const movie = await render(files)
+  assert.match(movie, /当前版本的更多操作/)
+  assert.match(movie, /查找资源/)
+  assert.doesNotMatch(movie, /查找版本|升级此版本|删除此版本|查找本集/)
+  assert.doesNotMatch(await render({ ...files, permissions: ['我的媒体库'] }), /当前版本的更多操作/)
+  assert.match(await render({ ...files, tv: true, episodes: { 1: [version] } }), /查找本集/)
 })
 
 test('files require actual versions for the movie or current season', async () => {

@@ -9,7 +9,7 @@ from app.activity import ActivityLog
 from app.filetransfer import FileTransfer
 from app.subtitle_files import SubtitleError, digest, fingerprint
 from app.transfer_history_paths import delete_planned_files, stat_signature
-from web.backend import subtitle_center
+from web.backend import subtitle_center, version_download
 from web.backend.download_manager import verify
 from web.backend.file_manager import VIDEO, roots
 from web.backend.file_tools import contained
@@ -18,14 +18,14 @@ from web.backend.subtitles import resolve_version
 _FIELDS = ("server", "kind", "mid", "item", "season", "episode", "key")
 
 
-def _library_video(remote, kind):
+def _library_video(remote, kind, locations=None):
     # Only accept an exact path or the known same-volume /media-N/library bind mount.
     # A filename or a matching suffix on another disk cannot authorize deletion.
     path = Path(remote)
     if (not path.is_absolute() or path.suffix.lower() not in VIDEO
             or any(p.startswith(".") or p.upper() in {"BDMV", "VIDEO_TS"} for p in path.parts)):
         raise SubtitleError("仅支持删除片库中的独立视频文件")
-    sources, libraries = roots(ActivityLog(), FileTransfer())
+    sources, libraries = locations or roots(ActivityLog(), FileTransfer())
     destinations = dict(libraries[kind])
     if kind == "TV":
         destinations.update(libraries["ANIME"])
@@ -53,11 +53,29 @@ def _notify(media, server, remote, item_id, video, key):
         return False
 
 
-def handle(operation, data, types, signer):
+def _download_preview(video, data, locations, owner, links, signer, payload):
+    if links > 2:
+        return {"blocked": "还有其他硬链接，请先核对文件位置"}
+    try:
+        task = version_download.inspect(video, data, locations, owner)
+        return task.preview(signer, payload)
+    except SubtitleError as error:
+        return {"blocked": str(error)}
+    except Exception as error:
+        log.warn(f"【删除版本】下载源核对失败：{type(error).__name__}")
+        return {"blocked": "暂时无法核对下载任务"}
+
+
+def handle(operation, data, types, signer, *, download_owner=None):
     from web.action import history_delete_lock
 
     remove = operation == "remove"
+    full = remove and isinstance(data, dict) and data.get("scope") == "full"
+    if full and not download_owner:
+        raise SubtitleError("彻底删除需要下载管理权限", 403)
     fields = set(_FIELDS) | ({"confirmed", "ticket"} if remove else set())
+    if full:
+        fields.add("scope")
     if (operation not in ("preview", "remove") or not isinstance(data, dict) or set(data) != fields
             or data["server"] not in ("jellyfin", "emby")
             or (remove and (data["confirmed"] is not True or not isinstance(data["ticket"], str)
@@ -77,15 +95,30 @@ def handle(operation, data, types, signer):
             or info.get("IndexNumber") != data["episode"]
             or (info.get("IndexNumberEnd") or info["IndexNumber"]) != data["episode"]):
         raise SubtitleError("无法单独删除合并文件或集号不明确的版本")
-    video = _library_video(remote, data["kind"])
+    locations = roots(ActivityLog(), FileTransfer())
+    video = _library_video(remote, data["kind"], locations)
     with history_delete_lock:
         stat = video.lstat()
         if source.get("Size") is not None and source["Size"] != stat.st_size:
             raise SubtitleError("文件大小与片库不一致，请同步片库后重试")
         signature = stat_signature(stat)
         payload = digest(([data[k] for k in _FIELDS], fingerprint(video), signature, stat.st_nlink))
-        if not remove:
-            return {"ticket": signer.dumps(payload), "path": str(video), "size": stat.st_size, "links": stat.st_nlink}
-        verify(signer, data["ticket"], payload)
-        delete_planned_files({video: signature}, shared_links=stat.st_nlink)
+        if full:
+            if stat.st_nlink != 2:
+                raise SubtitleError("硬链接已变化，请重新核对")
+            task = version_download.inspect(video, data, locations, download_owner)
+            verify(signer, data["ticket"], task.stamp(payload))
+            for path in (video, task.source):
+                current = path.lstat()
+                if path.resolve() != path or stat_signature(current) != signature or current.st_nlink != 2:
+                    raise SubtitleError("文件已变化，请重新核对")
+            version_download.remove(task, download_owner, video, signature)
+        elif remove:
+            verify(signer, data["ticket"], payload)
+            delete_planned_files({video: signature}, shared_links=stat.st_nlink)
+    if not remove:
+        preview = {"ticket": signer.dumps(payload), "path": str(video), "size": stat.st_size, "links": stat.st_nlink}
+        if download_owner and stat.st_nlink > 1:
+            preview["download"] = _download_preview(video, data, locations, download_owner, stat.st_nlink, signer, payload)
+        return preview
     return {"removed": True, "refreshed": _notify(media, data["server"], remote, item_id, video, data["key"])}

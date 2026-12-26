@@ -973,7 +973,8 @@ def library_versions(operation):
     else:
         signer = URLSafeTimedSerializer(current_app.secret_key, salt=f"version-delete:{owner}:{session['_ui_csrf']}")
     try:
-        return version_files.handle(operation, request.json, LIBRARY_TYPES, signer)
+        return version_files.handle(operation, request.json, LIBRARY_TYPES, signer,
+                                    download_owner=owner if DOWNLOAD in permissions(request_user()) else None)
     except (SubtitleError, ReviewError) as error:
         return {"msg": str(error)}, error.status
     except PermissionError:

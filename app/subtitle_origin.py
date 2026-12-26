@@ -32,7 +32,7 @@ def _safe_name(name):
             and Path(name).suffix.lower() in VIDEO_EXTENSIONS)
 
 
-def _resolve(video, records, identity, *, include_same=False):
+def _matching_records(video, records, identity):
     direct, migrated = [], []
     for row in records:
         if not _safe_name(row.get("SOURCE_FILENAME")):
@@ -52,8 +52,20 @@ def _resolve(video, records, identity, *, include_same=False):
             if entry and current_library_paths(entry, mounts) == [video]:
                 direct.append(row)
 
+    return direct
+
+
+def hardlink_sources(video, kind, mid):
+    """Candidates only. Callers must check live file identity and allowed roots."""
+    identity = tmdb_key(kind, mid)
+    for row in _matching_records(video, _records(video, identity), identity):
+        if row.get("MODE") == "硬链接" and row.get("SOURCE_PATH"):
+            yield Path(history_path(row, "SOURCE"))
+
+
+def _resolve(video, records, identity, *, include_same=False):
     verified, recorded = set(), set()
-    for row in direct:
+    for row in _matching_records(video, records, identity):
         name = row["SOURCE_FILENAME"]
         if row.get("MODE") == "硬链接" and row.get("SOURCE_PATH"):
             source = Path(history_path(row, "SOURCE"))

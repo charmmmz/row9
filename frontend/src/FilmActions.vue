@@ -30,7 +30,7 @@ defineEmits<{ find: []; subscribe: [] }>()
       :search-id="searchId"
       :result-label="episode ? '本集结果' : film.type === 'TV' ? '本季结果' : undefined"
       :busy="busy"
-      :hint="episode ? '查找本集' : film.type === 'TV' ? '查找本季' : '查找版本'"
+      :hint="episode ? '查找本集' : film.type === 'TV' ? '查找本季' : '查找资源'"
       @find="$emit('find')"
     >
       <Search aria-hidden="true" />{{ busy ? '提交中…' : episode ? '查找本集' : '查找资源' }}

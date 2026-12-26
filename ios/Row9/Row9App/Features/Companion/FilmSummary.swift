@@ -492,6 +492,7 @@ struct FilmSummary: View {
                 }
             } else {
                 scrollingDetail
+                    .accessibilityAction(.escape) { if detent != nil { close() } }
                     .background(Cinema.paper).foregroundStyle(Cinema.ink)
                     .onChange(of: home?.backdropPath, initial: true) { _, path in
                         if firstBackdrop == nil && !waitingForArtwork { firstBackdrop = film.art ?? path?.filmText }
@@ -522,7 +523,8 @@ struct FilmSummary: View {
         }
         .sheet(item: $related) { MovieSheet(session: session, film: $0) }
         .sheet(item: $removal) { request in
-            VersionRemoval(session: session, request: request, title: film.title) { refreshed in
+            VersionRemoval(session: session, request: request, title: film.title,
+                           poster: libraryInfo?.image ?? film.image?.filmText ?? online?.image ?? home?.posterPath) { refreshed in
                 didRemove(request, refreshed: refreshed)
             }
         }
@@ -576,7 +578,7 @@ struct FilmSummary: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
         return layout {
-            DetailCard(cover: cover, columnWidth: sidebar, close: detent == nil ? nil : close) {
+            DetailCard(cover: cover, columnWidth: sidebar) {
                 VStack(alignment: .leading, spacing: 0) {
                     if !film.isTV && (detent?.wrappedValue == .medium || section == .overview) {
                         releaseInfo(inFacts: false)
@@ -844,6 +846,7 @@ struct FilmSummary: View {
                             Label("打开", systemImage: "play.fill").font(.footnote).frame(minHeight: 44)
                         }
                     }
+                    versionMenu
                 }
             }
             if film.isTV, !description.isEmpty {
@@ -863,13 +866,7 @@ struct FilmSummary: View {
                 let target = SubtitleTarget(film: film, file: file, season: number, episode: currentEpisode)
                 FileStreams(file: file, movie: !film.isTV, session: session, title: film.title, target: target, update: { target, listing in
                     self.holdings?.updateSubtitles(listing, for: target, season: number)
-                }) {
-                    if let target, session.can("我的媒体库"), let server = holdings.media_server ?? holdings.server,
-                       ["jellyfin", "emby"].contains(server) {
-                        versionActions(target, server: server, canRemove: holdings.can_delete_versions == true &&
-                                       session.can("媒体整理") && file.file?.filmText != nil)
-                    }
-                }
+                })
                 .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(selection.wrappedValue))")
                 .padding(.top, 6)
             } else if !fetching, checkedLibrary, holdings?.complete != true, holdings?.hasFiles(tv: film.isTV) != true {
@@ -909,9 +906,7 @@ struct FilmSummary: View {
             }
             Rectangle().stroke(Cinema.quiet.opacity(0.3), style: StrokeStyle(lineWidth: 0.5, dash: [3, 4]))
                 .frame(height: 1).layoutPriority(-1).accessibilityHidden(true)
-            if legacyActions == nil, session.can("资源搜索"), let mediaID = film.mediaID {
-                searchButton(ResourceSearchSubject(type: film.type, mediaID: mediaID, season: nil), inFiles: true)
-            }
+            versionMenu
         }
     }
 
@@ -995,13 +990,23 @@ struct FilmSummary: View {
         }
     }
 
-    @ViewBuilder private func versionActions(_ target: LibraryVersionTarget, server: String, canRemove: Bool) -> some View {
-        let canUpgrade = session.resourceReview && session.can("资源搜索") && film.mediaID != nil
-        if canUpgrade || canRemove {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 24))
-            layout {
+    @ViewBuilder private var versionMenu: some View {
+        if let holdings, let file = currentFile,
+           let target = LibraryVersionTarget(film: film, file: file, season: number, episode: currentEpisode),
+           session.can("我的媒体库"), let server = holdings.media_server ?? holdings.server,
+           ["jellyfin", "emby"].contains(server) {
+            let canUpgrade = session.resourceReview && session.can("资源搜索") && film.mediaID != nil
+            let canRemove = holdings.can_delete_versions == true && session.can("媒体整理") && file.file?.filmText != nil
+            if canUpgrade || canRemove {
+                versionActions(target, file: file, server: server, canUpgrade: canUpgrade, canRemove: canRemove)
+            }
+        }
+    }
+
+    private func versionActions(_ target: LibraryVersionTarget, file: FilmHoldings.Version, server: String,
+                                canUpgrade: Bool, canRemove: Bool) -> some View {
+        Menu {
+            SwiftUI.Section {
                 if canUpgrade {
                     let searches = session.resourceSearches
                     let subject = ResourceSearchSubject(type: target.kind, mediaID: target.mid,
@@ -1018,21 +1023,30 @@ struct FilmSummary: View {
                         }
                     } label: {
                         Label(submitting ? "提交中…" : "升级此版本", systemImage: "arrow.up.circle")
-                            .foregroundStyle(Cinema.accent).frame(minHeight: 44)
                     }
                     .disabled(submitting)
                     .accessibilityIdentifier("detail.upgradeVersion")
                 }
                 if canRemove {
                     Button(role: .destructive) {
-                        removal = VersionRemovalRequest(target: target, server: server)
+                        removal = VersionRemovalRequest(target: target, server: server, file: file)
                     } label: {
-                        Label("删除此版本", systemImage: "trash").foregroundStyle(.red).frame(minHeight: 44)
+                        Label("删除此版本", systemImage: "trash")
                     }
                     .accessibilityIdentifier("detail.deleteVersion")
                 }
-            }.font(.footnote.weight(.medium))
+            } header: {
+                Text(filmLine(target.episodeLabel, file.file?.filmText, file.size?.filmText))
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.body.weight(.semibold))
+                .frame(width: 32, height: 32).background(Cinema.wash, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
+        .id(target)
+        .tint(Cinema.ink)
+        .accessibilityLabel("当前版本的更多操作")
+        .accessibilityIdentifier("detail.versionMenu")
     }
 
     private func didRemove(_ request: VersionRemovalRequest, refreshed: Bool) {
@@ -1055,7 +1069,7 @@ struct FilmSummary: View {
         session.changed()
     }
 
-    private func searchButton(_ subject: ResourceSearchSubject, inFiles: Bool = false) -> some View {
+    private func searchButton(_ subject: ResourceSearchSubject) -> some View {
         let searches = session.resourceSearches
         let submitted = searches.entry(for: subject)
         let submitting = searches.submitting.contains(subject)
@@ -1071,18 +1085,18 @@ struct FilmSummary: View {
                 }
             }
         } label: {
-            let action = subject.episode != nil ? "查找本集" : inFiles ? "查找版本" : "查找资源"
+            let action = subject.episode != nil ? "查找本集" : "查找资源"
             let result = subject.episode != nil ? "本集结果" : "查看结果"
             let title = submitting ? "提交中…" : submitted == nil ? action : result
             let symbol = submitted == nil ? "magnifyingglass" : "list.bullet"
-            if inFiles || subject.episode != nil {
+            if subject.episode != nil {
                 Label(title, systemImage: symbol).font(.footnote).foregroundStyle(Cinema.accent).frame(minHeight: 44)
             } else {
                 FilmControlLabel(title: title, symbol: symbol)
             }
         }
         .disabled(submitting)
-        .accessibilityIdentifier(subject.episode != nil ? "detail.findEpisode" : inFiles ? "detail.findVersion" : "detail.search")
+        .accessibilityIdentifier(subject.episode != nil ? "detail.findEpisode" : "detail.search")
         .accessibilityHint(submitted == nil ? "查找可用资源" : "已提交后台搜索，可在资源搜索历史查看")
     }
 

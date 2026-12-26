@@ -26,6 +26,7 @@ import {
   type Choice,
 } from './library'
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
+import VersionMenu from './VersionMenu.vue'
 import Poster from './Poster.vue'
 import FilmActions from './FilmActions.vue'
 import { searchTarget, type useResourceSearch } from './resourceSearch'
@@ -257,6 +258,8 @@ watch(
         </template>
         <strong v-else>{{ active ? '馆藏版本' : '版本与文件' }}</strong>
         <small v-if="versions.length > 1">{{ versions.length }} 个版本</small>
+        <VersionMenu v-if="!managing && edition && stock" :key="edition.key" :film="film" :target="edition" :stock="stock"
+          @pin="selectVersion(index)" @removed="removedMessage = removalNotice($event)" />
       </div>
       <div
         v-if="library.isLoading.value"
@@ -282,9 +285,6 @@ watch(
         :index="index"
         :film="film"
         :target-key="targetKey"
-        :target="edition"
-        :stock="stock"
-        @removed="removedMessage = removalNotice($event)"
         :managing="managing"
         :can-manage="!!(subtitleMode && active.file_key)"
         @select="selectVersion"

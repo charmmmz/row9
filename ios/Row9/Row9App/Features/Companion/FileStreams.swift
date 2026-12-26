@@ -1,13 +1,12 @@
 import SwiftUI
 
-struct FileStreams<Actions: View>: View {
+struct FileStreams: View {
     let file: FilmHoldings.Version
     let movie: Bool
     let session: CompanionSession
     let title: String
     let target: SubtitleTarget?
     let update: (SubtitleTarget, SubtitleListing) -> Void
-    @ViewBuilder let actions: () -> Actions
     @State private var managing: SubtitleTarget?
     @State private var inspection: FilmHoldings.Version.Inspection?
     @AppStorage("row9.streams.video") private var videoOpen = false
@@ -28,7 +27,6 @@ struct FileStreams<Actions: View>: View {
             if movie {
                 MovieFileName(file: file, canRead: session.can("媒体整理"), expanded: $fileOpen)
             }
-            actions()
             Divider()
             let fields = file.videoFields(details)
             let picture = file.videoFormats
@@ -566,12 +564,21 @@ private struct SubtitleRow: View {
 struct VersionRemovalRequest: Identifiable {
     let target: LibraryVersionTarget
     let server: String
+    var file: FilmHoldings.Version? = nil
     var id: LibraryVersionTarget { target }
 
     struct Preview: Decodable {
         let ticket, path: String
         let size: Int64
         let links: Int
+        let download: Download?
+
+        struct Download: Decodable {
+            let ticket, path, client, name, blocked: String?
+        }
+
+        var canDeleteBoth: Bool { download?.ticket?.filmText != nil && links == 2 && download?.blocked == nil }
+        func reclaimed(both: Bool) -> Int64 { links == 1 || (both && canDeleteBoth) ? size : 0 }
     }
     struct Result: Decodable {
         let removed, refreshed: Bool
@@ -583,10 +590,18 @@ struct VersionRemovalRequest: Identifiable {
         return try await api.companion("library/versions/preview", body: fields)
     }
 
-    func remove(_ preview: Preview, using api: NastoolAPIClient) async throws -> Bool {
+    func remove(_ preview: Preview, both: Bool = false, using api: NastoolAPIClient) async throws -> Bool {
         var fields = target.fields
         fields["server"] = server
-        fields["ticket"] = preview.ticket
+        if both {
+            guard preview.canDeleteBoth, let ticket = preview.download?.ticket else {
+                throw NastoolAPIError.invalidResponse
+            }
+            fields["scope"] = "full"
+            fields["ticket"] = ticket
+        } else {
+            fields["ticket"] = preview.ticket
+        }
         fields["confirmed"] = true
         let result: Result = try await api.companion("library/versions/remove", body: fields)
         guard result.removed else { throw NastoolAPIError.invalidResponse }
@@ -598,44 +613,34 @@ struct VersionRemoval: View {
     let session: CompanionSession
     let request: VersionRemovalRequest
     let title: String
+    let poster: String?
     let removed: (Bool) -> Void
     @State private var preview: VersionRemovalRequest.Preview?
     @State private var failure: String?
     @State private var writing = false
+    @State private var both = false
+    @State private var paths = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text(filmLine(title, request.target.episodeLabel ?? "")).font(.headline)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("删除此版本？").font(Cinema.heading(23)).accessibilityAddTraits(.isHeader)
                     if let preview {
-                        Text(preview.path).font(.callout).textSelection(.enabled)
-                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 12))
-                        let size = ByteCountFormatter.string(fromByteCount: preview.size, countStyle: .binary)
-                        Text(preview.links > 1
-                             ? "\(size) · 此文件有 \(preview.links) 个硬链接，删除这个路径不会释放视频占用的空间。"
-                             : "\(size) · 这是最后一个硬链接，删除后无法恢复。")
-                        Text("只移除此片库视频，保留其他版本、下载源文件、外挂字幕和整理记录。")
-                            .foregroundStyle(Cinema.quiet)
-                        if writing {
-                            CinemaLoading("正在删除")
-                        } else {
-                            Button("永久删除此版本", role: .destructive) {
-                                guard !writing else { return }
-                                writing = true
-                                Task {
-                                    do { removed(try await request.remove(preview, using: session.api)) }
-                                    catch {
-                                        self.preview = nil
-                                        failure = error.localizedDescription
-                                        writing = false
-                                    }
-                                }
+                        summary(preview)
+                        locations(preview)
+                        Divider()
+                        if preview.links > 1 {
+                            option(false, "仅从片库移除", preview.download?.ticket == nil
+                                   ? "保留其他硬链接和下载任务" : "保留下载源文件和做种任务")
+                            if let download = preview.download {
+                                option(true, "彻底删除此版本", download.blocked ?? "同时删除下载源文件和下载任务",
+                                       disabled: !preview.canDeleteBoth)
                             }
-                            .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
-                            .accessibilityIdentifier("detail.confirmDeleteVersion")
+                            Divider()
+                        } else {
+                            Text("这是最后一个硬链接，删除后无法恢复。").foregroundStyle(Cinema.quiet)
                         }
                     } else if let failure {
                         Text(failure)
@@ -643,21 +648,135 @@ struct VersionRemoval: View {
                     } else {
                         CinemaLoading("正在核对片库文件")
                     }
-                }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 30).padding(.bottom, 8)
             }
-            .navigationTitle("删除此版本？").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }.disabled(writing)
+            VStack(spacing: 16) {
+                if let preview {
+                    let bytes = preview.reclaimed(both: both)
+                    HStack {
+                        Label("预计释放空间", systemImage: "externaldrive").foregroundStyle(Cinema.quiet)
+                        Spacer()
+                        Text(bytes == 0 ? "0 B" : size(bytes)).fontWeight(.semibold)
+                    }.font(.subheadline)
                 }
-            }
+                HStack(spacing: 12) {
+                    Button { dismiss() } label: {
+                        Text("取消").frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Cinema.wash, in: Capsule())
+                    }
+                    if let preview {
+                        let permanent = both || preview.links == 1
+                        Button {
+                            submit(preview)
+                        } label: {
+                            Group {
+                                if writing { CinemaLoading("正在删除") }
+                                else { Text(permanent ? "永久删除" : "从片库移除") }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .foregroundStyle(permanent ? Color.white : Cinema.paper)
+                            .background(permanent ? Color(red: 0.72, green: 0.14, blue: 0.1) : Cinema.ink, in: Capsule())
+                        }
+                        .accessibilityIdentifier("detail.confirmDeleteVersion")
+                    }
+                }.font(.body.weight(.medium)).buttonStyle(.plain)
+            }.padding(.horizontal, 20).padding(.vertical, 12)
         }
+        .disabled(writing)
+        .background(Cinema.surface).foregroundStyle(Cinema.ink)
         .interactiveDismissDisabled(writing)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.height(510), .large])
+        .presentationDragIndicator(.visible)
         .task { await check() }
     }
 
+    private func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
+    }
+
+    private func summary(_ preview: VersionRemovalRequest.Preview) -> some View {
+        HStack(spacing: 12) {
+            if let poster {
+                HomeAuthenticatedRemoteImage(path: poster, baseURL: session.api.baseURL, api: session.api)
+                    .frame(width: 52, height: 78).clipShape(RoundedRectangle(cornerRadius: 6))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(filmLine(title, request.target.episodeLabel)).font(.headline)
+                HStack {
+                    if let formats = request.file?.videoFormats, formats.hasPicture {
+                        FilmListFormats(formats: formats, detail: true)
+                    }
+                    Text(size(preview.size))
+                }
+                Text(URL(fileURLWithPath: preview.path).lastPathComponent)
+                    .font(.footnote).foregroundStyle(Cinema.quiet).textSelection(.enabled)
+            }
+        }
+    }
+
+    private func locations(_ preview: VersionRemovalRequest.Preview) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Label("文件位置", systemImage: "folder")
+                CinemaDisclosureButton(expanded: $paths, title: "\(preview.links) 个硬链接", alignment: .trailing, color: Cinema.quiet)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                location("片库文件", preview.path, remove: true)
+                if let source = preview.download?.path { location("下载源文件", source, remove: both) }
+                if let task = preview.download?.name {
+                    location(preview.download?.client ?? "下载任务", task, remove: both)
+                }
+            }.cinemaReveal(paths)
+        }
+    }
+
+    private func location(_ label: String, _ value: String, remove: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(label).fontWeight(.medium)
+                Spacer()
+                Text(remove ? "删除" : "保留").foregroundStyle(remove ? Color.red : Cinema.quiet)
+            }
+            Text(value).textSelection(.enabled).foregroundStyle(Cinema.quiet)
+        }.font(.footnote)
+    }
+
+    private func option(_ full: Bool, _ label: String, _ note: String, disabled: Bool = false) -> some View {
+        Button {
+            both = full
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: both == full ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(both == full ? Cinema.accent : Cinema.quiet)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).font(.body.weight(.medium)).foregroundStyle(disabled ? Cinema.quiet : Cinema.ink)
+                    Text(note).font(.footnote).foregroundStyle(Cinema.quiet)
+                }
+                Spacer(minLength: 0)
+                if disabled { Image(systemName: "lock").foregroundStyle(Cinema.quiet) }
+            }.frame(minHeight: 48).contentShape(Rectangle())
+        }.buttonStyle(.plain).multilineTextAlignment(.leading).disabled(disabled)
+            .accessibilityAddTraits(both == full ? .isSelected : [])
+    }
+
+    private func submit(_ preview: VersionRemovalRequest.Preview) {
+        guard !writing else { return }
+        writing = true
+        Task {
+            do { removed(try await request.remove(preview, both: both, using: session.api)) }
+            catch {
+                self.preview = nil
+                failure = error.localizedDescription
+                writing = false
+            }
+        }
+    }
+
     private func check() async {
+        both = false
+        paths = false
         failure = nil
         do { preview = try await request.preview(using: session.api) }
         catch { failure = error.localizedDescription }

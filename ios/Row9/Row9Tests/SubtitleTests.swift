@@ -101,6 +101,10 @@ private final class SubtitleProtocol: URLProtocol {
             if url.lastPathComponent == "preview", args.count == 7 {
                 return (200, #"{"path":"/library/episode.mkv","size":7500000000,"links":2,"ticket":"check"}"#)
             }
+            if url.lastPathComponent == "remove", args["ticket"] as? String == "full-ticket",
+               args["scope"] as? String == "full", args["confirmed"] as? Bool == true, args.count == 10 {
+                return (200, #"{"removed":true,"refreshed":true}"#)
+            }
             guard url.lastPathComponent == "remove", args["ticket"] as? String == "check",
                   args["confirmed"] as? Bool == true, args.count == 9 else { throw URLError(.badURL) }
             return (200, #"{"removed":true,"refreshed":false}"#)
@@ -199,6 +203,14 @@ struct SubtitleTests {
         let removal = VersionRemovalRequest(target: try target(), server: "jellyfin")
         let preview = try await removal.preview(using: session.api)
         #expect(preview.links == 2 && preview.size == 7_500_000_000)
+        #expect(!preview.canDeleteBoth && preview.reclaimed(both: true) == 0)
+        let full: VersionRemovalRequest.Preview = try decode(#"""
+        {"ticket":"check","size":1200,"path":"/library/episode.mkv","links":2,
+         "download":{"ticket":"full-ticket","path":"/download/episode.mkv","name":"Film.S02E03","client":"qBittorrent"}}
+        """#)
+        #expect(full.canDeleteBoth && full.reclaimed(both: false) == 0 && full.reclaimed(both: true) == 1200)
+        let allRemoved = try await removal.remove(full, both: true, using: session.api)
+        #expect(allRemoved)
         let refreshed = try await removal.remove(preview, using: session.api)
         #expect(!refreshed)
         var stock: FilmHoldings = try decode(#"""

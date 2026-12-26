@@ -364,6 +364,29 @@ def _control_queue(kind, client, task, action):
     return client.qbc.torrents_set_force_start(enable=action == "force-start", torrent_hashes=digest)
 
 
+def record_removal(owner, kind, t, erase):
+    digest = t["id"]
+    with _lock:
+        _cache.pop(kind, None)
+    store = ActivityLog()
+    with store.writer() as db:
+        task = (
+            db.query(Task)
+            .filter_by(client=kind.value, digest=digest, owner=owner)
+            .filter(Task.created.between(t["added"] - 120, t["added"] + 120))
+            .order_by(Task.created.desc(), Task.id.desc())
+            .first()
+        )
+        if task:
+            media = json.loads(task.media)
+            media["removal"] = {"time": int(time.time()), "erase": erase}
+            task.media = json.dumps(media, ensure_ascii=False)
+            if task.state in ACTIVE + ("download_error", "missing"):
+                store.append(db, task, "handled", "已移除任务" + ("和下载文件" if erase else "，下载文件保留"))
+                restore_removed(db, media)
+            task.live = None
+
+
 def operate(dl, owner, action, data, signer):
     kind, client = choose(dl, data.get("client"))
     if kind not in LABELS:
@@ -412,23 +435,8 @@ def operate(dl, owner, action, data, signer):
         verify(signer, data.get("ticket"), body)
         ok = client.delete_torrents(ids=digest, delete_file=erase)
         if ok is not False:
-            store = ActivityLog()
-            with store.writer() as db:
-                task = (
-                    db.query(Task)
-                    .filter_by(client=kind.value, digest=digest, owner=owner)
-                    .filter(Task.created.between(t["added"] - 120, t["added"] + 120))
-                    .order_by(Task.created.desc(), Task.id.desc())
-                    .first()
-                )
-                if task:
-                    media = json.loads(task.media)
-                    media["removal"] = {"time": int(time.time()), "erase": erase}
-                    task.media = json.dumps(media, ensure_ascii=False)
-                    if task.state in ACTIVE + ("download_error", "missing"):
-                        store.append(db, task, "handled", "已移除任务" + ("和下载文件" if erase else "，下载文件保留"))
-                        restore_removed(db, media)
-                    task.live = None
+            record_removal(owner, kind, t, erase)
+            return {"submitted": True}
     else:
         raise ReviewError("无效操作", 400)
     if ok is False:

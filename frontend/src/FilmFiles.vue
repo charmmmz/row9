@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LibraryVersionFiles from './LibraryVersionFiles.vue'
+import VersionMenu from './VersionMenu.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import FilmSearchAction from './FilmSearchAction.vue'
 import ProviderMark from './ProviderMark.vue'
@@ -64,7 +65,7 @@ function subtitleBack(event: KeyboardEvent) {
 </script>
 <template>
   <section aria-label="版本与文件">
-    <div :class="[!tv && current ? 'fd-section-head movie-head' : 'fd-spread', { 'search-head': canSearch }]">
+    <div :class="!tv && current ? 'fd-section-head movie-head' : 'fd-spread'">
       <h3 v-if="!tv && current" class="fd-heading">
         馆藏版本
         <component :is="playback ? 'a' : 'span'" class="movie-server" :href="playback || undefined"
@@ -88,15 +89,17 @@ function subtitleBack(event: KeyboardEvent) {
           .join(' · ')
       }}</small>
       <FilmSearchAction
-        v-if="canSearch && (!searchId || (tv && episode))"
+        v-if="canSearch && tv && episode"
         class="fd-link"
         :busy="busy"
         :search-id="searchId"
         result-label="本集结果"
         @find="emit('find')"
       >
-        <Search />{{ tv && episode ? '查找本集' : '查找版本' }}
+        <Search />查找本集
       </FilmSearchAction>
+      <VersionMenu v-if="target && stock" :key="target.key" :film="film" :target="target" :stock="stock"
+        @pin="chooseVersion(index)" @removed="emit('removed', $event)" />
     </div>
     <div v-if="current" class="lib fd-library">
       <FilmListFormats v-if="formats" :formats="formats" detail />
@@ -109,9 +112,6 @@ function subtitleBack(event: KeyboardEvent) {
         :can-manage="!!target"
         @select="chooseVersion"
         @subtitles="openSubtitles"
-        :target="target"
-        :stock="stock"
-        @removed="emit('removed', $event)"
       />
       <ResourceModal v-if="managing && target" class="file-subtitles" title="字幕管理"
         :busy="writing" @close="managing = false" @keydown.esc="subtitleBack">
@@ -140,11 +140,6 @@ function subtitleBack(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-/* The movie result lives in the cover. Keep the files still when its shortcut goes away. */
-.search-head { min-height: 40px }
-@media (pointer: coarse) {
-  .search-head { min-height: 44px }
-}
 .film-detail .movie-head { margin-top: 0; gap: 10px; flex-wrap: wrap }
 .movie-head .fd-heading { gap: 10px; white-space: nowrap }
 .movie-head .fd-heading .movie-server {
@@ -157,7 +152,6 @@ function subtitleBack(event: KeyboardEvent) {
   font: 600 13px/1.4 system-ui, sans-serif;
 }
 .movie-head .fd-heading a.movie-server:hover { color: var(--signal) }
-.film-detail .movie-head .fd-link { color: var(--signal) }
 .lib.fd-library {
   container: edition / inline-size;
   min-height: 0;
