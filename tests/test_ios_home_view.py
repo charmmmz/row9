@@ -127,18 +127,23 @@ class IOSHomeViewSourceTest(TestCase):
     def test_rating_badges_link_only_when_a_url_is_available(self):
         home = (HOME_DIR / "HomeView.swift").read_text(encoding="utf-8")
         detail = (HOME_DIR / "HomeMediaDetailView.swift").read_text(encoding="utf-8")
+        presentation = (HOME_DIR / "HomeDetailPresentation.swift").read_text(encoding="utf-8")
         badge = home.split("struct HomeDetailRatingBadgeView: View", 1)[1].split(
             "struct HomeRatingFlowLayout", 1
         )[0]
         score = detail.split("struct DetailScore: View", 1)[1].split("struct DetailSection", 1)[0]
         for view, content in ((badge, "content"), (score, "score")):
             with self.subTest(content=content):
-                self.assertIn("if let url = badge.url", view)
-                self.assertIn("Link(destination: url) { " + content + " }", view)
-                self.assertRegex(view, r"else\s*\{\s*" + content + r"\s*\}")
+                self.assertIn("RatingLink(badge: badge) { " + content + " }", view)
                 self.assertIn(".contentShape(Rectangle())", view)
                 self.assertIn(".accessibilityLabel(", view)
-        self.assertIn('.accessibilityHint("打开评分网站")', score)
+        link, facts = presentation.split("struct RatingLink<", 1)[1].split("struct FilmScoreFacts", 1)
+        self.assertIn("RatingLink(badge: badge) { Text(badge.displayText) }", facts)
+        self.assertIn("if let destination = RatingDestination(badge)", link)
+        self.assertIn("Link(destination: destination.webURL", link)
+        self.assertIn(".universalLinksOnly: true", link)
+        self.assertRegex(link, r"else\s*\{\s*label\(\)\s*\}")
+        self.assertIn('.accessibilityHint("打开评分详情")', link)
 
     def test_detail_rating_badges_do_not_use_horizontal_scroll(self):
         home = (HOME_DIR / "HomeView.swift").read_text(encoding="utf-8")

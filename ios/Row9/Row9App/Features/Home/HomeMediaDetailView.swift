@@ -240,12 +240,7 @@ private struct DetailScore: View {
     }
 
     var body: some View {
-        if let url = badge.url {
-            Link(destination: url) { score }
-                .buttonStyle(.plain).accessibilityHint("打开评分网站")
-        } else {
-            score
-        }
+        RatingLink(badge: badge) { score }.buttonStyle(.plain)
     }
 
     private var score: some View {

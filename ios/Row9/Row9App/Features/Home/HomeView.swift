@@ -1271,11 +1271,7 @@ private struct HomeDetailRatingBadgeView: View {
     let badge: HomeDetailRatingBadge
 
     var body: some View {
-        if let url = badge.url {
-            Link(destination: url) { content }.buttonStyle(.plain)
-        } else {
-            content
-        }
+        RatingLink(badge: badge) { content }.buttonStyle(.plain)
     }
 
     private var content: some View {

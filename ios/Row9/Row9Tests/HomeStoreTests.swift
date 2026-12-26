@@ -1097,6 +1097,8 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertEqual(scores.primary.map(\.label), ["Douban", "IMDb", "RT", "TMDB", "Popcorn", "MC", "Letterboxd", "Ebert"])
         XCTAssertEqual(scores.primary.first?.displayText, "9.7")
         XCTAssertEqual(scores.primary.first?.logoAssetName, "rating-douban")
+        XCTAssertEqual(scores.primary.first.flatMap(RatingDestination.init)?.appURL?.absoluteString,
+                       "https://www.douban.com/doubanapp/dispatch/movie/1292052")
         XCTAssertNotNil(UIImage(named: "rating-douban"))
         XCTAssertEqual(scores.facts.map(\.source), ["trakt"])
     }
@@ -1109,6 +1111,8 @@ final class HomeStoreTests: XCTestCase {
         let loaded = FilmDetailScores(film: film, home: nil, vote: 9.7, douban: nil, external: [])
         XCTAssertEqual(loaded.primary.map(\.title), ["Douban 9.7"])
         XCTAssertEqual(loaded.primary.first?.url?.absoluteString, "https://movie.douban.com/subject/1292052/")
+        XCTAssertEqual(seed.primary.first.flatMap(RatingDestination.init)?.appURL?.absoluteString,
+                       "https://www.douban.com/doubanapp/dispatch/movie/1292052")
     }
 
     func testHomeDetailRatingMapsKnownLogoAssets() {
@@ -1595,6 +1599,84 @@ final class HomeStoreTests: XCTestCase {
         XCTAssertNil(store.errorMessage)
         XCTAssertFalse(store.isLoading)
         XCTAssertTrue(store.items.isEmpty)
+    }
+}
+
+@MainActor
+final class RatingDestinationTests: XCTestCase {
+    private func destination(_ source: String, _ link: String?) -> RatingDestination? {
+        RatingDestination(HomeDetailRatingBadge(source: source, label: source, title: "Score", displayText: "8",
+                                                logoAssetName: nil, url: link.flatMap { URL(string: $0) }))
+    }
+
+    func testDoubanSeriesOpensItsSubjectOnceWhenAppAcceptsLink() async throws {
+        let route = try XCTUnwrap(destination("豆瓣", "https://movie.douban.com/subject/3016187?from=rating"))
+        var attempts: [String] = []
+        await route.open { url in
+            attempts.append(url.absoluteString)
+            return true
+        } openWeb: { _ in XCTFail("Already opened in the app") }
+        XCTAssertEqual(attempts, ["https://www.douban.com/doubanapp/dispatch/movie/3016187"])
+    }
+
+    func testUnavailableAppOrRejectedUniversalLinkFallsBackOnceToOriginalURL() async throws {
+        let original = "https://movie.douban.com/subject/1292052/?from=rating%20card#reviews"
+        let route = try XCTUnwrap(destination("douban", original))
+        var attempts: [String] = []
+        await route.open { url in
+            attempts.append(url.absoluteString)
+            return false
+        } openWeb: { attempts.append($0.absoluteString) }
+        XCTAssertEqual(attempts, ["https://www.douban.com/doubanapp/dispatch/movie/1292052", original])
+    }
+
+    func testOtherAssociatedSitesUseTheirOwnDetailPages() throws {
+        for (source, link) in [
+            ("IMDb", "https://www.imdb.com/title/tt0111161/"),
+            ("imdb", "https://m.imdb.com/title/tt0944947"),
+            ("letterboxd", "https://letterboxd.com/film/man-on-fire/"),
+            ("tomatoes", "https://www.rottentomatoes.com/m/man_on_fire"),
+            ("rotten_popcorn", "https://www.rottentomatoes.com/tv/hacks/s04")
+        ] {
+            let route = try XCTUnwrap(destination(source, link))
+            XCTAssertEqual(route.appURL?.absoluteString, link)
+            XCTAssertEqual(route.webURL.absoluteString, link)
+        }
+    }
+
+    func testMismatchedSourcesNonTitlePagesAndUnverifiedLinksPreserveWebBehavior() async throws {
+        for (source, link) in [
+            ("douban", "https://movie.douban.com.example.org/subject/1292052/"),
+            ("douban", "https://movie.douban.com@other.example/subject/1292052/"),
+            ("douban", "https://user@movie.douban.com/subject/1292052/"),
+            ("douban", "https://movie.douban.com:8443/subject/1292052/"),
+            ("douban", "https://movie.douban.com/subject/0/"),
+            ("douban", "https://movie.douban.com/subject/12%2F34/"),
+            ("douban", "https://movie.douban.com/subject/1292052/reviews/"),
+            ("douban", "http://movie.douban.com/subject/1292052/"),
+            ("douban", "https://www.imdb.com/title/tt0111161/"),
+            ("imdb", "https://www.imdb.com/title/ttxxx/"),
+            ("imdb", "https://www.imdb.com/title/tt0111161/fullcredits/"),
+            ("letterboxd", "https://letterboxd.com/film/man-on-fire/reviews/"),
+            ("rotten_tomatoes", "https://www.rottentomatoes.com/"),
+            ("trakt", "https://trakt.tv/search/tmdb/278?id_type=movie"),
+            ("tmdb", "https://www.themoviedb.org/movie/278"),
+            ("unknown", "https://movie.douban.com/subject/1292052/")
+        ] {
+            let route = try XCTUnwrap(destination(source, link))
+            var opened: [String] = []
+            await route.open { _ in
+                XCTFail("Unexpected app attempt for \(source) \(link)")
+                return false
+            } openWeb: { opened.append($0.absoluteString) }
+            XCTAssertEqual(opened, [link])
+        }
+    }
+
+    func testNoInteractiveDestinationForMissingOrInvalidWebURLs() {
+        for link in [nil, "", "https:///subject/1292052/", "/subject/1292052/", "otherapp://movie/1292052"] {
+            XCTAssertNil(destination("douban", link))
+        }
     }
 }
 
