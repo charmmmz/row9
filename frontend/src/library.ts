@@ -36,7 +36,7 @@ export type Specs = {
   source?: string
   size?: string
 }
-export type Choice = Specs & { season: number; episode: number; count: number }
+export type Choice = Specs & Pick<Version, 'item_id' | 'file_key'> & { season: number; episode: number; count: number }
 export type ShelfItem = Film & { type: 'MOV' | 'TV'; seasons: Record<string, number>; choices: Choice[] }
 export type Shelf = { items: ShelfItem[]; server: string; needsIndex: boolean }
 export type Edition = Version & Specs & { languages?: string[] }
@@ -92,6 +92,36 @@ export function editionSubtitles(film: Film, stock: Holdings | undefined, file: 
     film: { type, tmdbid, item_id: file.item_id },
     version: file, season, episode,
   }
+}
+
+export type EditionTarget = NonNullable<ReturnType<typeof editionSubtitles>>
+
+export function upgradeLocation(key: string, season?: number, episode?: number, file?: Pick<Version, 'item_id' | 'file_key'>) {
+  const pin = file?.item_id && file.file_key ? { item: file.item_id, file: file.file_key } : {}
+  return { path: '/upgrade', query: { key, season: season || undefined, episode: episode || undefined, ...pin } }
+}
+
+export function removalNotice(refreshed: boolean) {
+  return refreshed ? '已删除所选视频，片库同步可能稍有延迟。' : '已删除所选视频，请手动刷新媒体服务器的片库。'
+}
+
+export function upgradeIndex(versions: Version[], item: unknown, key: unknown) {
+  if (item === undefined && key === undefined) return 0
+  if (typeof item !== 'string' || !item || typeof key !== 'string' || !key) return -1
+  return versions.findIndex(v => v.item_id === item && v.file_key === key)
+}
+
+export function withoutEdition(stock: Holdings, target: EditionTarget) {
+  const { episode, film, version } = target
+  const files = episode ? stock.episodes[episode] : stock.versions
+  if (!files) return stock
+  const remaining = files.filter(v => v.item_id !== film.item_id || v.file_key !== version.file_key)
+  if (remaining.length === files.length) return stock
+  if (!episode) return { ...stock, versions: remaining, local: !!remaining.length, url: remaining[0]?.url || '' }
+  const episodes = { ...stock.episodes }
+  if (remaining.length) episodes[episode] = remaining
+  else delete episodes[episode]
+  return { ...stock, episodes }
 }
 
 export type Filters = { resolution: string; effect: string; copies: boolean; lossless: boolean; subtitles: string }

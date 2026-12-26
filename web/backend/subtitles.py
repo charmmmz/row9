@@ -22,7 +22,7 @@ _EXTRA = {"list": set(), "sync": {"ticket"}, "search": set(), "preview": {"candi
           "save": {"ticket", "mode", "confirmed"}}
 
 
-def _resolve(data, types, *, exact_item):
+def resolve_version(data, types, *, exact_item):
     kind, mid, item = data["kind"], data["mid"], data["item"]
     season, episode = data["season"], data["episode"]
     if (kind not in ("MOV", "TV") or not all(isinstance(data[k], str) for k in ("mid", "item", "key"))
@@ -55,13 +55,18 @@ def _resolve(data, types, *, exact_item):
         for info in entries:
             if not info:
                 continue
-            for key, _, streams, remote in version_sources(info, row.PATH if kind == "MOV" else None):
+            for key, source, streams, remote in version_sources(info, row.PATH if kind == "MOV" else None):
                 if key == data["key"]:
-                    item_id = str(info.get("Id") or (row.ITEM_ID if kind == "MOV" else ""))
-                    path = _local_path(info.get("Path"))
-                    primary = remote == path if path else len(info.get("MediaSources") or []) <= 1
-                    return row, streams, remote, item_id, primary
+                    return row, info, source, streams, remote, media
     raise SubtitleError("版本或分集已变化，请刷新片库")
+
+
+def _resolve(data, types, *, exact_item):
+    row, info, _, streams, remote, _ = resolve_version(data, types, exact_item=exact_item)
+    item_id = str(info.get("Id") or (row.ITEM_ID if data["kind"] == "MOV" else ""))
+    path = _local_path(info.get("Path"))
+    primary = remote == path if path else len(info.get("MediaSources") or []) <= 1
+    return row, streams, remote, item_id, primary
 
 
 def _providers(server, item_id, primary):

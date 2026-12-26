@@ -26,7 +26,7 @@ const props = defineProps<{
   busy: boolean
   searchId?: string
 }>()
-const emit = defineEmits<{ select: [n: number]; find: []; tasks: [] }>()
+const emit = defineEmits<{ select: [n: number]; find: []; tasks: []; removed: [refreshed: boolean] }>()
 const tv = computed(() => props.film.type === 'TV')
 const versions = computed(() =>
   tv.value ? props.stock?.episodes[props.episode] || [] : props.stock?.versions || [],
@@ -109,6 +109,9 @@ function subtitleBack(event: KeyboardEvent) {
         :can-manage="!!target"
         @select="chooseVersion"
         @subtitles="openSubtitles"
+        :target="target"
+        :stock="stock"
+        @removed="emit('removed', $event)"
       />
       <ResourceModal v-if="managing && target" class="file-subtitles" title="字幕管理"
         :busy="writing" @close="managing = false" @keydown.esc="subtitleBack">

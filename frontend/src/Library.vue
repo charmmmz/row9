@@ -40,6 +40,7 @@ import {
   subset,
   order,
   canIdentify,
+  upgradeLocation,
   guideMarks,
   type Shelf,
   type ShelfItem,
@@ -655,7 +656,7 @@ const options = [
       @close="popup = undefined"
     >
       <template v-if="popup === '快捷操作' && target">
-        <button v-if="allowed('资源搜索')&&canIdentify(target)" class="lib-action" @click="router.push({path:'/upgrade',query:{key:target.key,season:choice(target)?.season||undefined,episode:choice(target)?.episode||undefined}})"><Layers/>版本升级</button>
+        <button v-if="allowed('资源搜索')&&canIdentify(target)" class="lib-action" @click="router.push(upgradeLocation(target.key, choice(target)?.season, choice(target)?.episode, choice(target)))"><Layers/>版本升级</button>
         <button class="lib-action" @click="open(target)"><PanelsTopLeft />查看详情</button>
         <button class="lib-action" @click="open(target, true)"><FolderOpen />查看文件</button>
         <button

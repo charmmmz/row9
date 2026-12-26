@@ -13,6 +13,8 @@ import { useFilmDetail } from './filmDetail'
 import {
   listFormats,
   editionFormats,
+  editionSubtitles,
+  removalNotice,
   versionLabel,
   canIdentify,
   matches,
@@ -77,6 +79,8 @@ const versions = computed<Edition[]>(() =>
 )
 const index = ref(props.version)
 const active = computed(() => versions.value[index.value])
+const edition = computed(() => editionSubtitles(film.value, stock.value, active.value, season.value, episode.value))
+const removedMessage = ref('')
 const expanded = ref(false)
 const subtitleMode = computed(
   () => !!props.item.item_id && ['jellyfin', 'emby'].includes(stock.value?.server || ''),
@@ -144,8 +148,13 @@ watch(
 )
 watch(
   versions,
-  (list) => {
+  (list, previous) => {
     if (!list.length) return
+    const pinned = previous?.[index.value]
+    if (pinned?.file_key) {
+      const match = list.findIndex(v => v.file_key === pinned.file_key && v.item_id === pinned.item_id)
+      if (match >= 0) index.value = match
+    }
     if (!list[index.value]) {
       index.value = Math.max(
         0,
@@ -265,6 +274,7 @@ watch(
       <p v-else-if="!versions.length" class="lib-hint">
         {{ tv ? '本季暂无可核对的分集' : '暂无可核对的文件' }}
       </p>
+      <p v-if="removedMessage" class="lib-hint" role="status">{{ removedMessage }}</p>
       <LibraryVersionFiles
         v-if="active"
         v-model:files="files"
@@ -272,6 +282,9 @@ watch(
         :index="index"
         :film="film"
         :target-key="targetKey"
+        :target="edition"
+        :stock="stock"
+        @removed="removedMessage = removalNotice($event)"
         :managing="managing"
         :can-manage="!!(subtitleMode && active.file_key)"
         @select="selectVersion"

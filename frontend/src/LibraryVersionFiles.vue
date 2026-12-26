@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ArrowUpRight, ChevronDown, FileVideo, FolderOpen } from '@lucide/vue'
-import { allowed, playLink, serverName, type Film } from './api'
+import { computed, ref, watch } from 'vue'
+import { ArrowUpCircle, ArrowUpRight, ChevronDown, FileVideo, FolderOpen, Trash2 } from '@lucide/vue'
+import { allowed, playLink, serverName, session, title, type Film } from './api'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, editionSource, movieEdition, originalNameParts, type Edition } from './library'
-import { streamPreferences } from './filmDetail'
+import { editionFormats, editionSource, movieEdition, originalNameParts, type Edition, type EditionTarget, upgradeLocation } from './library'
+import VersionRemoval from './VersionRemoval.vue'
+import { streamPreferences, type Holdings } from './filmDetail'
 import InlineReveal from './InlineReveal.vue'
 import ProviderMark from './ProviderMark.vue'
 import LibraryStreams from './LibraryStreams.vue'
@@ -14,6 +15,8 @@ const props = defineProps<{
   film: Film
   versions: Edition[]
   index: number
+  target?: EditionTarget
+  stock?: Holdings
   targetKey: string
   insideTab?: boolean
   managing?: boolean
@@ -27,8 +30,18 @@ function toggleFile() {
   fileOpen.value = !files.value
   revealFile.value = false
 }
-const emit = defineEmits<{ select: [index: number]; subtitles: [] }>()
+const emit = defineEmits<{ select: [index: number]; subtitles: []; removed: [refreshed: boolean] }>()
 const active = computed(() => props.versions[props.index])
+const removing = ref(false)
+const server = computed(() => props.stock?.media_server || props.stock?.server)
+const canRemove = computed(() => props.stock?.can_delete_versions && session.admin &&
+  allowed('媒体整理') && !!active.value?.file)
+const upgrade = computed(() => {
+  const t = props.target
+  if (!allowed('资源搜索') || !t || t.film.tmdbid === 'local') return
+  return upgradeLocation(t.film.type + ':' + t.film.tmdbid, t.season, t.episode, t.version)
+})
+watch([server, () => props.target?.key], () => { removing.value = false })
 const movie = computed(() => props.film.type !== 'TV')
 const multiple = computed(() => props.versions.length > 1)
 const movies = computed(() => props.versions.map((file, i) => movieEdition(file, i, multiple.value)))
@@ -119,6 +132,13 @@ const fileSummary = computed(() => {
         /></a>
       </div>
     </InlineReveal>
+    <div v-if="target && (upgrade || canRemove)" class="edition-actions">
+      <RouterLink v-if="upgrade" :to="upgrade"><ArrowUpCircle />升级此版本</RouterLink>
+      <button v-if="canRemove" @click="emit('select', index); removing = true"><Trash2 />删除此版本</button>
+    </div>
+    <VersionRemoval v-if="removing && target && canRemove && server" :key="target.key"
+      :target="target" :server="server" :title="title(film)"
+      @close="removing = false" @removed="emit('removed', $event)" />
     <LibraryStreams
       :key="targetKey + ':' + index"
       :version="active"
@@ -129,6 +149,12 @@ const fileSummary = computed(() => {
 </template>
 
 <style scoped>
+.edition-actions { display: flex; flex-wrap: wrap; column-gap: 24px; align-items: center; padding-block: 3px }
+.edition-actions :is(a, button) {
+  min-height: 44px; font-size: 13px; color: var(--signal); display: inline-flex; gap: 6px; align-items: center
+}
+.edition-actions button { color: light-dark(#b22a28, #ff8882) }
+.edition-actions svg { width: 16px; height: 16px }
 .movie-versions { display: grid; gap: 2px }
 .lib-inside .movie-versions { margin-top: 9px }
 .movie-versions .cut-row {

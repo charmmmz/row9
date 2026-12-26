@@ -791,9 +791,13 @@ def film_library(kind, mid):
             or not (re.fullmatch(r"[1-9][0-9]{0,15}", mid) or (mid == "local" and item))):
         return {"msg": "无效的馆藏编号或季号"}, 400
     try:
-        return holdings(kind, mid, item, int(season), ORGANIZE in permissions(request_user()),
-                        LIBRARY_TYPES["movie" if kind == "MOV" else "series"],
-                        metadata=request.args.get("metadata") == "1", logo_only=request.args.get("fields") == "logo")
+        organize = ORGANIZE in permissions(request_user())
+        result = holdings(kind, mid, item, int(season), organize,
+                          LIBRARY_TYPES["movie" if kind == "MOV" else "series"],
+                          metadata=request.args.get("metadata") == "1", logo_only=request.args.get("fields") == "logo")
+        if organize and is_admin() and result.get("server") in ("jellyfin", "emby"):
+            result["can_delete_versions"] = True
+        return result
     except Exception as err:
         log.warn(f"【影片详情】无法核对馆藏：{type(err).__name__}")
         return {"msg": "无法核对馆藏，请稍后重试"}, 503
@@ -955,6 +959,31 @@ def library_subtitle_center():
     except Exception as error:
         log.warn(f"【字幕管理】读取失败：{type(error).__name__}")
         return {"msg": "未能读取片库字幕，请刷新后重试"}, 503
+
+
+@ui.post("/api/web/library/versions/<operation>")
+@access(LIBRARY, mobile="library/versions/<operation>", mobile_methods=("POST",))
+def library_versions(operation):
+    from web.backend import version_files
+    owner = account_key()
+    if not owner or not is_admin() or ORGANIZE not in permissions(request_user()):
+        return {"msg": "仅允许有媒体整理权限的管理员删除版本"}, 403
+    if request.endpoint == "ui.companion_library_versions":
+        signer = _personal_signer("version-delete", owner)
+    else:
+        signer = URLSafeTimedSerializer(current_app.secret_key, salt=f"version-delete:{owner}:{session['_ui_csrf']}")
+    try:
+        return version_files.handle(operation, request.json, LIBRARY_TYPES, signer)
+    except (SubtitleError, ReviewError) as error:
+        return {"msg": str(error)}, error.status
+    except PermissionError:
+        return {"msg": "请检查片库目录的写入权限"}, 403
+    except (OSError, ValueError) as error:
+        log.warn(f"【删除版本】文件核对失败：{type(error).__name__}")
+        return {"msg": "无法确认文件状态，请刷新片库后重试"}, 409
+    except Exception as error:
+        log.warn(f"【删除版本】操作失败：{type(error).__name__}")
+        return {"msg": "无法核对片库，请稍后重试"}, 503
 
 
 @ui.post("/api/web/library/subtitles/<operation>")

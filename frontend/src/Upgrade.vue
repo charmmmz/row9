@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import FilmListFormats from './FilmListFormats.vue'
-import { releaseFormats } from './library'
+import { releaseFormats, upgradeIndex, upgradeLocation } from './library'
 import { formatBytes } from './fileSize'
 import LoadingStatus from './LoadingStatus.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -89,7 +89,7 @@ const missingTarget = computed(
 )
 const selected = computed(() => {
   const exact = works.value.find((f) => f.key === route.query.key)
-  if (exact || mobile.value || missingTarget.value) return exact
+  if (exact || mobile.value || missingTarget.value || route.query.file) return exact
   return works.value[0]
 })
 const visibleWorks = computed(() => {
@@ -115,13 +115,16 @@ const season = computed(() =>
         seriesSeasons.value.at(-1) ||
         1,
 )
+const owner = computed(() => activeKey.value === route.query.key && typeof route.query.item === 'string'
+  ? route.query.item : undefined)
 const libraryLookup = useQuery({
   queryKey: computed(
-    () => ['film-library', selected.value?.type, selected.value?.tmdbid, undefined, season.value] as const,
+    () => ['film-library', selected.value?.type, selected.value?.tmdbid, owner.value, season.value] as const,
   ),
   enabled: computed(() => !!selected.value),
-  queryFn: ({ queryKey: [, kind, id, , s], signal }) =>
-    request<Holdings>('films/' + kind + '/' + id + '/library?season=' + s, signal),
+  queryFn: ({ queryKey: [, kind, id, item, s], signal }) =>
+    request<Holdings>('films/' + kind + '/' + id + '/library?season=' + s +
+      (item ? '&item=' + encodeURIComponent(item) : ''), signal),
   staleTime: 0,
 })
 const episodes = computed(() =>
@@ -151,8 +154,22 @@ const versions = computed(() =>
     ? libraryLookup.data.value?.episodes?.[episode.value] || []
     : libraryLookup.data.value?.versions || [],
 )
-const version = ref(0)
-const file = computed(() => versions.value[version.value] || versions.value[0])
+const legacyIndex = ref(0)
+const version = computed({
+  get() {
+    if (route.query.key !== activeKey.value || (route.query.item === undefined && route.query.file === undefined))
+      return legacyIndex.value
+    return upgradeIndex(versions.value, route.query.item, route.query.file)
+  },
+  set(index: number) {
+    const v = versions.value[index]
+    if (!v || !activeKey.value) return
+    legacyIndex.value = index
+    const s = series.value ? season.value : undefined
+    router.replace(upgradeLocation(activeKey.value, s, episode.value, v))
+  },
+})
+const file = computed(() => versions.value[version.value])
 const shelf = computed<Shelf>(() => {
   const info = libraryLookup.data.value
   const server = info?.server || ''
@@ -235,6 +252,7 @@ const changes = computed(() => Object.fromEntries(shown.value.map((c) => [c.id, 
 const confirm = computed(
   () =>
     allowed('下载管理') &&
+    !!libraryLookup.data.value?.complete &&
     route.query.view === 'download' &&
     route.query.key === activeKey.value &&
     current.value &&
@@ -250,10 +268,10 @@ watch([text, onlyRecent], () => {
   limit.value = 10
 })
 watch(currentTarget, () => {
-  version.value = 0
+  legacyIndex.value = 0
   startError.value = ''
 })
-watch([searchId, version, () => preferences.value], () => {
+watch([searchId, () => file.value?.file_key ?? version.value, () => preferences.value], () => {
   picks.value = []
   choice.value = undefined
 })
@@ -279,11 +297,11 @@ function change(id: number) {
   replace.value = false
 }
 function confirmCandidate(c: Candidate) {
+  if (!activeKey.value || !file.value || !libraryLookup.data.value?.complete) return
+  const s = series.value ? season.value : undefined
   router.push({
     query: {
-      key: activeKey.value,
-      season: series.value ? season.value : undefined,
-      episode: series.value ? episode.value : undefined,
+      ...upgradeLocation(activeKey.value, s, episode.value, file.value).query,
       view: 'download',
       pick: String(c.id),
     },
@@ -440,7 +458,7 @@ function label(f: ShelfItem) {
             "
             :busy="libraryLookup.isFetching.value"
             :error="libraryLookup.error.value"
-            empty="未能核实库内版本，请同步片库后再试"
+            :empty="version < 0 ? '所选版本已变化，请返回影片详情重新选择' : '未能核实库内版本，请同步片库后再试'"
             @retry="libraryLookup.refetch()"
           />
           <template v-else>

@@ -259,6 +259,7 @@ struct FilmSummary: View {
     @State private var selected: InboxItem?
     @State private var resources = false
     @State private var review: VersionEntry?
+    @State private var removal: VersionRemovalRequest?
     @State private var searchError: String?
     @State private var onlyMissing = false
     @State private var pickedEpisode: Int?
@@ -455,6 +456,7 @@ struct FilmSummary: View {
     }
     private var playback: URL? {
         guard session.legacy || session.can("我的媒体库"),
+            holdings?.local != false,
             shelfFilters == nil || currentFile?.url?.filmText != nil,
             let value = currentFile?.url?.filmText ?? holdings?.url?.filmText ?? film.media_server_url ?? home?.libraryURL?.absoluteString,
             let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased())
@@ -519,6 +521,11 @@ struct FilmSummary: View {
             }
         }
         .sheet(item: $related) { MovieSheet(session: session, film: $0) }
+        .sheet(item: $removal) { request in
+            VersionRemoval(session: session, request: request, title: film.title) { refreshed in
+                didRemove(request, refreshed: refreshed)
+            }
+        }
         .fullScreenCover(isPresented: $resources) {
             ResourceWorkspace(session: session, film: film)
         }
@@ -854,8 +861,14 @@ struct FilmSummary: View {
             if let holdings, let file = currentFile, let selection = Binding($version) {
                 FilmEditions(holdings: holdings, episode: currentEpisode, selection: selection, filters: shelfFilters)
                 let target = SubtitleTarget(film: film, file: file, season: number, episode: currentEpisode)
-                FileStreams(file: file, movie: !film.isTV, session: session, title: film.title, target: target) { target, listing in
+                FileStreams(file: file, movie: !film.isTV, session: session, title: film.title, target: target, update: { target, listing in
                     self.holdings?.updateSubtitles(listing, for: target, season: number)
+                }) {
+                    if let target, session.can("我的媒体库"), let server = holdings.media_server ?? holdings.server,
+                       ["jellyfin", "emby"].contains(server) {
+                        versionActions(target, server: server, canRemove: holdings.can_delete_versions == true &&
+                                       session.can("媒体整理") && file.file?.filmText != nil)
+                    }
                 }
                 .id("\(number):\(currentEpisode ?? 0):\(file.item_id ?? ""):\(file.file_key?.filmText ?? String(selection.wrappedValue))")
                 .padding(.top, 6)
@@ -980,6 +993,66 @@ struct FilmSummary: View {
         } else if session.can("订阅管理"), film.mediaID != nil {
             subscriptionLine
         }
+    }
+
+    @ViewBuilder private func versionActions(_ target: LibraryVersionTarget, server: String, canRemove: Bool) -> some View {
+        let canUpgrade = session.resourceReview && session.can("资源搜索") && film.mediaID != nil
+        if canUpgrade || canRemove {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(spacing: 24))
+            layout {
+                if canUpgrade {
+                    let searches = session.resourceSearches
+                    let subject = ResourceSearchSubject(type: target.kind, mediaID: target.mid,
+                        season: film.isTV ? target.season : nil, episode: film.isTV ? target.episode : nil)
+                    let submitting = searches.submitting.contains(subject)
+                    Button {
+                        Task { [backdrop] in
+                            do {
+                                try await searches.submit(subject, film: film, backdrop: backdrop, api: session.api)
+                                guard var entry = searches.entry(for: subject) else { throw NastoolAPIError.invalidResponse }
+                                entry.upgrade = target
+                                review = entry
+                            } catch { searchError = error.localizedDescription }
+                        }
+                    } label: {
+                        Label(submitting ? "提交中…" : "升级此版本", systemImage: "arrow.up.circle")
+                            .foregroundStyle(Cinema.accent).frame(minHeight: 44)
+                    }
+                    .disabled(submitting)
+                    .accessibilityIdentifier("detail.upgradeVersion")
+                }
+                if canRemove {
+                    Button(role: .destructive) {
+                        removal = VersionRemovalRequest(target: target, server: server)
+                    } label: {
+                        Label("删除此版本", systemImage: "trash").foregroundStyle(.red).frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("detail.deleteVersion")
+                }
+            }.font(.footnote.weight(.medium))
+        }
+    }
+
+    private func didRemove(_ request: VersionRemovalRequest, refreshed: Bool) {
+        let target = request.target
+        if var updated = holdings, (updated.media_server ?? updated.server) == request.server {
+            let active = currentFile
+            updated.removeVersion(target, season: number)
+            if let episode, updated.episodes[String(episode)] == nil { self.episode = nil }
+            holdings = updated
+            if let shelfFilters {
+                version = shelfFilters.selection(in: updated, film: film, season: number, episode: currentEpisode)
+            } else {
+                version = updated.files(episode: currentEpisode).firstIndex {
+                    $0.item_id == active?.item_id && $0.file_key == active?.file_key
+                } ?? 0
+            }
+        }
+        removal = nil
+        message = refreshed ? "已删除所选视频，片库同步可能稍有延迟。" : "已删除所选视频，请手动刷新媒体服务器的片库。"
+        session.changed()
     }
 
     private func searchButton(_ subject: ResourceSearchSubject, inFiles: Bool = false) -> some View {

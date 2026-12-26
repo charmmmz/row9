@@ -1,12 +1,13 @@
 import SwiftUI
 
-struct FileStreams: View {
+struct FileStreams<Actions: View>: View {
     let file: FilmHoldings.Version
     let movie: Bool
     let session: CompanionSession
     let title: String
     let target: SubtitleTarget?
     let update: (SubtitleTarget, SubtitleListing) -> Void
+    @ViewBuilder let actions: () -> Actions
     @State private var managing: SubtitleTarget?
     @State private var inspection: FilmHoldings.Version.Inspection?
     @AppStorage("row9.streams.video") private var videoOpen = false
@@ -27,6 +28,7 @@ struct FileStreams: View {
             if movie {
                 MovieFileName(file: file, canRead: session.can("媒体整理"), expanded: $fileOpen)
             }
+            actions()
             Divider()
             let fields = file.videoFields(details)
             let picture = file.videoFormats
@@ -558,5 +560,106 @@ private struct SubtitleRow: View {
                 .padding(.bottom, 10).cinemaReveal(expanded)
         }
         .padding(.horizontal, 12)
+    }
+}
+
+struct VersionRemovalRequest: Identifiable {
+    let target: LibraryVersionTarget
+    let server: String
+    var id: LibraryVersionTarget { target }
+
+    struct Preview: Decodable {
+        let ticket, path: String
+        let size: Int64
+        let links: Int
+    }
+    struct Result: Decodable {
+        let removed, refreshed: Bool
+    }
+
+    func preview(using api: NastoolAPIClient) async throws -> Preview {
+        var fields = target.fields
+        fields["server"] = server
+        return try await api.companion("library/versions/preview", body: fields)
+    }
+
+    func remove(_ preview: Preview, using api: NastoolAPIClient) async throws -> Bool {
+        var fields = target.fields
+        fields["server"] = server
+        fields["ticket"] = preview.ticket
+        fields["confirmed"] = true
+        let result: Result = try await api.companion("library/versions/remove", body: fields)
+        guard result.removed else { throw NastoolAPIError.invalidResponse }
+        return result.refreshed
+    }
+}
+
+struct VersionRemoval: View {
+    let session: CompanionSession
+    let request: VersionRemovalRequest
+    let title: String
+    let removed: (Bool) -> Void
+    @State private var preview: VersionRemovalRequest.Preview?
+    @State private var failure: String?
+    @State private var writing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(filmLine(title, request.target.episodeLabel ?? "")).font(.headline)
+                    if let preview {
+                        Text(preview.path).font(.callout).textSelection(.enabled)
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 12))
+                        let size = ByteCountFormatter.string(fromByteCount: preview.size, countStyle: .binary)
+                        Text(preview.links > 1
+                             ? "\(size) · 此文件有 \(preview.links) 个硬链接，删除这个路径不会释放视频占用的空间。"
+                             : "\(size) · 这是最后一个硬链接，删除后无法恢复。")
+                        Text("只移除此片库视频，保留其他版本、下载源文件、外挂字幕和整理记录。")
+                            .foregroundStyle(Cinema.quiet)
+                        if writing {
+                            CinemaLoading("正在删除")
+                        } else {
+                            Button("永久删除此版本", role: .destructive) {
+                                guard !writing else { return }
+                                writing = true
+                                Task {
+                                    do { removed(try await request.remove(preview, using: session.api)) }
+                                    catch {
+                                        self.preview = nil
+                                        failure = error.localizedDescription
+                                        writing = false
+                                    }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
+                            .accessibilityIdentifier("detail.confirmDeleteVersion")
+                        }
+                    } else if let failure {
+                        Text(failure)
+                        Button("重新核对") { Task { await check() } }.frame(minHeight: 44)
+                    } else {
+                        CinemaLoading("正在核对片库文件")
+                    }
+                }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            }
+            .navigationTitle("删除此版本？").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.disabled(writing)
+                }
+            }
+        }
+        .interactiveDismissDisabled(writing)
+        .presentationDetents([.medium, .large])
+        .task { await check() }
+    }
+
+    private func check() async {
+        failure = nil
+        do { preview = try await request.preview(using: session.api) }
+        catch { failure = error.localizedDescription }
     }
 }

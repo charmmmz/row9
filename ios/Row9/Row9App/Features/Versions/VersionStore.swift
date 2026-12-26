@@ -10,6 +10,7 @@ struct VersionEntry: Identifiable {
     var poster: String?
     let searchID: String
     var subject: ResourceSearchSubject?
+    var upgrade: LibraryVersionTarget?
     var season: Int? { subject?.season }
     var episode: Int? { subject?.episode }
 
@@ -160,6 +161,9 @@ final class VersionStore {
     var shelf: VersionSpecs? { file.map { VersionSpecs($0, server: library?.server) } }
     var scoreFromList: Bool { page == .score && scoreFrom == .list }
     var canCompare: Bool { !selected.isEmpty }
+    var baselineReady: Bool {
+        entry.upgrade == nil || (library?.local == true && library?.complete == true && file != nil)
+    }
     var canPick: Bool { page == .compare || (page == .score && !scoreFromList) }
     var stage: String { page == .confirm && plan?.step != .preview ? "下载任务" : page.rawValue }
 
@@ -224,6 +228,9 @@ final class VersionStore {
 
     func confirm(_ option: ReleaseOption) {
         guard entry.validID, page != .confirm, session.can("下载管理") else { return }
+        if let upgrade = entry.upgrade {
+            guard page != .list, baselineReady, upgrade.accepts(option.target) else { return }
+        }
         confirmFrom = page
         if page == .list { beforeScore = current }
         current = option
@@ -264,12 +271,23 @@ final class VersionStore {
                     continue
                 }
                 session.resourceSearches.finish(entry)
-                releases = result.items
+                if let upgrade = entry.upgrade {
+                    releases = result.items.filter { $0.available != false && upgrade.accepts($0.target) }
+                } else {
+                    releases = result.items
+                }
                 if entry.subject == nil { title = result.title?.filmText ?? entry.title }
                 if backdrop == nil { backdrop = result.backdrop?.filmText }
                 if result.stopped == true { failure = "搜索已停止。" }
                 else if result.expired == true { failure = "搜索记录已失效，请重新搜索。" }
-                else if releases.isEmpty { failure = result.failed == true ? "搜索未完成，请重试。" : "没有可用资源。" }
+                else if releases.isEmpty {
+                    failure = result.failed == true ? "搜索未完成，请重试。" :
+                        (entry.upgrade?.kind == "TV" ? "没有匹配本集的单集资源。" : "没有可用资源。")
+                } else if entry.upgrade != nil {
+                    selected = Array(ordered.prefix(2))
+                    current = selected.first
+                    compare()
+                }
                 return
             }
             failure = "仍在搜索，可稍后从搜索历史查看。"
@@ -292,11 +310,18 @@ final class VersionStore {
         }
         shelfNote = "核对中…"
         do {
+            var query = ["season": String(lookup.season)]
+            query["item"] = entry.upgrade?.item
             let result: FilmHoldings = try await session.api.companion(
-                "films/\(target.kind)/\(target.mediaID)/library", query: ["season": String(lookup.season)])
+                "films/\(target.kind)/\(target.mediaID)/library", query: query)
             guard self.target == target, !Task.isCancelled else { return }
             library = result
-            if !result.local {
+            if let upgrade = entry.upgrade {
+                fileIndex = versions.firstIndex(where: upgrade.matches) ?? -1
+            }
+            if entry.upgrade != nil && file == nil {
+                shelfNote = "所选版本已变化，请返回影片详情重新选择"
+            } else if !result.local {
                 shelfNote = "未入库"
             } else if !result.complete {
                 shelfNote = "馆藏信息不全"

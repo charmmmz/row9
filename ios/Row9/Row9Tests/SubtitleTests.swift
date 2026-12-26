@@ -31,6 +31,9 @@ private final class SubtitleProtocol: URLProtocol {
             throw URLError(.userAuthenticationRequired)
         }
         if url.lastPathComponent == "capabilities" {
+            if host.hasPrefix("upgrade") {
+                return (200, #"{"permissions":["我的媒体库","资源搜索","下载管理"],"resourceReview":true}"#)
+            }
             if host == "center.invalid" {
                 return (200, #"{"permissions":["我的媒体库","下载管理"],"subtitleManagement":true,"subtitleCenter":true}"#)
             }
@@ -55,7 +58,27 @@ private final class SubtitleProtocol: URLProtocol {
             let mode = host == "skip.invalid" ? "skip" : "ask"
             return (200, #"{"language":"zh-CN","duplicate":"\#(mode)"}"#)
         }
-        guard request.httpMethod == "POST", url.path.hasPrefix("/api/v1/mobile/companion/library/subtitles/") else {
+        if host.hasPrefix("upgrade") {
+            if url.path.hasSuffix("/searches/compare") {
+                return (200, """
+                {"running":false,"items":[{"id":1,"tmdbid":"12","kind":"TV","episode":"S02"},
+                 {"id":2,"tmdbid":"12","kind":"TV","episode":"S02E03","torrent_name":"Film.2160p"},
+                 {"id":3,"tmdbid":"12","kind":"TV","episode":"S02E04"},
+                 {"id":4,"tmdbid":"13","kind":"TV","episode":"S02E03"},
+                 {"id":5,"tmdbid":"12","kind":"TV","episode":"S02E03","available":false}]}
+                """)
+            }
+            guard url.path.hasSuffix("/films/TV/12/library"), url.query?.contains("item=series") == true,
+                  url.query?.contains("season=2") == true else { throw URLError(.badURL) }
+            let key = host == "upgrade.invalid" ? versionKey : String(repeating: "b", count: 64)
+            return (200, #"""
+            {"local":true,"complete":true,"server":"jellyfin","versions":[],"episodes":{"3":[
+             {"file":"another.mkv","item_id":"other","file_key":"\#(versionKey)"},
+             {"file":"target.mkv","item_id":"series","file_key":"\#(key)"}]}}
+            """#)
+        }
+        guard request.httpMethod == "POST", url.path.hasPrefix("/api/v1/mobile/companion/library/subtitles/") ||
+                url.path.hasPrefix("/api/v1/mobile/companion/library/versions/") else {
             throw URLError(.badURL)
         }
         var body = request.httpBody ?? Data()
@@ -73,6 +96,15 @@ private final class SubtitleProtocol: URLProtocol {
         guard args["item"] as? String == "series", args["mid"] as? String == "local",
               args["kind"] as? String == "TV", args["season"] as? Int == 2, args["episode"] as? Int == 3,
               args["key"] as? String == versionKey, args["path"] == nil else { throw URLError(.badURL) }
+        if url.path.contains("/library/versions/") {
+            guard args["server"] as? String == "jellyfin" else { throw URLError(.badURL) }
+            if url.lastPathComponent == "preview", args.count == 7 {
+                return (200, #"{"path":"/library/episode.mkv","size":7500000000,"links":2,"ticket":"check"}"#)
+            }
+            guard url.lastPathComponent == "remove", args["ticket"] as? String == "check",
+                  args["confirmed"] as? Bool == true, args.count == 9 else { throw URLError(.badURL) }
+            return (200, #"{"removed":true,"refreshed":false}"#)
+        }
         switch url.lastPathComponent {
         case "list":
             if ["manual.invalid", "readonly.invalid", "sync-expired.invalid"].contains(host) {
@@ -162,6 +194,45 @@ private final class SubtitleProtocol: URLProtocol {
 
 @MainActor
 struct SubtitleTests {
+    @Test func removalUsesPersonalAccessAndUpdatesOnlyOneVersion() async throws {
+        let session = try await connected("removal")
+        let removal = VersionRemovalRequest(target: try target(), server: "jellyfin")
+        let preview = try await removal.preview(using: session.api)
+        #expect(preview.links == 2 && preview.size == 7_500_000_000)
+        let refreshed = try await removal.remove(preview, using: session.api)
+        #expect(!refreshed)
+        var stock: FilmHoldings = try decode(#"""
+        {"local":true,"complete":true,"can_delete_versions":true,"versions":[],"episodes":{
+          "3":[{"item_id":"series","file_key":"\#(versionKey)"}],"4":[{"item_id":"series","file":"other"}]}}
+        """#)
+        stock.removeVersion(removal.target, season: 1)
+        #expect(stock.storedEpisodes == [3, 4])
+        stock.removeVersion(removal.target, season: 2)
+        #expect(stock.storedEpisodes == [4] && stock.local)
+    }
+
+    @Test(arguments: ["upgrade", "upgrade-stale"])
+    func upgradeFiltersPacksAndRequiresSelectedFile(_ host: String) async throws {
+        let session = try await connected(host)
+        let film: CompanionFilm = try decode(#"{"key":"TV:12","type":"TV","tmdbid":12,"title":"Film"}"#)
+        let file: FilmHoldings.Version = try decode(#"{"item_id":"series","file_key":"\#(versionKey)"}"#)
+        let target = try #require(LibraryVersionTarget(film: film, file: file, season: 2, episode: 3))
+        let entry = VersionEntry(title: "Film", searchID: "compare", upgrade: target)
+        let store = VersionStore(session: session, entry: entry)
+        await store.load()
+        #expect(store.page == .compare && store.releases.map(\.id) == [2])
+        #expect(!store.baselineReady)
+        await store.refreshLibrary()
+        let candidate = try #require(store.current)
+        store.confirm(candidate)
+        if host == "upgrade" {
+            #expect(store.file?.file == "target.mkv" && store.baselineReady)
+            #expect(store.page == .confirm)
+        } else {
+            #expect(store.file == nil && !store.baselineReady && store.page == .compare)
+        }
+    }
+
     @Test func centerUsesPersonalAccessAndExactVersionAcrossPages() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SubtitleProtocol.self]
@@ -227,14 +298,18 @@ struct SubtitleTests {
         return try #require(SubtitleTarget(film: series, file: file, season: 2, episode: 3))
     }
 
-    private func manager(_ host: String) async throws -> SubtitleStore {
+    private func connected(_ host: String) async throws -> CompanionSession {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SubtitleProtocol.self]
         let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://\(host).invalid")),
                                    session: URLSession(configuration: config), token: "personal", fallbackToken: "shared")
         let session = CompanionSession(api: api)
         await session.connect()
-        return SubtitleStore(session: session, target: try target())
+        return session
+    }
+
+    private func manager(_ host: String) async throws -> SubtitleStore {
+        try await SubtitleStore(session: connected(host), target: target())
     }
 
     @Test(arguments: ["legacy", "denied", "readonly", "unconfigured"])

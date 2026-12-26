@@ -56,7 +56,12 @@ struct VersionComparison: View {
                             }
                         }.font(.footnote).foregroundStyle(Cinema.quiet)
                     }
-                    if store.versions.count > 1 {
+                    if store.entry.upgrade != nil {
+                        if let name = store.file?.file?.filmText {
+                            Label("保留原文件 · " + name, systemImage: "film").font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if store.versions.count > 1 {
                         Picker("库内文件", selection: Binding(get: { store.fileIndex }, set: { store.fileIndex = $0 })) {
                             ForEach(Array(store.versions.enumerated()), id: \.offset) { index, file in
                                 Text(file.file?.filmText ?? file.spec).tag(index)
@@ -104,6 +109,7 @@ struct VersionComparison: View {
             } action: {
                 if store.session.can("下载管理") {
                     VersionAction(title: "下一步", symbol: "arrow.right") { store.confirm(option) }
+                        .disabled(!store.baselineReady)
                         .accessibilityIdentifier("versions.next")
                 } else {
                     Text("无下载权限").font(.footnote).foregroundStyle(Cinema.quiet)

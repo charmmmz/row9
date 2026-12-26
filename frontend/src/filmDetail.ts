@@ -105,6 +105,7 @@ export type Version = Specs & {
   url: string
 }
 export type Holdings = {
+  can_delete_versions?: boolean
   metadata?: LibraryMetadata
   server: string
   media_server?: string

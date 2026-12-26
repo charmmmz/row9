@@ -87,6 +87,7 @@ struct VersionSpecs {
 
 struct ReleaseOption: Decodable, Identifiable {
     let id: Int
+    let available: Bool?
     let name, group, media: String
     let target: ReleaseTarget
     let specs: VersionSpecs
@@ -112,13 +113,14 @@ struct ReleaseOption: Decodable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, site, releasegroup, torrent_name, respix, reseffect, restype, video_encode, audio_tags
-        case size, seeders, kind, tmdbid, episode, media, downloadvalue, specs
+        case size, seeders, kind, tmdbid, episode, media, downloadvalue, specs, available
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func text(_ k: CodingKeys) -> String { (try? c.decodeFlexibleString(forKey: k)) ?? "" }
         id = try c.decode(Int.self, forKey: .id)
+        available = try? c.decode(Bool.self, forKey: .available)
         media = text(.media)
         target = ReleaseTarget(kind: text(.kind), mediaID: text(.tmdbid), episode: text(.episode), media: media)
         name = text(.torrent_name)

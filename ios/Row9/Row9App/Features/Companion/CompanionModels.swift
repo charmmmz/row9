@@ -326,6 +326,50 @@ struct FilmCatalog: Decodable {
     }
 }
 
+/// The server verifies this exact version again at each step. Never send a path or a version index.
+struct LibraryVersionTarget: Hashable, Identifiable {
+    let kind, mid, item, key: String
+    let season, episode: Int
+    var id: Self { self }
+
+    init?(film: CompanionFilm, file: FilmHoldings.Version, season: Int, episode: Int?) {
+        guard let owner = file.item_id, owner.wholeMatch(of: /[a-zA-Z0-9-]{1,128}/) != nil,
+              let key = file.file_key, key.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+        switch film.type {
+        case "TV":
+            guard let episode, (1...999).contains(season), (1...9999).contains(episode) else { return nil }
+            self.season = season
+            self.episode = episode
+        case "MOV":
+            self.season = 0
+            self.episode = 0
+        default: return nil
+        }
+        kind = film.type
+        mid = film.mediaID ?? "local"
+        item = owner
+        self.key = key
+    }
+
+    var fields: [String: any Sendable] {
+        ["kind": kind, "mid": mid, "item": item, "season": season, "episode": episode, "key": key]
+    }
+
+    var episodeLabel: String? {
+        kind == "TV" ? String(format: "S%02dE%02d", season, episode) : nil
+    }
+
+    func matches(_ file: FilmHoldings.Version) -> Bool {
+        file.item_id == item && file.file_key == key
+    }
+
+    func accepts(_ candidate: ReleaseTarget) -> Bool {
+        guard candidate.kind == kind, candidate.mediaID == mid, let lookup = candidate.lookup else { return false }
+        if kind == "MOV" { return candidate.episode.isEmpty }
+        return lookup.season == season && lookup.episode == episode
+    }
+}
+
 struct FilmHoldings: Decodable {
     struct Version: Decodable {
         struct Cut: Decodable {
@@ -397,13 +441,28 @@ struct FilmHoldings: Decodable {
             [resolution?.filmText, range?.filmText].compactMap { $0 }.joined(separator: " ")
         }
     }
-    let local, complete: Bool
+    var local: Bool
+    let complete: Bool
+    let can_delete_versions: Bool?
     let metadata: FilmCatalog?
     let item_id, media_server: String?
     let server: String?
-    let url: String?
+    var url: String?
     var versions: [Version]
     var episodes: [String: [Version]]
+
+    mutating func removeVersion(_ target: LibraryVersionTarget, season: Int) {
+        if target.kind == "TV" {
+            guard target.season == season else { return }
+            let key = String(target.episode)
+            episodes[key]?.removeAll(where: target.matches)
+            if episodes[key]?.isEmpty == true { episodes[key] = nil }
+        } else if versions.contains(where: target.matches) {
+            versions.removeAll(where: target.matches)
+            local = !versions.isEmpty
+            url = versions.first?.url
+        }
+    }
     var storedEpisodes: [Int] {
         episodes.compactMap { key, files in files.isEmpty ? nil : Int(key) }.sorted()
     }

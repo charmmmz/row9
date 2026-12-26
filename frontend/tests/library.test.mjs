@@ -5,7 +5,7 @@ import { formatStyle, losslessAspect, trackStyle } from '../src/formatMetrics.ts
 import {
   badges, guideMarks, formats, formatGroups, groupAudio, audioMark, emptyFilters, pick, subset, order, seasonList,
   listFormats, searchFormats, activityFormats, editionFormats, editionIndex, editionSubtitles, releaseFormats, videoFields, audioFields,
-  editionSummary, movieEdition, originalNameParts,
+  editionSummary, movieEdition, originalNameParts, upgradeIndex, upgradeLocation, withoutEdition,
 } from '../src/library.ts'
 
 test('movie summaries and highlighted release markers belong only to the selected version', () => {
@@ -68,6 +68,29 @@ test('subtitle management follows the selected file owner across entry points an
     assert.equal(editionSubtitles(film, stock, reordered[index], 1, 0).key, target.key)
     assert.notEqual(editionSubtitles(film, stock, a, 1, 0).key, target.key)
   }
+})
+
+test('upgrade pins the exact copy and removal preserves other owners and episodes', () => {
+  const a = { item_id: 'A', file_key: 'a'.repeat(64), url: 'a' }
+  const b = { item_id: 'B', file_key: 'b'.repeat(64), url: 'b' }
+  const stock = { server: 'emby', local: true, versions: [a, b], episodes: { 1: [a, b], 2: [b] } }
+  const target = editionSubtitles({ tmdbid: 12 }, stock, b, 1, 0)
+  assert.deepEqual(upgradeLocation('TV:12', 2, 3, b), {
+    path: '/upgrade', query: { key: 'TV:12', season: 2, episode: 3, item: 'B', file: b.file_key },
+  })
+  assert.equal(upgradeIndex(stock.versions, b.item_id, b.file_key), 1)
+  assert.equal(upgradeIndex([b, a], b.item_id, b.file_key), 0)
+  assert.equal(upgradeIndex([a], b.item_id, b.file_key), -1)
+  assert.equal(upgradeIndex([b], a.item_id, b.file_key), -1)
+  assert.equal(upgradeIndex([b], b.item_id, undefined), -1)
+  const remaining = withoutEdition(stock, target)
+  assert.deepEqual(remaining.versions, [a])
+  assert.equal(remaining.url, 'a')
+  assert.equal(remaining.local, true)
+  assert.equal(withoutEdition({ ...stock, versions: [b] }, target).local, false)
+  const episode = editionSubtitles({ type: 'TV', tmdbid: 23 }, stock, b, 2, 2)
+  assert.deepEqual(withoutEdition(stock, episode).episodes, { 1: [a, b] })
+  assert.deepEqual(stock.versions, [a, b])
 })
 
 test('local episodes and revisions have independent subtitle sessions', () => {

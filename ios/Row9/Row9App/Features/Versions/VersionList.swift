@@ -90,7 +90,7 @@ struct VersionList: View {
                     .accessibilityAddTraits(active ? .isSelected : [])
                 HStack(spacing: 0) {
                     VersionGrade(store: store, option: x)
-                    if store.session.can("下载管理") {
+                    if store.entry.upgrade == nil && store.session.can("下载管理") {
                         Button {
                             store.confirm(x)
                         } label: {

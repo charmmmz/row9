@@ -5,7 +5,7 @@ import ProviderMark from './ProviderMark.vue'
 import FilmActions from './FilmActions.vue'
 import FilmRatings from './FilmRatings.vue'
 import FilmListFormats from './FilmListFormats.vue'
-import { editionFormats, editionIndex, editionSummary, type Edition } from './library'
+import { editionFormats, editionIndex, editionSummary, removalNotice, type Edition } from './library'
 import { useQuery } from '@tanstack/vue-query'
 import { detailScores, type Score } from './providerMarks'
 import { computed, ref, watch } from 'vue'
@@ -119,6 +119,11 @@ const fullInfo = ref(false)
 const allVersions = ref(false)
 const relatedList = useFilmLayout('related', false)
 const selectedFile = ref<Film['initialVersion']>(props.seed.initialVersion)
+const removedMessage = ref('')
+function removed(refreshed: boolean) {
+  selectedFile.value = undefined
+  removedMessage.value = removalNotice(refreshed)
+}
 const canReadActivity = numeric && (allowed('订阅管理') || allowed('下载管理') || allowed('媒体整理'))
 const canReadFiles = allowed('我的媒体库')
 const canReadQueue = numeric && canSearch && allowed('下载管理')
@@ -212,7 +217,7 @@ const currentEdition = computed(() => {
   if (!tv && versions?.length) return versions[editionIndex(versions, selectedFile.value)]
 })
 const canPlay = computed(() => {
-  if (!canReadFiles) return ''
+  if (!canReadFiles || stock.value?.local === false) return ''
   const url = currentEdition.value?.url
   return playLink(url ? { ...film.value, media_server_url: url } : film.value)
 })
@@ -665,6 +670,7 @@ function finishSwipe(e: TouchEvent) {
           <p v-else-if="incompleteLibrary" class="fd-muted" role="status">
             馆藏信息不完整 <button class="fd-link" @click="library.refetch()"><RefreshCw />重试</button>
           </p>
+          <p v-if="removedMessage" class="fd-muted" role="status">{{ removedMessage }}</p>
           <FilmFiles
             v-if="tab === '版本与文件' && hasFiles"
             :film="film"
@@ -677,6 +683,7 @@ function finishSwipe(e: TouchEvent) {
             :busy="!!searchFor(episode).busy"
             :search-id="searchFor(episode).id"
             :can-search="canSearch"
+            @removed="removed"
             @select="choose"
             @find="find(episode)"
             @tasks="open('任务记录')"

@@ -450,6 +450,16 @@ class Jellyfin(_IMediaClient):
         response = self._request().post_res(url, allow_redirects=False)
         return response is not None and 200 <= response.status_code < 300
 
+    def notify_removed(self, path):
+        """Report one confirmed removal using the path returned by Jellyfin."""
+        if not path or not self._host or not self._apikey:
+            return False
+        response = self._request().post_res(
+            self._host + "Library/Media/Updated",
+            json={"Updates": [{"Path": path, "UpdateType": "Deleted"}]}, allow_redirects=False
+        )
+        return response is not None and 200 <= response.status_code < 300
+
     def refresh_root_library(self):
         """
         通知Jellyfin刷新整个媒体库
