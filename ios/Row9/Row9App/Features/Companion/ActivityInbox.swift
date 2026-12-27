@@ -21,17 +21,14 @@ extension InboxItem {
     }
 }
 
-enum RecentFilter: String, CaseIterable {
-    case all, unread, active, watchable
+// Unmount inactive controls after the reveal so hidden text fields cannot keep keyboard focus.
+private struct ActivityReveal: ViewModifier {
+    let expanded: Bool
 
-    var title: String {
-        switch self {
-        case .all: "全部记录"
-        case .unread: "仅看未读"
-        case .active: "进行中"
-        case .watchable: "可观看"
-        }
-    }
+    func body(content: Content) -> some View { content.cinemaReveal(expanded) }
+
+    static let transition = AnyTransition.modifier(
+        active: ActivityReveal(expanded: false), identity: ActivityReveal(expanded: true))
 }
 
 struct ActivityInbox: View {
@@ -59,6 +56,7 @@ struct ActivityInbox: View {
     @State private var updating = false
     @State private var requestID = UUID()
     @State private var issues = 0
+    @Environment(\.cinemaMotion) private var motion
     @Environment(\.scenePhase) private var phase
 
     private var downloads: Bool { session.can("下载管理") }
@@ -156,11 +154,15 @@ struct ActivityInbox: View {
     @ViewBuilder private var navigation: some View {
         header
         sections
-        if section == .downloads && session.sharedDownloads {
-            FilmFilters(entries: DownloadTab.allCases.map { ($0.rawValue, $0.rawValue) },
-                        selection: Binding(get: { downloadTab.rawValue },
-                                           set: { downloadTab = DownloadTab(rawValue: $0) ?? .queue }))
+        VStack(spacing: 0) {
+            if section == .downloads && session.sharedDownloads {
+                FilmFilters(entries: DownloadTab.allCases.map { ($0.rawValue, $0.rawValue) },
+                            selection: Binding(get: { downloadTab.rawValue },
+                                               set: { downloadTab = DownloadTab(rawValue: $0) ?? .queue }))
+                    .transition(ActivityReveal.transition)
+            }
         }
+        .animation(CinemaDisclosure.motion(reduceMotion: motion.reduced), value: section == .downloads)
     }
 
     private var inbox: some View {
@@ -170,26 +172,31 @@ struct ActivityInbox: View {
                                 fullWidthWhenEmpty: !releases.isEmpty) { current in
             VStack(spacing: 0) {
                 navigation
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if section == .recent { recentFilter }
-                        if let notice = page?.searchNotice, !searchTerm.isEmpty, error == nil {
-                            Text(notice).font(.footnote).foregroundStyle(Cinema.quiet).padding(.horizontal, 14)
-                        }
-                        if section != .recent && downloads { queueRows(jobs, current: current) }
-                        if section == .recent, session.releaseAlerts, !releases.isEmpty {
-                            ReleaseAlertList(session: session, alerts: releases, open: openRelease)
-                                .id(query)
-                            if let first = items.first { heading(day(first)) }
-                        }
-                        records(current)
-                        if section == .issues && organize { fileRows(current) }
-                        if entries.isEmpty && releases.isEmpty { feedback }
-                    }.padding(.horizontal, 6).padding(.bottom, 16)
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if section == .recent { recentFilter }
+                            if let notice = page?.searchNotice, !searchTerm.isEmpty, error == nil {
+                                Text(notice).font(.footnote).foregroundStyle(Cinema.quiet).padding(.horizontal, 14)
+                            }
+                            if section != .recent && downloads { queueRows(jobs, current: current) }
+                            if section == .recent, session.releaseAlerts, !releases.isEmpty {
+                                ReleaseAlertList(session: session, alerts: releases, open: openRelease)
+                                    .id(query)
+                                if let first = items.first { heading(day(first)) }
+                            }
+                            records(current)
+                            if section == .issues && organize { fileRows(current) }
+                            if entries.isEmpty && releases.isEmpty { feedback }
+                        }.padding(.horizontal, 6).padding(.bottom, 16)
+                    }
+                    .id(section)
+                    .scrollDismissesKeyboard(.interactively)
+                    .refreshable { await refresh(pulled: true) }
+                    .transition(motion.panel)
                 }
-                .id(section)
-                .scrollDismissesKeyboard(.interactively)
-                .refreshable { await refresh(pulled: true) }
+                .animation(motion.change, value: section)
+                .clipped()
             }
         } detail: { entry, wide in
             let content = detail(entry, wide: wide)
@@ -311,13 +318,19 @@ struct ActivityInbox: View {
                     term = ""
                 } label: {
                     Image(systemName: find ? "xmark" : "magnifyingglass")
+                        .contentTransition(motion.text)
+                        .animation(motion.change, value: find)
                         .frame(width: 36, height: 36).background(Cinema.wash, in: Circle())
                         .frame(width: 44, height: 44)
                 }.accessibilityLabel(find ? "取消搜索" : "搜索动态")
             }
-            if find {
-                CompanionField(text: $term, placeholder: searchPrompt, autofocus: true)
+            VStack(spacing: 0) {
+                if find {
+                    CompanionField(text: $term, placeholder: searchPrompt, autofocus: true)
+                        .transition(ActivityReveal.transition)
+                }
             }
+            .animation(CinemaDisclosure.motion(reduceMotion: motion.reduced), value: find)
         }
         .onChange(of: term) {
             if find { selected = nil }
@@ -725,6 +738,7 @@ struct ActivityPoster: View {
 }
 
 struct ActivityRow: View {
+    @Environment(\.cinemaMotion) private var motion
     let item: InboxItem
     let api: NastoolAPIClient
     let selected: Bool
@@ -762,9 +776,16 @@ struct ActivityRow: View {
             }.font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Cinema.quiet)
         }.padding(.vertical, 10).padding(.horizontal, 14)
-            .background(selected ? Cinema.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12))
+            .background {
+                RoundedRectangle(cornerRadius: 12).fill(Cinema.accent.opacity(selected ? 0.09 : 0))
+                    .animation(motion.change, value: selected)
+            }
             .overlay(alignment: .leading) {
-                if item.unread { Circle().fill(Cinema.vermilion).frame(width: 6, height: 6).padding(.leading, 2) }
+                Circle().fill(Cinema.vermilion).frame(width: 6, height: 6).padding(.leading, 2)
+                    .scaleEffect(item.unread || motion.reduced ? 1 : 0.5)
+                    .opacity(item.unread ? 1 : 0)
+                    .animation(motion.change, value: item.unread)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle()).accessibilityElement(children: .combine)
             .accessibilityValue(item.unread ? "未读" : "已读")
@@ -775,6 +796,8 @@ struct ActivityRow: View {
             StageMark(state: item.state, progress: item.progress).accessibilityHidden(true)
             Text(filmLine(item.statusTitle, item.torrentChoices != nil ? "下载识别" : item.shared == true ? "共享订阅" : nil))
                 .font(.caption).foregroundStyle(Cinema.quiet)
+                .contentTransition(motion.text)
+                .animation(motion.change, value: item.statusTitle)
         }
     }
 }

@@ -19,6 +19,7 @@ private struct TransferControls: View {
 }
 
 struct TransferToggle: View {
+    @Environment(\.cinemaMotion) private var motion
     let job: QueueTransfer
     let session: CompanionSession
     let queue: ActivityQueue
@@ -35,13 +36,16 @@ struct TransferToggle: View {
                     } else {
                         Image(systemName: job.failed ? "arrow.clockwise" : job.paused ? "play.fill" : "pause.fill")
                             .font(.footnote.weight(.semibold))
+                            .contentTransition(motion.text)
                     }
                 }
                 .foregroundStyle(job.paused || job.failed ? Cinema.accent : Cinema.ink)
                 .frame(width: 33, height: 33)
                 .background(job.paused || job.failed ? Cinema.accent.opacity(0.12) : Cinema.wash, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Circle())
+                .animation(motion.change, value: job.action)
             }
+            .buttonStyle(CinemaControlPress())
             .disabled(queue.busy.contains(job.id) || queue.error != nil)
             .accessibilityLabel(job.actionTitle + "，" + job.title)
             .accessibilityIdentifier("transfer.toggle.\(job.id)")
@@ -49,7 +53,27 @@ struct TransferToggle: View {
     }
 }
 
+private struct TransferBar: View {
+    @Environment(\.cinemaMotion) private var motion
+    let progress: Double
+    let muted: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(Cinema.line).overlay(alignment: .leading) {
+                Capsule().fill(muted ? Cinema.quiet : Cinema.vermilion)
+                    .frame(width: proxy.size.width * min(1, max(0, progress / 100)))
+                    .animation(motion.progress, value: progress)
+                    .animation(motion.change, value: muted)
+            }
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+    }
+}
+
 struct TransferRow: View {
+    @Environment(\.cinemaMotion) private var motion
     let job: QueueTransfer
     let session: CompanionSession
     let queue: ActivityQueue
@@ -71,15 +95,18 @@ struct TransferRow: View {
                                 } else if let progress = job.progress {
                                     Text("\(Int(progress))%").font(.footnote.monospacedDigit())
                                         .foregroundStyle(Cinema.quiet).fixedSize()
+                                        .contentTransition(motion.digits(Double(Int(progress))))
+                                        .animation(motion.progress, value: Int(progress))
                                 }
                             }
                             if let progress = job.progress, !job.failed, !job.seeding {
-                                ProgressView(value: progress, total: 100)
-                                    .tint(job.paused ? Cinema.quiet : Cinema.vermilion).accessibilityHidden(true)
+                                TransferBar(progress: progress, muted: job.paused)
                             }
                             Text(filmLine(job.queueStatus, job.summary)).font(.caption.monospacedDigit())
                                 .foregroundStyle(job.failed ? Cinema.accent : Cinema.quiet)
                                 .lineLimit(2)
+                                .contentTransition(motion.text)
+                                .animation(motion.change, value: job.detailStatus)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -106,7 +133,10 @@ struct TransferRow: View {
             }
         }
         .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 10)
-        .background(selected ? Cinema.wash : .clear, in: RoundedRectangle(cornerRadius: 13))
+        .background {
+            RoundedRectangle(cornerRadius: 13).fill(Cinema.wash.opacity(selected ? 1 : 0))
+                .animation(motion.change, value: selected)
+        }
     }
 }
 
@@ -381,6 +411,7 @@ struct TransferDetail: View {
 }
 
 private struct TransferProgress: View {
+    @Environment(\.cinemaMotion) private var motion
     let job: QueueTransfer
 
     var body: some View {
@@ -399,9 +430,7 @@ private struct TransferProgress: View {
                 }
             }
             if let progress = job.progress {
-                ProgressView(value: progress, total: 100)
-                    .tint(job.paused || job.failed ? Cinema.quiet : Cinema.vermilion)
-                    .accessibilityHidden(true)
+                TransferBar(progress: progress, muted: job.paused || job.failed)
             }
             if job.failed {
                 if let failure = job.info?.failure?.filmText {
@@ -430,6 +459,9 @@ private struct TransferProgress: View {
         if let value = job.progress {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value, format: .number.precision(.fractionLength(0...1))).font(Cinema.heading(46))
+                    .monospacedDigit()
+                    .contentTransition(motion.digits(value))
+                    .animation(motion.progress, value: value)
                 Text("%").font(Cinema.heading(28))
             }.lineLimit(1).minimumScaleFactor(0.65)
         }
@@ -439,6 +471,8 @@ private struct TransferProgress: View {
         Text(job.detailStatus)
             .font(job.progress == nil ? .headline : .subheadline.weight(.semibold))
             .foregroundStyle(job.paused ? Cinema.quiet : Cinema.accent)
+            .contentTransition(motion.text)
+            .animation(motion.change, value: job.detailStatus)
     }
 
     @ViewBuilder private var remaining: some View {

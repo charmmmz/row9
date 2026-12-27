@@ -210,6 +210,8 @@ struct FilmSummary: View {
     }
     @State private var holdingsSeason: Int?
     @State private var tabsPinned = false
+    @Namespace private var tabIndicator
+    @Environment(\.cinemaMotion) private var motion
     @State private var related: CompanionFilm?
     @State private var online: FilmCatalog?
     @State private var extraRatings: [HomeMediaRating] = []
@@ -702,12 +704,17 @@ struct FilmSummary: View {
                             .foregroundStyle(target == active ? Cinema.ink : Cinema.quiet)
                             .frame(minWidth: 44, minHeight: 50)
                             .overlay(alignment: .bottom) {
-                                if target == active { Capsule().fill(Cinema.accent).frame(height: 2) }
+                                if target == active {
+                                    Capsule().fill(Cinema.accent).frame(height: 2)
+                                        .matchedGeometryEffect(id: "selection", in: tabIndicator)
+                                        .transition(.identity)
+                                }
                             }
-                    }.buttonStyle(.plain).accessibilityAddTraits(target == active ? .isSelected : [])
+                    }.buttonStyle(CinemaControlPress()).accessibilityAddTraits(target == active ? .isSelected : [])
                         .accessibilityIdentifier("film.tab.\(target.rawValue)")
                 }
             }
+            .animation(motion.change, value: active)
         }
         .scrollIndicators(.hidden)
         .background(alignment: .bottom) { Divider() }

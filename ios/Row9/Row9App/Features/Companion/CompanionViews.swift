@@ -57,9 +57,41 @@ struct CompanionHeader<Actions: View>: View {
     }
 }
 
+/// Apply only to the changing control or value. Async page updates keep their own transactions.
+struct CinemaMotion {
+    let reduced: Bool
+
+    var press: Animation? { reduced ? nil : .easeOut(duration: 0.1) }
+    var change: Animation? { reduced ? nil : .easeInOut(duration: 0.18) }
+    var progress: Animation? { reduced ? nil : .easeInOut(duration: 0.22) }
+    var panel: AnyTransition {
+        reduced ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)
+    }
+    var text: ContentTransition { reduced ? .identity : .opacity }
+    func digits(_ value: Double) -> ContentTransition { reduced ? .identity : .numericText(value: value) }
+}
+
+extension EnvironmentValues {
+    var cinemaMotion: CinemaMotion { CinemaMotion(reduced: accessibilityReduceMotion) }
+}
+
+struct CinemaControlPress: ButtonStyle {
+    @Environment(\.cinemaMotion) private var motion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed && !motion.reduced ? 0.97 : 1)
+            .animation(motion.press, value: configuration.isPressed)
+    }
+}
+
 struct FilmFilters: View {
     let entries: [(String, String)]
     @Binding var selection: String
+    @Namespace private var indicator
+    @Environment(\.cinemaMotion) private var motion
+
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 23) {
@@ -71,12 +103,17 @@ struct FilmFilters: View {
                             .foregroundStyle(value == selection ? Cinema.ink : Cinema.quiet)
                             .frame(minWidth: 40, minHeight: 44)
                             .overlay(alignment: .bottom) {
-                                if selection == value { Capsule().fill(Cinema.vermilion).frame(height: 2) }
+                                if selection == value {
+                                    Capsule().fill(Cinema.vermilion).frame(height: 2)
+                                        .matchedGeometryEffect(id: "selection", in: indicator)
+                                        .transition(.identity)
+                                }
                             }
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(CinemaControlPress())
                         .accessibilityAddTraits(value == selection ? .isSelected : [])
                 }
             }
+            .animation(motion.change, value: selection)
         }.scrollIndicators(.hidden).background(alignment: .bottom) { Divider() }.padding(.horizontal, 20)
     }
 }
@@ -111,6 +148,7 @@ struct CompanionField: View {
 }
 
 struct StageMark: View {
+    @Environment(\.cinemaMotion) private var motion
     let state: String
     var progress: Double?
     var color: Color {
@@ -136,18 +174,23 @@ struct StageMark: View {
         }
     }
     var body: some View {
-        Group {
+        ZStack {
             if state == "running", let progress {
                 ZStack {
                     Circle().stroke(color.opacity(0.22), lineWidth: 2.4)
                     Circle().trim(from: 0, to: min(1, max(0, progress / 100)))
                         .stroke(color, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                        .animation(motion.progress, value: progress)
                 }.frame(width: 14, height: 14)
+                    .transition(.opacity)
             } else {
                 Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(color)
+                    .contentTransition(motion.text)
+                    .transition(.opacity)
             }
         }
+        .animation(motion.change, value: state)
         .frame(width: 17, height: 17)
         .accessibilityLabel(InboxItem.label(state))
         .accessibilityValue(progress.map { "\(Int($0))%" } ?? "")

@@ -5,6 +5,19 @@ import Testing
 @testable import Row9
 
 struct CompanionTests {
+    @Test func activityMotionFollowsReducedMotion() {
+        let regular = CinemaMotion(reduced: false)
+        #expect(regular.press != nil)
+        #expect(regular.change != nil)
+        #expect(regular.progress != nil)
+        let reduced = CinemaMotion(reduced: true)
+        #expect(reduced.press == nil)
+        #expect(reduced.change == nil)
+        #expect(reduced.progress == nil)
+        #expect(reduced.digits(51) == .identity)
+        #expect(reduced.text == .identity)
+    }
+
     @Test @MainActor func titleArtworkMakesOnlyOneDecisionPerOpening() {
         let start = ContinuousClock.now
         let image = UIImage()

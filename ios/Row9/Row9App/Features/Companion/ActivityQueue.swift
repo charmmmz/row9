@@ -9,6 +9,19 @@ enum InboxSection: String, CaseIterable {
     }
 }
 
+enum RecentFilter: String, CaseIterable {
+    case all, unread, active, watchable
+
+    var title: String {
+        switch self {
+        case .all: "全部记录"
+        case .unread: "仅看未读"
+        case .active: "进行中"
+        case .watchable: "可观看"
+        }
+    }
+}
+
 enum InboxEntry: Identifiable {
     enum ID: Hashable {
         case record(Int), transfer(String), file(Int)
