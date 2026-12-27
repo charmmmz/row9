@@ -223,7 +223,7 @@ enum TVTab: String, Identifiable, CaseIterable {
         allCases.filter {
             switch $0 {
             case .home: session.can("探索")
-            case .search: session.can("资源搜索") || (session.unifiedSearch && session.can("我的媒体库"))
+            case .search: session.can("资源搜索") || (session.unifiedSearch && (session.can("我的媒体库") || session.hasInbox))
             case .calendar: session.calendarSnapshot
             case .library: session.can("我的媒体库")
             case .activity: session.hasInbox
@@ -253,6 +253,7 @@ final class TVNavigation {
     var tab: TVTab = .home
     var path: [TVRoute] = []
     var taskID: Int?
+    var libraryRevision = 0
 
     func push(_ screen: TVRoute.Screen) { path.append(TVRoute(screen: screen)) }
 

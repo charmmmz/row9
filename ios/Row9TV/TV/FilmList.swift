@@ -29,7 +29,16 @@ struct TVLayoutButton: View {
 struct TVListFilm: Identifiable {
     let film: CompanionFilm
     var program: ForYouItem?
+    var showsLibraryStatus = true
     var id: String { film.id }
+    var poster: String? { program?.imagePath?.filmText ?? film.image?.filmText }
+    var backdrop: String? { program?.heroPath?.filmText ?? film.art }
+
+    var accessibilityTitle: String {
+        let formats = film.listFormats
+        let marks = formats?.marks.map(\.label).joined(separator: " ")
+        return filmLine(film.title, original, facts, status, formats?.text, marks, formats?.codec, formats?.channels)
+    }
 
     var season: String? {
         guard film.isTV else { return nil }
@@ -48,7 +57,10 @@ struct TVListFilm: Identifiable {
         if let progress = program?.progressPercent, progress.isFinite, progress > 0 {
             return "已看 \(Int(min(100, progress)))%"
         }
-        return (program?.local ?? film.local) == true ? "已入库" : (film.task?.summary ?? "")
+        if (program?.local ?? film.local) == true {
+            return showsLibraryStatus ? "已入库" : ""
+        }
+        return film.task?.summary ?? ""
     }
 
     var original: String? {
@@ -79,8 +91,14 @@ struct TVFilmRows: View {
                     TVFilmBand(item: item, index: index + 1, expanded: expanded)
                 }
                 .buttonStyle(TVButton(tile: true, zoom: false))
+                .overlay(alignment: .bottom) {
+                    if !expanded {
+                        Rectangle().fill(Cinema.line).frame(height: 1)
+                            .padding(.horizontal, 24).allowsHitTesting(false)
+                    }
+                }
                 .focused($focused, equals: item.id)
-                .accessibilityLabel(filmLine(String(index + 1), item.film.title, item.original, item.facts, item.status))
+                .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
                 .accessibilityHint("按确定查看作品详情")
                 .accessibilityIdentifier(identifier + "." + item.id)
             }
@@ -93,7 +111,7 @@ struct TVFilmRows: View {
         }
         .onChange(of: focused) { _, next in
             guard let next else { return }
-            withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) { selected = next }
+            withAnimation(CinemaDisclosure.motion(reduceMotion: reduced)) { selected = next }
         }
     }
 }
@@ -104,26 +122,25 @@ private struct TVFilmBand: View {
     let expanded: Bool
     private let height: CGFloat = 248
     private var film: CompanionFilm { item.film }
-    private var poster: String? { item.program?.imagePath ?? film.image }
-    private var backdrop: String? { item.program?.heroPath ?? film.art }
 
     var body: some View {
         HStack(spacing: 28) {
             Text(String(format: "%02d", index))
-                .font(.custom("Baskerville-Italic", fixedSize: 42))
+                .font(.custom("Baskerville-Italic", fixedSize: expanded ? 56 : 41))
                 .foregroundStyle(expanded ? Cinema.accent : Cinema.quiet)
-                .frame(minWidth: 64)
+                .lineLimit(1).minimumScaleFactor(0.6).frame(width: 79)
             if expanded {
-                VStack(alignment: .leading, spacing: 15) {
-                    Text(film.title).font(Cinema.heading(45)).lineLimit(2).minimumScaleFactor(0.75)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(film.title).font(Cinema.heading(47)).lineLimit(item.original == nil ? 2 : 1)
+                        .minimumScaleFactor(0.72)
                     if let original = item.original {
                         Text(original).font(.custom("Baskerville-Italic", fixedSize: 30)).lineLimit(1)
                     }
                     Text(item.facts).font(.system(size: 27)).foregroundStyle(Cinema.quiet).lineLimit(1)
                     information
-                }.frame(maxWidth: 832, alignment: .leading)
+                }.frame(maxWidth: 760, alignment: .leading)
             } else {
-                TVArtwork(path: poster ?? backdrop, size: .thumbnail)
+                TVArtwork(path: item.poster ?? item.backdrop, size: .thumbnail)
                     .frame(width: 66, height: 90).clipShape(.rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 7) {
                     Text(film.title).font(.system(size: 33, weight: .semibold)).lineLimit(1)
@@ -131,21 +148,32 @@ private struct TVFilmBand: View {
                         .font(.system(size: 25)).foregroundStyle(Cinema.quiet).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 information
-                Text(film.released ?? "").font(.system(size: 28)).monospacedDigit()
+                Text(film.released ?? "").font(.custom("Baskerville", fixedSize: 34)).monospacedDigit()
                     .foregroundStyle(Cinema.quiet).frame(width: 95)
             }
             if expanded { Spacer(minLength: 0) }
             Image(systemName: expanded ? "arrow.up.right" : "chevron.right")
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(expanded ? .white : Cinema.quiet)
-                .shadow(color: .black, radius: 3).frame(width: 34)
+                .font(.system(size: expanded ? 27 : 22, weight: .medium))
+                .foregroundStyle(expanded ? Color.white : Cinema.quiet)
+                .frame(width: 54, height: 54)
+                .background(expanded ? Color.black.opacity(0.52) : Color.clear, in: .circle)
+                .accessibilityHidden(true)
         }
         .foregroundStyle(Cinema.ink)
         .padding(.horizontal, 36)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .background {
-            if expanded { TVListBackdrop(path: backdrop, poster: poster) }
+            if expanded {
+                TVListBackdrop(path: item.backdrop, poster: item.poster)
+                    .mask {
+                        LinearGradient(colors: [.clear, .black],
+                                       startPoint: UnitPoint(x: 0.35, y: 0.5),
+                                       endPoint: UnitPoint(x: 0.59, y: 0.5))
+                    }
+            } else {
+                Cinema.paper
+            }
         }
         .animation(nil, value: expanded)
         .frame(height: expanded ? height : 115)

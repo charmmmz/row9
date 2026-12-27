@@ -4,6 +4,7 @@ struct TVSubtitles: View {
     let title: String
     let file: String
     @State private var store: SubtitleStore
+    @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: String?
@@ -115,12 +116,15 @@ struct TVSubtitles: View {
                     Text(filmLine(track.label, track.format, track.external ? "外挂" : "内嵌",
                                   track.source.map(SubtitleCandidate.providerName))).font(.system(size: 30, weight: .medium))
                     if let name = track.file { Text(name).lineLimit(2).font(.system(size: 24)).foregroundStyle(Cinema.quiet) }
-                    if let sync = entry.sync {
-                        Text(filmLine(sync.summary, sync.state == "synced" ? sync.adjustmentText : nil))
+                    if entry.synced_copy == true {
+                        Label("校时版", systemImage: "clock.badge.checkmark").foregroundStyle(Cinema.accent)
+                    } else if let sync = entry.sync {
+                        Text(filmLine(sync.state == "synced" ? "已生成校时版" : sync.summary,
+                                      sync.state == "synced" ? sync.adjustmentText : nil))
                             .foregroundStyle(Cinema.accent)
                     }
                     if store.canSync(entry) {
-                        Button("校准时间轴", systemImage: "waveform") {
+                        Button(entry.sync == nil ? "校准时间轴" : "重新校准", systemImage: "waveform") {
                             Task { await store.sync(entry) }
                         }.buttonStyle(TVButton())
                     }
@@ -213,7 +217,12 @@ struct TVSubtitles: View {
             }
             Button("下载字幕", systemImage: "arrow.down.to.line") {
                 guard store.choice == .copy, store.busy == nil else { return }
-                Task { await store.save(); focused = "search" }
+                Task {
+                    await store.save()
+                    // A transport error can also follow a successful save.
+                    nav.libraryRevision += 1
+                    focused = "search"
+                }
             }
             .buttonStyle(TVButton()).focused($focused, equals: "save")
             .accessibilityIdentifier("subtitle.save")

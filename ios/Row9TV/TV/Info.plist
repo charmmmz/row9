@@ -38,6 +38,10 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Row 9 通过本地网络接收手机扫码登录请求，并查找和连接你的媒体服务器。</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>SourceHanSerifCN-SemiBold.otf</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

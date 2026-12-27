@@ -23,10 +23,14 @@ enum Cinema {
     }
 
     static func heading(_ size: CGFloat = 29) -> Font {
+        #if os(tvOS)
+        return .custom("SourceHanSerifCN-SemiBold", size: size, relativeTo: .title)
+        #else
         if UIFont(name: "STSongti-SC-Bold", size: size) != nil {
             return .custom("STSongti-SC-Bold", size: size, relativeTo: .title)
         }
         return .custom("Baskerville-SemiBold", size: size, relativeTo: .title).weight(.semibold)
+        #endif
     }
 }
 

@@ -1,31 +1,59 @@
 import SwiftUI
 
+extension CalendarEntry {
+    var tvDetailFilm: CompanionFilm {
+        var result = film
+        if let schedule = film.releaseSchedule {
+            // The highlighted date can be a different release from the next one.
+            result.calendarNote = filmLine(label, BroadcastDay.iso(date), schedule.region, status)
+        }
+        return result
+    }
+}
+
 @MainActor @Observable
 final class TVAgenda {
     let session: CompanionSession
     let subscriptions: SubscriptionsStore
     var selected = BroadcastDay.calendar.startOfDay(for: .now)
     var today = BroadcastDay.calendar.startOfDay(for: .now)
-    var kind = "all"
-    var onlySubscribed = false
-    var format = ""
+    private let defaults: UserDefaults
+    private let filtersKey: String?
+    var filters: CalendarFilters {
+        didSet {
+            if filters != oldValue { filters.save(key: filtersKey, defaults: defaults) }
+        }
+    }
     private(set) var feed: CalendarMonth?
     private(set) var issue: String?
-    private(set) var loading = false
+    private var refreshID: UUID?
+    var loading: Bool { refreshID != nil }
     var canFollow: Bool { session.can("订阅管理") }
     var canExplore: Bool { session.can("探索") }
 
-    init(session: CompanionSession) {
+    init(session: CompanionSession, defaults: UserDefaults = .standard) {
         self.session = session
+        self.defaults = defaults
+        let key = session.api.calendarFiltersKey
+        filtersKey = key
+        filters = CalendarFilters(key: key, defaults: defaults)
         subscriptions = SubscriptionsStore(api: session.api)
         subscriptions.useSnapshot = true
+    }
+
+    func selectFormat(_ value: String) {
+        // The TV's release menu belongs to the movie filter, even for all formats.
+        var updated = filters
+        updated.selectFormat(value)
+        if value.isEmpty { updated.selectKind("MOV") }
+        filters = updated
     }
 
     var entries: [CalendarEntry] {
         CalendarEntry.merge(month: feed, scheduled: canFollow ? subscriptions.events : [],
                             movies: canFollow ? subscriptions.movies : [], shows: canFollow ? subscriptions.tvShows : [],
-                            kind: kind, only: !canExplore || (canFollow && onlySubscribed), digitalOnly: true,
-                            region: session.tmdbRegion, format: format)
+                            kind: filters.kind, only: !canExplore || (canFollow && filters.onlySubscribed),
+                            digitalOnly: true, region: session.tmdbRegion, format: canExplore ? filters.format : "")
     }
 
     var note: String? {
@@ -43,29 +71,36 @@ final class TVAgenda {
         if let day = BroadcastDay.calendar.date(byAdding: .day, value: offset * 7, to: selected) { selected = day }
     }
 
+    func apply(_ result: CalendarMonth) throws {
+        guard let serverDay = BroadcastDay.parse(result.today) else { throw NastoolAPIError.invalidResponse }
+        if selected == today { selected = serverDay }
+        today = serverDay
+        feed = result
+        if canFollow { subscriptions.applySchedule(result.schedules ?? [:]) }
+    }
+
     func refresh() async {
-        guard !loading, session.calendarSnapshot else { return }
-        loading = true
+        guard !Task.isCancelled, session.calendarSnapshot else { return }
+        // A new visit may start before the cancelled request has unwound.
+        let id = UUID()
+        refreshID = id
         issue = nil
-        defer { loading = false }
+        defer { if refreshID == id { refreshID = nil } }
         if canFollow { await subscriptions.load() }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, refreshID == id else { return }
         do {
             let result: CalendarMonth = try await session.api.companion("following/agenda", query: ["history": "0"])
-            try Task.checkCancellation()
-            guard let serverDay = BroadcastDay.parse(result.today) else { throw NastoolAPIError.invalidResponse }
-            if feed == nil || selected == today { selected = serverDay }
-            today = serverDay
-            feed = result
-            if canFollow { subscriptions.applySchedule(result.schedules ?? [:]) }
+            guard !Task.isCancelled, refreshID == id else { return }
+            try apply(result)
         } catch {
-            if !Task.isCancelled { issue = error.displayMessage }
+            if !Task.isCancelled, refreshID == id { issue = error.displayMessage }
         }
     }
 }
 
 struct TVCalendar: View {
     @State private var agenda: TVAgenda
+    @State private var reload = 0
     @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
     @FocusState private var dayFocus: Date?
@@ -73,6 +108,8 @@ struct TVCalendar: View {
     init(session: CompanionSession) {
         _agenda = State(initialValue: TVAgenda(session: session))
     }
+
+    private var active: Bool { phase == .active && nav.tab == .calendar && nav.path.isEmpty }
 
     var body: some View {
         let rows = agenda.entries
@@ -83,18 +120,20 @@ struct TVCalendar: View {
             HStack(spacing: 20) {
                 Button("上周", systemImage: "chevron.left") { agenda.week(-1) }
                     .labelStyle(.iconOnly).buttonStyle(TVButton())
+                    .accessibilityIdentifier("calendar.previous")
                 ForEach(BroadcastDay.days(around: agenda.selected, month: false), id: \.self) { day in
                     dayButton(day, count: days[day]?.count ?? 0)
                 }
                 Button("下周", systemImage: "chevron.right") { agenda.week(1) }
                     .labelStyle(.iconOnly).buttonStyle(TVButton())
+                    .accessibilityIdentifier("calendar.next")
             }.focusSection()
-            TVHeading(title: dateLabel(agenda.selected), note: agenda.note ?? "\(items.count) 项日程")
+            TVHeading(title: BroadcastDay.label(agenda.selected), note: agenda.note ?? "\(items.count) 项日程")
             if !items.isEmpty {
                 ScrollView {
-                    LazyVGrid(columns: TVLibrary.columns, spacing: 35) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 4), spacing: 35) {
                         ForEach(items) { entry in
-                            Button { nav.push(.detail(entry.film, episode: entry.film.spec_episode)) } label: {
+                            Button { nav.push(.detail(entry.tvDetailFilm, episode: entry.film.spec_episode)) } label: {
                                 TVFilmCard(film: entry.film, caption: filmLine(entry.label, entry.status))
                             }
                             .buttonStyle(TVButton(tile: true))
@@ -110,25 +149,26 @@ struct TVCalendar: View {
                     if let later = rows.first(where: { $0.date > agenda.selected }) {
                         Button("下一次更新") { agenda.selected = later.date }
                     }
-                    if agenda.kind != "all" || agenda.onlySubscribed || !agenda.format.isEmpty {
-                        Button("清空筛选") {
-                            agenda.kind = "all"; agenda.onlySubscribed = false; agenda.format = ""
-                        }
+                    if agenda.filters.kind != "all" || (agenda.canExplore && agenda.canFollow && agenda.filters.onlySubscribed) {
+                        Button("清空筛选") { agenda.filters.reset() }
+                            .accessibilityIdentifier("calendar.reset")
                     }
                 }.buttonStyle(TVButton()).frame(maxWidth: .infinity)
             }
             Spacer(minLength: 0)
         }
         .onChange(of: dayFocus) { previous, day in
-            guard let day else { return }
+            guard active, let day else { return }
             // Enter the strip on the date being viewed, even when the control above is off-centre.
             if previous == nil && day != agenda.selected { dayFocus = agenda.selected }
             else { agenda.selected = day }
         }
-        .task(id: phase) {
-            while phase == .active && !Task.isCancelled {
+        .task(id: active ? reload : nil) {
+            guard active else { return }
+            while !Task.isCancelled {
                 await agenda.refresh()
-                do { try await Task.sleep(for: .seconds(agenda.feed?.pending == true ? 15 : 600)) }
+                let pending = agenda.issue == nil && agenda.subscriptions.errorMessage == nil && agenda.feed?.pending == true
+                do { try await Task.sleep(for: .seconds(pending ? 15 : 600)) }
                 catch { return }
             }
         }
@@ -139,27 +179,30 @@ struct TVCalendar: View {
             Text(String(BroadcastDay.iso(agenda.selected).prefix(7)).replacingOccurrences(of: "-", with: " 年 ") + " 月")
                 .font(Cinema.heading(49))
             Button("今天") { agenda.selected = agenda.today }.buttonStyle(TVButton())
+                .accessibilityIdentifier("calendar.today")
             Spacer()
             ForEach(["all", "MOV", "TV"], id: \.self) { type in
                 Button(type == "all" ? "全部" : type == "MOV" ? "电影" : "剧集") {
-                    agenda.kind = type
-                    if type != "MOV" { agenda.format = "" }
-                }.buttonStyle(TVButton(selected: agenda.kind == type))
+                    agenda.filters.selectKind(type)
+                }.buttonStyle(TVButton(selected: agenda.filters.kind == type))
+                    .accessibilityIdentifier("calendar.kind." + type)
             }
-            if agenda.kind == "MOV", agenda.canExplore {
-                Menu(agenda.format.filmText ?? "发行类型") {
-                    Button("全部发行") { agenda.format = "" }
+            if agenda.filters.kind == "MOV", agenda.canExplore {
+                Menu(agenda.filters.format.filmText ?? "发行类型") {
+                    Button("全部发行") { agenda.selectFormat("") }
                     ForEach(CalendarEntry.formats, id: \.self) { value in
-                        Button(value) { agenda.format = value }
+                        Button(value) { agenda.selectFormat(value) }
                     }
-                }
+                }.accessibilityIdentifier("calendar.format")
             }
             if agenda.canExplore && agenda.canFollow {
-                Button("只看已订阅") { agenda.onlySubscribed.toggle() }
-                    .buttonStyle(TVButton(selected: agenda.onlySubscribed))
+                Button("只看已订阅") { agenda.filters.onlySubscribed.toggle() }
+                    .buttonStyle(TVButton(selected: agenda.filters.onlySubscribed))
+                    .accessibilityIdentifier("calendar.subscribed")
             }
-            Button("刷新日历", systemImage: "arrow.clockwise") { Task { await agenda.refresh() } }
+            Button("刷新日历", systemImage: "arrow.clockwise") { if !agenda.loading { reload += 1 } }
                 .labelStyle(.iconOnly).buttonStyle(TVButton())
+                .accessibilityIdentifier("calendar.refresh")
         }
     }
 
@@ -178,11 +221,6 @@ struct TVCalendar: View {
         .buttonStyle(TVButton(selected: day == agenda.selected, tile: true))
         .focused($dayFocus, equals: day)
         .accessibilityIdentifier("day." + BroadcastDay.iso(day))
-        .accessibilityLabel("\(dateLabel(day))，\(count) 项日程")
-    }
-
-    private func dateLabel(_ day: Date) -> String {
-        let cal = BroadcastDay.calendar
-        return "\(cal.component(.month, from: day)) 月 \(cal.component(.day, from: day)) 日"
+        .accessibilityLabel("\(BroadcastDay.label(day))，\(count) 项日程")
     }
 }
