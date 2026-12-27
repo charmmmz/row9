@@ -1,4 +1,5 @@
 """Account boundaries exercised through the actual Flask routes and a temporary SQLite DB."""
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session, scoped_session, sessionmaker
 from werkzeug.security import generate_password_hash
 
 from app.db import ensure_account_schema
-from app.db.models import ApiSession, Base, MobileSession, SEARCHRESULTINFO
+from app.db.models import ApiSession, Base, CONFIGUSERS, MobileSession, SEARCHRESULTINFO, TVLoginGrant
 from app.db.models import ReleaseAlertPreference, ReleaseAlertRead
 from app.helper import DbHelper
 from app.helper.progress_helper import ProgressHelper, search_progress_for
@@ -203,6 +204,189 @@ class AccountIsolation(TestCase):
     def exchange(self, refresh, attempt="1" * 32, action="refresh"):
         return App.test_client().post("/api/v1/user/" + action, data={"request_id": attempt},
                                       headers={"Authorization": "Bearer " + refresh})
+
+    def tv_ticket(self, phone, verifier="a" * 64, remember="1"):
+        response = self.admin.post("/api/v1/user/tv/authorize", headers={"Authorization": phone},
+                                   data={"challenge": hashlib.sha256(verifier.encode()).hexdigest(),
+                                         "remember": remember})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.cache_control.no_store)
+        ticket = response.json["data"]["ticket"]
+        self.assertRegex(ticket, r"^[0-9a-f]{64}$")
+        self.assertEqual(response.json, {"code": 0, "success": True,
+                                         "data": {"ticket": ticket, "expires_in": 120}})
+        return ticket
+
+    def tv_redeem(self, ticket, verifier="a" * 64):
+        response = App.test_client().post("/api/v1/user/tv/redeem", data={"ticket": ticket, "verifier": verifier})
+        self.assertTrue(response.cache_control.no_store)
+        return response
+
+    def test_tv_grant_uses_only_personal_mobile_access_and_strict_forms(self):
+        phone = self.device_login()
+        path = "/api/v1/user/tv/authorize"
+        data = {"challenge": "a" * 64, "remember": "1"}
+        for token in ("", " ", self.shared, self.token("admin"), phone["refresh_token"], "Basic " + phone["token"]):
+            result = self.admin.post(path, headers={"Authorization": token}, data=data)
+            self.assertEqual(result.status_code, 401)
+            self.assertEqual(result.json["error"], "invalid_session")
+            self.assertTrue(result.cache_control.no_store)
+        headers = {"Authorization": phone["token"]}
+        redeem = "/api/v1/user/tv/redeem"
+        for route, fields in ((path, data), (redeem, {"ticket": "b" * 64, "verifier": "c" * 64})):
+            self.assertNotEqual(self.admin.get(route, headers=headers).status_code, 200)
+            self.assertEqual(self.admin.post(route, headers=headers, query_string=fields).status_code, 400)
+            self.assertEqual(self.admin.post(route, headers=headers, json=fields).status_code, 400)
+        for value in ("", "a" * 63, "b" * 65, "A" * 64, "g" * 64, "字" * 64, "a" * 64 + "\n"):
+            for result in (self.admin.post(path, headers=headers, data=dict(data, challenge=value)),
+                           self.tv_redeem(value), self.tv_redeem("a" * 64, value)):
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(result.json["error"], "invalid_request")
+        for remember in ("", None, "true", "2", ["1", "0"]):
+            result = self.admin.post(path, headers=headers, data=dict(data, remember=remember))
+            self.assertEqual(result.status_code, 400)
+        self.assertEqual(self.sessions.query(MobileSession).count(), 1)
+
+    def test_tv_redeem_requires_proof_and_issues_an_independent_login(self):
+        phone = self.device_login()
+        ticket = self.tv_ticket("Bearer " + phone["token"])
+        self.sessions.remove()
+        self.engine.dispose()
+        storage = (self.root / "user.db").read_bytes()
+        for secret in (phone["token"].split(".")[-1], ticket, "a" * 64):
+            self.assertNotIn(secret.encode(), storage)
+        for response in (self.tv_redeem(ticket, "b" * 64), self.tv_redeem("b" * 64)):
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json["error"], "invalid_expired")
+        result = self.tv_redeem(ticket)
+        self.assertEqual(result.status_code, 200)
+        tv = result.json["data"]
+        self.assertEqual(tv["userinfo"], phone["userinfo"])
+        self.assertEqual(tv["apikey"], "")
+        self.assertEqual(tv["expires_in"], 7200)
+        self.assertNotEqual(tv["token"].split(".")[1], phone["token"].split(".")[1])
+        self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+        self.exchange(phone["refresh_token"], action="revoke")
+        self.assertIn("permissions", self.capabilities(tv["token"]).json)
+        rotated = self.exchange(tv["refresh_token"]).json["data"]
+        self.assertEqual(self.mobile("system/logout", rotated["token"])["code"], 0)
+        self.assertEqual(self.exchange(rotated["refresh_token"]).status_code, 401)
+
+    def test_tv_temporary_grant_cannot_extend_phone_access_or_enable_renewal(self):
+        with patch("web.mobile_sessions.time") as clock:
+            clock.time.return_value = 100
+            phone = self.device_login(False, "admin")
+            result = self.admin.post("/api/v1/user/tv/authorize", headers={"Authorization": phone["token"]},
+                                     data={"challenge": "a" * 64, "remember": "1"})
+            self.assertEqual(result.status_code, 403)
+            self.assertEqual(result.json["error"], "remember_unavailable")
+            clock.time.return_value += 7150
+            ticket = self.tv_ticket(phone["token"], remember="0")
+            clock.time.return_value += 25
+            other = self.device_login(True, "admin")
+            with patch("web.mobile_sessions.DEVICE_LIMIT", 2):
+                tv = self.tv_redeem(ticket).json["data"]
+            self.assertEqual(self.capabilities(other["token"]).json["error"], "invalid_session")
+            self.assertNotIn("refresh_token", tv)
+            self.assertEqual(tv["apikey"], "")
+            self.assertEqual(tv["expires_in"], 25)
+            self.assertEqual(self.mobile("system/logout", tv["token"])["code"], 0)
+            ticket = self.tv_ticket(phone["token"], remember="0")
+            clock.time.return_value += 25
+            self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+
+    def test_tv_grant_replaced_expired_rotated_or_revoked(self):
+        with patch("web.mobile_sessions.time") as clock:
+            clock.time.return_value = 100
+            phone = self.device_login()
+            first = self.tv_ticket(phone["token"])
+            second = self.tv_ticket(phone["token"])
+            self.assertNotEqual(first, second)
+            self.assertEqual(self.tv_redeem(first).json["error"], "invalid_expired")
+            clock.time.return_value += 120
+            self.assertEqual(self.tv_redeem(second).json["error"], "invalid_expired")
+            ticket = self.tv_ticket(phone["token"])
+            current = self.exchange(phone["refresh_token"]).json["data"]
+            self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+            ticket = self.tv_ticket(current["token"])
+            self.exchange(current["refresh_token"], action="revoke")
+            self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+            self.assertEqual(self.sessions.query(MobileSession).count(), 0)
+
+    def test_tv_grant_rechecks_account_password_and_server_key(self):
+        phone = self.device_login()
+        ticket = self.tv_ticket(phone["token"])
+        self.db.delete_user("viewer")
+        self.add_user("viewer")
+        self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+        admin = self.device_login(username="admin")
+        ticket = self.tv_ticket(admin["token"])
+        with patch.dict(self.config["security"], api_key="changed"):
+            self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+        ticket = self.tv_ticket(admin["token"])
+        self.config["app"]["login_password"] = "{HASH}" + generate_password_hash("changed")
+        self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+
+    def test_tv_grant_uses_current_account_even_if_another_request_changed_it(self):
+        phone = self.device_login()
+        ticket = self.tv_ticket(phone["token"])
+        cached = self.sessions.query(CONFIGUSERS).filter_by(NAME="viewer").one()
+        with Session(self.engine) as db, db.begin():
+            db.query(CONFIGUSERS).filter_by(ID=cached.ID).update({"PRIS": "我的媒体库"})
+        tv = self.tv_redeem(ticket).json["data"]
+        self.assertEqual(tv["userinfo"]["userpris"], ["我的媒体库"])
+        self.assertNotIn("资源搜索", self.capabilities(tv["token"]).json["permissions"])
+        ticket = self.tv_ticket(phone["token"])
+        with Session(self.engine) as db, db.begin():
+            db.query(CONFIGUSERS).filter_by(ID=cached.ID).update({"PASSWORD": generate_password_hash("changed")})
+        self.assertEqual(self.tv_redeem(ticket).json["error"], "invalid_expired")
+        self.assertEqual(self.capabilities(tv["token"]).json["error"], "invalid_session")
+        result = self.admin.post("/api/v1/user/tv/authorize", headers={"Authorization": phone["token"]},
+                                 data={"challenge": "a" * 64, "remember": "1"})
+        self.assertEqual(result.status_code, 401)
+
+    def test_tv_pending_grants_pruned_on_new_approval(self):
+        with patch("web.mobile_sessions.time") as clock:
+            clock.time.return_value = 100
+            first, second = self.device_login(), self.device_login()
+            self.tv_ticket(first["token"])
+            clock.time.return_value += 60
+            self.tv_ticket(second["token"])
+            self.assertEqual(self.sessions.query(TVLoginGrant).count(), 2)
+            self.exchange(second["refresh_token"], action="revoke")
+            clock.time.return_value += 60
+            phone = self.device_login()
+            self.tv_ticket(phone["token"])
+            self.assertEqual(self.sessions.query(TVLoginGrant).one().SESSION_ID, phone["token"].split(".")[1])
+
+    def test_tv_simultaneous_redemption_issues_only_one_session(self):
+        phone = self.device_login()
+        ticket = self.tv_ticket(phone["token"], remember="0")
+        barrier = Barrier(2)
+
+        def redeem(_):
+            try:
+                barrier.wait(timeout=5)
+                return self.tv_redeem(ticket)
+            finally:
+                self.sessions.remove()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            replies = list(workers.map(redeem, range(2)))
+        self.assertCountEqual([response.status_code for response in replies], [200, 400])
+        tv = next(reply.json["data"] for reply in replies if reply.status_code == 200)
+        self.assertNotIn("refresh_token", tv)
+        self.assertIn("permissions", self.capabilities(tv["token"]).json)
+        self.assertEqual(self.sessions.query(MobileSession).count(), 2)
+
+    def test_tv_failed_session_insert_rolls_back_grant_claim(self):
+        from web import mobile_sessions
+
+        ticket = self.tv_ticket(self.device_login()["token"])
+        with patch("web.mobile_sessions._issue", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            mobile_sessions.redeem_tv(ticket, "a" * 64)
+        self.assertEqual(self.sessions.query(MobileSession).count(), 1)
+        self.assertEqual(self.tv_redeem(ticket).status_code, 200)
 
     def test_device_access_expires_even_when_used_and_only_opt_in_can_refresh(self):
         with patch("web.mobile_sessions.time") as clock:

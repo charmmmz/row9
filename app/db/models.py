@@ -88,6 +88,16 @@ class MobileSession(Base):
     EXPIRES_AT = Column(Integer, nullable=False, index=True)
 
 
+class TVLoginGrant(Base):
+    __tablename__ = 'TV_LOGIN_GRANTS'
+
+    SESSION_ID = Column(Text, primary_key=True)
+    DIGEST = Column(Text, nullable=False, unique=True)
+    BINDING = Column(Text, nullable=False)
+    REMEMBER = Column(Integer, nullable=False)
+    EXPIRES_AT = Column(Integer, nullable=False, index=True)
+
+
 class CONFIGUSERS(Base):
     __tablename__ = 'CONFIG_USERS'
 

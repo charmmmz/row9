@@ -1,8 +1,10 @@
 import hashlib
 
 from flask_login import UserMixin
+from sqlalchemy import select
 from werkzeug.security import check_password_hash
 
+from app.db.models import CONFIGUSERS
 from app.helper import DbHelper
 from config import Config
 
@@ -61,13 +63,17 @@ class User(UserMixin):
                 return self.from_record(user)
         return None
 
-    def get_user(self, user_name):
+    def get_user(self, user_name, *, conn=None):
         """
         根据用户名获取用户对像
         """
         for user in self.admin_users:
             if user.get("name") == user_name:
                 return User(user)
+        if conn is not None:
+            # Read the account in the login transaction, bypassing cached ORM rows.
+            row = conn.execute(select(CONFIGUSERS.__table__).where(CONFIGUSERS.NAME == user_name)).first()
+            return self.from_record(row) if row else None
         for user in self.dbhelper.get_users():
             if user.NAME == user_name:
                 return self.from_record(user)

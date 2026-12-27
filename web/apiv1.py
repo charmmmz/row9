@@ -1,3 +1,5 @@
+import re
+
 from flask import Blueprint, request
 from flask_restx import Api, reqparse, Resource
 
@@ -119,18 +121,70 @@ class UserLogin(Resource):
         else:
             tokens = mobile_sessions.issue(user_info, remember == "1")
             tokens["apikey"] = ""
-        return {
-            "code": 0,
-            "success": True,
-            "data": {
-                **tokens,
-                "userinfo": {
-                    "userid": user_info.id,
-                    "username": user_info.username,
-                    "userpris": str(user_info.pris).split(",")
-                }
+        return _login_response(user_info, tokens)
+
+
+def _login_response(user_info, tokens):
+    return {
+        "code": 0,
+        "success": True,
+        "data": {
+            **tokens,
+            "userinfo": {
+                "userid": user_info.id,
+                "username": user_info.username,
+                "userpris": str(user_info.pris).split(",")
             }
-        }, 200, {"Cache-Control": "no-store"}
+        }
+    }, 200, {"Cache-Control": "no-store"}
+
+
+def _tv_hex(field):
+    values = request.form.getlist(field)
+    if len(values) == 1 and re.fullmatch(r"[0-9a-f]{64}", values[0]):
+        return values[0]
+    return None
+
+
+def _tv_error(status, error):
+    return {"code": status, "success": False, "error": error}, status, {"Cache-Control": "no-store"}
+
+
+@user.route('/tv/authorize')
+class TVAuthorize(Resource):
+    @staticmethod
+    def post():
+        """用个人移动端会话授权电视登录。"""
+        challenge = _tv_hex("challenge")
+        remember = request.form.getlist("remember")
+        if not challenge or len(remember) != 1 or remember[0] not in ("0", "1"):
+            return _tv_error(400, "invalid_request")
+        token = request.headers.get("Authorization", "").strip()
+        if token[:7].lower() == "bearer ":
+            token = token[7:]
+        try:
+            grant = mobile_sessions.authorize_tv(token, challenge, remember[0] == "1")
+        except PermissionError:
+            return _tv_error(403, "remember_unavailable")
+        if not grant:
+            return _tv_error(401, "invalid_session")
+        return {"code": 0, "success": True, "data": grant}, 200, {"Cache-Control": "no-store"}
+
+
+@user.route('/tv/redeem')
+class TVRedeem(Resource):
+    @staticmethod
+    @user.doc(security=[])
+    def post():
+        """凭一次性授权和电视本机生成的验证码登录。"""
+        ticket, verifier = _tv_hex("ticket"), _tv_hex("verifier")
+        if not ticket or not verifier:
+            return _tv_error(400, "invalid_request")
+        login = mobile_sessions.redeem_tv(ticket, verifier)
+        if not login:
+            return _tv_error(400, "invalid_expired")
+        user_info, tokens = login
+        return _login_response(user_info, dict(tokens, apikey=""))
 
 
 @user.route('/refresh')
