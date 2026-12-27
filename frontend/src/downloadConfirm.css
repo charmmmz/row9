@@ -565,6 +565,7 @@
   place-items: center;
   flex: none;
   background: conic-gradient(var(--hot) var(--done), var(--line) 0);
+  transition: --done var(--switch-motion);
   border-radius: 50%;
 }
 .dc-ring b {

@@ -1,3 +1,10 @@
+/* Queue rings draw the same measured value on their ::before layer. */
+@property --done {
+  syntax: '<percentage>';
+  inherits: true;
+  initial-value: 0%;
+}
+
 /* Paper, ink and the red used for the active film. */
 :root {
   --paper: #f7f6f1;
@@ -17,6 +24,8 @@
   --edge: clamp(28px, 5.45vw, 98px);
   --space: clamp(32px, 4vw, 72px);
   --ease: cubic-bezier(0.21, 0.73, 0.24, 1);
+  --switch-motion: 180ms var(--ease);
+  --press-motion: 100ms var(--ease);
   color-scheme: light;
 }
 :root[data-theme='dark'] {
@@ -66,9 +75,9 @@ input {
   justify-content: center;
   gap: 8px;
   transition:
-    color 0.18s,
-    background-color 0.18s,
-    transform 0.2s var(--ease);
+    color var(--switch-motion),
+    background-color var(--switch-motion),
+    transform var(--press-motion);
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
@@ -456,6 +465,7 @@ main {
   height: 100%;
   background: var(--red);
   border-radius: 4px;
+  transition: width var(--switch-motion);
 }
 main.frame {
   padding-bottom: 28px;
@@ -737,24 +747,22 @@ button.hint.active > svg:last-child {
     opacity: 0;
   }
 }
-.page-enter-active,
+.page-enter-active {
+  transition: opacity var(--switch-motion);
+}
+.page-enter-from {
+  opacity: 0.78;
+}
 .toast-enter-active,
 .toast-leave-active {
   transition:
-    opacity 0.23s,
-    transform 0.29s var(--ease);
+    opacity var(--switch-motion),
+    transform var(--switch-motion);
 }
-.page-leave-active {
-  transition: opacity 0.1s;
-}
-.page-enter-from,
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(7px);
-}
-.page-leave-to {
-  opacity: 0;
+  transform: translateY(4px);
 }
 @media (hover: hover) {
   .small:hover,
@@ -1154,8 +1162,8 @@ nav:before {
   background: var(--ink);
   border-radius: 40px;
   transition:
-    transform 0.32s var(--ease),
-    width 0.28s var(--ease);
+    transform var(--switch-motion),
+    width var(--switch-motion);
   pointer-events: none;
 }
 nav :is(button, a)[aria-current='page'] {

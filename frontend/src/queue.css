@@ -77,6 +77,7 @@
   font-size: 14px;
   --cell: var(--paper);
   gap: 3px;
+  transition: background-color var(--switch-motion);
 }
 .dq-row:hover {
   background: var(--wash);
@@ -86,7 +87,7 @@
   background: var(--warm);
   --cell: var(--warm);
 }
-.dq-row.current:before {
+.dq-row:before {
   position: absolute;
   content: '';
   width: 3px;
@@ -94,6 +95,11 @@
   height: 22px;
   background: var(--red);
   left: 0;
+  transform: scaleY(0);
+  transition: transform var(--switch-motion);
+}
+.dq-row.current:before {
+  transform: scaleY(1);
 }
 .dq-pick {
   flex: 1;
@@ -169,6 +175,9 @@
   color: var(--signal);
   isolation: isolate;
   border-radius: 50%;
+  transition:
+    --done var(--switch-motion),
+    color var(--switch-motion);
 }
 .dq-ring.paused {
   color: var(--quiet);
@@ -582,7 +591,7 @@
   .dq-row.current {
     background: transparent;
   }
-  .dq-row.current:before {
+  .dq-row:before {
     display: none;
   }
 }

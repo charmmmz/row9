@@ -430,6 +430,7 @@ const reviewed = computed(() =>
           <button
             v-if="filter !== 'issues'"
             class="mark-all"
+            :class="{ undo: !!undo }"
             :disabled="marking || !(summary?.unread || undo)"
             @click="mark(undo ? 'undo' : 'all')"
           >
@@ -457,6 +458,7 @@ const reviewed = computed(() =>
           <div class="r9-tab-tools">
             <button
               ref="searchTrigger"
+              class="inline-toggle"
               aria-label="搜索动态"
               title="搜索动态"
               :aria-expanded="finding"
@@ -466,18 +468,20 @@ const reviewed = computed(() =>
             </button>
           </div>
         </div>
-        <div v-if="finding" class="r9-search r9-list-search">
-          <Search /><input
-            ref="input"
-            v-model="query"
-            type="text"
-            inputmode="search"
-            maxlength="120"
-            :placeholder="issueTab ? '片名或文件名' : allowed('我的媒体库') ? '片名、别名、年份、集数或画质' : '片名、年份、集数或画质'"
-            aria-label="筛选动态"
-          />
-          <button @click="toggleSearch" aria-label="关闭搜索"><X /></button>
-        </div>
+        <InlineReveal :open="finding">
+          <div class="r9-search r9-list-search">
+            <Search /><input
+              ref="input"
+              v-model="query"
+              type="text"
+              inputmode="search"
+              maxlength="120"
+              :placeholder="issueTab ? '片名或文件名' : allowed('我的媒体库') ? '片名、别名、年份、集数或画质' : '片名、年份、集数或画质'"
+              aria-label="筛选动态"
+            />
+            <button @click="toggleSearch" aria-label="关闭搜索"><X /></button>
+          </div>
+        </InlineReveal>
         <p v-if="finding && search === query.trim() && !results.error.value && searchNotice(summary)" role="status">
           {{ searchNotice(summary) }}
         </p>
@@ -559,7 +563,7 @@ const reviewed = computed(() =>
             @keydown.up.prevent="move($event, item)"
             @keydown.down.prevent="move($event, item)"
           >
-            <span class="dot" v-if="item.unread" role="img" aria-label="未读"></span>
+            <span class="dot" :aria-hidden="!item.unread" role="img" aria-label="未读"></span>
             <span v-if="item.review === 'identify' && !item.image" class="pending-file"><FileVideo /></span>
             <Poster v-else :src="item.image" />
             <span class="copy">
@@ -738,6 +742,7 @@ const reviewed = computed(() =>
   border-radius: 50%;
 }
 .tool:hover,
+.mark-all.undo,
 .mark-all:hover {
   color: var(--signal);
 }
@@ -810,6 +815,13 @@ const reviewed = computed(() =>
   height: 6px;
   background: var(--red);
   border-radius: 50%;
+  transition:
+    transform var(--switch-motion),
+    opacity var(--switch-motion);
+}
+.dot[aria-hidden='true'] {
+  transform: scale(0.3);
+  opacity: 0;
 }
 .name,
 .event {

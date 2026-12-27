@@ -2,7 +2,9 @@
 .row9-reduce *::before,
 .row9-reduce *::after {
   animation-duration: 0.001ms !important;
+  animation-delay: 0s !important;
   transition-duration: 0.001ms !important;
+  transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
 .discovery-brand {
@@ -116,12 +118,22 @@
   color: var(--ink);
   font-weight: 600;
 }
-.r9-section-tabs > button[aria-pressed='true']::after {
+.r9-section-tabs > button::after {
   content: '';
   position: absolute;
   inset: auto 0 -1px;
   height: 2px;
   background: var(--red);
+  pointer-events: none;
+  transform: scaleX(0);
+  opacity: 0;
+  transition:
+    transform var(--switch-motion),
+    opacity var(--switch-motion);
+}
+.r9-section-tabs > button[aria-pressed='true']::after {
+  transform: scaleX(1);
+  opacity: 1;
 }
 .r9-tab-tools {
   display: flex;

@@ -37,6 +37,7 @@ defineProps<{ task: Download }>()
 }
 .ring {
   border-radius: 50%;
+  transition: --done var(--switch-motion);
   color: var(--ring-color, light-dark(#2c669b, #99c4f1));
   background: conic-gradient(currentColor var(--done), color-mix(in srgb, currentColor 23%, transparent) 0);
   -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 69%);

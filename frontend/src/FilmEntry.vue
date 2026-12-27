@@ -128,8 +128,16 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
 .print > :is(img, .placeholder) { width: 100%; height: 100%; position: absolute; inset: 0 }
 .print em { position: absolute; left: 8px; top: 8px; padding: 1px 9px; background: #121212c9; color: white; border-radius: 8px; font-size: 19px }
 .print .progress { position: absolute; left: 6%; bottom: 8px; width: 88%; background: #fff8 }
-.selected .print { outline: 2px solid var(--signal); outline-offset: 2px }
-.poster-card:hover strong { color: var(--signal) }
+.selected:not(:focus-visible) .print { outline: 2px solid var(--signal); outline-offset: 2px }
+.poster-card:focus-visible { border-radius: 9px }
+.poster-card:is(:hover, :focus-visible) strong { color: var(--signal) }
+.poster-card .print > img { transition: transform var(--switch-motion) }
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.row9-reduce) .poster-card:focus-visible .print > img { transform: scale(1.035) }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  html:not(.row9-reduce) .poster-card:hover .print > img { transform: scale(1.035) }
+}
 .poster-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35 }
 .year-only .print { width: 100%; margin-bottom: clamp(4px, 4cqw, 8px) }
 .year-only .print .placeholder { display: grid; place-items: center; color: var(--quiet) }
@@ -137,7 +145,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
 .year-only small { font-size: clamp(12px, 7cqw, 14px); line-height: 1.35; color: var(--quiet) }
 .marked .pick:not(.active) { height: var(--row-height, 108px) }
 .marked .compact strong { -webkit-line-clamp: 1 }
-.film-progress { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--signal); pointer-events: none }
+.film-progress { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--signal); pointer-events: none; transition: width var(--switch-motion) }
 .with-progress .names::after {
   content: '';
   width: min(104px, 100%);
@@ -176,7 +184,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
   text-align: left;
   gap: 16px;
   padding-inline: 8px 16px;
-  transition: height var(--duration) var(--ease);
+  transition: height var(--inline-motion);
 }
 /* Keep the full-row trigger separate from the selected film's actions. */
 .pick-trigger { position: absolute; inset: 0; width: 100%; padding-inline: inherit; justify-content: flex-start }

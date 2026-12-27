@@ -44,6 +44,7 @@ import {
   type TransferSample,
 } from './queueModel'
 import ActivityTimeline from './ActivityTimeline.vue'
+import InlineReveal from './InlineReveal.vue'
 import DeliveryInfo from './DeliveryInfo.vue'
 import QueueRow from './QueueRow.vue'
 import QueueTransfer from './QueueTransfer.vue'
@@ -360,6 +361,7 @@ async function removed() {
         <div class="r9-tab-tools">
           <button
             ref="searchTrigger"
+            class="inline-toggle"
             aria-label="搜索任务"
             title="搜索任务"
             :aria-expanded="find"
@@ -387,17 +389,19 @@ async function removed() {
           </button>
         </div>
       </div>
-      <div v-if="find" class="r9-search r9-list-search">
-        <Search /><input
-          ref="search"
-          v-model="word"
-          type="search"
-          :placeholder="searchPrompt"
-          :aria-label="searchPrompt"
-          @keydown.esc.stop="!$event.isComposing && searching()"
-        />
-        <button @click="searching" aria-label="关闭搜索"><X /></button>
-      </div>
+      <InlineReveal :open="find">
+        <div class="r9-search r9-list-search">
+          <Search /><input
+            ref="search"
+            v-model="word"
+            type="search"
+            :placeholder="searchPrompt"
+            :aria-label="searchPrompt"
+            @keydown.esc.stop="!$event.isComposing && searching()"
+          />
+          <button @click="searching" aria-label="关闭搜索"><X /></button>
+        </div>
+      </InlineReveal>
       <div v-if="archived" class="dq-filters" role="group" aria-label="历史来源">
         <button :aria-pressed="!submissions" @click="showHistory(false)">任务记录</button>
         <button :aria-pressed="submissions" @click="showHistory(true)">提交记录</button>
