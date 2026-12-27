@@ -62,7 +62,7 @@ struct TVVersions: View {
                                     inspect(option)
                                     guard option.available != false, store.session.can("下载管理") else { return }
                                     let plan = DownloadPlan(session: store.session, searchID: store.entry.searchID, option: option)
-                                    nav.push(.confirm(plan))
+                                    nav.push(.confirm(plan, comparison: store.file))
                                 } label: {
                                     TVResourceRow(option: option, score: store.score(option).label)
                                 }
@@ -111,7 +111,7 @@ private struct TVResourceRow: View {
                 Text(option.specs[.size]).monospacedDigit()
             }
             HStack {
-                FilmListFormats(formats: option.advertisedFormats, detail: true, singleLine: true)
+                FilmListFormats(formats: option.advertisedFormats, detail: true)
                 Spacer()
                 if let score { Text("推荐分 " + score).foregroundStyle(Cinema.accent) }
             }
@@ -125,6 +125,7 @@ private struct TVResourceRow: View {
 
 struct TVConfirmation: View {
     let plan: DownloadPlan
+    let comparison: FilmHoldings.Version?
     @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -137,6 +138,10 @@ struct TVConfirmation: View {
                 Text(plan.option.name).font(.system(size: 27)).foregroundStyle(Cinema.quiet).lineLimit(6)
                 if plan.step == .preview {
                     Text("画质与音轨来自发布信息，实际规格以入库后检查为准。").font(.system(size: 25)).foregroundStyle(Cinema.quiet)
+                    if let comparison {
+                        Text("片库对照").font(Cinema.heading(34))
+                        TVFileLabel(file: comparison)
+                    }
                 }
             }.frame(width: 645)
             ScrollView {
@@ -153,7 +158,7 @@ struct TVConfirmation: View {
                             ProgressView(value: min(100, max(0, live.progress)), total: 100)
                         }
                         if plan.session.hasInbox {
-                            Button("查看下载进度", systemImage: "arrow.down.circle") { nav.activity(receipt.id) }
+                            Button("查看下载进度", systemImage: "arrow.down.circle") { nav.push(.activity(receipt.id)) }
                                 .accessibilityIdentifier("download.activity")
                         }
                         Button("核对任务") { Task { await plan.verify() } }.disabled(plan.busy)

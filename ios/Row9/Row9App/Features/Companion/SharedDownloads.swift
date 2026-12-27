@@ -59,6 +59,7 @@ final class DownloadHistory {
     }
 }
 
+#if os(iOS)
 struct SharedDownloads<Header: View>: View {
     let session: CompanionSession
     let tab: DownloadTab
@@ -261,3 +262,4 @@ private struct HistoryDetail: View {
         }
     }
 }
+#endif

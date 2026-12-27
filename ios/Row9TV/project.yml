@@ -25,10 +25,12 @@ targets:
           - API/NastoolModels.swift
           - Cinema.swift
           - Features/Companion/ActivityQueue.swift
+          - Features/Companion/SharedDownloads.swift
           - Features/Companion/CompanionModels.swift
           - Features/Companion/DownloadReview.swift
           - Features/Companion/FilmBrowser.swift
           - Features/Companion/FilmFavorites.swift
+          - Features/Companion/Filmography.swift
           - Features/Companion/FilmEpisodes.swift
           - Features/Companion/FilmSummary.swift
           - Features/Companion/FilmTracks.swift

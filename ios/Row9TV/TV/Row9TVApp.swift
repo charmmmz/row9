@@ -215,7 +215,7 @@ enum TVTab: String, Identifiable, CaseIterable {
         case .search: "magnifyingglass"
         case .calendar: "calendar"
         case .library: "books.vertical"
-        case .activity: "arrow.down.circle"
+        case .activity: "tray"
         }
     }
 
@@ -234,9 +234,12 @@ enum TVTab: String, Identifiable, CaseIterable {
 
 struct TVRoute: Hashable {
     enum Screen {
-        case detail(CompanionFilm, episode: Int? = nil, filters: ShelfFilters? = nil)
+        case detail(CompanionFilm, episode: Int? = nil, filters: ShelfFilters? = nil, origin: InboxItem? = nil)
+        case file(CompanionFilm, FilmHoldings.Version, Int, Int?)
+        case person(FilmCatalog.Credit, isTV: Bool)
+        case activity(Int)
         case versions(VersionEntry)
-        case confirm(DownloadPlan)
+        case confirm(DownloadPlan, comparison: FilmHoldings.Version?)
         case subtitles(SubtitleTarget, String, String)
         case player(TVPlayerTarget)
         case account
@@ -252,13 +255,11 @@ final class TVNavigation {
     let artwork = TVArtworkCache()
     var tab: TVTab = .home
     var path: [TVRoute] = []
-    var taskID: Int?
     var libraryRevision = 0
 
     func push(_ screen: TVRoute.Screen) { path.append(TVRoute(screen: screen)) }
 
-    func activity(_ id: Int? = nil) {
-        taskID = id
+    func activity() {
         tab = .activity
         path = []
     }
@@ -267,13 +268,17 @@ final class TVNavigation {
 struct TVWorkspace: View {
     @Environment(SessionStore.self) private var account
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var tabCapsule
     @State private var session: CompanionSession
     @State private var nav = TVNavigation()
     @State private var activity = TVActivityStore()
     @State private var connecting = true
+    @State private var opened = Set<TVTab>()
     @State private var confirmLogout = false
     @State private var logoutError: String?
     @FocusState private var focused: TVTab?
+    @FocusState private var headerFocused: Bool
 
     init(api: NastoolAPIClient) {
         _session = State(initialValue: CompanionSession(api: api))
@@ -284,7 +289,7 @@ struct TVWorkspace: View {
     var body: some View {
         NavigationStack(path: $nav.path) {
             VStack(spacing: 32) {
-                header
+                header.focused($headerFocused)
                 Group {
                     if connecting { CinemaLoading("正在读取账号权限") }
                     else if tabs.isEmpty {
@@ -293,13 +298,27 @@ struct TVWorkspace: View {
                             Button("重新连接") { Task { await connect() } }
                         }
                     } else {
-                        switch nav.tab {
-                        case .home: TVHome(session: session)
-                        case .search: TVSearch(session: session, username: account.credentials?.username ?? "")
-                        case .calendar: TVCalendar(session: session)
-                        case .library: TVLibrary(api: session.api)
-                        case .activity: TVActivity()
+                        // Each visited tab keeps its scroll position and work in this account's workspace.
+                        ZStack {
+                            ForEach(tabs.filter { $0 == nav.tab || opened.contains($0) }) { tab in
+                                Group {
+                                    switch tab {
+                                    case .home: TVHome(session: session)
+                                    case .search: TVSearch(session: session, username: account.credentials?.username ?? "")
+                                    case .calendar: TVCalendar(session: session)
+                                    case .library: TVLibrary(api: session.api)
+                                    case .activity: TVActivity(headerFocused: headerFocused)
+                                    }
+                                }
+                                .opacity(nav.tab == tab ? 1 : 0)
+                                .disabled(nav.tab != tab)
+                                .allowsHitTesting(nav.tab == tab)
+                                .accessibilityHidden(nav.tab != tab)
+                                .onAppear { opened.insert(tab) }
+                                .transition(.opacity)
+                            }
                         }
+                        .animation(TVMotion.change(reduced), value: nav.tab)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -308,9 +327,15 @@ struct TVWorkspace: View {
             .navigationDestination(for: TVRoute.self) { route in
                 Group {
                     switch route.screen {
-                    case let .detail(film, episode, filters): TVDetail(film: film, episode: episode, filters: filters)
+                    case let .detail(film, episode, filters, origin):
+                        TVDetail(film: film, episode: episode, filters: filters, origin: origin)
+                    case let .file(film, file, season, episode):
+                        TVFileInspector(film: film, file: file, season: season, episode: episode)
+                    case let .person(credit, isTV):
+                        TVFilmography(credit: credit, isTV: isTV)
+                    case .activity(let id): TVActivity(target: id)
                     case .versions(let entry): TVVersions(session: session, entry: entry)
-                    case .confirm(let plan): TVConfirmation(plan: plan)
+                    case .confirm(let plan, let comparison): TVConfirmation(plan: plan, comparison: comparison)
                     case let .subtitles(target, title, file):
                         TVSubtitles(session: session, target: target, title: title, file: file)
                     case .player(let target): TVPlayer(target: target)
@@ -345,38 +370,73 @@ struct TVWorkspace: View {
             Spacer()
             HStack(spacing: 10) {
                 ForEach(tabs) { tab in
+                    let selected = tab == nav.tab
+                    let unread = tab == .activity ? session.unread : 0
                     Button {
                         nav.tab = tab
                     } label: {
-                        Label(tab.rawValue, systemImage: tab.icon).font(.system(size: 29, weight: .medium))
+                        Label(tab.rawValue, systemImage: tab.icon)
+                            .font(.system(size: 29, weight: .medium))
+                            .frame(width: 168, height: 70)
+                            .foregroundStyle(selected ? Cinema.paper : focused == tab ? Cinema.ink : Cinema.quiet)
+                            .background {
+                                if selected {
+                                    Capsule().fill(Cinema.ink)
+                                        .matchedGeometryEffect(id: "page", in: tabCapsule)
+                                }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if unread > 0 {
+                                    Circle().fill(Cinema.vermilion).frame(width: 13, height: 13)
+                                        .padding(.top, 12).padding(.trailing, 16)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                     }
-                    .buttonStyle(TVButton(selected: tab == nav.tab))
+                    .buttonStyle(TVMastButton())
                     .focused($focused, equals: tab)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityValue(unread > 0 ? "\(unread) 条未读" : "")
                     .accessibilityIdentifier("tab." + tab.rawValue)
                 }
             }
-            .padding(7).background(Cinema.surface, in: .capsule)
+            .padding(9).background(Cinema.wash, in: .capsule)
+            .animation(TVMotion.change(reduced), value: nav.tab)
             .focusSection()
             Spacer()
-            HStack(spacing: 24) {
+            HStack(spacing: 16) {
                 if session.can("下载管理"), session.activityTools {
-                    Button { nav.activity() } label: {
+                    Button {
+                        activity.openDownloads()
+                        nav.activity()
+                    } label: {
                         ZStack {
                             Circle().stroke(Cinema.line, lineWidth: 5)
-                            Circle().trim(from: 0, to: activity.progress).stroke(Cinema.accent, lineWidth: 5)
+                            Circle().trim(from: 0, to: activity.progress)
+                                .stroke(Cinema.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                            Text("\(activity.queue.entries.count)").font(.system(size: 24)).monospacedDigit()
-                        }.frame(width: 54, height: 54)
+                                .animation(TVMotion.change(reduced), value: activity.progress)
+                            Text("\(activity.queue.entries.count)").font(.system(size: 25, weight: .medium))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68).frame(width: 44)
+                        }.frame(width: 53, height: 53).frame(width: 76, height: 76)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TVMastButton())
                     .accessibilityLabel("下载队列，\(activity.queue.entries.count) 个任务")
+                    .accessibilityValue(activity.progressLabel)
+                    .accessibilityIdentifier("queue.shortcut")
                 }
-                Button("账号", systemImage: "person.crop.circle") { nav.push(.account) }
-                    .labelStyle(.iconOnly).buttonStyle(TVButton())
-                    .disabled(connecting)
-                    .accessibilityIdentifier("account")
+                Button { nav.push(.account) } label: {
+                    Image(systemName: "person.crop.circle").font(.system(size: 39))
+                        .frame(width: 76, height: 76).background(Cinema.wash, in: .circle)
+                }.buttonStyle(TVMastButton())
+                .disabled(connecting)
+                .accessibilityLabel("账号")
+                .accessibilityIdentifier("account")
             }.frame(width: 204, alignment: .trailing)
         }.frame(height: 90)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Cinema.line).frame(height: 1).offset(y: 16).accessibilityHidden(true)
+        }
     }
 
     private var accountPage: some View {
@@ -395,6 +455,29 @@ struct TVWorkspace: View {
                     Button("取消", role: .cancel) {}
                 }
             Button("返回") { nav.path.removeLast() }
+        }
+    }
+}
+
+// Keep the active page filled while the remote's focus ring travels independently.
+private struct TVMastButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration)
+    }
+
+    private struct Face: View {
+        let configuration: ButtonStyle.Configuration
+        @Environment(\.isFocused) private var focused
+        @Environment(\.accessibilityReduceMotion) private var reduced
+
+        var body: some View {
+            configuration.label
+                .contentShape(Capsule())
+                .overlay(Capsule().stroke(Cinema.accent, lineWidth: 5).padding(-4).opacity(focused ? 1 : 0))
+                .scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .animation(TVMotion.focus(reduced), value: focused)
+                .animation(TVMotion.press(reduced), value: configuration.isPressed)
         }
     }
 }

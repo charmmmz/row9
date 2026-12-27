@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if os(iOS)
 struct CreditPortrait: View {
     let api: NastoolAPIClient
     let name: String
@@ -25,11 +26,14 @@ struct CreditPortrait: View {
     }
 }
 
+#endif
+
 struct PersonProfile: Decodable {
     let id: String
     let biography, image: String?
 }
 
+#if os(iOS)
 struct FilmographySheet: View {
     struct Person: Identifiable {
         let id: Int
@@ -221,6 +225,8 @@ private struct FilmographyList: View {
         }
     }
 }
+
+#endif
 
 @MainActor @Observable
 final class FilmographyResults {

@@ -454,7 +454,7 @@ struct TVSearch: View {
                         .accessibilityIdentifier("result." + source.rawValue + "." + film.id)
                 case .task(let task):
                     Button {
-                        nav.activity(task.id)
+                        nav.push(.activity(task.id))
                     } label: {
                         VStack(alignment: .leading, spacing: 13) {
                             Text(task.title).lineLimit(2)

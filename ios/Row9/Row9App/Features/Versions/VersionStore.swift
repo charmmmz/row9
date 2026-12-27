@@ -290,7 +290,11 @@ final class VersionStore {
                 }
                 return
             }
+            #if os(tvOS)
+            failure = "资源仍在搜索，请稍后重新核对。"
+            #else
             failure = "仍在搜索，可稍后从搜索历史查看。"
+            #endif
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
         }
