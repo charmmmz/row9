@@ -46,9 +46,11 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: Row 9 使用本地网络发现并连接你在局域网内的媒体服务器。
+        NSCameraUsageDescription: Row 9 使用相机扫描 Apple TV 上的登录二维码。
+        NSLocalNetworkUsageDescription: Row 9 使用本地网络发现并连接你的媒体服务器，以及扫码登录同一网络上的 Apple TV。
         NSBonjourServices:
           - _row9._tcp
+          - _row9-tv._tcp
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

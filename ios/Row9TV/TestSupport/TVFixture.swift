@@ -1,12 +1,25 @@
 #if DEBUG && targetEnvironment(simulator)
 import UIKit
 
-/// No network, persistent credentials or real downloader when the simulator UI suite is running.
+/// Synthetic API only. The pairing UI test uses real local Bonjour with a synthetic ticket.
 final class TVFixture: URLProtocol {
     static var enabled: Bool {
         let env = ProcessInfo.processInfo.environment
         return env["ROW9_UI_TESTING"] == "1" && env["ROW9_TV_FIXTURE"] == "1"
     }
+
+    static func accountStore() -> VolatileCredentialStore {
+        let store = VolatileCredentialStore()
+        guard ProcessInfo.processInfo.environment["ROW9_TV_SAVED"] == "1" else { return store }
+        let entries = ["客厅", "书房", "工作室", "家中影院"].enumerated().compactMap { index, name -> SavedServer? in
+            guard let url = URL(string: "https://server-\(index).invalid") else { return nil }
+            let credentials = StoredCredentials(serverURL: url, token: "", apiKey: "", username: "观众\(index)")
+            return SavedServer(credentials: credentials, name: name, remember: false)
+        }
+        try? store.write(SessionArchive(servers: entries))
+        return store
+    }
+
     private static let state = State()
     private final class State: @unchecked Sendable {
         let lock = NSLock()
@@ -64,7 +77,13 @@ final class TVFixture: URLProtocol {
             let name = ProcessInfo.processInfo.environment["ROW9_TV_TEST_ACCOUNT"].flatMap(UUID.init(uuidString:))?.uuidString ?? "模拟器"
             return #"{"code":0,"success":true,"data":{"token":"test-session","apikey":"","userinfo":{"userid":1,"username":"\#(name)"}}}"#
         }
-        guard request.value(forHTTPHeaderField: "Authorization") == "test-session" else { return nil }
+        let tvToken = "r9a." + String(repeating: "b", count: 32) + "." + key
+        if path == "/api/v1/user/tv/redeem", request.httpMethod == "POST",
+           request.value(forHTTPHeaderField: "Authorization") == nil {
+            return #"{"code":0,"success":true,"data":{"token":"\#(tvToken)","expires_in":900,"apikey":"","userinfo":{"userid":1,"username":"星河"}}}"#
+        }
+        guard let auth = request.value(forHTTPHeaderField: "Authorization"),
+              auth == "test-session" || auth == tvToken else { return nil }
         switch path.replacingOccurrences(of: "/api/v1/mobile/companion/", with: "") {
         case "capabilities":
             if ProcessInfo.processInfo.environment["ROW9_TV_LEGACY"] == "1" {

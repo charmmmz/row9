@@ -34,9 +34,10 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_row9._tcp</string>
+		<string>_row9-tv._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Row 9 使用本地网络发现并连接你的媒体服务器。</string>
+	<string>Row 9 通过本地网络接收手机扫码登录请求，并查找和连接你的媒体服务器。</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

@@ -14,7 +14,7 @@ struct Row9TVApp: App {
         #if DEBUG && targetEnvironment(simulator)
         if TVFixture.enabled {
             configuration.protocolClasses = [TVFixture.self]
-            keychain = VolatileCredentialStore()
+            keychain = TVFixture.accountStore()
         }
         #endif
         let transport = URLSession(configuration: configuration, delegate: Row9RedirectPolicy.shared, delegateQueue: nil)
@@ -62,7 +62,7 @@ struct Row9TVApp: App {
     }
 }
 
-struct TVLogin: View {
+struct TVManualLogin: View {
     @Environment(SessionStore.self) private var session
     @State private var discovery = ServerDiscovery()
     @State private var address = ""
@@ -73,45 +73,21 @@ struct TVLogin: View {
     @State private var check: NearbyServer?
     @State private var note: String?
     @FocusState private var addressFocus: Bool
+    @FocusState private var passwordFocus: Bool
 
     private var url: URL? { ServerAddress.parse(address) }
 
     var body: some View {
         HStack(spacing: 100) {
-            VStack(alignment: .leading, spacing: 35) {
-                TVBrand(width: 280)
-                Text("连接你的服务器").font(Cinema.heading(58))
-                Text("选择局域网内的 Row 9，或输入完整地址。\n下载和整理都在服务器上进行。")
-                    .foregroundStyle(Cinema.quiet)
-                if discovery.searching {
-                    CinemaLoading("正在查找附近的服务器")
-                } else {
-                    ForEach(discovery.nearby.prefix(3)) { server in
-                        Button {
-                            address = server.local.absoluteString
-                            password = ""
-                            check = server
-                        } label: {
-                            Label(filmLine(server.name, server.local.host), systemImage: "externaldrive.connected.to.line.below")
-                                .lineLimit(1)
-                        }
-                    }
-                    if let problem = discovery.problem { Text(problem).font(.caption) }
-                    Button("重新查找", systemImage: "arrow.clockwise") { scan += 1 }
-                }
-                if let server = check, let preferred = server.preferred {
-                    Button("改用 \(ServerAddress.label(preferred))") {
-                        Task {
-                            let matches = await server.matchesPreferred()
-                            guard check?.id == server.id, url == server.local else { return }
-                            if matches { address = preferred.absoluteString }
-                            else { note = "无法核对服务器地址，请确认后手动输入。" }
-                        }
-                    }
-                }
-                Spacer()
+            VStack(alignment: .leading, spacing: 27) {
+                TVBrand(width: 238)
+                Text("连接你的服务器").font(Cinema.heading(54))
+                Text("选择已保存或附近的 Row 9，也可以在右侧输入地址。")
+                    .font(.system(size: 28)).foregroundStyle(Cinema.quiet)
+                servers
             }
             .frame(width: 700, alignment: .leading)
+            .disabled(session.isLoading)
             VStack(alignment: .leading, spacing: 32) {
                 Text("个人账号").font(Cinema.heading(45))
                 TextField("https://服务器地址", text: $address)
@@ -123,7 +99,9 @@ struct TVLogin: View {
                         if check?.local != url { check = nil }
                     }
                 TextField("用户名", text: $username).textContentType(.username).accessibilityIdentifier("username")
+                    .onChange(of: username) { password = "" }
                 SecureField("密码", text: $password).textContentType(.password).accessibilityIdentifier("password")
+                    .focused($passwordFocus)
                 Toggle("在这台 Apple TV 上保持登录", isOn: $remember)
                 if let error = note ?? session.errorMessage {
                     Text(error).foregroundStyle(Cinema.accent)
@@ -154,6 +132,77 @@ struct TVLogin: View {
             remember = hint?.remember ?? true
             addressFocus = address.isEmpty
         }
+    }
+
+    private var servers: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if !session.servers.isEmpty {
+                    Text("已保存").font(Cinema.heading(32))
+                    ForEach(Array(session.servers.enumerated()), id: \.element.id) { index, server in
+                        serverButton(server.name, url: server.url, user: server.username) {
+                            check = nil
+                            fill(server.url, user: server.username)
+                        }.accessibilityIdentifier("login.saved.\(index)")
+                    }
+                }
+                Text("附近的服务器").font(Cinema.heading(32)).padding(.top, 10)
+                ForEach(discovery.nearby) { server in
+                    serverButton(server.name, url: server.local, user: nil) {
+                        check = server
+                        let known = session.servers.first { $0.url == server.local }
+                        fill(server.local, user: known?.username ?? "")
+                    }.accessibilityIdentifier("login.nearby." + server.id)
+                    if server == check, let preferred = server.preferred {
+                        Button("改用 \(ServerAddress.label(preferred))") {
+                            Task {
+                                let matches = await server.matchesPreferred()
+                                guard check == server, url == server.local, !session.isLoading else { return }
+                                if matches { fill(preferred, user: username) }
+                                else { note = "无法核对服务器地址，请确认后手动输入。" }
+                            }
+                        }.buttonStyle(TVButton())
+                    }
+                }
+                if discovery.searching {
+                    CinemaLoading("正在查找附近的服务器")
+                } else {
+                    if let problem = discovery.problem {
+                        Text(problem).font(.system(size: 26)).foregroundStyle(Cinema.quiet)
+                    } else if discovery.nearby.isEmpty {
+                        Text("暂未发现附近的 Row 9").font(.system(size: 26)).foregroundStyle(Cinema.quiet)
+                    }
+                    Button("重新查找", systemImage: "arrow.clockwise") { scan += 1 }
+                        .buttonStyle(TVButton()).accessibilityIdentifier("login.rescan")
+                }
+            }.padding(12)
+        }.focusSection()
+    }
+
+    private func serverButton(_ name: String, url endpoint: URL, user: String?,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 22) {
+                Image(systemName: user == nil ? "network" : "externaldrive")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(filmLine(name, user)).lineLimit(1)
+                    Text(endpoint.absoluteString).font(.system(size: 23)).foregroundStyle(Cinema.quiet)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                if url == endpoint { Image(systemName: "checkmark") }
+            }.padding(.horizontal, 26).padding(.vertical, 20)
+        }
+        .buttonStyle(TVButton(selected: url == endpoint, tile: true))
+    }
+
+    private func fill(_ endpoint: URL, user: String) {
+        password = ""
+        address = endpoint.absoluteString
+        username = user
+        note = nil
+        session.errorMessage = nil
+        if !user.isEmpty { passwordFocus = true }
     }
 }
 
@@ -221,6 +270,7 @@ struct TVWorkspace: View {
     @State private var nav = TVNavigation()
     @State private var activity = TVActivityStore()
     @State private var connecting = true
+    @State private var confirmLogout = false
     @State private var logoutError: String?
     @FocusState private var focused: TVTab?
 
@@ -335,9 +385,14 @@ struct TVWorkspace: View {
             Text(account.credentials?.username ?? "")
             Text(ServerAddress.label(session.api.baseURL)).foregroundStyle(Cinema.quiet)
             if let logoutError { Text(logoutError).foregroundStyle(Cinema.accent) }
-            Button("退出登录", role: .destructive) {
-                do { try account.logout() } catch { logoutError = "无法移除登录信息，请重试。" }
-            }.accessibilityIdentifier("logout")
+            Button("退出登录", role: .destructive) { confirmLogout = true }
+                .accessibilityIdentifier("logout")
+                .confirmationDialog("退出这台 Apple TV 上的 Row 9 账号？", isPresented: $confirmLogout, titleVisibility: .visible) {
+                    Button("确认退出", role: .destructive) {
+                        do { try account.logout() } catch { logoutError = "无法移除登录信息，请重试。" }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
             Button("返回") { nav.path.removeLast() }
         }
     }

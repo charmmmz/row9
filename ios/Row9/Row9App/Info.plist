@@ -39,9 +39,12 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_row9._tcp</string>
+		<string>_row9-tv._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Row 9 使用相机扫描 Apple TV 上的登录二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Row 9 使用本地网络发现并连接你在局域网内的媒体服务器。</string>
+	<string>Row 9 使用本地网络发现并连接你的媒体服务器，以及扫码登录同一网络上的 Apple TV。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

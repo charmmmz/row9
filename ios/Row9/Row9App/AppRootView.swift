@@ -73,6 +73,7 @@ private struct CinemaWorkspace: View {
     let api: NastoolAPIClient
     @State private var selected: AppTab = .home
     @State private var settings = false
+    @State private var settingsAfterProfile = false
     @State private var profileTab: AppTab?
     @State private var collections: [AppTab: CollectionPage] = [:]
     @State private var recommendations: ForYouStore
@@ -117,6 +118,7 @@ private struct CinemaWorkspace: View {
             .onChange(of: NoticeRouter.shared.pending, initial: true) { _, route in
                 guard let route else { return }
                 settings = false
+                settingsAfterProfile = false
                 selected = .downloads
                 notification = route.inboxOnly ? nil : route
                 NoticeRouter.shared.pending = nil
@@ -292,6 +294,13 @@ private struct CinemaWorkspace: View {
             .frame(width: showPlayback ? 300 : 186)
             .presentationBackground(Cinema.surface)
             .presentationCompactAdaptation(.popover)
+            .onDisappear {
+                // Wait for the profile popover to release the presenting controller.
+                if settingsAfterProfile {
+                    settingsAfterProfile = false
+                    settings = true
+                }
+            }
             .task {
                 if companion.canViewPlayback { await companion.playback.load(ifStale: true) }
             }
@@ -320,8 +329,8 @@ private struct CinemaWorkspace: View {
             }
             if companion.canWatchLater || companion.canFavorite { Divider().padding(.vertical, 4) }
             Button("设置", systemImage: "slider.horizontal.3") {
+                settingsAfterProfile = true
                 profileTab = nil
-                settings = true
             }
             .accessibilityIdentifier("workspace.settings")
         }

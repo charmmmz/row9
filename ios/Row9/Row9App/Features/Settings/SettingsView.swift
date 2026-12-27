@@ -243,6 +243,7 @@ struct SettingsView: View {
     @State private var confirmLogout = false
     @State private var showingWish = false
     @State private var accountError: String?
+    @State private var tvLogin: TVLoginFlow?
     private let injectedAPI: (any SettingsAPI)?
 
     init(api: (any SettingsAPI)? = nil) {
@@ -258,6 +259,9 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(appearance == "system" ? nil : appearance == "dark" ? .dark : .light)
+        .sheet(item: $tvLogin) { flow in
+            TVLoginView(flow: flow)
+        }
         .sheet(isPresented: $showingWish) {
             if let api = sessionStore.apiClient, store?.settings?.canManageDouban == true {
                 DoubanWishView(api: api).id(sessionStore.workspaceID)
@@ -279,6 +283,7 @@ struct SettingsView: View {
                     HStack {
                         settingsTitle
                         Spacer()
+                        if sessionStore.isAuthenticated { tvLoginButton }
                         if #available(iOS 26, *) {
                             close.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
                         } else {
@@ -312,6 +317,17 @@ struct SettingsView: View {
         }.foregroundStyle(Cinema.ink).tint(Cinema.accent).background(Cinema.paper)
     }
 
+    private var tvLoginButton: some View {
+        Button { tvLogin = TVLoginFlow(session: sessionStore) } label: {
+            Label("扫码登录 Apple TV", systemImage: "qrcode.viewfinder")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(Cinema.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("settings.tvLogin")
+    }
+
     private var close: some View {
         Button { dismiss() } label: {
             Image(systemName: "xmark").foregroundStyle(Cinema.ink)
@@ -339,6 +355,9 @@ struct SettingsView: View {
                     ToolbarItem(placement: .principal) {
                         Text(page.rawValue).font(Cinema.heading(23)).accessibilityAddTraits(.isHeader)
                     }
+                }
+                if sessionStore.isAuthenticated, page == .appearance || page == .account {
+                    ToolbarItem(id: "settings.tvLogin", placement: .topBarTrailing) { tvLoginButton }
                 }
                 ToolbarItem(id: "settings.close", placement: .topBarTrailing) { close }
             }

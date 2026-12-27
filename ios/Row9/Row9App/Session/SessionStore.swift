@@ -228,6 +228,44 @@ final class SessionStore {
 
     func login(serverURL: URL, username: String, password: String,
                name: String? = nil, remember: Bool = true) async {
+        await authenticate(serverURL: serverURL, name: name, remember: remember) {
+            try await loginHandler(serverURL, username, password, remember)
+        }
+    }
+
+    func sendTVLogin(_ code: TVPairCode, remember: Bool) async throws {
+        let offer = try await authorizeTVLogin(code, remember: remember)
+        try await TVPairLink.send(offer, to: code)
+    }
+
+    func authorizeTVLogin(_ code: TVPairCode, remember: Bool) async throws -> TVLoginOffer {
+        guard !code.isExpired else { throw TVPairError.expired }
+        guard let credentials, credentials.token.hasPrefix("r9a."), let api = apiClient else {
+            throw TVPairError.session
+        }
+        guard !remember || credentials.renewal != nil else { throw TVPairError.temporary }
+        let workspace = workspaceID
+        let ticket = try await api.authorizeTV(code, remember: remember)
+        try Task.checkCancellation()
+        guard workspace == workspaceID else { throw TVPairError.session }
+        guard !code.isExpired else { throw TVPairError.expired }
+        let offer = TVLoginOffer(server: credentials.serverURL, username: credentials.username,
+                                 ticket: ticket, remember: remember)
+        try offer.validate()
+        return offer
+    }
+
+    func login(offer: TVLoginOffer, invitation: TVPairInvitation) async {
+        guard credentials == nil else { return }
+        await authenticate(serverURL: offer.server, name: nil, remember: offer.remember) {
+            guard credentials == nil else { throw TVPairError.invalid }
+            return try await NastoolAPIClient(baseURL: offer.server, session: session)
+                .redeemTV(offer, invitation: invitation)
+        }
+    }
+
+    private func authenticate(serverURL: URL, name: String?, remember: Bool,
+                              request: () async throws -> LoginResponse) async {
         guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
@@ -236,7 +274,7 @@ final class SessionStore {
         do {
             try restore()
             let workspace = workspaceID
-            let response = try await loginHandler(serverURL, username, password, remember)
+            let response = try await request()
             guard workspaceID == workspace, !Task.isCancelled else { return }
             guard response.code == 0, response.success else {
                 errorMessage = response.message ?? "登录失败，请检查用户名和密码。"

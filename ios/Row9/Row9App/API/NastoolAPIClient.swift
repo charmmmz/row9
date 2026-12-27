@@ -168,6 +168,7 @@ final class NastoolAPIClient: @unchecked Sendable {
         } catch let error as NastoolAPIError {
             // Do not retry a personal operation as the server-wide API key.
             let personal = path.hasPrefix("/api/v1/mobile/for-you")
+                || path.hasPrefix("/api/v1/user/tv/")
                 || path.hasPrefix("/api/v1/mobile/home/featured")
                 || path.hasPrefix("/api/v1/mobile/playback/")
                 || path.hasPrefix("/api/v1/mobile/device/") || path == "/api/v1/mobile/settings"

@@ -55,6 +55,9 @@ targets:
           - Session/ServerDiscovery.swift
           - Session/SessionStore.swift
           - Session/SessionStoreFactory.swift
+          - Session/TVPairing.swift
+          - Session/TVPairLink.swift
+          - Session/TVPairAPI.swift
           - Assets.xcassets
           - PrivacyInfo.xcprivacy
       - path: ../Row9/Row9Shared/Presentation/FilmFormats.swift
@@ -71,8 +74,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: Row 9 使用本地网络发现并连接你的媒体服务器。
-        NSBonjourServices: [_row9._tcp]
+        NSLocalNetworkUsageDescription: Row 9 通过本地网络接收手机扫码登录请求，并查找和连接你的媒体服务器。
+        NSBonjourServices: [_row9._tcp, _row9-tv._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         LSApplicationQueriesSchemes: [infuse]
@@ -89,7 +92,11 @@ targets:
   Row9TVUITests:
     type: bundle.ui-testing
     platform: tvOS
-    sources: [UITests]
+    sources:
+      - path: UITests
+      - path: ../Row9/Row9App/Session
+        name: Test pairing sender
+        includes: [ServerDiscovery.swift, TVPairing.swift, TVPairLink.swift]
     dependencies:
       - target: Row9TV
     settings:

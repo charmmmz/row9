@@ -1,4 +1,5 @@
 import XCTest
+import CoreImage
 
 @MainActor
 final class RemoteTests: XCTestCase {
@@ -21,7 +22,7 @@ final class RemoteTests: XCTestCase {
 
     private func check(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let button = app.buttons.matching(identifier: id).firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 4), "Missing \(id) \(app.debugDescription)", file: file, line: line)
+        XCTAssertTrue(button.exists || button.waitForExistence(timeout: 4), "Missing \(id) \(app.debugDescription)", file: file, line: line)
         // A destination can be visible to accessibility before the return transition hands back focus.
         XCTAssertTrue(button.hasFocus || button.wait(for: \.hasFocus, toEqual: true, timeout: 3),
                       "Wanted \(id) \(app.debugDescription)", file: file, line: line)
@@ -268,12 +269,85 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(app.buttons["transfer.toggle"].exists)
     }
 
-    func testManualConnectionAndLogout() {
+    private func launchSignedOut() {
         continueAfterFailure = false
         app.launchEnvironment["ROW9_UI_TESTING"] = "1"
         app.launchEnvironment["ROW9_TV_FIXTURE"] = "1"
         app.launchEnvironment["ROW9_TV_MANUAL_LOGIN"] = "1"
         app.launch()
+        check("login.manual")
+    }
+
+    private func readTVCode() throws -> TVPairCode {
+        XCTAssertTrue(app.descendants(matching: .any)["login.qr"].waitForExistence(timeout: 8), app.debugDescription)
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                                options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let feature = detector.features(in: CIImage(cgImage: image)).first as? CIQRCodeFeature
+        let text = try XCTUnwrap(feature?.messageString)
+        return try XCTUnwrap(TVPairCode(scanned: text))
+    }
+
+    func testScanLogin() async throws {
+        launchSignedOut()
+        let first = try readTVCode()
+        capture("25-login-qr")
+        let offer = TVLoginOffer(server: try XCTUnwrap(ServerAddress.parse("https://row9.invalid")),
+                                 username: "星河", ticket: String(repeating: "a", count: 64), remember: false)
+        try await TVPairLink.send(offer, to: first)
+        check("login.approve")
+        XCTAssertFalse(app.buttons["home.featured"].exists)
+        capture("26-login-confirm")
+        press(.menu)
+        check("login.manual")
+        let second = try readTVCode()
+        XCTAssertNotEqual(first, second)
+        try await TVPairLink.send(offer, to: second)
+        check("login.approve")
+        press(.select)
+        XCTAssertTrue(app.buttons["home.featured"].waitForExistence(timeout: 8), app.debugDescription)
+    }
+
+    func testChooseSavedServerClearsPassword() {
+        app.launchEnvironment["ROW9_TV_SAVED"] = "1"
+        app.launchEnvironment["ROW9_TEST_NEARBY"] = "1"
+        launchSignedOut()
+        press(.select)
+        check("login.saved.0")
+        press(.down, .down, .down)
+        check("login.saved.3")
+        capture("44-saved-servers")
+        press(.select)
+        let password = app.secureTextFields["password"]
+        XCTAssertTrue(password.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        XCTAssertEqual(app.textFields["username"].value as? String, "观众3")
+        XCTAssertEqual(app.textFields["address"].value as? String, "https://server-3.invalid")
+        press(.select)
+        app.typeText("synthetic")
+        press(.menu)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["login"].isEnabled)
+        press(.left)
+        for _ in 0..<5 where !app.buttons["login.saved.0"].hasFocus { press(.up) }
+        check("login.saved.0")
+        press(.select)
+        XCTAssertEqual(app.textFields["username"].value as? String, "观众0")
+        XCTAssertFalse(app.buttons["login"].isEnabled)
+        press(.left)
+        let server = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'login.nearby.'")).firstMatch
+        for _ in 0..<6 {
+            if server.exists && server.hasFocus { break }
+            press(.down)
+        }
+        XCTAssertTrue(server.exists && server.hasFocus, app.debugDescription)
+        press(.select)
+        XCTAssertTrue(app.staticTexts["当前连接未加密，仅在可信局域网中使用。"].exists)
+        XCTAssertFalse(app.buttons["login"].isEnabled)
+    }
+
+    func testManualConnectionAndLogout() {
+        launchSignedOut()
+        press(.select)
         let address = app.textFields["address"]
         XCTAssertTrue(address.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(address.hasFocus, app.debugDescription)
@@ -296,7 +370,15 @@ final class RemoteTests: XCTestCase {
         press(.select)
         check("logout")
         press(.select)
-        XCTAssertTrue(address.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.buttons["确认退出"].waitForExistence(timeout: 3))
+        press(.menu)
+        check("logout")
+        press(.select)
+        check("取消")
+        press(.right)
+        check("确认退出")
+        press(.select)
+        check("login.manual")
         XCTAssertFalse(app.buttons["home.featured"].exists)
     }
 
