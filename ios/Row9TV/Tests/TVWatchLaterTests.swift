@@ -76,6 +76,38 @@ struct TVWatchLaterTests {
         #expect(next.request(in: local, once: .plugin)?.needsEpisode == true)
     }
 
+    @Test func removalTargetsOnlyTheSelectedEpisodeOrWholeSeries() throws {
+        let entries = """
+        {"mode":"local","type":"TV","title":"午夜来信","entry_id":"series","item_id":"library"},
+        {"mode":"plugin","type":"TV","title":"午夜来信","entry_id":"episode","item_id":"e3",
+         "series_id":"library","season":2,"episode":3},
+        {"mode":"plugin","type":"TV","title":"午夜来信","entry_id":"other","item_id":"e4",
+         "series_id":"library","season":2,"episode":4}
+        """
+        let current = try selection(type: "TV", episode: 3)
+        let state = try snapshot(.local, items: entries)
+        let choices = current.removals(in: state)
+        #expect(choices.map(\.entry.id) == ["series", "episode"])
+        #expect(choices.map(\.title) == ["从 Row 9 移出整剧", "移出本集的跨端待播"])
+        #expect(choices.allSatisfy { $0.revision == state.revision })
+        let series = try selection(type: "TV")
+        #expect(series.removals(in: state).map(\.entry.id) == ["series"])
+        let offline = try snapshot(.plugin, available: false, items: entries)
+        #expect(current.removals(in: offline).map(\.entry.id) == ["series"])
+        let disabled = try snapshot(.plugin, enabled: false, items: entries)
+        #expect(current.removals(in: disabled).isEmpty)
+    }
+
+    @Test func movieRemovalNeedsAValidEntryAndMatchingTitle() throws {
+        let movie = try selection()
+        let state = try snapshot(.local, items: """
+        {"mode":"local","type":"MOV","title":"午夜来信","entry_id":"","item_id":"library"},
+        {"mode":"local","type":"MOV","title":"其他电影","entry_id":"q","item_id":"other"},
+        {"mode":"plugin","type":"MOV","title":"午夜来信","entry_id":"valid","item_id":"library"}
+        """)
+        #expect(movie.removals(in: state).map(\.entry.id) == ["valid"])
+    }
+
     @Test func onlyOneUnplayedMatchingEpisodeCanBeQueued() throws {
         let current = try selection(type: "TV", episode: 3)
         func row(_ id: String, season: Int = 2, number: Int = 3,

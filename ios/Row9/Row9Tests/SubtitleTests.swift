@@ -618,6 +618,7 @@ struct SubtitleTests {
         store.choose(.replace)
         await store.save(replacing: "first")
         #expect(store.notice?.contains("已替换") == true)
+        #expect(store.addedFile == nil)
         #expect(store.page == .library)
         #expect(store.selected == nil && store.options.isEmpty && store.busy == nil)
     }
@@ -634,6 +635,7 @@ struct SubtitleTests {
         await store.save()
         #expect(store.page == .library && store.selected == nil)
         #expect(store.results.isEmpty && store.options.isEmpty && store.candidate == nil)
+        #expect(store.addedFile == (host == "copy" ? "c.ass" : nil))
         if host == "copy" {
             #expect(store.notice?.contains("c.ass") == true)
             #expect(store.saveIssue == nil)

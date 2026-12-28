@@ -89,16 +89,18 @@ enum TVTab: String, Identifiable, CaseIterable {
 }
 
 struct TVRoute: Hashable {
+    typealias SubtitleUpdate = @MainActor (SubtitleTarget, SubtitleListing) -> Void
+
     enum Screen {
         case topic(String, [TVListFilm])
         case charts
         case detail(CompanionFilm, episode: Int? = nil, filters: ShelfFilters? = nil, origin: InboxItem? = nil)
-        case file(CompanionFilm, FilmHoldings.Version, Int, Int?)
+        case file(CompanionFilm, FilmHoldings.Version, Int, Int?, backdrop: String?, SubtitleUpdate)
         case person(FilmCatalog.Credit, isTV: Bool)
         case activity(Int)
         case versions(VersionEntry)
         case confirm(DownloadPlan, comparison: FilmHoldings.Version?)
-        case subtitles(SubtitleTarget, String, String)
+        case subtitles(SubtitleTarget, String, String, backdrop: String?, SubtitleUpdate)
         case player(TVPlayerTarget)
         case account
     }
@@ -225,15 +227,17 @@ struct TVWorkspace: View {
                     case .charts: TVCharts()
                     case let .detail(film, episode, filters, origin):
                         TVDetail(film: film, episode: episode, filters: filters, origin: origin)
-                    case let .file(film, file, season, episode):
-                        TVFileInspector(film: film, file: file, season: season, episode: episode)
+                    case let .file(film, file, season, episode, backdrop, update):
+                        TVFileInspector(film: film, file: file, season: season, episode: episode,
+                                        backdrop: backdrop, onListing: update)
                     case let .person(credit, isTV):
                         TVFilmography(credit: credit, isTV: isTV)
                     case .activity(let id): TVActivity(target: id)
                     case .versions(let entry): TVVersions(session: session, entry: entry)
                     case .confirm(let plan, let comparison): TVConfirmation(plan: plan, comparison: comparison)
-                    case let .subtitles(target, title, file):
-                        TVSubtitles(session: session, target: target, title: title, file: file)
+                    case let .subtitles(target, title, file, backdrop, update):
+                        TVSubtitles(session: session, target: target, title: title, file: file,
+                                    backdrop: backdrop, onListing: update)
                     case .player(let target): TVPlayer(target: target)
                     case .account:
                         TVSettings(session: session)

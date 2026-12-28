@@ -378,6 +378,14 @@ struct LibraryVersionTarget: Hashable, Identifiable {
 }
 
 struct FilmHoldings: Decodable {
+    struct EpisodeDetail: Decodable {
+        let title, still: String?
+        let runtime_minutes: Int?
+    }
+
+    // Optional on older servers and when the request did not ask for metadata.
+    let episode_details: [String: EpisodeDetail]?
+
     struct Version: Decodable {
         struct Cut: Decodable {
             let name, label: String
@@ -697,7 +705,7 @@ final class FilmTaskStore {
     private(set) var queuePending = false
     private(set) var loading = false
     private(set) var appending = false
-    private var historyFailed = false
+    private(set) var historyFailed = false
     var failed: Bool { historyFailed || queue.error != nil }
     private(set) var checked = false
     private var generation = 0

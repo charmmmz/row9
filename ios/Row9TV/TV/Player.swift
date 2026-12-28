@@ -7,6 +7,7 @@ struct TVPlayerTarget {
     let episode: Int?
     let files: [FilmHoldings.Version]
     let complete: Bool
+    var onChange: (@MainActor (FilmHoldings) -> Void)?
 
     init?(film: CompanionFilm, season: Int, episode: Int?, library: FilmHoldings) {
         guard library.local, ["MOV", "TV"].contains(film.type) else { return nil }
@@ -14,7 +15,7 @@ struct TVPlayerTarget {
             guard (1...999).contains(season) else { return nil }
             if let episode, !(1...9999).contains(episode) { return nil }
         } else if episode != nil { return nil }
-        let files = library.files(episode: episode)
+        let files = film.isTV && episode == nil ? [] : library.files(episode: episode)
         if film.isTV && episode == nil {
             guard !library.storedEpisodes.isEmpty else { return nil }
         } else if files.isEmpty { return nil }
@@ -30,9 +31,21 @@ struct TVPlayerTarget {
         return String(format: "S%02d", season) + (episode.map { String(format: "E%02d", $0) } ?? "")
     }
 
+    var actionTitle: String {
+        files.count > 1 && link(play: false) != nil ? "在 Infuse 选版" : "Infuse 选项"
+    }
+
     var singleFile: LibraryVersionTarget? {
         guard complete, files.count == 1, let file = files.first, !film.isTV || episode != nil else { return nil }
         return LibraryVersionTarget(film: film, file: file, season: season, episode: episode)
+    }
+
+    func matches(_ current: TVPlayerTarget) -> Bool {
+        complete == current.complete && files.count == current.files.count &&
+            zip(files, current.files).allSatisfy { previous, next in
+                previous.item_id == next.item_id && previous.file_key == next.file_key &&
+                    (previous.file_key != nil || previous.displayPath == next.displayPath)
+            }
     }
 
     func link(play: Bool) -> URL? {
@@ -55,9 +68,9 @@ struct TVPlayer: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 62) {
-            TVCover(title: target.film.title, path: target.film.art ?? target.film.image, note: target.label)
+            TVCover(title: target.film.title, path: target.film.art ?? target.film.image, note: target.label, film: target.film)
                 .frame(width: 680)
-            ScrollView {
+            TVPagedScrollView(label: "滚动核对片库版本", inset: 14) {
                 VStack(alignment: .leading, spacing: 30) {
                     TVHeading(title: "在播放器中打开", note: "Infuse")
                     if target.link(play: false) == nil {
@@ -65,9 +78,11 @@ struct TVPlayer: View {
                     } else {
                         Text(explanation).foregroundStyle(Cinema.quiet)
                         Button("打开 Infuse 详情", systemImage: "arrow.up.forward.app") { open(play: false) }
+                            .tvPageButton()
                             .focused($detailFocus).accessibilityIdentifier("player.detail")
                         if target.link(play: true) != nil {
                             Button("开始播放", systemImage: "play.fill") { open(play: true) }
+                                .tvPageButton()
                                 .accessibilityIdentifier("player.play")
                         }
                         if opening { CinemaLoading("正在核对片库") }
@@ -75,17 +90,28 @@ struct TVPlayer: View {
                         Button("没有找到影片？") {
                             message = "请确认 Infuse 已同步这个媒体库，核对片名、年份和季集。只看到资料页可能表示它尚未匹配本片。"
                         }
+                        .tvPageButton()
                     }
                     Button("返回作品详情") { dismiss() }
+                        .tvPageButton()
                     if !target.files.isEmpty {
                         Text("片库版本 · 仅供核对").font(Cinema.heading(34))
-                        ForEach(Array(target.files.enumerated()), id: \.offset) { _, file in
-                            TVFileLabel(file: file)
+                        ForEach(Array(target.files.enumerated()), id: \.offset) { index, file in
+                            HStack(alignment: .top, spacing: 14) {
+                                if target.files.count > 1 {
+                                    Text("\(index + 1)").font(.system(size: 26, weight: .medium)).monospacedDigit()
+                                        .foregroundStyle(Cinema.quiet).frame(minWidth: 34)
+                                        .accessibilityLabel("版本 \(index + 1)")
+                                }
+                                TVFileLabel(file: file, filenameLineLimit: nil)
+                            }
+                            .padding(.trailing, 24)
                         }
                     }
                 }
-                .buttonStyle(TVButton()).padding(14)
+                .buttonStyle(TVButton()).padding(.horizontal, 14)
             }
+            .accessibilityIdentifier("player.versions")
         }
         .padding(.top, 64)
         .onAppear { detailFocus = true }
@@ -100,7 +126,7 @@ struct TVPlayer: View {
 
     private func available(_ url: URL) -> Bool {
         #if DEBUG && targetEnvironment(simulator)
-        if TVFixture.enabled { return false }
+        if TVFixture.enabled { return ProcessInfo.processInfo.environment["ROW9_TV_PLAYER_CHANGE"] != nil }
         #endif
         return UIApplication.shared.canOpenURL(url)
     }
@@ -117,16 +143,19 @@ struct TVPlayer: View {
         Task {
             defer { opening = false }
             do {
-                let library = try await session.api.holdings(target.film, season: target.season)
+                let library = try await session.api.holdings(target.film, season: target.season, metadata: true)
                 guard !Task.isCancelled, nav.path.last?.id == origin, phase == .active,
-                      session.can("我的媒体库"),
-                      let current = TVPlayerTarget(film: target.film, season: target.season,
-                                                   episode: target.episode, library: library),
-                      current.link(play: play) == url,
-                      !play || current.singleFile == target.singleFile else {
+                      session.can("我的媒体库") else { return }
+                guard let current = TVPlayerTarget(film: target.film, season: target.season,
+                                                    episode: target.episode, library: library),
+                      target.matches(current), current.link(play: play) == url else {
+                    target.onChange?(library)
                     message = "片库版本已变化，请返回作品重新选择。"
                     return
                 }
+                #if DEBUG && targetEnvironment(simulator)
+                if TVFixture.enabled { return }
+                #endif
                 let accepted = await UIApplication.shared.open(url)
                 message = accepted ? "已发送打开请求，请在 Infuse 中确认匹配结果。" : "系统未能打开 Infuse，请重试。"
             } catch { message = error.displayMessage }

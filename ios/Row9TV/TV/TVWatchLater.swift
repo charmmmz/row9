@@ -13,6 +13,13 @@ struct TVWatchSelection: Equatable {
         }
     }
 
+    func removals(in snapshot: WatchSnapshot) -> [TVWatchRemoval] {
+        entries(in: snapshot).compactMap { entry in
+            guard snapshot.allows(entry.mode), entry.entry_id.filmText != nil, entry.item_id.filmText != nil else { return nil }
+            return TVWatchRemoval(entry: entry, revision: snapshot.revision)
+        }
+    }
+
     func request(in snapshot: WatchSnapshot, once: WatchMode? = nil) -> WatchRequest? {
         guard let request = snapshot.request(target, once: once),
               !entries(in: snapshot).contains(where: { $0.mode == request.mode }) else { return nil }
@@ -35,7 +42,23 @@ struct TVWatchSelection: Equatable {
     }
 }
 
+struct TVWatchRemoval {
+    let entry: WatchEntry
+    let revision: String
+
+    var title: String {
+        if entry.mode == .local { return entry.type == "TV" ? "从 Row 9 移出整剧" : "从 Row 9 移出电影" }
+        return entry.type == "TV" ? "移出本集的跨端待播" : "移出电影的跨端待播"
+    }
+}
+
 struct TVWatchLater: View {
+    private struct Operation: Equatable {
+        let id = UUID()
+        let removing: Bool
+        var title: String { removing ? "移出中…" : "加入中…" }
+    }
+
     let film: CompanionFilm
     let holdings: FilmHoldings?
     let season: Int
@@ -44,8 +67,10 @@ struct TVWatchLater: View {
     @Environment(CompanionSession.self) private var session
     @Environment(\.scenePhase) private var phase
     @State private var showing = false
-    @State private var operation: UUID?
+    @State private var removal: TVWatchRemoval?
+    @State private var operation: Operation?
     @State private var active: TVWatchSelection?
+    @FocusState private var focused: Bool
 
     private var store: WatchLaterStore { session.watchLater }
     private var selection: TVWatchSelection? {
@@ -68,11 +93,13 @@ struct TVWatchLater: View {
         .onChange(of: selection, initial: true) { _, value in
             active = value
             showing = false
+            removal = nil
             operation = nil
             issue = nil
         }
         .onDisappear {
             active = nil
+            removal = nil
             operation = nil
             showing = false
             issue = nil
@@ -87,6 +114,8 @@ struct TVWatchLater: View {
         let seriesOnly = film.isTV && added && entries.allSatisfy { $0.mode == .local }
         let title = retry ? "重试待播" : seriesOnly ? "整剧已待播" : added ? "已待播" : "加入待播"
         return Button {
+            // Disabling the button during a request sends focus to the first action.
+            guard !busy else { return }
             if retry || snapshot == nil {
                 Task { await refresh(selection.target) }
             } else if !added, let snapshot, let request = selection.request(in: snapshot) {
@@ -96,16 +125,22 @@ struct TVWatchLater: View {
             }
         } label: {
             if busy {
-                Text(operation == nil ? "刷新中…" : "加入中…")
+                Text(operation?.title ?? "刷新中…")
             } else {
-                Label(title, systemImage: retry ? "arrow.clockwise" : added ? "checkmark" : "plus")
+                Label(title, systemImage: retry ? "arrow.clockwise" : added ? "checkmark.circle.fill" : "text.badge.plus")
             }
         }
-        .buttonStyle(TVButton(selected: added))
-        .disabled(busy)
+        .buttonStyle(TVDetailAction(selected: added, inline: true))
+        .focused($focused)
+        // Dismissing the second dialog can reset tvOS focus to the first action.
+        .onChange(of: removal != nil || operation?.removing == true) { _, pending in
+            if !pending, !busy, active == selection { focused = true }
+        }
         .accessibilityIdentifier("detail.watchLater")
-        .accessibilityHint(retry ? "重新读取待播" : added ? "查看待播状态，长按选择本次待播方式" : "按确定使用默认方式，长按选择本次待播方式")
-        .contextMenu { options(selection, snapshot: snapshot) }
+        .accessibilityHint(retry ? "重新读取待播" : added ? "管理待播记录，长按选择本次待播方式" : "按确定使用默认方式，长按选择本次待播方式")
+        .contextMenu {
+            if !busy { options(selection, snapshot: snapshot) }
+        }
         .confirmationDialog(added ? "已加入待播" : "本次待播方式", isPresented: $showing, titleVisibility: .visible) {
             options(selection, snapshot: snapshot)
             Button("取消", role: .cancel) {}
@@ -113,6 +148,15 @@ struct TVWatchLater: View {
             if let snapshot {
                 Text(summary(selection, snapshot: snapshot, entries: entries))
             }
+        }
+        .alert("确认移出待播？", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { request in
+            Button("取消", role: .cancel) {}
+            Button("确认移出", role: .destructive) { remove(request, from: selection) }
+        } message: { request in
+            let episode = request.entry.mode == .plugin && film.isTV ? " " + request.entry.label : ""
+            Text("《\(film.title)》\(episode)\n\(request.title)")
         }
     }
 
@@ -130,6 +174,12 @@ struct TVWatchLater: View {
         Button("刷新待播", systemImage: "arrow.clockwise") {
             Task { await refresh(selection.target) }
         }.accessibilityIdentifier("watchLater.refresh")
+        if let snapshot {
+            ForEach(selection.removals(in: snapshot), id: \.entry.id) { request in
+                Button(request.title, role: .destructive) { removal = request }
+                    .accessibilityIdentifier("watchLater.remove." + request.entry.mode.rawValue)
+            }
+        }
     }
 
     private func summary(_ selection: TVWatchSelection, snapshot: WatchSnapshot, entries: [WatchEntry]) -> String {
@@ -153,9 +203,27 @@ struct TVWatchLater: View {
         issue = store.error
     }
 
+    private func remove(_ request: TVWatchRemoval, from selection: TVWatchSelection) {
+        guard active == selection, session.canWatchLater, operation == nil else { return }
+        let token = Operation(removing: true)
+        operation = token
+        issue = nil
+        Task {
+            defer { if operation == token { operation = nil } }
+            guard operation == token, session.canWatchLater else { return }
+            let removed = await store.remove(request.entry, revision: request.revision)
+            guard operation == token, session.canWatchLater else { return }
+            guard removed, let snapshot = store.snapshot, snapshot.revision == request.revision,
+                  snapshot.allows(request.entry.mode) else {
+                issue = store.error ?? "无法确认移出结果，请刷新待播后重试。"
+                return
+            }
+        }
+    }
+
     private func add(_ request: WatchRequest, to selection: TVWatchSelection) {
         guard active == selection, session.canWatchLater, operation == nil, !store.busy else { return }
-        let token = UUID()
+        let token = Operation(removing: false)
         operation = token
         issue = nil
         Task {

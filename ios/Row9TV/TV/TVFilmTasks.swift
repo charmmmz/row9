@@ -4,13 +4,17 @@ import SwiftUI
 struct TVFilmTasks: View {
     let film: CompanionFilm
     let origin: InboxItem?
+    let season: Int
+    let episode: Int?
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @Environment(\.dismiss) private var dismiss
     @State private var records = FilmTaskStore()
-    private enum Target: Hashable { case item(Int), more, refresh }
+    private enum Target: Hashable { case item(String), more, refresh }
     @FocusState private var focused: Target?
-    @State private var returnTo: Int?
+    @FocusState private var episodeFocus: String?
+    @State private var selected: String?
+    @State private var returnTo: Target?
 
     static func supports(_ film: CompanionFilm, session: CompanionSession) -> Bool {
         scope(for: film, session: session) != nil
@@ -32,8 +36,6 @@ struct TVFilmTasks: View {
     var body: some View {
         if let scope {
             VStack(alignment: .leading, spacing: 20) {
-                // The activity API is title-wide. Never substitute the selected episode for a task's own label.
-                TVHeading(title: "任务记录", note: film.isTV ? "全部季集" : nil)
                 if records.scope == scope && records.checked {
                     rows(scope)
                 } else {
@@ -41,13 +43,17 @@ struct TVFilmTasks: View {
                 }
             }
             .task(id: scope) {
+                if records.scope != scope {
+                    selected = nil
+                    returnTo = nil
+                }
                 if records.scope != scope || !records.checked {
                     await records.load(scope, session: session)
                 }
                 await finishQueue(scope)
             }
             .onAppear {
-                if records.scope == scope, let returnTo { focused = .item(returnTo) }
+                if records.scope == scope, let returnTo { focused = returnTo }
                 returnTo = nil
             }
         }
@@ -64,8 +70,12 @@ struct TVFilmTasks: View {
             let previousCount = records.page.tasks.count
             await records.load(requested, session: session, more: more)
             if more, requested == scope, focused == .more {
-                if let next = records.page.tasks.dropFirst(previousCount).first(where: { matches($0) }) {
-                    focused = .item(next.id)
+                // An older page may only extend a season already on screen.
+                let additions = records.page.tasks.dropFirst(previousCount)
+                if let next = additions.first(where: { matches($0) }).map(TVActivityEntry.record),
+                   let group = sections.groups.first(where: { $0.contains(next.id) }) {
+                    selected = next.id
+                    focused = .item(group.id)
                 } else if records.page.before == nil {
                     focused = .refresh
                 }
@@ -74,35 +84,118 @@ struct TVFilmTasks: View {
         }
     }
 
-    @ViewBuilder private func rows(_ scope: FilmTaskStore.Scope) -> some View {
-        let page = records.page
-        let tasks = page.tasks.filter { matches($0) }
-        let ids = Set(tasks.map(\.id))
-        let transfers = records.transfers.filter { !ids.contains($0.info?.activity ?? 0) }
-        let busy = records.loading || records.queuePending
-        ForEach(tasks) { item in
-            let note = filmLine(item.size, item.client, item.date.timeIntervalSince1970 > 0 ? taskDate(item.date) : nil)
-            task(id: item.id, status: item.statusTitle, episode: item.episode, progress: item.progress,
-                 note: note, formats: item.listFormats)
-        }
-        ForEach(transfers) { row in
+    private var sections: (groups: [TVActivityGroup], notes: [QueueTransfer]) {
+        let tasks = records.page.tasks.filter { matches($0) }
+        var seen = Set(tasks.map(\.id))
+        var entries = tasks.map(TVActivityEntry.record)
+        var notes: [QueueTransfer] = []
+        for row in records.transfers {
             if let id = row.info?.activity, id > 0 {
-                task(id: id, status: row.detailStatus, episode: row.info?.episode, progress: row.progress,
-                     note: filmLine(row.amount, row.queueLabel), formats: row.advertisedFormats(record: nil))
+                if seen.insert(id).inserted { entries.append(.transfer(row)) }
             } else {
-                TVTaskNote(title: row.title, note: filmLine(row.detailStatus, row.amount, row.queueLabel))
+                notes.append(row)
             }
         }
-        if !busy && !records.failed && tasks.isEmpty && transfers.isEmpty && page.history.isEmpty && page.before == nil {
-            Text("这部作品还没有任务记录").foregroundStyle(Cinema.quiet)
+        return (TVActivityGroup.collect(entries, bySeason: film.isTV), notes)
+    }
+
+    private func isCurrent(_ entry: TVActivityEntry) -> Bool {
+        guard film.isTV, let episode, case .record(let item) = entry, let part = item.singleEpisode else { return false }
+        return part.season == season && part.episode == episode
+    }
+
+    private func preview(in group: TVActivityGroup) -> TVActivityEntry {
+        group.members.first { $0.id == selected } ?? group.members.first(where: { isCurrent($0) }) ?? group.first
+    }
+
+    private func returns(_ entry: TVActivityEntry) -> Bool {
+        guard let origin else { return false }
+        return origin.id == entry.taskID && matches(origin)
+    }
+
+    private func open(_ entry: TVActivityEntry, from target: Target? = nil) {
+        guard let scope, scope == records.scope, let id = entry.taskID, id > 0 else { return }
+        if returns(entry) { dismiss() }
+        else {
+            returnTo = target
+            nav.push(.activity(id))
         }
+    }
+
+    private func rows(_ scope: FilmTaskStore.Scope) -> some View {
+        let (list, notes) = sections
+        let current = selected.flatMap { id in list.first { $0.contains(id) } } ?? list.first
+        return HStack(alignment: .top, spacing: 58) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(list) { group in
+                        row(group, active: current?.id == group.id)
+                    }
+                    ForEach(notes) { row in
+                        TVTaskNote(title: row.title, note: filmLine(row.detailStatus, row.tvAmount, row.queueLabel))
+                    }
+                    if list.isEmpty && notes.isEmpty && records.page.history.isEmpty && records.page.before == nil
+                        && !records.loading && !records.queuePending && !records.failed {
+                        Text("这部作品还没有任务记录").foregroundStyle(Cinema.quiet)
+                    }
+                    footer(scope)
+                }.padding(.vertical, 5)
+            }
+            .scrollIndicators(.hidden)
+            .frame(width: current == nil ? nil : 750, height: 371, alignment: .top)
+            .focusSection()
+            if let current {
+                let entry = preview(in: current)
+                TVFilmTaskPreview(group: current, entry: entry, series: film.isTV, current: isCurrent(entry),
+                                  returns: returns(entry), episodeFocus: $episodeFocus,
+                                  open: { open($0) })
+                    .frame(width: 904, alignment: .topLeading)
+                    .focusSection()
+                    .onExitCommand { focused = .item(current.id) }
+            }
+        }
+        .onChange(of: focused) { _, target in
+            if case .item(let id) = target, let group = list.first(where: { $0.id == id }) {
+                selected = preview(in: group).id
+            }
+        }
+        .onChange(of: episodeFocus) { previous, id in
+            guard let id, let current, current.contains(id) else { return }
+            let expected = preview(in: current).id
+            if previous == nil && expected != id { episodeFocus = expected }
+            else { selected = id }
+        }
+    }
+
+    private func row(_ group: TVActivityGroup, active: Bool) -> some View {
+        let entry = preview(in: group)
+        let target = Target.item(group.id)
+        return Button {
+            if group.isSeason { episodeFocus = entry.id }
+            else { open(entry, from: target) }
+        } label: {
+            TVFilmTaskRow(group: group, series: film.isTV, current: isCurrent(entry),
+                          focused: focused == target, selected: active)
+        }
+        .buttonStyle(TVMediaButton())
+        .focused($focused, equals: target)
+        .onMoveCommand { direction in
+            if direction == .right && group.isSeason { episodeFocus = entry.id }
+        }
+        .accessibilityIdentifier("task.\(group.first.taskID ?? 0)")
+    }
+
+    @ViewBuilder private func footer(_ scope: FilmTaskStore.Scope) -> some View {
+        let page = records.page
+        let busy = records.loading || records.queuePending
         HStack(spacing: 22) {
-            if page.before != nil && (!records.failed || records.appending) {
+            let retryPage = records.historyFailed && records.appending
+            if page.before != nil && (!records.historyFailed || records.appending) {
                 Button {
                     reload(scope, more: true)
                 } label: {
                     if busy && records.appending { CinemaLoading("正在加载更多") }
-                    else { Text(records.failed ? "加载失败，重试本页" : "更早的任务") }
+                    else { Text(retryPage ? "加载失败，重试本页" : "更早的任务") }
                 }
                 .focused($focused, equals: .more)
                 .accessibilityIdentifier("task.more")
@@ -112,7 +205,7 @@ struct TVFilmTasks: View {
             } label: {
                 if busy && !records.appending { CinemaLoading("正在核对任务") }
                 else {
-                    Label(records.failed && !records.appending ? "部分记录加载失败，重试" : "刷新",
+                    Label(records.failed && !retryPage ? "部分记录加载失败，重试" : "刷新",
                           systemImage: "arrow.clockwise")
                 }
             }
@@ -129,35 +222,6 @@ struct TVFilmTasks: View {
                 }
             }
         }
-    }
-
-    private func task(id: Int, status: String, episode: String?, progress: Double?,
-                      note: String, formats: FilmFormats?) -> some View {
-        let returns = origin.map { $0.id == id && matches($0) } ?? false
-        return Button {
-            guard let scope, scope == records.scope else { return }
-            if returns { dismiss() }
-            else {
-                returnTo = id
-                nav.push(.activity(id))
-            }
-        } label: {
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(filmLine(episode, status, progress.map { "\(Int($0))%" }))
-                        .font(.system(size: 31, weight: .semibold))
-                    if let formats, !formats.isEmpty { FilmListFormats(formats: formats, detail: true) }
-                    if !note.isEmpty { Text(note).font(.system(size: 25)).foregroundStyle(Cinema.quiet) }
-                }
-                Spacer(minLength: 0)
-                Label(returns ? "返回任务" : "查看任务", systemImage: returns ? "chevron.left" : "chevron.right")
-                    .foregroundStyle(Cinema.accent).fixedSize()
-            }
-            .padding(26)
-        }
-        .buttonStyle(TVButton(tile: true, zoom: false))
-        .focused($focused, equals: .item(id))
-        .accessibilityIdentifier("task.\(id)")
     }
 }
 

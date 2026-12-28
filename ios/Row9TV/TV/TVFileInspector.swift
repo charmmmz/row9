@@ -57,11 +57,15 @@ struct TVFileInspector: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var actionFocus: Bool
     @State private var inspection: Version.Inspection?
-    @State private var returningFrom: SubtitleTarget?
+    private let backdrop: String?
+    private let onListing: TVRoute.SubtitleUpdate
     @State private var updated: (target: SubtitleTarget, tracks: [Version.Subtitle])?
 
-    init(film: CompanionFilm, file: Version, season: Int, episode: Int?) {
+    init(film: CompanionFilm, file: Version, season: Int, episode: Int?,
+         backdrop: String?, onListing: @escaping TVRoute.SubtitleUpdate) {
+        self.backdrop = backdrop
         self.film = film
+        self.onListing = onListing
         model = TVFileInspection(film: film, file: file, season: season, episode: episode)
         episodeLabel = film.isTV ? episode.map { String(format: "S%02dE%02d", season, $0) } : nil
     }
@@ -82,13 +86,14 @@ struct TVFileInspector: View {
                         TVHeading(title: "版本与文件")
                         action
                     }
-                    ScrollView {
+                    TVPagedScrollView(label: "滚动查看文件信息", inset: 8) {
                         VStack(alignment: .leading, spacing: 16) {
                             video
                             audio
                             subtitles
-                        }.padding(.vertical, 8)
+                        }
                     }
+                    .accessibilityIdentifier("inspector.streams")
                     .focusSection()
                 }
             }
@@ -100,7 +105,6 @@ struct TVFileInspector: View {
                 guard !Task.isCancelled, session.can("我的媒体库"), result?.key == probe.key else { return }
                 inspection = result
             }
-            .task(id: model.target) { await refreshSubtitlesOnReturn() }
         } else {
             TVMessage(text: "当前账号无法查看片库文件", action: "返回") { dismiss() }
         }
@@ -109,7 +113,7 @@ struct TVFileInspector: View {
     private var identity: some View {
         VStack(alignment: .leading, spacing: 22) {
             TVCover(title: film.title, path: film.art ?? film.image,
-                    note: filmLine(film.released, episodeLabel), formats: model.formats, height: 425)
+                    note: filmLine(film.released, episodeLabel), formats: model.formats, height: 425, film: film)
             let description = filmLine(file.cut?.label, file.sourceLabel, file.containerLabel, file.size)
             if !description.isEmpty { Text(description).font(.system(size: 31, weight: .medium)) }
             Text(file.file?.filmText ?? "未提供文件名")
@@ -128,8 +132,11 @@ struct TVFileInspector: View {
     @ViewBuilder private var action: some View {
         if session.subtitleManagement, let target = model.target {
             Button("管理字幕", systemImage: "captions.bubble") {
-                returningFrom = target
-                nav.push(.subtitles(target, film.title, file.file?.filmText ?? file.editionSummary))
+                nav.push(.subtitles(target, film.title, file.file?.filmText ?? file.editionSummary,
+                                    backdrop: backdrop, { [updated = $updated, onListing] target, listing in
+                    updated.wrappedValue = (target, listing.tracks.map(\.track))
+                    onListing(target, listing)
+                }))
             }
             .buttonStyle(TVButton()).fixedSize().focused($actionFocus)
             .accessibilityIdentifier("inspector.subtitles")
@@ -137,16 +144,6 @@ struct TVFileInspector: View {
             Button("返回作品", systemImage: "chevron.left") { dismiss() }
                 .buttonStyle(TVButton()).fixedSize().focused($actionFocus)
         }
-    }
-
-    private func refreshSubtitlesOnReturn() async {
-        guard let target = returningFrom, model.target == target, session.subtitleManagement else { return }
-        returningFrom = nil
-        let store = SubtitleStore(session: session, target: target)
-        await store.refresh(quiet: true)
-        guard !Task.isCancelled, session.subtitleManagement, let listing = store.listing,
-              listing.known || !listing.tracks.isEmpty else { return }
-        updated = (target, listing.tracks.map(\.track))
     }
 
     private var video: some View {
@@ -243,7 +240,6 @@ private struct TVStreamRow<Label: View>: View {
     let label: Label
     @AppStorage private var expanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @FocusState private var focused: Bool
 
     init(identifier: String, preference: String? = nil, fields: [FilmHoldings.Version.StreamField] = [],
          original: String? = nil, @ViewBuilder label: () -> Label) {
@@ -274,6 +270,7 @@ private struct TVStreamRow<Label: View>: View {
                     withAnimation(CinemaDisclosure.motion(reduceMotion: reduced)) { expanded.toggle() }
                 } label: { header }
                 .buttonStyle(TVButton(tile: true, zoom: false))
+                .tvPageButton()
                 .accessibilityIdentifier(identifier)
                 .accessibilityValue(expanded ? "已展开" : "已收起")
                 VStack(alignment: .leading, spacing: 14) {
@@ -283,11 +280,10 @@ private struct TVStreamRow<Label: View>: View {
                 .padding(22)
                 .cinemaReveal(expanded)
             } else {
-                let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-                header.font(.system(size: 28, weight: .medium)).background(Cinema.surface, in: shape)
-                    .overlay(shape.strokeBorder(focused ? Cinema.ink : .clear, lineWidth: 5))
+                header.font(.system(size: 28, weight: .medium))
+                    .overlay(alignment: .bottom) { Divider().padding(.horizontal, 28) }
                     .accessibilityElement(children: .combine)
-                    .focusable().focused($focused).accessibilityIdentifier(identifier)
+                    .accessibilityIdentifier(identifier)
             }
         }
     }

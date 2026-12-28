@@ -1,5 +1,43 @@
 import SwiftUI
 
+struct TVEditionSummary {
+    let count: String
+    let title: String
+
+    init?(files: [FilmHoldings.Version]) {
+        guard files.count > 1 else { return nil }
+        count = "\(files.count) 个版本"
+        let formats = files.map { file -> String? in
+            guard let mark = file.formats().resolutionMark else { return nil }
+            return mark == .uhd ? "4K" : mark.label
+        }
+        var seen = Set<String>()
+        let resolutions = formats.compactMap { $0 }.filter { seen.insert($0).inserted }
+        let cuts = files.compactMap { $0.cut?.label.filmText }
+        if resolutions.count == 1, cuts.count == files.count, Set(cuts).count == files.count {
+            title = filmLine(count, cuts.joined(separator: " / "))
+        } else if !resolutions.isEmpty, !formats.contains(nil) {
+            title = filmLine(count, resolutions.joined(separator: " / "))
+        } else {
+            title = count
+        }
+    }
+}
+
+extension FilmEpisodes.Row {
+    func tvState(season: Int, lastAired: FilmCatalog.Aired?) -> (status: String, symbol: String, upcoming: Bool) {
+        if file == nil, transfer == nil, !missing {
+            guard let lastAired, lastAired.season > 0, lastAired.episode > 0 else {
+                return ("播出待定", "questionmark.circle", false)
+            }
+            if (lastAired.season, lastAired.episode) < (season, id) {
+                return ("未播出", "calendar", true)
+            }
+        }
+        return (status, symbol, false)
+    }
+}
+
 extension CompanionFilm {
     func tvCalendarNote(inLibrary: Bool?) -> String? {
         guard let calendarNote, inLibrary == false else { return calendarNote }
@@ -95,14 +133,13 @@ struct TVReleaseFacts {
     }
 }
 
-struct TVDetailFacts: View {
+struct TVDetailRatings: View {
     let film: CompanionFilm
     let catalog: FilmCatalog?
-    let inLibrary: Bool?
+    let server: String?
     @Environment(CompanionSession.self) private var session
     @State private var external: (path: String, values: [HomeMediaRating])?
     @State private var douban: (path: String, value: HomeMediaRating)?
-    @State private var release: (path: String, response: MovieReleaseSchedule.Response)?
 
     var body: some View {
         let request = TVFactRequest(film: film, catalog: catalog, permissions: session.permissions,
@@ -110,15 +147,14 @@ struct TVDetailFacts: View {
         let scores = TVDetailScore.scores(film: film, catalog: catalog,
                                           douban: douban?.path == request.ratings ? douban?.value : nil,
                                           external: external?.path == request.ratings ? external?.values ?? [] : [])
-        let response = release?.path == request.releases ? release?.response : nil
-        VStack(alignment: .leading, spacing: 24) {
-            if let facts = TVReleaseFacts(film: film, region: session.tmdbRegion, response: response, inLibrary: inLibrary) {
-                timeline(facts)
-            }
+        VStack(spacing: 0) {
             if !scores.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .leading), count: 4),
-                          spacing: 16) {
-                    ForEach(scores) { score in badge(score) }
+                ViewThatFits(in: .horizontal) {
+                    scoreLine(scores[...]).fixedSize()
+                    VStack(alignment: .trailing, spacing: 13) {
+                        scoreLine(scores.prefix(4))
+                        if scores.count > 4 { scoreLine(scores.dropFirst(4)) }
+                    }
                 }
             }
         }
@@ -133,6 +169,66 @@ struct TVDetailFacts: View {
                   !Task.isCancelled, let value = reply.ratings.first(where: { $0.visibleSource == "douban" }) else { return }
             douban = (path, value)
         }
+    }
+
+    private struct Ratings: Decodable { let ratings: [HomeMediaRating] }
+
+    private func scoreLine(_ scores: ArraySlice<TVDetailScore>) -> some View {
+        HStack(spacing: 30) {
+            ForEach(scores) { score in
+                HStack(spacing: 11) {
+                    if let asset = score.mark(server: server) {
+                        HomeRatingMark(asset: asset, size: score.id == "imdb" ? 25 : 31)
+                    } else if score.id == "library" {
+                        Image(systemName: "books.vertical.fill")
+                            .font(.system(size: 26, weight: .medium))
+                            .frame(width: 31, height: 31)
+                    } else {
+                        Text(score.label).font(.system(size: 25, weight: .medium)).foregroundStyle(Cinema.quiet)
+                    }
+                    Text(score.value).font(.system(size: 31, weight: .semibold, design: .serif)).monospacedDigit()
+                }
+                .lineLimit(1).minimumScaleFactor(0.78)
+                .contentShape(Rectangle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(score.label) \(score.value)")
+                .accessibilityIdentifier("detail.rating." + score.id)
+            }
+        }
+        .shadow(color: .black.opacity(0.65), radius: 5, y: 1)
+    }
+}
+
+struct TVMovieReleases: View {
+    let film: CompanionFilm
+    let inLibrary: Bool?
+    let visible: Bool
+    @Environment(CompanionSession.self) private var session
+    @State private var release: (path: String, response: MovieReleaseSchedule.Response)?
+
+    var body: some View {
+        let request = TVFactRequest(film: film, catalog: nil, permissions: session.permissions,
+                                    movieReleases: session.movieReleases)
+        let response = release?.path == request.releases ? release?.response : nil
+        VStack(spacing: 0) {
+            if visible, let facts = TVReleaseFacts(film: film, region: session.tmdbRegion,
+                                                   response: response, inLibrary: inLibrary) {
+                HStack(spacing: 44) {
+                    ForEach(CalendarEntry.formats, id: \.self) { name in
+                        let current = facts.phase.name == name
+                        Text(filmLine(name, facts.dates[name] ?? "待定", current ? facts.phase.countdown : nil))
+                            .foregroundStyle(current ? Cinema.accent : Cinema.quiet)
+                            .accessibilityAddTraits(current ? .isSelected : [])
+                            .accessibilityIdentifier("detail.release." + name)
+                    }
+                    Spacer(minLength: 0)
+                    if let status = facts.status { Text(status).foregroundStyle(Cinema.quiet) }
+                }
+                .font(.system(size: 25, weight: .medium)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.top, 20)
+            }
+        }
         .task(id: request.releases) {
             guard let path = request.releases, release?.path != path,
                   let reply: MovieReleaseSchedule.Response = try? await session.api.companion(path),
@@ -140,52 +236,28 @@ struct TVDetailFacts: View {
             release = (path, reply)
         }
     }
+}
 
-    private struct Ratings: Decodable { let ratings: [HomeMediaRating] }
-
-    private func badge(_ score: TVDetailScore) -> some View {
-        HStack(spacing: 10) {
-            if let asset = score.logo {
-                let wordmark = score.id == "imdb"
-                let side: CGFloat = wordmark ? 76 : 34
-                Image(asset).renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: side, height: side)
-                    .frame(width: wordmark ? 64 : 34, height: 34).clipped()
-            } else {
-                Text(score.label).font(.system(size: 24, weight: .medium))
-            }
-            Text(score.value).font(.system(size: 31, weight: .medium)).monospacedDigit()
-        }
-        .lineLimit(1).minimumScaleFactor(0.75).frame(height: 40)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(score.label) \(score.value)")
-        .accessibilityIdentifier("detail.rating." + score.id)
+extension FilmHoldings.EpisodeDetail {
+    var duration: String? {
+        guard let minutes = runtime_minutes, minutes > 0 else { return nil }
+        return "\(minutes) 分钟"
     }
 
-    private func timeline(_ facts: TVReleaseFacts) -> some View {
-        VStack(spacing: 14) {
-            HStack {
-                Text("发行日程").font(.system(size: 28, weight: .semibold))
-                Spacer()
-                Text(filmLine(facts.phase.countdown.map { filmLine(facts.phase.name, $0) }, facts.status))
-                    .font(.system(size: 25)).foregroundStyle(Cinema.quiet)
-            }
-            HStack(spacing: 18) {
-                ForEach(CalendarEntry.formats, id: \.self) { name in
-                    let current = facts.phase.name == name
-                    let date = facts.dates[name] ?? "待定"
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(name).font(.system(size: 24, weight: .medium))
-                        Text(date).font(.system(size: 29, weight: .medium)).monospacedDigit()
-                    }
-                    .foregroundStyle(current ? Cinema.accent : Cinema.quiet)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(current ? .isSelected : [])
-                    .accessibilityIdentifier("detail.release." + name)
-                }
-            }
+    var imagePath: String? { still?.trimmingCharacters(in: .whitespacesAndNewlines).filmText }
+}
+
+extension FilmEpisodes {
+    var tvSummary: String {
+        if let owned, total > 0, owned <= total { return "已入库 \(owned) / \(total) 集" }
+        return filmLine(total > 0 ? "共 \(total) 集" : nil, owned.map { "已入库 \($0) 集" })
+    }
+
+    func hasStills(in library: FilmHoldings?, excluding failed: Set<String>) -> Bool {
+        guard let details = library?.episode_details, !details.isEmpty else { return false }
+        return rows.contains { row in
+            guard row.file != nil, let path = details[String(row.id)]?.imagePath else { return false }
+            return !failed.contains(path)
         }
-        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }

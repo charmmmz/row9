@@ -7,6 +7,63 @@ struct TVFileInspectorTests {
     let key = String(repeating: "a", count: 64)
     let stream = String(repeating: "b", count: 64)
 
+    @Test func readOnlyTracksOnlyPageAcrossLongGapsAndTheTail() {
+        let video = CGRect(x: 0, y: 0, width: 900, height: 100)
+        let audio = CGRect(x: 0, y: 220, width: 900, height: 100)
+        let subtitle = CGRect(x: 0, y: 1120, width: 900, height: 100)
+        #expect(TVPageButtons.pages(height: 800, viewport: 800, buttons: [video, audio]).isEmpty)
+        #expect(TVPageButtons.pages(height: 1220, viewport: 800, buttons: [video, audio, subtitle]) == [320..<920])
+        #expect(TVPageButtons.pages(height: 1260, viewport: 800, buttons: [video, audio]) == [320..<790, 790..<1260])
+        #expect(TVPageButtons.pages(height: 1500, viewport: 800, buttons: []) == [0..<500, 500..<1000, 1000..<1500])
+    }
+
+    @Test func subtitleComparisonKeepsLanguageAndRateEvidence() throws {
+        let pair = try JSONDecoder().decode([SubtitleCandidate].self, from: Data("""
+        [{"candidate":"one","name":"film.srt","language":"英 简 繁 双语","format":"SRT","release":"WEB",
+          "video_rate":"23.976 fps","rate":"","match":false,"filename_match":true},
+         {"candidate":"two","name":"film.ass","language":"","format":"ASS","release":"BD",
+          "video_rate":"23.976 fps","rate":"25 fps","match":true,"rate_mismatch":true}]
+        """.utf8))
+        #expect(pair[0].tvLanguage == "中英双语")
+        #expect(pair[0].tvFormat == "简繁 · SRT")
+        #expect(pair[0].tvSubtitleRate == "文件名匹配 · 帧率待核对")
+        #expect(pair[1].tvLanguage == "语言未知")
+        #expect(pair[1].tvSubtitleRate == "帧率不同 · 25 fps")
+        #expect(pair[1].tvMatchText == "帧率不同 · 视频 23.976 / 字幕 25 fps")
+    }
+
+    @Test func subtitleMatchesKeepFrameRateWarningsAndUnknownsDistinct() throws {
+        func status(video: String?, subtitle: String, matched: Bool, mismatch: Bool? = nil) -> String {
+            SubtitleCandidate(candidate: "1", name: "spring", language: "中文", format: "srt", release: "HD",
+                              rate: subtitle, match: matched, source: nil, video_rate: video,
+                              hash_match: nil, filename_match: nil, rate_mismatch: mismatch).tvMatchText
+        }
+        #expect(status(video: "23.976 fps", subtitle: "25 fps", matched: true, mismatch: true)
+                == "帧率不同 · 视频 23.976 / 字幕 25 fps")
+        #expect(status(video: "25 fps", subtitle: "25 fps", matched: true) == "片源规格相符 · 25 fps")
+        #expect(status(video: nil, subtitle: "25 fps", matched: true) == "片源规格相符 · 帧率待核对 · 字幕 25 fps")
+        #expect(status(video: "", subtitle: "", matched: false) == "帧率待核对")
+        #expect(status(video: nil, subtitle: "25 fps", matched: false, mismatch: true)
+                == "帧率不同 · 字幕 25 fps")
+    }
+
+    @Test func addedSubtitleKeepsAllOtherTracksInOrder() throws {
+        let listing = try JSONDecoder().decode(SubtitleListing.self, from: Data("""
+            {"known":true,"reason":"","tracks":[
+                {"label":"内嵌","external":false,"file":"Spring.1.srt"},
+                {"label":"中文","external":true,"file":"Spring.srt"},
+                {"label":"中文","external":true,"file":"Spring.1.srt","indexed":false},
+                {"label":"英文","external":true,"file":"Spring.en.srt"}
+            ]}
+            """.utf8))
+        let rows = listing.tvRows(addedFile: "Spring.1.srt")
+        #expect(rows.addedID == 2)
+        #expect(rows.tracks.map(\.id) == [2, 0, 1, 3])
+        #expect(listing.tracks.map(\.id) == [0, 1, 2, 3])
+        #expect(listing.tvRows(addedFile: "missing.srt").addedID == nil)
+        #expect(listing.tvRows(addedFile: nil).tracks.map(\.id) == [0, 1, 2, 3])
+    }
+
     private func inspection(_ fields: String, season: Int = 2, episode: Int? = 3) throws -> TVFileInspection {
         let film = try JSONDecoder().decode(CompanionFilm.self, from: Data(
             #"{"key":"TV:19","type":"TV","title":"试映","tmdbid":"19","item_id":"other"}"#.utf8))

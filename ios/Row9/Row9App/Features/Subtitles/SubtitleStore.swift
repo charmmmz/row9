@@ -219,6 +219,11 @@ final class SubtitleStore {
         let sync: SubtitleSync?
     }
     private var saved: Saved?
+    var addedFile: String? {
+        guard let saved, !saved.replaced else { return nil }
+        return saved.file.filmText
+    }
+    var addedSync: SubtitleSync? { addedFile == nil ? nil : saved?.sync }
     var notice: String? {
         guard let saved else { return nil }
         if saved.sync?.state == "failed" {
@@ -244,9 +249,13 @@ final class SubtitleStore {
     var format = ""
     var autoSync = true
 
-    init(session: CompanionSession, target: SubtitleTarget) {
+    private let onListing: (@MainActor (SubtitleTarget, SubtitleListing) -> Void)?
+
+    init(session: CompanionSession, target: SubtitleTarget,
+         onListing: (@MainActor (SubtitleTarget, SubtitleListing) -> Void)? = nil) {
         self.session = session
         self.target = target
+        self.onListing = onListing
     }
 
     var canSearch: Bool {
@@ -295,6 +304,7 @@ final class SubtitleStore {
             let response: SubtitleListing = try await request("list")
             guard stillCurrent() else { return }
             listing = response
+            if response.known || !response.tracks.isEmpty { onListing?(target, response) }
         } catch {
             if stillCurrent() { self.error = error.localizedDescription }
         }
