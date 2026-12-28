@@ -332,6 +332,7 @@ private struct FestivalBackdrop: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var scene: StillImage?
+    @State private var pixels = 0
 
     var body: some View {
         let path = HomeImageURLResolver.resolvedURL(path: item.heroPath, baseURL: baseURL)
@@ -353,8 +354,10 @@ private struct FestivalBackdrop: View {
                            startPoint: .bottom, endPoint: UnitPoint(x: 0.5, y: 0.26))
         }
         .accessibilityHidden(true)
-        .task(id: path, priority: .utility) {
-            let loaded = await artwork.backdrop(path, poster: poster, scale: scale, api: api)
+        .onGeometryChange(for: Int.self) { [scale] proxy in BackdropSize.pixels(proxy.size, scale: scale) } action: { pixels = $0 }
+        .task(id: StillRequest(source: path, pixels: pixels), priority: .utility) {
+            guard pixels > 0 else { return }
+            let loaded = await artwork.backdrop(path, poster: poster, scale: scale, api: api, pixels: pixels)
             guard !Task.isCancelled else { return }
             withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) { scene = loaded }
         }

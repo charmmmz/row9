@@ -514,6 +514,47 @@ struct FilmServerLink: View {
     }
 }
 
+struct BannerPreload<Item: Identifiable>: ViewModifier {
+    let session: CompanionSession
+    let rows: [Item]
+    let selected: Item.ID?
+    let source: (Item) -> CoverSource?
+    @Environment(\.displayScale) private var scale
+    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var phase
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let wide = size == .regular && width >= 680 && !typeSize.isAccessibilitySize
+        let index = rows.firstIndex { $0.id == selected } ?? (wide ? 0 : -1)
+        let next = [index + 1, index + 2, index - 1].compactMap { i in
+            rows.indices.contains(i) ? source(rows[i]) : nil
+        }
+        let active = rows.indices.contains(index) ? source(rows[index]) : nil
+        let box = CGSize(width: wide ? width * 0.56 : width, height: 220)
+        content.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .preloadCovers(phase == .active ? CoverArtwork.neighbours(next, excluding: active) : [],
+                           pixels: BackdropSize.pixels(box, scale: scale), framed: true, session: session)
+    }
+}
+
+struct BannerData {
+    let original: String?
+    let title: String
+    let subtitle: String
+    let kind: String?
+    let linked: Bool
+    let formats: FilmFormats?
+}
+
+extension View {
+    // The disabled button style dims the outgoing image before the fade begins.
+    func coverInteraction(_ enabled: Bool) -> some View {
+        allowsHitTesting(enabled).accessibilityHidden(!enabled)
+    }
+}
+
 struct FilmBanner: View {
     static let inset: CGFloat = 18
     let session: CompanionSession
@@ -524,19 +565,48 @@ struct FilmBanner: View {
     let title: String
     let subtitle: String
     var formats: FilmFormats?
-    var onBackdropFailure: (() -> Void)? = nil
-    var fallbackPoster: String? = nil
-    private var api: NastoolAPIClient { session.api }
-    private var target: FilmLogoTarget? {
-        guard !session.legacy, let film, film.mediaID != nil else { return nil }
-        return FilmLogoTarget(film, library: session.can("我的媒体库"))
+    var stage: CoverStage<BannerData>?
+    @State private var local = CoverStage<BannerData>()
+    @State private var pixels = 0
+    @Environment(\.displayScale) private var scale
+
+    private var source: CoverSource {
+        CoverSource(film: film, path: backdrop, poster: image, session: session)
     }
 
+    var holdingPrevious: Bool {
+        if let previous = stage?.shown { return previous.source.identity != source.identity }
+        return false
+    }
+
+    var body: some View {
+        let data = BannerData(original: original, title: title, subtitle: subtitle,
+                              kind: film?.kind, linked: film != nil, formats: formats)
+        let presentation = stage ?? local
+        let request = CoverRequest(source: source, pixels: pixels, framed: true)
+        let frame = presentation.frame(data, source: request.source)
+        CoverLayers(identity: frame.source.identity) {
+            BannerFace(frame: frame, api: session.api)
+        }
+        .onGeometryChange(for: Int.self) { [scale] in BackdropSize.pixels($0.size, scale: scale) } action: { pixels = $0 }
+        .task(id: request) {
+            guard request.pixels > 0 else { return }
+            await presentation.present(data, request: request, session: session)
+        }
+    }
+}
+
+private struct BannerFace: View {
+    let frame: CoverFrame<BannerData>
+    let api: NastoolAPIClient
+    private var data: BannerData { frame.value }
+    private var showPoster: Bool { frame.source.path == nil || (frame.settled && frame.still == nil) }
+
     @ViewBuilder private var byline: some View {
-        if let kind = film?.kind {
-            FilmByline(kind: kind, metadata: subtitle)
-        } else if !subtitle.isEmpty {
-            Text(subtitle).font(.caption).padding(.top, 3)
+        if let kind = data.kind {
+            FilmByline(kind: kind, metadata: data.subtitle)
+        } else if !data.subtitle.isEmpty {
+            Text(data.subtitle).font(.caption).padding(.top, 3)
         }
     }
 
@@ -544,9 +614,9 @@ struct FilmBanner: View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 5) {
                 Spacer(minLength: 42)
-                TaskBannerTitle(session: session, target: target, original: original, title: title, linked: film != nil)
-                    .id(target)
-                if let formats, !formats.isEmpty {
+                TaskBannerTitle(original: data.original, title: data.title, linked: data.linked,
+                                reserveLogo: frame.source.target != nil, image: frame.logo)
+                if let formats = data.formats, !formats.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 12) {
                             byline
@@ -563,40 +633,34 @@ struct FilmBanner: View {
                 }
             }.foregroundStyle(.white).shadow(color: .black.opacity(0.4), radius: 6)
             Spacer(minLength: 0)
-            if backdrop?.filmText == nil, let image = image?.filmText {
-                HomeAuthenticatedRemoteImage(path: image, baseURL: api.baseURL, api: api, fallbackPath: fallbackPoster)
+            if showPoster, let poster = frame.source.poster {
+                HomeAuthenticatedRemoteImage(path: poster, baseURL: api.baseURL, api: api)
                     .frame(width: 82, height: 123).clipShape(RoundedRectangle(cornerRadius: 7))
             }
         }
-        .padding(Self.inset).frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
+        .padding(FilmBanner.inset).frame(maxWidth: .infinity, minHeight: 220, alignment: .leading)
         .background {
-            HomeAuthenticatedRemoteImage(
-                path: backdrop?.filmText ?? image, baseURL: api.baseURL, api: api,
-                fallbackPath: backdrop?.filmText == nil ? fallbackPoster : image,
-                onPrimaryFailure: backdrop?.filmText == nil ? nil : onBackdropFailure,
-                framing: backdrop?.filmText != nil ? .cover : nil
-            )
-            .blur(radius: backdrop?.filmText == nil ? 18 : 0)
-            .overlay(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
-        }.background(.black).clipped()
+            ZStack {
+                if let still = frame.still {
+                    FramedStill(still, mode: .cover)
+                } else if showPoster, let poster = frame.source.poster {
+                    HomeAuthenticatedRemoteImage(path: poster, baseURL: api.baseURL, api: api).blur(radius: 18)
+                }
+                LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .background(Color.black)
+        .clipped()
     }
 }
 
 // The text reserves the same space through an artwork load, including on a narrow sheet.
 private struct TaskBannerTitle: View {
-    let session: CompanionSession
-    let target: FilmLogoTarget?
     let original: String?
     let title: String
     let linked: Bool
-    @State private var choice: FilmLogoChoice?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var image: UIImage? {
-        // A late result may warm the cache but cannot replace this opening's text.
-        if let choice { return choice.image }
-        return target.flatMap { session.filmLogos.cached($0.key) }
-    }
+    let reserveLogo: Bool
+    let image: UIImage?
 
     @ViewBuilder private var arrow: some View {
         if linked {
@@ -605,7 +669,6 @@ private struct TaskBannerTitle: View {
     }
 
     var body: some View {
-        let image = self.image
         VStack(alignment: .leading, spacing: 5) {
             if let original = original?.filmText, original != title {
                 Text(original).font(.system(.callout, design: .serif).italic()).lineLimit(2)
@@ -615,8 +678,8 @@ private struct TaskBannerTitle: View {
                 arrow
             }
         }
-        .opacity(target == nil || (choice?.ready == true && image == nil) ? 1 : 0)
-        .frame(maxWidth: .infinity, minHeight: target == nil ? nil : 68, alignment: .bottomLeading)
+        .opacity(image == nil ? 1 : 0)
+        .frame(maxWidth: .infinity, minHeight: reserveLogo ? 68 : nil, alignment: .bottomLeading)
         .overlay(alignment: .bottomLeading) {
             if let image {
                 HStack(alignment: .bottom, spacing: 6) {
@@ -624,28 +687,14 @@ private struct TaskBannerTitle: View {
                     arrow
                 }
                 .frame(maxWidth: 320, maxHeight: 80, alignment: .bottomLeading)
-                .transition(.opacity)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isHeader)
-        .task {
-            guard let target, choice?.ready != true else { return }
-            let initial = FilmLogoChoice(key: target.key, cached: session.filmLogos.cached(target.key))
-            choice = initial
-            guard !initial.ready else { return }
-            let result = await session.filmLogos.taskLogo(target, using: session.api)
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { choice?.finish(result) }
-        }
-        .task(id: choice?.deadline) {
-            guard let choice, !choice.ready else { return }
-            do { try await Task.sleep(until: choice.deadline, clock: .continuous) } catch { return }
-            self.choice?.finish(nil)
-        }
     }
 }
+
 
 struct FilmListRow: View {
     let film: CompanionFilm

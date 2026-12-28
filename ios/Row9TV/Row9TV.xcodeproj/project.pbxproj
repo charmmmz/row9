@@ -82,6 +82,7 @@
 		F634522E6C81FDBA8FE36BCA /* TVPairAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9525DBF7F3736676E298F329 /* TVPairAPI.swift */; };
 		F6D44642DFAF82DE40FACBED /* NastoolAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B2085111F1B68B5AAA8281C /* NastoolAPIClient.swift */; };
 		F98DD5E3C54A387F07AB44CD /* TVTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E7F4B1CB009CC8BEE00E0E5 /* TVTests.swift */; };
+		FBC6A140F115A2BE601E838E /* CoverTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA1CC4A92AEC276C702F6363 /* CoverTransition.swift */; };
 		FDB5DB52DB48E04179AD894F /* Subtitles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A12159894CB0F49BF68189 /* Subtitles.swift */; };
 		FE9B5D4804A27D0A9683AAE8 /* TVBrowsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10BB7DFD6A1D2CC3BE4D6949 /* TVBrowsingTests.swift */; };
 /* End PBXBuildFile section */
@@ -165,6 +166,7 @@
 		AB0A499E0C4DFFE894B3025E /* TVAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TVAssets.xcassets; sourceTree = "<group>"; };
 		ACCCF5A59F4B3FDB9D9C520C /* FilmSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmSummary.swift; sourceTree = "<group>"; };
 		B5A299F673B0EB0A2DC0E23B /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
+		BA1CC4A92AEC276C702F6363 /* CoverTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverTransition.swift; sourceTree = "<group>"; };
 		D08223F5B196972132316691 /* Row9TVUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = Row9TVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D46DA7F11DF0DF5BECCD694C /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		DD35ACD4E5CF090246C77999 /* WeeklyFestival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeeklyFestival.swift; sourceTree = "<group>"; };
@@ -285,6 +287,7 @@
 			children = (
 				11A679069A950FE58F05E738 /* ActivityQueue.swift */,
 				6052465069D705A9156D9C0A /* CompanionModels.swift */,
+				BA1CC4A92AEC276C702F6363 /* CoverTransition.swift */,
 				31F04957BCBBA0B4DFD9EF26 /* DownloadReview.swift */,
 				9012B2874370BE98969F7995 /* FilmBrowser.swift */,
 				5B68227EE71EA98D0E9FEB1E /* FilmEpisodes.swift */,
@@ -586,6 +589,7 @@
 				4ED894FE435EE677768CC8F7 /* Cinema.swift in Sources */,
 				D753A4EAC82C557212FB8A7C /* CinemaLineup.swift in Sources */,
 				254BE2C0A445D9BADC0AE49E /* CompanionModels.swift in Sources */,
+				FBC6A140F115A2BE601E838E /* CoverTransition.swift in Sources */,
 				593FDFCF79ADD5E05F7131EC /* Detail.swift in Sources */,
 				09A1969005FD835099F2A8D3 /* DiscoveryCharts.swift in Sources */,
 				9F9CA2BD1C3E051B22D09F51 /* DownloadPlan.swift in Sources */,

@@ -169,7 +169,14 @@ struct TonightDraw: View {
         }
     }
 
+    private struct TicketImage: Equatable {
+        let item: ForYouItem?
+        let pixels: Int
+    }
+
     private func tickets(width: CGFloat) -> some View {
+        let face = width * CinemaTicket.faceFraction
+        let pixels = BackdropSize.pixels(CGSize(width: face, height: face / CinemaTicket.imageRatio), scale: scale)
         let gap: CGFloat = 10
         let cardWidth = max(0, (width - 2 * gap) / 3)
         return ZStack {
@@ -191,8 +198,8 @@ struct TonightDraw: View {
                                          toCenter: CGFloat(1 - place.index) * (cardWidth + gap)))
                     .opacity(seat == nil || seat == place ? 1 : 0)
                     .zIndex(seat == place ? 1 : 0)
-                    .task(id: candidate, priority: .utility) {
-                        if let candidate { await preload(candidate) }
+                    .task(id: TicketImage(item: candidate, pixels: pixels), priority: .utility) {
+                        if let candidate { await preload(candidate, pixels: pixels) }
                     }
                 }
             }
@@ -269,10 +276,10 @@ struct TonightDraw: View {
         }
     }
 
-    private func preload(_ item: ForYouItem) async {
+    private func preload(_ item: ForYouItem, pixels: Int) async {
         let url = HomeImageURLResolver.resolvedURL(path: item.heroPath, baseURL: api.baseURL)
         let poster = HomeImageURLResolver.resolvedURL(path: item.imagePath, baseURL: api.baseURL)
-        guard let scene = await store.artwork.backdrop(url, poster: poster, scale: scale, api: api),
+        guard let scene = await store.artwork.backdrop(url, poster: poster, scale: scale, api: api, pixels: pixels),
               !Task.isCancelled else { return }
         scenes[item] = scene
     }

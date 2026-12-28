@@ -8,6 +8,7 @@ struct TaskRecord: View {
     var parentFilm: CompanionFilm?
     var onOpenFilm: (() -> Void)?
     var showTransfer: (() -> Void)?
+    var coverStage: CoverStage<BannerData>?
     let close: () -> Void
     @State private var presentedFilm: CompanionFilm?
     @State private var update: InboxItem?
@@ -123,10 +124,11 @@ struct TaskRecord: View {
         let film = CompanionFilm(task: item)
         let banner = FilmBanner(
             session: session, film: film, image: item.image, backdrop: item.backdrop,
-            original: item.original_title, title: item.title, subtitle: item.subtitle)
+            original: item.original_title, title: item.title, subtitle: item.subtitle, stage: coverStage)
         if let film {
             let returnsToFilm = parentFilm?.type == film.type && parentFilm?.catalogID == film.catalogID
             Button {
+                guard !banner.holdingPrevious else { return }
                 if returnsToFilm {
                     close()
                 } else {
@@ -137,6 +139,7 @@ struct TaskRecord: View {
                 banner.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .coverInteraction(!banner.holdingPrevious)
             .accessibilityLabel("\(item.title)，\(returnsToFilm ? "返回影片详情" : "查看影片详情")")
             .accessibilityValue(item.subtitle)
             .accessibilityIdentifier("activity.film.\(item.id)")

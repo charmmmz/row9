@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 struct StillResponse: Sendable {
     let data: Data
@@ -31,10 +32,67 @@ final class StillImage: Sendable {
         self.pixels = pixels
         self.region = region
     }
+
+    nonisolated static func decode(_ data: Data, maxPixels: Int) async -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels
+        ] as CFDictionary)
+    }
 }
 
 #if os(iOS) || os(tvOS)
 enum StillMode { case lineup, ticket, cover, detail, portrait }
+
+struct StillRequest: Equatable {
+    let source: URL?
+    let pixels: Int
+}
+
+// Use the size of the actual photo rather than the screen. Bucket the decode
+// width so that resizing a window doesn't start a request for every point.
+enum BackdropSize {
+    static func pixels(_ size: CGSize, scale: CGFloat, mode: StillMode = .cover) -> Int {
+        guard size.width > 0, size.height > 0, scale > 0, mode != .portrait else { return 0 }
+        let width: CGFloat
+        switch mode {
+        case .detail: width = min(size.width, size.height * 16 / 9)
+        case .lineup: width = min(size.width, size.height * 3)
+        default: width = max(size.width, size.height * 16 / 9)
+        }
+        let required = width * scale
+        return [500, 780, 1280, 1600, 1920, 2560].first { CGFloat($0) >= required } ?? 3840
+    }
+
+    // A stored task may still point to a small TMDB image. Keep the server,
+    // file, revision tag and original fallback URL intact.
+    static func sources(_ url: URL, pixels: Int) -> [URL] {
+        guard pixels > 0, url.fragment == nil, url.user == nil, url.password == nil,
+              var proxy = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = proxy.queryItems else { return [url] }
+        if url.path == "/mediaserver/image", pixels > 1600,
+           items.contains(where: { $0.name == "image_type" && $0.value == "Backdrop" }),
+           items.contains(where: { $0.name == "item_id" && $0.value?.isEmpty == false }),
+           items.count == (items.contains(where: { $0.name == "tag" }) ? 3 : 2) {
+            let width = pixels <= 1920 ? 1920 : pixels <= 2560 ? 2560 : 3840
+            return [url.appending(queryItems: [URLQueryItem(name: "size", value: "w\(width)")]), url]
+        }
+        let preview = items.contains { $0.name == "size" && $0.value == "w780" }
+        guard url.path == "/tmdb/image", items.count == (preview ? 2 : 1),
+              let source = items.first(where: { $0.name == "url" })?.value,
+              let match = source.wholeMatch(of: #/(https?://(?:image\.tmdb\.org|media\.themoviedb\.org)/t/p/)(w[0-9]+|original)(/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp|avif))/#)
+        else { return [url] }
+        let width = Int(match.2.dropFirst()) ?? Int.max
+        guard pixels > min(width, preview ? 780 : Int.max) else { return [url] }
+        let size = pixels <= 780 ? "w780" : pixels <= 1280 ? "w1280" : "original"
+        proxy.queryItems = [URLQueryItem(name: "url", value: "\(match.1)\(size)\(match.3)")]
+        guard let preferred = proxy.url else { return [url] }
+        return [preferred, url]
+    }
+}
 
 // Same top-left normalized coordinates and crop constraints as frontend/src/framing.ts.
 struct StillLayout {

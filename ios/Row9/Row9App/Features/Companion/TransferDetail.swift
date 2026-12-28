@@ -144,6 +144,7 @@ struct TransferDetail: View {
     let session: CompanionSession
     let queue: ActivityQueue
     let id: String
+    var coverStage: CoverStage<BannerData>?
     let close: () -> Void
     @State private var record: InboxItem?
     @State private var film: CompanionFilm?
@@ -217,11 +218,12 @@ struct TransferDetail: View {
         let episode = job.info?.episode?.filmText ?? record?.episode
         let cover = FilmBanner(session: session, film: movie, image: job.task.imagePath?.filmText ?? record?.image,
                                backdrop: job.info?.backdrop?.filmText ?? record?.backdrop, original: record?.original_title,
-                               title: job.task.displayTitle, subtitle: filmLine(year, episode), formats: formats)
+                               title: job.task.displayTitle, subtitle: filmLine(year, episode), formats: formats, stage: coverStage)
         return Group {
             if let movie {
-                Button { film = movie } label: { cover.contentShape(Rectangle()) }
-                    .buttonStyle(.plain).accessibilityLabel("\(job.title)，查看影片详情")
+                Button { if !cover.holdingPrevious { film = movie } } label: { cover.contentShape(Rectangle()) }
+                    .buttonStyle(.plain).coverInteraction(!cover.holdingPrevious)
+                    .accessibilityLabel("\(job.title)，查看影片详情")
                     .accessibilityValue(filmLine(movie.kind, year, formats.resolution?.label, formats.range?.label,
                                                  formats.secondaryRange?.label, formats.audio?.label ?? formats.codec, formats.channels))
                     .accessibilityIdentifier("transfer.film.\(job.id)")

@@ -27,6 +27,7 @@ targets:
           - Features/Companion/ActivityQueue.swift
           - Features/Companion/SharedDownloads.swift
           - Features/Companion/CompanionModels.swift
+          - Features/Companion/CoverTransition.swift
           - Features/Companion/DownloadReview.swift
           - Features/Companion/FilmBrowser.swift
           - Features/Companion/FilmFavorites.swift

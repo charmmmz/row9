@@ -785,6 +785,7 @@ final class CompanionSession {
     let watchLater: WatchLaterStore
     let playback: PlaybackStore
     var canViewPlayback: Bool { can("探索") && can("我的媒体库") }
+    let covers = CoverArtwork()
     private(set) var filmLogos = FilmLogoCache()
     private(set) var tmdbPreferences: TMDBPreferences? {
         didSet {

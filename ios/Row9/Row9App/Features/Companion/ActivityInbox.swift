@@ -47,6 +47,7 @@ struct ActivityInbox: View {
     @State private var items: [InboxItem] = []
     @State private var selected: InboxEntry.ID?
     @State private var selectedByCover = false
+    @State private var coverStage = CoverStage<BannerData>()
     @State private var filter = RecentFilter.all
     @State private var term = ""
     @State private var find = false
@@ -209,6 +210,13 @@ struct ActivityInbox: View {
                 content.detailSheet()
             }
         }
+        .modifier(BannerPreload(session: session, rows: entries, selected: selected) { entry in
+            switch entry {
+            case .record(let item): .record(item, session: session)
+            case .transfer(let job): .job(job, session: session)
+            case .file: nil
+            }
+        })
         .task(id: query + [String(session.activityTools), String(session.releaseAlerts)]) {
             page = nil
             releases = []
@@ -278,11 +286,12 @@ struct ActivityInbox: View {
                         selected = entry.id
                     }
                 },
-                showTransfer: linked.map { job in { switchTo(.downloads, job: job) } }
+                showTransfer: linked.map { job in { switchTo(.downloads, job: job) } },
+                coverStage: wide ? coverStage : nil
             ) { selected = nil }
         case .transfer(let task):
             if downloads {
-                TransferDetail(session: session, queue: queue, id: task.id) { selected = nil }
+                TransferDetail(session: session, queue: queue, id: task.id, coverStage: wide ? coverStage : nil) { selected = nil }
             }
         case .file(let file):
             if organize { ReviewFileSheet(file: file, baseURL: session.api.baseURL, embedded: wide) }

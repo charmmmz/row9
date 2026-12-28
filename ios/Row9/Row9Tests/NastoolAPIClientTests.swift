@@ -242,6 +242,53 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testActivityBannerRequestsHDThroughRow9ThenRetriesTheSameLegacyStill() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let hd = expectation(description: "Request high resolution")
+        let fallback = expectation(description: "Retry stored URL")
+        let original = "https://image.tmdb.org/t/p/w500/scene.jpg"
+        let data = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).pngData { _ in }
+        MockURLProtocol.requestHandler = { @Sendable request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "media.example")
+            XCTAssertEqual(url.path, "/tmdb/image")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(query.first { $0.name == "framing" }?.value, "1")
+            let target = query.first { $0.name == "url" }?.value
+            let retry = target == original
+            if retry {
+                fallback.fulfill()
+            } else {
+                XCTAssertEqual(target, "https://image.tmdb.org/t/p/original/scene.jpg")
+                hd.fulfill()
+            }
+            return (try XCTUnwrap(HTTPURLResponse(url: url, statusCode: retry ? 200 : 404, httpVersion: nil,
+                                                  headerFields: ["Content-Type": "image/png"])), retry ? data : Data())
+        }
+        let banner = FilmBanner(session: CompanionSession(api: api), film: nil, image: nil, backdrop: original,
+                                original: nil, title: "Test Film", subtitle: "2013")
+            .frame(width: 791, height: 352)
+            .environment(\.displayScale, 2)
+        window.rootViewController = UIHostingController(rootView: banner)
+        window.isHidden = false
+        let result = await XCTWaiter.fulfillment(of: [hd, fallback], timeout: 4, enforceOrder: true)
+        XCTAssertEqual(result, .completed)
+    }
+
+    @MainActor
     func testTaskBannerPrefersLibraryArtAndFallsBackWithoutReadingEpisodes() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

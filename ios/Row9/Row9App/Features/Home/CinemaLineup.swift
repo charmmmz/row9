@@ -1,4 +1,3 @@
-import ImageIO
 import SwiftUI
 
 extension ForYouItem {
@@ -266,6 +265,7 @@ struct LineupPreviewRow: View {
     @ScaledMetric(relativeTo: .body) private var rowHeight = 66.0
     @State private var poster: CGImage?
     @State private var scene: StillImage?
+    @State private var loadedScene: URL?
 
     var body: some View {
         let paths = item.paths
@@ -314,7 +314,22 @@ struct LineupPreviewRow: View {
                 .padding(.horizontal, 18)
                 .frame(width: width, height: expandedHeight)
                 .background {
+                    let size = CGSize(width: width, height: expandedHeight)
+                    let photo = LineupLayout(size: size, ratio: 16 / 9, region: nil).frame.size
+                    let pixels = active ? BackdropSize.pixels(photo, scale: scale, mode: .lineup) : 0
                     LineupBackdrop(scene: scene, active: active, width: width)
+                        .task(id: StillRequest(source: sceneURL, pixels: pixels), priority: .utility) {
+                            if loadedScene != sceneURL { scene = nil }
+                            guard pixels > 0, let sceneURL else { return }
+                            if case .explore = item {
+                                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                            }
+                            let image = await artwork.backdrop(sceneURL, poster: posterURL, scale: scale,
+                                                               api: api, pixels: pixels)
+                            guard !Task.isCancelled, let image else { return }
+                            scene = image
+                            loadedScene = sceneURL
+                        }
                 }
             }
             .frame(height: expandedHeight)
@@ -339,15 +354,6 @@ struct LineupPreviewRow: View {
             poster = nil
             let image = await artwork.thumbnail(posterURL, size: 100, scale: scale, api: api)
             if !Task.isCancelled { poster = image }
-        }
-        .task(id: sceneURL, priority: .utility) {
-            scene = nil
-            // Avoid decoding every backdrop that crosses the screen during a fast scroll.
-            if case .explore = item {
-                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
-            }
-            let image = await artwork.backdrop(sceneURL, poster: posterURL, scale: scale, api: api)
-            if !Task.isCancelled { scene = image }
         }
     }
 
@@ -461,29 +467,38 @@ final class LineupArtwork {
         images.totalCostLimit = 24 * 1024 * 1024
     }
 
-    func backdrop(_ url: URL?, poster: URL?, scale: CGFloat, api: any AuthenticatedImageAPI) async -> StillImage? {
-        guard let url, url != poster, !Task.isCancelled,
-              let image = await load(Self.previewURL(url), size: 420, scale: scale, api: api, framed: true),
-              image.pixels.width > image.pixels.height else { return nil }
-        return image
+    func backdrop(_ url: URL?, poster: URL?, scale: CGFloat, api: any AuthenticatedImageAPI,
+                  pixels: Int? = nil) async -> StillImage? {
+        guard let url, url != poster else { return nil }
+        // Speculative loads stay small. Visible banners provide their own pixel budget.
+        let budget = pixels ?? min(780, Int(420 * scale))
+        guard budget > 0 else { return nil }
+        let base = budget <= 780 ? Self.previewURL(url) : url
+        for source in BackdropSize.sources(base, pixels: budget) {
+            guard !Task.isCancelled else { return nil }
+            if let image = await load(source, pixels: budget, api: api, framed: true),
+               image.pixels.width > image.pixels.height { return image }
+        }
+        return nil
     }
 
     static func previewURL(_ url: URL) -> URL {
         guard url.path == "/tmdb/image",
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.queryItems?.contains(where: { $0.name == "size" }) != true else { return url }
-        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "size", value: "w780")]
+              let items = parts.queryItems, items.count == 1, items[0].name == "url",
+              let target = items[0].value, !target.contains("?"), !target.contains("#"),
+              target.contains("/t/p/original/") || target.contains("/t/p/w1280/") else { return url }
+        parts.queryItems = items + [URLQueryItem(name: "size", value: "w780")]
         return parts.url ?? url
     }
 
     func thumbnail(_ url: URL?, size: CGFloat, scale: CGFloat, api: any AuthenticatedImageAPI) async -> CGImage? {
-        await load(url, size: size, scale: scale, api: api, framed: false)?.pixels
+        await load(url, pixels: Int(size * scale), api: api, framed: false)?.pixels
     }
 
-    private func load(_ url: URL?, size: CGFloat, scale: CGFloat,
+    private func load(_ url: URL?, pixels: Int,
                       api: any AuthenticatedImageAPI, framed: Bool) async -> StillImage? {
         guard let url, !Task.isCancelled else { return nil }
-        let pixels = Int(size * scale)
         let key = "\(framed):\(pixels):\(url.absoluteString)"
         if let image = images.object(forKey: key as NSString),
            !framed || Date().timeIntervalSince(image.created) < (image.region == nil ? 30 : 300) {
@@ -505,7 +520,7 @@ final class LineupArtwork {
                     else { response = StillResponse(try await api.fetchAuthenticatedImage(from: url)) }
                 } catch { return nil }
                 guard !Task.isCancelled,
-                      let pixels = await Self.decode(response.data, maxPixels: pixels) else { return nil }
+                      let pixels = await StillImage.decode(response.data, maxPixels: pixels) else { return nil }
                 return StillImage(pixels, region: response.region)
             }
             pending[key] = (task, [reader])
@@ -523,16 +538,6 @@ final class LineupArtwork {
     private func release(_ reader: UUID, key: String) {
         guard pending[key]?.readers.remove(reader) != nil, pending[key]?.readers.isEmpty == true else { return }
         pending.removeValue(forKey: key)?.task.cancel()
-    }
-
-    private nonisolated static func decode(_ data: Data, maxPixels: Int) async -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels
-        ] as CFDictionary)
     }
 }
 
@@ -620,7 +625,7 @@ struct ContinueRail: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 HomeAuthenticatedRemoteImage(
                                     path: item.heroPath, baseURL: baseURL, api: api,
-                                    fallbackPath: item.imagePath
+                                    fallbackPath: item.imagePath, isBackdrop: item.heroPath != item.imagePath
                                 )
                                 .frame(width: width, height: width * 9 / 16).clipShape(RoundedRectangle(cornerRadius: 10))
                                 .overlay(alignment: .bottom) {

@@ -70,6 +70,7 @@ struct SharedDownloads<Header: View>: View {
     @State private var history = DownloadHistory()
     @State private var scope = DownloadHistory.Scope.tasks
     @State private var selected: String?
+    @State private var coverStage = CoverStage<BannerData>()
     @Environment(\.scenePhase) private var phase
 
     private var seeding: Bool { tab == .seed }
@@ -128,6 +129,7 @@ struct SharedDownloads<Header: View>: View {
             let content = detail(job, wide: wide)
             if wide { content } else { content.detailSheet() }
         }
+        .modifier(BannerPreload(session: session, rows: jobs, selected: selected) { .job($0, session: session) })
         .task(id: [tab.rawValue, scope.rawValue, String(phase == .active)]) {
             guard phase == .active else { return }
             if seeding && !seeds.loaded { seeds = ActivityQueue(client: client, seeding: true) }
@@ -201,9 +203,10 @@ struct SharedDownloads<Header: View>: View {
 
     @ViewBuilder private func detail(_ job: QueueTransfer, wide: Bool) -> some View {
         if seeding {
-            TransferDetail(session: session, queue: seeds, id: job.id) { selected = nil }
+            TransferDetail(session: session, queue: seeds, id: job.id, coverStage: wide ? coverStage : nil) { selected = nil }
         } else {
-            HistoryDetail(session: session, job: job, opened: !wide || selected == job.id) { selected = nil }
+            HistoryDetail(session: session, job: job, opened: !wide || selected == job.id,
+                          coverStage: wide ? coverStage : nil) { selected = nil }
         }
     }
 }
@@ -212,6 +215,7 @@ private struct HistoryDetail: View {
     let session: CompanionSession
     let job: QueueTransfer
     let opened: Bool
+    let coverStage: CoverStage<BannerData>?
     let close: () -> Void
     @State private var record: InboxItem?
     @State private var film: CompanionFilm?
@@ -219,7 +223,7 @@ private struct HistoryDetail: View {
 
     var body: some View {
         if let record {
-            TaskRecord(session: session, initial: record, backTitle: nil, opened: opened, close: close)
+            TaskRecord(session: session, initial: record, backTitle: nil, opened: opened, coverStage: coverStage, close: close)
         } else if let activity = job.info?.activity {
             Group {
                 if let error {
@@ -234,12 +238,13 @@ private struct HistoryDetail: View {
         } else {
             ScrollView {
                 let movie = job.task.mediaDetailItem.map(CompanionFilm.init(home:))
-                let cover = FilmBanner(session: session, film: movie, image: job.task.imagePath, backdrop: nil,
+                let cover = FilmBanner(session: session, film: movie, image: job.task.imagePath, backdrop: job.info?.backdrop,
                                        original: nil, title: job.title,
-                                       subtitle: filmLine(job.task.year, job.info?.site, job.info?.date))
+                                       subtitle: filmLine(job.task.year, job.info?.site, job.info?.date), stage: coverStage)
                 if let movie, session.can("我的媒体库"), session.can("资源搜索") {
-                    Button { film = movie } label: { cover.contentShape(Rectangle()) }
-                        .buttonStyle(.plain).accessibilityLabel("\(job.title)，查看影片详情")
+                    Button { if !cover.holdingPrevious { film = movie } } label: { cover.contentShape(Rectangle()) }
+                        .buttonStyle(.plain).coverInteraction(!cover.holdingPrevious)
+                        .accessibilityLabel("\(job.title)，查看影片详情")
                 } else {
                     cover
                 }

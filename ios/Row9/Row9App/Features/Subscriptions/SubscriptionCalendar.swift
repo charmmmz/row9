@@ -3,6 +3,7 @@ import EventKitUI
 
 struct SubscriptionCalendar: View {
     let store: SubscriptionsStore
+    var session: CompanionSession? = nil
     let imageBaseURL: URL?
     let entries: [CalendarEntry]
     let snapshot: Bool
@@ -20,6 +21,9 @@ struct SubscriptionCalendar: View {
     @State private var showMore = false
     @State private var showUpdate = false
     @State private var reminder: CalendarEntry?
+    @State private var cover = CoverStage<CalendarEntry>()
+    @State private var pixels = 0
+    @Environment(\.displayScale) private var scale
     @State private var saved: Set<String> = []
     @State private var today = BroadcastDay.calendar.startOfDay(for: .now)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -259,7 +263,10 @@ struct SubscriptionCalendar: View {
                 more(current.dropFirst(6))
             } else {
                 let feature = CalendarEntry.featured(current)
-                if let feature { entry(feature, feature: true) }
+                if let feature {
+                    if let session { featuredCard(feature, session: session) }
+                    else { entry(feature, feature: true) }
+                }
                 ForEach(current.filter { $0.id != feature?.id }) { row in entry(row) }
             }
         } else if !incomplete && (!canFollow || store.errorMessage == nil) {
@@ -300,7 +307,30 @@ struct SubscriptionCalendar: View {
         .disabled(saved.contains(row.id))
     }
 
-    private func entry(_ row: CalendarEntry, feature: Bool = false, dated: Bool = false) -> some View {
+    private func featuredCard(_ row: CalendarEntry, session: CompanionSession) -> some View {
+        let source = CoverSource(path: row.film.art, poster: row.film.image)
+        let request = CoverRequest(source: source, pixels: pixels, framed: false)
+        let frame = cover.frame(row, source: source)
+        let neighbours = [1, -1].compactMap { offset -> CoverSource? in
+            guard let day = BroadcastDay.calendar.date(byAdding: .day, value: offset, to: selection),
+                  let other = CalendarEntry.featured(entries.filter { $0.date == day }) else { return nil }
+            return CoverSource(path: other.film.art, poster: other.film.image)
+        }
+        return CoverLayers(identity: frame.source.identity) {
+            entry(frame.value, feature: true, prepared: frame)
+        }
+        .coverInteraction(frame.source.identity == source.identity)
+        .onGeometryChange(for: Int.self) { [scale] in BackdropSize.pixels($0.size, scale: scale) } action: { pixels = $0 }
+        .task(id: request) {
+            guard pixels > 0 else { return }
+            await cover.present(row, request: request, session: session)
+        }
+        .preloadCovers(scenePhase == .active ? CoverArtwork.neighbours(neighbours, excluding: source) : [],
+                       pixels: pixels, framed: false, session: session)
+    }
+
+    private func entry(_ row: CalendarEntry, feature: Bool = false, dated: Bool = false,
+                       prepared: CoverFrame<CalendarEntry>? = nil) -> some View {
         let content = HStack(spacing: 10) {
             if dated {
                 VStack(spacing: 3) {
@@ -309,7 +339,8 @@ struct SubscriptionCalendar: View {
                     Text("周" + weekday(row.date)).font(.caption).foregroundStyle(Cinema.quiet)
                 }.frame(minWidth: 40)
             }
-            CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, today: today, canOpen: open != nil, upcoming: dated)
+            CalendarTile(row: row, baseURL: imageBaseURL, feature: feature, today: today,
+                         canOpen: open != nil, upcoming: dated, prepared: prepared)
         }
         return HStack(spacing: 2) {
             if let open {
@@ -610,6 +641,7 @@ private struct CalendarTile: View {
     let today: Date
     var canOpen = true
     var upcoming = false
+    var prepared: CoverFrame<CalendarEntry>?
     @ScaledMetric private var height: CGFloat = 164
 
     private var label: some View {
@@ -641,10 +673,20 @@ private struct CalendarTile: View {
                 .foregroundStyle(.white).padding(11)
                 .frame(maxWidth: .infinity, minHeight: height, alignment: .bottomLeading)
                 .background {
-                    HomeRemoteImage(path: row.film.art ?? row.film.image?.nilIfEmpty, baseURL: baseURL)
-                        .background(Color(white: 0.16))
-                        .overlay(LinearGradient(colors: [.clear, .black.opacity(0.12), .black.opacity(0.88), .black.opacity(0.94)],
-                                                startPoint: .top, endPoint: .bottom))
+                    ZStack {
+                        Color(white: 0.16)
+                        if let still = prepared?.still {
+                            GeometryReader { box in
+                                Image(decorative: still.pixels, scale: 1).resizable().scaledToFill()
+                                    .frame(width: box.size.width, height: box.size.height).clipped()
+                            }
+                        } else if prepared == nil || prepared?.settled == true {
+                            HomeRemoteImage(path: prepared == nil ? row.film.art : row.film.image, baseURL: baseURL,
+                                            isBackdrop: prepared == nil)
+                        }
+                        LinearGradient(colors: [.clear, .black.opacity(0.12), .black.opacity(0.88), .black.opacity(0.94)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 11))
             } else {

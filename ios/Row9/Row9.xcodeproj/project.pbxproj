@@ -78,9 +78,11 @@
 		7D0757A04981B96407A6CC29 /* Cinema.swift in Sources */ = {isa = PBXBuildFile; fileRef = A75E0B8FB6931610EBED9744 /* Cinema.swift */; };
 		803EC223412AB3751179DC20 /* WatchLater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FA5BC16551D9ACF3B86517 /* WatchLater.swift */; };
 		81C4500431A7D888AAD99FFD /* VersionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CD6E9D636FA5496C260B5D /* VersionPanel.swift */; };
+		81CEA0ADD66FCF8632C9C5E1 /* CoverTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6FEDD72FAF8E1740B8B590 /* CoverTransitionTests.swift */; };
 		826D5605AC722FCA950A0CE6 /* NastoolAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 284D1A2AF82C8FE4C9FD7319 /* NastoolAPIClient.swift */; };
 		82F4B59A9255964F7779BE83 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D3E3C8DEA8118F4329B1D2 /* NotificationViewController.swift */; };
 		84D7905B2CB030FEC2869413 /* SharedDownloads.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F71FFE245E3EAE10FBBAC2B /* SharedDownloads.swift */; };
+		8571DF752BAE39077E423FC3 /* CoverTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E4A0AF2FD2EAC85B9292F68 /* CoverTransition.swift */; };
 		862490C25F38ACB8F3B9193D /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FBB5E17638BD408024DA421 /* SessionStore.swift */; };
 		8635A58B36E6F24D61EF98C4 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C0E2084A939A84DD65D2DD2D /* Assets.xcassets */; };
 		865B13DF75086CDE57CBAEDB /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3EF8F9D41533FF718D993CA6 /* UserNotifications.framework */; };
@@ -270,6 +272,7 @@
 		78CD6E9D636FA5496C260B5D /* VersionPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionPanel.swift; sourceTree = "<group>"; };
 		78F3AAEDCFE8E42A18ABF42D /* Row9.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Row9.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7AA2CB0998B2554EB1357CFF /* DiscoveryCharts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryCharts.swift; sourceTree = "<group>"; };
+		7D6FEDD72FAF8E1740B8B590 /* CoverTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverTransitionTests.swift; sourceTree = "<group>"; };
 		80C9EC45C047CDAD271C1022 /* CompanionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompanionViews.swift; sourceTree = "<group>"; };
 		8102F7ECCF412D8C612B5ED9 /* FilmTracks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmTracks.swift; sourceTree = "<group>"; };
 		832C4EFE53C01CAE81EE48CC /* Row9.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Row9.entitlements; sourceTree = "<group>"; };
@@ -287,6 +290,7 @@
 		95F5E3425248E5F0761E38CC /* format-metrics.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "format-metrics.json"; sourceTree = "<group>"; };
 		96EC1605D8EDBD3AC0CA4B22 /* DownloadsStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsStoreTests.swift; sourceTree = "<group>"; };
 		9B213FBF12DF9243A65EEFD4 /* Filmography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Filmography.swift; sourceTree = "<group>"; };
+		9E4A0AF2FD2EAC85B9292F68 /* CoverTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverTransition.swift; sourceTree = "<group>"; };
 		A0FF64685EA0CBD0AA585819 /* VersionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VersionStore.swift; sourceTree = "<group>"; };
 		A1F73F6CED4FF55E4198B07F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A2465C289DE98B7AEDD83CE9 /* Row9Tests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = Row9Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -449,6 +453,7 @@
 			isa = PBXGroup;
 			children = (
 				3C954745A3A21E6525384BED /* CompanionTests.swift */,
+				7D6FEDD72FAF8E1740B8B590 /* CoverTransitionTests.swift */,
 				85F4E3C9FFF6AF6A75FCB018 /* DiscoveryChartsTests.swift */,
 				96EC1605D8EDBD3AC0CA4B22 /* DownloadsStoreTests.swift */,
 				FDD15E27DAEABB866D870B1A /* HomeStoreTests.swift */,
@@ -488,6 +493,7 @@
 				0BEDBCA6A1CC3D786153C8C6 /* ActivityQueue.swift */,
 				8989020B76A7375F949E3E94 /* CompanionModels.swift */,
 				80C9EC45C047CDAD271C1022 /* CompanionViews.swift */,
+				9E4A0AF2FD2EAC85B9292F68 /* CoverTransition.swift */,
 				227AE71B683409E7554186BA /* DownloadReview.swift */,
 				AD0F6FF076370C7256C2E6D7 /* FileStreams.swift */,
 				38E78766CDA10CB43EA15424 /* FilmBrowser.swift */,
@@ -930,6 +936,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				49DCEFA10EFDBEB10A16C3B8 /* CompanionTests.swift in Sources */,
+				81CEA0ADD66FCF8632C9C5E1 /* CoverTransitionTests.swift in Sources */,
 				A03D037A2883141046992F9B /* DiscoveryChartsTests.swift in Sources */,
 				A5529F4EB20107A475A99713 /* DownloadsStoreTests.swift in Sources */,
 				488189F4FF398D014DC20664 /* HomeStoreTests.swift in Sources */,
@@ -974,6 +981,7 @@
 				3DCAA5FE2CB2DBFE86522EB5 /* CinemaTicket.swift in Sources */,
 				76D2658ADD942741F9FD8A8C /* CompanionModels.swift in Sources */,
 				CC5D1AE5A92D923D82458C8A /* CompanionViews.swift in Sources */,
+				8571DF752BAE39077E423FC3 /* CoverTransition.swift in Sources */,
 				DD540C4B6F9B5A09A4A7C0BD /* DiscoveryCharts.swift in Sources */,
 				31BA3CE406DCA7B28791BA02 /* DoubanWishView.swift in Sources */,
 				45FA70500BA357EC5EFEC06C /* DownloadActivityAttributes.swift in Sources */,

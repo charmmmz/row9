@@ -557,7 +557,8 @@ private struct HomeFeaturedHero: View {
             HomeAuthenticatedRemoteImage(
                 path: movie.backdropPath ?? movie.posterPath,
                 baseURL: imageBaseURL,
-                api: imageAPI
+                api: imageAPI,
+                fallbackPath: movie.posterPath, isBackdrop: movie.backdropPath != nil
             )
 
             LinearGradient(
@@ -1355,39 +1356,56 @@ struct HomeRemoteImage: View {
     let path: String?
     let baseURL: URL?
     let contentMode: HomeRemoteImageContentMode
+    let isBackdrop: Bool
+    @Environment(\.displayScale) private var scale
 
     init(
         path: String?,
         baseURL: URL?,
-        contentMode: HomeRemoteImageContentMode = .fill
+        contentMode: HomeRemoteImageContentMode = .fill,
+        isBackdrop: Bool = false
     ) {
         self.path = path
         self.baseURL = baseURL
         self.contentMode = contentMode
+        self.isBackdrop = isBackdrop
     }
 
     var body: some View {
         Group {
-            if let url = resolvedURL {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        renderedImage(image)
-                    case .failure:
-                        placeholder
-                    case .empty:
-                        CinemaIndicator()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    @unknown default:
-                        placeholder
+            if let url = resolvedURL, isBackdrop {
+                GeometryReader { box in
+                    let pixels = BackdropSize.pixels(box.size, scale: scale)
+                    let sources = BackdropSize.sources(url, pixels: pixels)
+                    if pixels > 0, let preferred = sources.first, preferred != url {
+                        AsyncImage(url: preferred) { phase in
+                            if case .failure = phase { original(url) }
+                            else { render(phase) }
+                        }
+                    } else if pixels > 0 {
+                        original(url)
                     }
                 }
+            } else if let url = resolvedURL {
+                original(url)
             } else {
                 placeholder
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.secondary.opacity(0.14))
+    }
+
+    private func original(_ url: URL) -> some View {
+        AsyncImage(url: url) { phase in render(phase) }
+    }
+
+    @ViewBuilder private func render(_ phase: AsyncImagePhase) -> some View {
+        switch phase {
+        case .success(let image): renderedImage(image)
+        case .empty: CinemaIndicator().frame(maxWidth: .infinity, maxHeight: .infinity)
+        default: placeholder
+        }
     }
 
     @ViewBuilder
@@ -1453,7 +1471,10 @@ struct HomeAuthenticatedRemoteImage: View {
     var fallbackPath: String? = nil
     var onPrimaryFailure: (() -> Void)? = nil
     var framing: StillMode? = nil
+    var isBackdrop = false
 
+    @Environment(\.displayScale) private var scale
+    @State private var displayed: StillRequest?
     @State private var region: CGRect?
     @State private var image: UIImage?
     @State private var isLoading = false
@@ -1461,8 +1482,11 @@ struct HomeAuthenticatedRemoteImage: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let wide = isBackdrop || (framing != nil && framing != .portrait)
+            let pixels = wide ? BackdropSize.pixels(proxy.size, scale: scale, mode: framing ?? .cover) : 0
+            let request = StillRequest(source: resolvedURL, pixels: pixels)
             Group {
-                if let image {
+                if displayed?.source == request.source, let image {
                     if let framing, framing == .portrait || image.size.width > image.size.height {
                         FramedStill(image: Image(uiImage: image), ratio: image.size.width / image.size.height,
                                     region: region, mode: framing)
@@ -1484,40 +1508,60 @@ struct HomeAuthenticatedRemoteImage: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .clipped()
+            .task(id: request) {
+                if !wide || pixels > 0 { await load(request) }
+            }
         }
         .background(Color.black)
         .clipped()
-        .task(id: resolvedURL) {
+    }
+
+    private func load(_ request: StillRequest) async {
+        if displayed?.source != request.source {
             image = nil
-            didFail = false
-            guard let resolvedURL else {
-                if framing == .portrait { onPrimaryFailure?() }
-                return
+            displayed = nil
+        } else if let displayed, displayed.pixels >= request.pixels { return }
+        didFail = false
+        guard let primary = request.source else {
+            isLoading = false
+            if framing == .portrait { onPrimaryFailure?() }
+            return
+        }
+        isLoading = true
+        defer { if !Task.isCancelled { isLoading = false } }
+        for (index, url) in BackdropSize.sources(primary, pixels: request.pixels).enumerated() {
+            // Don't replace an already decoded still with the small fallback on resize.
+            guard !Task.isCancelled, index == 0 || image == nil else { return }
+            let response: StillResponse?
+            if let framing {
+                response = try? await api.fetchFramedImage(from: url, portrait: framing == .portrait)
+            } else {
+                response = try? await StillResponse(api.fetchAuthenticatedImage(from: url))
             }
-            isLoading = true
-            defer {
-                isLoading = false
+            guard let response, !Task.isCancelled else { continue }
+            let loaded: UIImage?
+            if request.pixels > 0 {
+                loaded = await StillImage.decode(response.data, maxPixels: request.pixels).map { UIImage(cgImage: $0) }
+            } else {
+                loaded = UIImage(data: response.data)
             }
-            let fallback = HomeImageURLResolver.resolvedURL(path: fallbackPath, baseURL: baseURL)
-            for url in [resolvedURL, fallback == resolvedURL ? nil : fallback].compactMap({ $0 }) {
-                if Task.isCancelled { return }
-                let response: StillResponse?
-                if let framing, url == resolvedURL {
-                    response = try? await api.fetchFramedImage(from: url, portrait: framing == .portrait)
-                } else {
-                    response = try? await StillResponse(api.fetchAuthenticatedImage(from: url))
-                }
-                guard let response, let loaded = UIImage(data: response.data) else {
-                    if !Task.isCancelled, url == resolvedURL { onPrimaryFailure?() }
-                    continue
-                }
+            if let loaded {
                 guard !Task.isCancelled else { return }
                 region = response.region
                 image = loaded
+                displayed = request
                 return
             }
-            if !Task.isCancelled { didFail = true }
         }
+        guard !Task.isCancelled, image == nil else { return }
+        onPrimaryFailure?()
+        if let fallback = HomeImageURLResolver.resolvedURL(path: fallbackPath, baseURL: baseURL),
+           fallback != primary, let data = try? await api.fetchAuthenticatedImage(from: fallback),
+           let poster = UIImage(data: data), !Task.isCancelled {
+            region = nil
+            image = poster
+            displayed = request
+        } else if !Task.isCancelled { didFail = true }
     }
 
     private var resolvedURL: URL? {

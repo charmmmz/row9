@@ -337,6 +337,56 @@ final class HomeStoreTests: XCTestCase {
         }
     }
 
+    func testOldActivityBackdropUsesDisplayPixelsAndKeepsTheSameFile() throws {
+        let base = try XCTUnwrap(URL(string: "https://server.invalid:8443"))
+        func art(_ width: String) throws -> URL {
+            try XCTUnwrap(HomeImageURLResolver.resolvedURL(
+                path: "https://image.tmdb.org/t/p/\(width)/sXfN4ir91SfTeoWidIukQWane43.jpg", baseURL: base))
+        }
+        let old = try art("w500")
+        XCTAssertEqual(BackdropSize.sources(old, pixels: 500), [old])
+        XCTAssertEqual(BackdropSize.sources(old, pixels: 780), [try art("w780"), old])
+        let phone = BackdropSize.pixels(CGSize(width: 390, height: 220), scale: 3)
+        XCTAssertEqual(BackdropSize.sources(old, pixels: phone), [try art("w1280"), old])
+        let tablet = BackdropSize.pixels(CGSize(width: 791, height: 352), scale: 2)
+        XCTAssertEqual(BackdropSize.sources(old, pixels: tablet), [try art("original"), old])
+        let preview = LineupArtwork.previewURL(try art("original"))
+        XCTAssertEqual(BackdropSize.sources(preview, pixels: 780), [preview])
+        XCTAssertEqual(BackdropSize.sources(preview, pixels: 1280), [try art("w1280"), preview])
+        XCTAssertEqual(BackdropSize.pixels(CGSize(width: 791, height: 352), scale: 2, mode: .detail), 1280)
+        XCTAssertEqual(BackdropSize.pixels(CGSize(width: 180, height: 180), scale: 3, mode: .portrait), 0)
+        for path in ["/mediaserver/image?item_id=x&image_type=Primary&tag=A",
+                     "/mediaserver/image?item_id=x&image_type=Logo&tag=A",
+                     "/mediaserver/image?item_id=x&image_type=Backdrop&signature=123",
+                     "https://image.tmdb.org/t/p/w500/file.jpg?signed=1",
+                     "https://image.tmdb.org/t/p/w500_and_h200_face/file.jpg",
+                     "https://other.invalid/t/p/w500/file.jpg", "https://image.tmdb.org/t/p/original/file.jpg"] {
+            let url = try XCTUnwrap(HomeImageURLResolver.resolvedURL(path: path, baseURL: base))
+            XCTAssertEqual(BackdropSize.sources(url, pixels: 3840), [url])
+        }
+    }
+
+    func testLargeStillRetriesTheSavedURLAfterAnInvalidHDResponse() async throws {
+        actor Source: AuthenticatedImageAPI {
+            let bytes: Data
+            private(set) var requests: [URL] = []
+            init(_ bytes: Data) { self.bytes = bytes }
+            func fetchAuthenticatedImage(from url: URL) async throws -> Data {
+                requests.append(url)
+                return requests.count == 1 ? Data() : bytes
+            }
+        }
+        let url = try XCTUnwrap(HomeImageURLResolver.resolvedURL(
+            path: "https://image.tmdb.org/t/p/w500/film.jpg", baseURL: URL(string: "https://server.invalid")))
+        let api = Source(UIGraphicsImageRenderer(size: CGSize(width: 32, height: 18)).pngData { _ in })
+        let loaded = await LineupArtwork().backdrop(url, poster: nil, scale: 2, api: api, pixels: 1920)
+        let requests = await api.requests
+        XCTAssertNotNil(loaded)
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests.last, url)
+        XCTAssertTrue(requests.first?.absoluteString.contains("original/film.jpg") == true)
+    }
+
     func testLineupArtworkNeverUsesPortraitAsSceneAndReusesDecodedBackdrop() async throws {
         actor Images: AuthenticatedImageAPI {
             private(set) var requests: [URL] = []

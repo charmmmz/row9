@@ -156,7 +156,7 @@ struct SubscriptionsView: View {
                 .padding(.horizontal, 18)
         }
         if filter == "schedule" || !canFollow {
-            SubscriptionCalendar(store: store, imageBaseURL: imageBaseURL, entries: entries, snapshot: snapshot,
+            SubscriptionCalendar(store: store, session: companion, imageBaseURL: imageBaseURL, entries: entries, snapshot: snapshot,
                                  feed: feed, canFollow: canFollow,
                                  serverDay: feed.flatMap { BroadcastDay.parse($0.today) },
                                  loading: busy, failed: failed || (!snapshot && !onlySubscribed && feed?.partial == true),
