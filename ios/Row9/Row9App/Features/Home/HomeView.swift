@@ -943,28 +943,76 @@ struct HomeDetailRatingBadge: Equatable, Hashable, Identifiable {
     var traktID: String?
 
     var id: String { "\(source)-\(title)" }
-    var isWordmark: Bool { logoAssetName == "rating-imdb" }
 }
+#endif
 
 struct HomeRatingMark: View {
-    let badge: HomeDetailRatingBadge
+    let asset: String?
     let size: CGFloat
 
     var body: some View {
-        if let asset = badge.logoAssetName {
-            // Show just the lettering in the center of the square IMDb mark.
-            let side = badge.isWordmark ? size * 2.3 : size
+        if let asset {
+            // Only the central lettering is visible in the square IMDb artwork.
+            let wordmark = asset == "rating-imdb"
+            let side = wordmark ? size * 2.3 : size
             Image(asset)
                 .renderingMode(.template)
                 .resizable().scaledToFit()
                 .frame(width: side, height: side)
-                .frame(width: badge.isWordmark ? size * 1.9 : size, height: size)
+                .frame(width: wordmark ? size * 1.9 : size, height: size)
                 .clipped()
                 .accessibilityHidden(true)
         }
     }
 }
-#endif
+
+/// Keep the visible ink height consistent despite the different SVG canvases.
+struct DetailRatingFace: View {
+    let value: String
+    let label: String
+    let asset: String?
+
+    #if os(tvOS)
+    private let scale: CGFloat = 1.8
+    private let number = Font.system(size: 40, weight: .semibold, design: .serif)
+    private let caption = Font.system(size: 23, weight: .medium)
+    #else
+    private let scale: CGFloat = 1
+    private let number = Font.system(.title2, design: .serif, weight: .semibold)
+    private let caption = Font.caption2.weight(.medium)
+    #endif
+
+    private var markSize: CGFloat {
+        switch asset {
+        case "rating-douban": 17
+        case "rating-tmdb": 24
+        case "rating-rotten_popcorn": 21
+        case "rating-letterboxd", "rating-myanimelist": 28
+        case "rating-imdb": 16
+        default: 18
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 4 * scale) {
+            Text(value).font(number).monospacedDigit().lineLimit(1).minimumScaleFactor(0.76)
+                .foregroundStyle(Cinema.ink)
+            if let asset {
+                HomeRatingMark(asset: asset, size: markSize * scale)
+                    .frame(height: 18 * scale)
+                    .foregroundStyle(Cinema.mark)
+            } else {
+                Text(label).font(caption).lineLimit(2)
+                    .minimumScaleFactor(0.84).multilineTextAlignment(.center)
+                    .foregroundStyle(Cinema.quiet)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 50 * scale)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) \(value)")
+    }
+}
 
 enum HomeRatingLogo {
     static func assetName(for source: String) -> String? {
@@ -1251,7 +1299,7 @@ struct ExploreScore: View {
     var body: some View {
         if let badge = HomePosterRating.badge(for: item, source: source) {
             HStack(spacing: 4) {
-                HomeRatingMark(badge: badge, size: 14)
+                HomeRatingMark(asset: badge.logoAssetName, size: 14)
                 Text(badge.displayText).monospacedDigit().fontWeight(.medium)
             }.fixedSize().accessibilityElement(children: .ignore).accessibilityLabel(badge.title)
         }
@@ -1267,7 +1315,7 @@ private struct HomeDetailRatingBadgeView: View {
 
     private var content: some View {
         HStack(spacing: 6) {
-            HomeRatingMark(badge: badge, size: 17)
+            HomeRatingMark(asset: badge.logoAssetName, size: 17)
             Text(badge.logoAssetName == nil ? badge.title : badge.displayText)
                 .font(.caption.weight(.bold))
         }

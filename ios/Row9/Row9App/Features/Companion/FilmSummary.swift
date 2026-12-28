@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension FilmCatalog {
+    var detailRuntime: String? {
+        guard let minutes = runtime_minutes, minutes > 0 else { return nil }
+        if minutes < 60 { return "\(minutes) 分钟" }
+        let remainder = minutes % 60
+        return "\(minutes / 60) 小时" + (remainder == 0 ? "" : " \(remainder) 分")
+    }
+}
+
 extension CompanionFilm {
     func logoKey(library: Bool, legacy: Bool) -> String {
         "\(type):\(catalogID ?? id):\(item_id ?? ""):\(library):\(legacy)"
@@ -463,12 +472,7 @@ struct FilmSummary: View {
         return url
     }
 
-    private var runtime: String? {
-        guard let minutes = info?.runtime_minutes, minutes > 0 else { return detail?.runtime }
-        if minutes < 60 { return "\(minutes) 分钟" }
-        let remainder = minutes % 60
-        return "\(minutes / 60) 小时" + (remainder == 0 ? "" : " \(remainder) 分")
-    }
+    private var runtime: String? { info?.detailRuntime ?? detail?.runtime }
 
     private var scores: FilmDetailScores {
         FilmDetailScores(film: film, home: home, vote: online?.vote, douban: doubanRating,

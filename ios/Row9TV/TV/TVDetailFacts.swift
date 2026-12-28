@@ -33,6 +33,15 @@ struct TVDetailScore: Identifiable {
     let id, label, value: String
     var logo: String? { HomeRatingLogo.assetName(for: id) }
 
+    func mark(server: String?) -> String? {
+        guard id == "library" else { return logo }
+        switch server?.filmText?.lowercased() {
+        case "jellyfin": return "jellyfin-logo"
+        case "emby": return "mark-emby"
+        default: return nil
+        }
+    }
+
     private static let order = ["douban", "imdb", "rotten_tomatoes", "tmdb", "rotten_popcorn",
                                 "metacritic", "letterboxd", "rogerebert"]
     private var rank: Int { Self.order.firstIndex(of: id) ?? Self.order.count }
@@ -44,7 +53,7 @@ struct TVDetailScore: Identifiable {
             let text = rating.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let key = rating.visibleSource, !key.isEmpty, !text.isEmpty,
                   text.wholeMatch(of: /0(?:\.0+)?%?/) == nil, seen.insert(key).inserted else { return nil }
-            let label = key == "library" ? "片库" : HomeRatingLogo.displayName(for: key, label: rating.label)
+            let label = key == "library" ? "片库评分" : HomeRatingLogo.displayName(for: key, label: rating.label)
             return Self(id: key, label: label, value: text)
         }
         func vote(_ value: Double?, source: String) -> HomeMediaRating? {

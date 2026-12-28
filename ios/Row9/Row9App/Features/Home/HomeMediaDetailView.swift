@@ -233,42 +233,11 @@ struct DetailRatings: View {
 private struct DetailScore: View {
     let badge: HomeDetailRatingBadge
 
-    // Match the visible height of marks with different canvas padding.
-    private var markSize: CGFloat {
-        switch badge.logoAssetName {
-        case "rating-douban": 17
-        case "rating-tmdb": 24
-        case "rating-rotten_popcorn": 21
-        case "rating-letterboxd", "rating-myanimelist": 28
-        case "rating-imdb": 16
-        default: 18
-        }
-    }
-
     var body: some View {
-        RatingLink(badge: badge) { score }.buttonStyle(.plain)
-    }
-
-    private var score: some View {
-        VStack(spacing: 4) {
-            Text(badge.displayText).font(.system(.title2, design: .serif, weight: .semibold))
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.76)
-                .foregroundStyle(Cinema.ink)
-            if badge.logoAssetName != nil {
-                HomeRatingMark(badge: badge, size: markSize)
-                    .frame(height: 18)
-                    .foregroundStyle(Cinema.mark)
-            } else {
-                Text(badge.label).font(.caption2.weight(.medium)).lineLimit(2)
-                    .minimumScaleFactor(0.84).multilineTextAlignment(.center)
-                    .foregroundStyle(Cinema.quiet)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 50)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(badge.label) \(badge.displayText)")
-        .accessibilityIdentifier("detail.rating.\(badge.source)")
+        RatingLink(badge: badge) {
+            DetailRatingFace(value: badge.displayText, label: badge.label, asset: badge.logoAssetName)
+                .accessibilityIdentifier("detail.rating.\(badge.source)")
+        }.buttonStyle(.plain)
     }
 }
 
