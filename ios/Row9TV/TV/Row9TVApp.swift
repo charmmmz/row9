@@ -99,7 +99,7 @@ struct TVRoute: Hashable {
         case person(FilmCatalog.Credit, isTV: Bool)
         case activity(Int)
         case versions(VersionEntry)
-        case confirm(DownloadPlan, comparison: FilmHoldings.Version?)
+        case confirm(DownloadPlan, TVResourceContext)
         case subtitles(SubtitleTarget, String, String, backdrop: String?, SubtitleUpdate)
         case player(TVPlayerTarget)
         case account
@@ -234,7 +234,7 @@ struct TVWorkspace: View {
                         TVFilmography(credit: credit, isTV: isTV)
                     case .activity(let id): TVActivity(target: id)
                     case .versions(let entry): TVVersions(session: session, entry: entry)
-                    case .confirm(let plan, let comparison): TVConfirmation(plan: plan, comparison: comparison)
+                    case .confirm(let plan, let context): TVConfirmation(plan: plan, context: context)
                     case let .subtitles(target, title, file, backdrop, update):
                         TVSubtitles(session: session, target: target, title: title, file: file,
                                     backdrop: backdrop, onListing: update)

@@ -40,6 +40,9 @@ struct DownloadPreview: Decodable {
     }
     let reference: String
     let task: DownloadReceipt?
+    let title, episode, backdrop: String?
+    private let year: FilmString?
+    var released: String? { year?.value }
     let size: Int64
     let profiles: [Profile]?
     let disks: [Disk]?
@@ -81,13 +84,15 @@ struct ReceiptResponse: Decodable { let task: DownloadReceipt? }
 @Observable @MainActor
 final class DownloadPlan {
     enum Step { case preview, pending, task }
+    enum Operation { case review, submit, verify, control }
     let session: CompanionSession
     let searchID: String
     let option: ReleaseOption
     private(set) var preview: DownloadPreview?
     private(set) var receipt: DownloadReceipt?
     private(set) var uncertain = false
-    private(set) var busy = false
+    private(set) var operation: Operation?
+    var busy: Bool { operation != nil }
     private(set) var error: String?
     private var refreshing = false
     private var generation = 0
@@ -108,8 +113,8 @@ final class DownloadPlan {
             error = "没有下载权限"
             return
         }
-        busy = true
-        defer { busy = false }
+        operation = .review
+        defer { operation = nil }
         error = nil
         let fields = identity.merging(preview?.options(changing: key, to: value) ?? [:]) { first, _ in first }
         do {
@@ -125,8 +130,8 @@ final class DownloadPlan {
 
     func submit() async {
         guard canSubmit, let preview, let ticket = preview.ticket else { return }
-        busy = true
-        defer { busy = false }
+        operation = .submit
+        defer { operation = nil }
         var fields = identity.merging(preview.options()) { first, _ in first }
         fields["ticket"] = ticket
         do {
@@ -159,13 +164,15 @@ final class DownloadPlan {
     }
 
     func verify(quiet: Bool = false) async {
-        guard !busy, !refreshing, let reference = preview?.reference else { return }
-        if !quiet { busy = true }
+        guard !busy, let reference = preview?.reference else { return }
+        // A manual check can show progress for the monitor's in-flight request.
+        if !quiet { operation = .verify }
+        guard !refreshing else { return }
         refreshing = true
         let current = generation
         defer {
             refreshing = false
-            if !quiet { busy = false }
+            if operation == .verify { operation = nil }
         }
         do {
             let reply: ReceiptResponse = try await session.api.companion(
@@ -185,17 +192,17 @@ final class DownloadPlan {
     func control() async {
         guard !busy, let receipt, let op = receipt.control, step == .task else { return }
         generation += 1
-        busy = true
+        operation = .control
         do {
             let _: CompanionReply = try await session.api.companion(
                 "activity/action",
                 body: [
                     "operation": op, "id": receipt.id, "revision": receipt.revision,
                 ])
-            busy = false
+            operation = nil
             await verify()
         } catch {
-            busy = false
+            operation = nil
             self.error = error.localizedDescription
         }
     }

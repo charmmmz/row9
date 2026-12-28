@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-private struct FilmString: Decodable {
+struct FilmString: Decodable {
     let value: String
     init(_ value: String) { self.value = value }
 
