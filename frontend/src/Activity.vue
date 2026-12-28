@@ -41,6 +41,7 @@ import {
   type Tab,
 } from './activity'
 import ActivityDetail from './ActivityDetail.vue'
+import { useCoverPreload } from './useCoverPreload'
 import InlineReveal from './InlineReveal.vue'
 import { shortDay } from './following'
 import FileReview from './FileReview.vue'
@@ -169,6 +170,7 @@ const rows = computed(() => {
   const weight = (row: Activity) => (deferred.value.includes(row.id) ? 2 : row.review ? 0 : 1)
   return unique.sort((a, b) => weight(a) - weight(b))
 })
+const { root: feed, intent, cancel: cancelIntent } = useCoverPreload(() => rows.value)
 const current = computed(() => {
   const target = Number(route.query.task) || selected.value?.id || Number(route.query.focus)
   return (
@@ -304,6 +306,7 @@ async function acted(item: Activity) {
   await refresh()
 }
 function select(item: Activity) {
+  cancelIntent()
   finished.value = false
   last.value = undefined
   deferred.value = deferred.value.filter((id) => id !== item.id)
@@ -417,6 +420,7 @@ const reviewed = computed(() =>
     </template>
     <div
       v-else
+      ref="feed"
       class="feed"
       :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping,
         'list-only': (issueTab || releases.length) && !current && !finished && !wrapping }"
@@ -559,6 +563,8 @@ const reviewed = computed(() =>
             class="entry-row"
             :class="{ unread: item.unread, chosen: !finished && current?.id === item.id }"
             :aria-pressed="!finished && current?.id === item.id"
+            @pointerenter="current?.id !== item.id && intent(item)"
+            @pointerleave="cancelIntent"
             @click="select(item)"
             @keydown.up.prevent="move($event, item)"
             @keydown.down.prevent="move($event, item)"
@@ -672,8 +678,7 @@ const reviewed = computed(() =>
         />
       </div>
       <ActivityDetail
-        v-else-if="current && !current.review"
-        :key="current.id"
+        v-else-if="current && !current.review && (!mobile || phoneDetail)"
         :item="current"
         :marking="marking"
         :refresh="acted"

@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import ActivityFormats from './ActivityFormats.vue'
+import BackdropImage from './BackdropImage.vue'
+import CoverSwap from './CoverSwap.vue'
+import { coverIdentity } from './coverImages'
 import { computed, ref, watch } from 'vue'
 import {
   ArrowLeft,
@@ -30,7 +33,7 @@ const props = defineProps<{ item: Activity; marking: boolean; refresh: (item: Ac
 defineEmits<{ mark: [operation: string]; back: []; details: [film: Film] }>()
 const film = computed(() => activityFilm(props.item))
 const pane = ref<'log' | 'files' | 'review'>('log')
-const failed = ref(false)
+const failed = ref('')
 const pending = ref(false)
 const message = ref('')
 const error = ref('')
@@ -42,7 +45,7 @@ const canHandleMissing = computed(() =>
   stage.value === 'missing' && props.item.canHandleMissing && allowed('下载管理'),
 )
 const indexedAt = computed(() => props.item.events.find((event) => event.kind === 'indexed')?.time ?? props.item.events[0].time)
-const picture = computed(() => !failed.value && imageUrl(props.item.backdrop))
+const picture = computed(() => imageUrl(props.item.backdrop))
 const action = computed(() => {
   if (allowed('下载管理')) {
     if (stage.value === 'running' || stage.value === 'queued') return 'pause'
@@ -74,13 +77,20 @@ const info = computed(() => {
     return Date.now() / 1000 - live.at > 60 ? '等待下载器更新' : volume(live.speed) + '/s'
   return f.events[0].detail || origin.value
 })
-const spec = computed(() =>
-  [props.item.episode || props.item.year, props.item.size].filter(
-    Boolean,
-  ),
-)
+const cover = computed(() => ({
+  film: film.value, title: props.item.title, original: props.item.original_title, image: props.item.image,
+  unread: props.item.unread, markLabel: markLabel.value,
+  picture: failed.value === picture.value ? '' : picture.value,
+  spec: [props.item.episode || props.item.year, props.item.size].filter(Boolean).join(' · '),
+}))
+let selection = 0
+watch(() => props.item.id, () => {
+  selection++
+  pending.value = false
+  failed.value = ''
+})
 watch(
-  () => props.item.revision,
+  [() => props.item.id, () => props.item.revision],
   () => {
     pane.value = 'log'
     kind.value = props.item.type
@@ -94,28 +104,33 @@ async function send(operation: string) {
   pending.value = true
   error.value = message.value = ''
   const item = props.item
+  const token = selection
   try {
+    let result = ''
     if (operation === 'identify') {
       await request('activity/identify', undefined, {
         id: item.id, revision: item.revision, type: kind.value, tmdbid: tmdbid.value,
       })
-      message.value = '已关联影片资料'
+      result = '已关联影片资料'
     } else {
       await request('activity/action', undefined, { operation, id: item.id, revision: item.revision })
-      if (operation === 'sync') message.value = '已请求同步，等待媒体服务器确认'
-      else if (operation === 'keep') message.value = '已保留两个版本'
-      else if (operation !== 'handle-missing') message.value = '已提交，等待状态更新'
+      if (operation === 'sync') result = '已请求同步，等待媒体服务器确认'
+      else if (operation === 'keep') result = '已保留两个版本'
+      else if (operation !== 'handle-missing') result = '已提交，等待状态更新'
     }
-    pane.value = 'log'
+    if (token === selection) {
+      message.value = result
+      pane.value = 'log'
+    }
   } catch (e) {
-    error.value = (e as Error).message
+    if (token === selection) error.value = (e as Error).message
   }
   try {
     await props.refresh(item)
   } catch {
-    error.value = '状态刷新失败，请稍后核对'
+    if (token === selection) error.value = '状态刷新失败，请稍后核对'
   } finally {
-    pending.value = false
+    if (token === selection) pending.value = false
   }
 }
 </script>
@@ -131,42 +146,46 @@ async function send(operation: string) {
         <MailOpen v-if="item.unread" /><Mail v-else />
       </button>
     </div>
-    <div class="picture" :class="{ soft: !picture }">
-      <img v-if="picture" :src="picture" alt="" @error="failed = true" class="backdrop" />
-      <template v-else>
-        <Poster class="blur" :src="item.image" />
-        <Poster class="art-print" :src="item.image" />
-      </template>
-      <div class="caption">
-        <em v-if="!film && item.original_title && item.original_title !== item.title">{{ item.original_title }}</em>
-        <h2>
-          <button
-            v-if="film"
-            type="button"
-            class="film-link"
-            aria-haspopup="dialog"
-            :aria-label="item.title + ' 影片详情'"
-            @click="$emit('details', film)"
-          >
-            <TaskHeading :key="film.type + ':' + film.tmdbid" :film="film" />
-            <ArrowUpRight aria-hidden="true" />
-          </button>
-          <template v-else>{{ item.title }}</template>
-        </h2>
-        <div class="film-spec">
-          <span>{{ spec.join(' · ') }}</span>
+    <CoverSwap :identity="coverIdentity(item)" :card="cover" :wait-image="!!cover.picture" :wait-title="!!film"
+      v-slot="{ card, switching, stalled, imageReady, titleReady }">
+      <div class="picture" :class="{ soft: !card.picture }">
+        <BackdropImage v-if="card.picture" :src="card.picture" priority class="backdrop" @load="imageReady"
+          @error="if (picture === card.picture) failed = card.picture; imageReady()" />
+        <template v-if="!card.picture || stalled">
+          <Poster class="blur" :src="card.image" />
+          <Poster v-if="!card.picture" class="art-print" :src="card.image" />
+        </template>
+        <div class="caption">
+          <em v-if="!card.film && card.original && card.original !== card.title">{{ card.original }}</em>
+          <h2>
+            <button
+              v-if="card.film"
+              type="button"
+              class="film-link"
+              aria-haspopup="dialog"
+              :aria-label="card.title + ' 影片详情'"
+              @click="$emit('details', card.film)"
+            >
+              <TaskHeading :film="card.film" :switching="switching" @ready="titleReady" />
+              <ArrowUpRight aria-hidden="true" />
+            </button>
+            <template v-else>{{ card.title }}</template>
+          </h2>
+          <div class="film-spec">
+            <span>{{ card.spec }}</span>
+          </div>
         </div>
+        <button
+          class="mail"
+          :aria-label="card.markLabel"
+          :title="card.markLabel"
+          :disabled="marking"
+          @click="$emit('mark', card.unread ? 'read' : 'unread')"
+        >
+          <MailOpen v-if="card.unread" /><Mail v-else />
+        </button>
       </div>
-      <button
-        class="mail"
-        :aria-label="markLabel"
-        :title="markLabel"
-        :disabled="marking"
-        @click="$emit('mark', item.unread ? 'read' : 'unread')"
-      >
-        <MailOpen v-if="item.unread" /><Mail v-else />
-      </button>
-    </div>
+    </CoverSwap>
     <div class="headline">
       <div>
         <div class="now" :class="status[stage][2]">
@@ -230,7 +249,7 @@ async function send(operation: string) {
     </form>
     <p class="error" role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
-    <section v-if="pane === 'log'">
+    <section v-if="pane === 'log'" :key="item.id">
       <div class="subhead">
         <h3>任务记录</h3>
         <small>{{ origin }} · {{ day(item.events[0].time) }}</small>

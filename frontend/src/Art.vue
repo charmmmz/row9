@@ -5,7 +5,8 @@ import type { Film } from './api'
 import { backdrop, cachedLibraryBackdrop } from './artwork'
 import Poster from './Poster.vue'
 
-const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean; detail?: boolean }>()
+const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean; detail?: boolean; standby?: boolean }>()
+const emit = defineEmits<{ settled: [] }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
 // A refresh can finish before image.decode(). Only the opening revision skips the fade.
@@ -23,19 +24,20 @@ const source = computed<string>((previous) => {
 function onError() {
   failed.value.add(source.value)
   ready.value = false
+  if (!source.value) emit('settled')
 }
 </script>
 <template>
   <div class="scene" aria-hidden="true">
     <div class="orbit-lines"></div>
-    <div class="print" v-if="!source && !checking"><Poster :src="library?.image || item.image" :fallback="fallback?.image" /></div>
+    <div class="print" v-if="(!source && !checking) || standby"><Poster :src="library?.image || item.image" :fallback="fallback?.image" /></div>
     <FramedStill
-      v-else-if="source"
+      v-if="source"
       class="shot"
       :class="{ ready, cached: source === cached }"
       :src="source"
       :mode="detail ? 'detail' : 'cover'"
-      @load="ready = true"
+      @load="ready = true; emit('settled')"
       @error="onError"
     />
   </div>

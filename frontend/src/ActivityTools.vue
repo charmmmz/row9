@@ -51,6 +51,9 @@ import QueueTransfer from './QueueTransfer.vue'
 import QueueDialog from './QueueDialog.vue'
 import Notice from './Notice.vue'
 import Art from './Art.vue'
+import CoverSwap from './CoverSwap.vue'
+import { coverIdentity } from './coverImages'
+import { useCoverPreload } from './useCoverPreload'
 import TaskHeading from './TaskHeading.vue'
 import FilmListFormats from './FilmListFormats.vue'
 defineProps<{ extraIssues: number }>()
@@ -175,6 +178,7 @@ const archived = computed(() => tab.value === 'history')
 const readOnly = computed(() => data.value && 'read_only' in data.value && data.value.read_only === true)
 const sortable = computed(() => !archived.value && !readOnly.value)
 const filtered = computed(() => (sortable.value ? sortJobs(matches.value, order.value) : matches.value))
+const { root: queuePageRoot, intent, cancel: cancelIntent } = useCoverPreload(() => filtered.value, true)
 const linkedAt = computed(() =>
   !archived.value && route.query.id === picked.value ? String(route.query.added || '') : '',
 )
@@ -216,6 +220,10 @@ watch(
 const onPhone = computed(() => !!picked.value && current.value?.id === picked.value)
 const formats = computed(() => current.value && queueFormats(current.value))
 const film = computed(() => current.value && allowed('资源搜索') ? activityFilm(current.value) : undefined)
+const cover = computed(() => current.value && ({
+  work: { ...current.value, key: current.value.id, title: jobTitle(current.value) },
+  film: film.value, formats: formats.value,
+}))
 const log = useQuery({
   queryKey: computed(() => ['activity', 'queue-events', current.value?.activity] as const),
   queryFn: ({ signal, queryKey }) => request<Records>('activity?item=' + queryKey[2], signal),
@@ -229,6 +237,8 @@ const focusKey = computed(() => {
   const job = current.value
   return job && !archived.value ? job.identity || job.client + ':' + job.id : ''
 })
+const detail = ref<HTMLElement>()
+watch(() => focusKey.value || current.value?.id, () => { if (detail.value) detail.value.scrollTop = 0 })
 let interrupted = false
 watch(
   [focusKey, dataUpdatedAt, errorUpdatedAt],
@@ -282,6 +292,7 @@ function schedule(job: Job, op: ScheduleAction) {
   void control(job, op)
 }
 function select(job: Job) {
+  cancelIntent()
   picked.value = job.id
   router.replace({
     path: '/downloads',
@@ -324,7 +335,7 @@ async function removed() {
 }
 </script>
 <template>
-  <div class="dq-page" :class="{ detail: onPhone }" @keydown.esc="backToList">
+  <div ref="queuePageRoot" class="dq-page" :class="{ detail: onPhone }" @keydown.esc="backToList">
     <section class="dq-left">
       <div class="dq-line">
         <h1>下载管理</h1>
@@ -454,6 +465,9 @@ async function removed() {
           :key="t.id"
           :item="t"
           :selected="current?.id === t.id"
+          :data-entry="t.id"
+          @pointerenter="current?.id !== t.id && intent(t)"
+          @pointerleave="cancelIntent"
           @pick="select(t)"
           @keydown.up.prevent="move($event, n)"
           @keydown.down.prevent="move($event, n)"
@@ -490,27 +504,30 @@ async function removed() {
         >
       </div>
     </section>
-    <section class="dq-detail" v-if="current" :key="focusKey || current.id">
+    <section class="dq-detail" v-if="current" ref="detail">
       <button class="dq-back link" @click="backToList"><ChevronLeft />返回列表</button>
       <p v-if="message" class="dq-mobile-message" role="status">{{ message }}</p>
-      <div class="dq-hero">
-        <Art :key="current.id" :item="{ ...current, key: current.id, title: jobTitle(current) }" />
-        <div>
-          <h2>
-            <button v-if="film" type="button" aria-haspopup="dialog"
-              :aria-label="film.title + ' 影片详情'" @click="emit('details', film)">
-              <TaskHeading :key="film.type + ':' + film.tmdbid" :film="film" />
-              <ArrowUpRight aria-hidden="true" />
-            </button>
-            <template v-else>{{ jobTitle(current) }}</template>
-          </h2>
-          <div v-if="current.type || current.year || current.episode || formats" class="dq-marks">
-            <em v-if="current.type">{{ current.type === 'TV' ? '剧集' : '电影' }}</em>
-            <span v-if="current.year || current.episode">{{ [current.year, current.episode].filter(Boolean).join(' · ') }}</span>
-            <FilmListFormats :formats="formats" />
+      <CoverSwap v-if="cover" :identity="coverIdentity(current)" :card="cover" :wait-image="!!current.backdrop"
+        :wait-title="!!film" v-slot="{ card, switching, stalled, imageReady, titleReady }">
+        <div class="dq-hero">
+          <Art :item="card.work" :standby="stalled" @settled="imageReady" />
+          <div>
+            <h2>
+              <button v-if="card.film" type="button" aria-haspopup="dialog"
+                :aria-label="card.film.title + ' 影片详情'" @click="emit('details', card.film)">
+                <TaskHeading :film="card.film" :switching="switching" @ready="titleReady" />
+                <ArrowUpRight aria-hidden="true" />
+              </button>
+              <template v-else>{{ card.work.title }}</template>
+            </h2>
+            <div v-if="card.work.type || card.work.year || card.work.episode || card.formats" class="dq-marks">
+              <em v-if="card.work.type">{{ card.work.type === 'TV' ? '剧集' : '电影' }}</em>
+              <span v-if="card.work.year || card.work.episode">{{ [card.work.year, card.work.episode].filter(Boolean).join(' · ') }}</span>
+              <FilmListFormats :formats="card.formats" />
+            </div>
           </div>
         </div>
-      </div>
+      </CoverSwap>
       <template v-if="archived">
         <div class="dq-line">
           <h2>{{ current.activity ? '任务记录' : '提交记录' }}</h2>
@@ -547,6 +564,7 @@ async function removed() {
       </template>
       <QueueTransfer
         v-else
+        :key="focusKey || current.id"
         :job="current"
         :record="record"
         :chart="chart"

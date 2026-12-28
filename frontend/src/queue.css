@@ -22,9 +22,10 @@
     scrollbar-color: var(--line) transparent;
   }
 }
-.dq-detail > .dq-hero + .dq-line {
+.dq-detail > .cover-stage + .dq-line {
   margin-top: 18px;
 }
+.dq-hero .shot { transition: none }
 .dq-page h1 {
   font-size: 34px;
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import FilmListFormats from './FilmListFormats.vue'
+import BackdropImage from './BackdropImage.vue'
 import { editionFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
 import { computed, nextTick, ref } from 'vue'
@@ -190,12 +191,13 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
 <template>
   <template v-if="pane === 'main'">
     <div class="f-hero" :class="{ cover: tv }">
-      <img
-        v-if="art"
+      <BackdropImage
+        v-if="art && !tv && meta.data.value?.backdrop"
+        :key="art"
         :src="art"
-        alt=""
         @error="($event.target as HTMLImageElement).style.visibility = 'hidden'"
       />
+      <img v-else-if="art" :key="art" :src="art" alt="" @error="($event.target as HTMLImageElement).style.visibility = 'hidden'" />
       <button class="ico return" aria-label="返回日历" @click="emit('home')"><ChevronLeft /></button>
       <button class="ico" aria-label="订阅管理" @click="emit('open', 'menu')"><Ellipsis /></button>
       <Poster v-if="tv" :src="poster" class="pict" />

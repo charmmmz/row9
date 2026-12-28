@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ChevronDown } from '@lucide/vue'
 import { calendarDays, dayName, moveDay, shortDay } from './following'
 const props = defineProps<{ day: string; today: string; narrow: boolean; counts: Map<string, Set<string>> }>()
-const emit = defineEmits<{ select: [day: string] }>()
+const emit = defineEmits<{ select: [day: string]; preview: [day?: string] }>()
 const month = ref(!props.narrow)
 watch(
   () => props.narrow,
@@ -95,6 +95,8 @@ function keys(event: KeyboardEvent) {
           .filter(Boolean)
           .join('、') || '暂无日程')
       "
+      @pointerenter="emit('preview', d)"
+      @pointerleave="emit('preview')"
       @click="choose(d)"
     >
       <span v-if="!month">{{ dayName(d) }}</span

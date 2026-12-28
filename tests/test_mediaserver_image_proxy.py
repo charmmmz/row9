@@ -116,6 +116,25 @@ class MediaServerImageProxyTest(TestCase):
                     params=expected_params
                 )
 
+    def test_only_backdrops_can_request_larger_bounded_sizes(self):
+        for server in ("jellyfin", "emby"):
+            with self.subTest(server=server), \
+                    patch("web.main.Config", return_value=FakeConfig(server)), \
+                    patch("web.security.Config", return_value=FakeConfig(server)), \
+                    patch("web.main.RequestUtils") as network:
+                get = network.return_value.get_res
+                get.return_value = Mock(status_code=200, content=b"image", headers={})
+                for kind, size, expected in [
+                    ("Backdrop", None, 1600), ("Backdrop", "w1920", 1920),
+                    ("Backdrop", "w2560", 2560), ("Backdrop", "w3840", 3840),
+                    ("Backdrop", "w99999", 1600), ("Primary", "w3840", 780),
+                ]:
+                    query = dict(item_id="movie-1", image_type=kind, tag="abc", size=size)
+                    response = self.client.get("/mediaserver/image", query_string=query,
+                                               headers={"Authorization": "mobile-api-key"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(get.call_args.kwargs["params"]["maxWidth"], expected)
+
     def test_anonymous_request_cannot_load_media_server_image(self):
         with patch("web.security.Config", return_value=FakeConfig()), \
                 patch("web.main.RequestUtils") as request_utils:

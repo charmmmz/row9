@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { logoScope } from './tmdbPreferences'
 import { allowed, request, type Film } from './api'
 import FilmHeading from './FilmHeading.vue'
 import { useTaskLogo } from './titleLogo'
 
-const props = defineProps<{ film: Film }>()
-const logo = useTaskLogo(props.film, logoScope.value, allowed('我的媒体库'), request)
+const props = defineProps<{ film: Film; switching?: boolean }>()
+const emit = defineEmits<{ ready: [] }>()
+const logo = useTaskLogo(props.film, logoScope.value, allowed('我的媒体库'), request,
+  undefined, props.switching ? 220 : undefined)
+watch(logo, value => { if (value !== undefined) emit('ready') }, { immediate: true })
 </script>
 
 <template>

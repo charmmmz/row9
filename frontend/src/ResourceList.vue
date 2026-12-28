@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BackdropImage from './BackdropImage.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
@@ -334,11 +335,10 @@ function weight(n: Preferences['weight']) {
     />
     <div v-show="!confirming">
       <div class="headline" :class="{ comparing }">
-        <img
+        <BackdropImage
           v-if="imageUrl(data?.backdrop)"
           :key="data?.backdrop"
           :src="imageUrl(data?.backdrop)"
-          alt=""
           @error="($event.target as HTMLImageElement).hidden = true"
         />
         <div>

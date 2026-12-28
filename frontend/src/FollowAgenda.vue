@@ -16,6 +16,8 @@ import {
 } from './following'
 import FollowCalendar from './FollowCalendar.vue'
 import Poster from './Poster.vue'
+import CoverSwap from './CoverSwap.vue'
+import { useCoverHints } from './useCoverPreload'
 import Notice from './Notice.vue'
 import InlineReveal from './InlineReveal.vue'
 import ResourceModal from './ResourceModal.vue'
@@ -46,6 +48,7 @@ watch([() => route.query.view, () => route.query.days], ([view, range]) => {
 watch([kind, region, format, only, days, list], () => { expanded.value = false })
 const filtered = computed(() => only.value || kind.value !== 'all')
 function select(day: string) {
+  cancel()
   list.value = false
   emit('select', day)
 }
@@ -68,6 +71,12 @@ const future = computed(() => {
   return events.value.filter(e => e.ep.date >= props.today && e.ep.date < until)
 })
 const featured = computed(() => list.value ? undefined : calendarFeature(current.value))
+const { root: calendarDay, intent, cancel } = useCoverHints<string>(date =>
+  calendarFeature(events.value.filter(e => e.ep.date === date))?.work.backdrop)
+function preview(date?: string) {
+  if (date && date !== props.day && !list.value) intent(date)
+  else cancel()
+}
 const rows = computed(() => list.value ? future.value.slice(0, 6) : current.value.filter(e => e !== featured.value))
 const busy = computed(() => props.loading || !!props.catalog?.pending)
 const stale = computed(() => props.catalog?.stale || props.catalog?.partial)
@@ -148,14 +157,14 @@ function download(e: CalendarEvent) {
   </div>
   <div v-show="!movieQuery.trim()" class="release-agenda">
     <section class="cal-picker">
-      <FollowCalendar :day="day" :today="today" :narrow="narrow" :counts="marks" @select="select" />
+      <FollowCalendar :day="day" :today="today" :narrow="narrow" :counts="marks" @select="select" @preview="preview" />
       <button v-if="!narrow && catalog?.updated" class="cal-sync" :class="{ stale }" @click="modal = 'update'">
         <Clock v-if="stale" /><CircleCheck v-else />
         {{ stale ? '使用上次保存的排期' : (catalog.updated.startsWith(today) ? '今日' : catalog.updated.slice(0, 10)) + ' ' + catalog.updated.slice(11, 16) + ' 已更新' }}
         <ChevronRight />
       </button>
     </section>
-    <section class="cal-day" aria-live="polite">
+    <section ref="calendarDay" class="cal-day" aria-live="polite">
       <div class="cal-heading">
         <template v-if="list">
           <button class="cal-link" @click="list = false"><ChevronLeft />单日</button><span></span>
@@ -172,22 +181,24 @@ function download(e: CalendarEvent) {
           <Clock v-if="stale" /><Info v-else />
         </button>
       </div>
-      <div v-if="featured" class="cal-features">
-        <button @click="open(featured)">
-          <Poster :src="featured.work.backdrop" :fallback="featured.work.image" />
+      <CoverSwap v-if="featured" class="cal-features" :identity="featured.id + ':' + featured.work.backdrop"
+        :card="featured" wait-image :wait-title="false" v-slot="{ card, stalled, imageReady }">
+        <button @click="open(card)">
+          <Poster v-if="stalled && card.work.image" :src="card.work.image" />
+          <Poster :src="card.work.backdrop" :fallback="card.work.image" wide priority @load="imageReady" @error="imageReady" />
           <span class="cal-copy">
-            <span class="cal-label"><i class="cal-dot" :class="{ tv: featured.work.type === 'TV' }"></i>{{ label(featured) }}</span>
-            <strong>{{ featured.work.title }}</strong>
-            <span class="cal-state">{{ featured.ep.date >= today ? releaseLabel(featured.ep.date, today, featured.ep.name) : shortDay(featured.ep.date) }}
-              <CircleCheck v-if="featured.state === 'have'" /><Bell v-else-if="featured.sub" />
-              {{ status(featured) }}<ArrowUpRight />
+            <span class="cal-label"><i class="cal-dot" :class="{ tv: card.work.type === 'TV' }"></i>{{ label(card) }}</span>
+            <strong>{{ card.work.title }}</strong>
+            <span class="cal-state">{{ card.ep.date >= today ? releaseLabel(card.ep.date, today, card.ep.name) : shortDay(card.ep.date) }}
+              <CircleCheck v-if="card.state === 'have'" /><Bell v-else-if="card.sub" />
+              {{ status(card) }}<ArrowUpRight />
             </span>
           </span>
         </button>
-        <button v-if="featured.ep.date > today" class="hero-reminder" :aria-label="'提醒我 · ' + featured.work.title" @click="remind(featured)">
-          <CalendarCheck v-if="downloaded.has(featured.id)" /><CalendarPlus v-else />
+        <button v-if="card.ep.date > today" class="hero-reminder" :aria-label="'提醒我 · ' + card.work.title" @click="remind(card)">
+          <CalendarCheck v-if="downloaded.has(card.id)" /><CalendarPlus v-else />
         </button>
-      </div>
+      </CoverSwap>
       <Notice v-if="!rows.length && !featured && (busy || failed)" :busy="busy" loading-label="正在读取日程"
         empty="读取日程失败" @retry="emit('retry')" />
       <div v-else-if="!rows.length && !featured" class="notice" role="status">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
+import BackdropImage from './BackdropImage.vue'
 import { computed, ref, onUnmounted, nextTick, watch } from 'vue'
 import {
   ArrowRight,
@@ -251,7 +252,7 @@ inspect()
       </button>
     </div>
     <div v-if="showArt && plan" class="review-art" :class="{ soft: !background || failed }">
-      <img v-if="background && !failed" :src="background" alt="" class="wall" @error="failed = true" />
+      <BackdropImage v-if="background && !failed" :key="background" :src="background" class="wall" @error="failed = true" />
       <template v-else
         ><Poster :src="plan.movie.image" class="wall" /><Poster :src="plan.movie.image" class="print"
       /></template>

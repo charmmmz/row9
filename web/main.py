@@ -222,10 +222,11 @@ def mediaserver_image():
         item_id,
         image_type
     )
-    image_params = {
-        "maxWidth": 1600 if image_type == "Backdrop" else 780,
-        "quality": 88
-    }
+    # Only wide backdrops opt in. Old clients and unsupported sizes retain the original cap.
+    width = 780
+    if image_type == "Backdrop":
+        width = {"w1920": 1920, "w2560": 2560, "w3840": 3840}.get(request.args.get("size"), 1600)
+    image_params = {"maxWidth": width, "quality": 88}
     image_headers = None
     if server_type == "jellyfin":
         image_headers = Jellyfin.auth_headers(api_key)

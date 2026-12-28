@@ -1,51 +1,57 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { readRegion, stillLayout, type Region, type StillMode } from './framing'
+import { useBackdropSize } from './useBackdropSize'
 import LineupStill from './LineupStill.vue'
 
 const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low'; continuous?: boolean }>()
 const emit = defineEmits<{ error: [url: string]; load: [] }>()
-const host = ref<HTMLElement>()
-const size = ref({ w: 0, h: 0 })
+const { host, size, request } = useBackdropSize(() => props.src, () => props.mode)
 const scene = ref<{ url: string; ratio: number; bounds?: Region }>()
-const observer = new ResizeObserver(([entry]) => {
-  if (entry) size.value = { w: entry.contentRect.width, h: entry.contentRect.height }
-})
-onMounted(() => observer.observe(host.value!))
-onUnmounted(() => observer.disconnect())
-
-watch(() => props.src, async (src, _, cleanup) => {
-  const controller = new AbortController()
-  let blob = ''
+function release() {
+  if (scene.value) URL.revokeObjectURL(scene.value.url)
   scene.value = undefined
-  cleanup(() => {
-    controller.abort()
-    if (blob) URL.revokeObjectURL(blob)
-  })
-  if (!src) return
-  try {
-    const portrait = props.mode === 'portrait'
-    const framed = portrait ? src.startsWith('/tmdb/image?') : /^\/(tmdb|mediaserver|fanart)\/image\?/.test(src)
-    const url = framed ? src + '&framing=' + (portrait ? 'portrait' : '1') : src
-    const response = await fetch(url, {
-      signal: controller.signal, priority: props.priority, mode: 'same-origin',
-    })
-    if (!response.ok) throw new Error()
-    const data = await response.blob()
-    if (controller.signal.aborted) return
-    blob = URL.createObjectURL(data)
-    const image = new Image()
-    image.src = blob
-    await image.decode()
-    // A server may substitute the primary poster for a missing backdrop.
-    if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
-    if (controller.signal.aborted) return
-    scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
-      bounds: readRegion(response.headers.get('X-Row9-Frame')) }
-    emit('load')
-  } catch {
-    if (!controller.signal.aborted) emit('error', src)
+}
+onUnmounted(release)
+
+watch(request, async (next, previous, cleanup) => {
+  if (next?.src !== previous?.src) release()
+  if (!next) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  const portrait = props.mode === 'portrait'
+  const framed = portrait ? next.src.startsWith('/tmdb/image?') : /^\/(tmdb|mediaserver|fanart)\/image\?/.test(next.src)
+  for (const src of new Set([next.url, next.src])) {
+    let blob = ''
+    try {
+      const url = framed ? src + '&framing=' + (portrait ? 'portrait' : '1') : src
+      const response = await fetch(url, {
+        signal: controller.signal, priority: props.priority, mode: 'same-origin',
+      })
+      if (!response.ok) throw new Error()
+      const data = await response.blob()
+      if (controller.signal.aborted) return
+      blob = URL.createObjectURL(data)
+      const image = new Image()
+      image.src = blob
+      await image.decode()
+      if (controller.signal.aborted) return
+      // A server may substitute the primary poster for a missing backdrop.
+      if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
+      release()
+      scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
+        bounds: readRegion(response.headers.get('X-Row9-Frame')) }
+      blob = ''
+      emit('load')
+      return
+    } catch {
+      // Keep a decoded still during resize, even if the higher resolution fails.
+      if (controller.signal.aborted || scene.value) return
+    } finally {
+      if (blob) URL.revokeObjectURL(blob)
+    }
   }
+  emit('error', next.src)
 }, { immediate: true })
 
 const composition = computed(() => {

@@ -57,10 +57,10 @@ const cache = createLogoCache()
 const logoWaitMs = 800
 
 // undefined reserves space, null commits to text. A late image is kept for the next opening.
-function useLogoChoice(initial?: HTMLImageElement) {
+function useLogoChoice(initial?: HTMLImageElement, wait = logoWaitMs) {
   const chosen = shallowRef<HTMLImageElement | null | undefined>(initial)
-  const deadline = performance.now() + logoWaitMs
-  const timer = setTimeout(() => finish(null), logoWaitMs)
+  const deadline = performance.now() + wait
+  const timer = setTimeout(() => finish(null), wait)
   const controller = new AbortController()
   onScopeDispose(() => { controller.abort(); clearTimeout(timer) })
   function finish(image: HTMLImageElement | null) {
@@ -79,19 +79,19 @@ function checkedLogo(path: string | undefined, library: boolean, kind: string, i
   return query.get('kind') === kind && query.get('id') === id ? url : ''
 }
 
-// Only the open task asks for artwork. A queue refresh may replace the row
+// Only the open task asks for live artwork. A queue refresh may replace the row
 // object while the work (and this heading's deadline) stays the same.
 export function useTaskLogo(
   film: Film, scope: string, library: boolean,
   lookup: (path: string, signal: AbortSignal) => Promise<{ metadata?: { logo?: string }; logo?: string }>,
-  store = cache,
+  store = cache, wait = logoWaitMs,
 ) {
   const id = String(film.tmdbid || ''), kind = film.type
   if (!/^[1-9]\d{0,15}$/.test(id) || (kind !== 'MOV' && kind !== 'TV')) return shallowRef(null)
   const key = logoKey(film, scope, library)
   const cached = store.read(key)
   if (cached?.image) return shallowRef(cached.image)
-  const { chosen, finish, signal } = useLogoChoice()
+  const { chosen, finish, signal } = useLogoChoice(undefined, wait)
   const path = 'films/' + kind + '/' + id
   const load = async () => {
     if (cached) {
