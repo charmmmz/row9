@@ -93,6 +93,7 @@ class StreamSpecsTest(TestCase):
                          [("atmos", "thd"), ("thd", "thd"), ("", "")])
         self.assertEqual(shelf_spec(row), dict(resolution="4K", effect="HDR10", sound="atmos", carrier="thd"))
         item = search_shelf([row], "Jellyfin", ["Movie"], dict(resolution="1080p"))["items"][0]
+        self.assertEqual(item["version_count"], 3)
         self.assertEqual((item["sound"], item["carrier"]), ("thd", "thd"))
         self.assertEqual(item["default_audio"], cached[1]["default_audio"])
         self.assertEqual(json.loads(row.SHELF_SPECS), cached)
@@ -156,6 +157,7 @@ class StreamSpecsTest(TestCase):
         self.assertEqual(result["total"], 1)
         self.assertIn("TrueHD", result["items"][0]["best_audio"])
         item = result["items"][0]
+        self.assertEqual(item["version_count"], 1)
         self.assertEqual((item["season"], item["spec_episode"], item["sound"], item["carrier"]),
                          (1, 2, "thd", "thd"))
 

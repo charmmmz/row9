@@ -29,6 +29,7 @@ struct CompanionFilm: Decodable, Identifiable {
     let sound, carrier, default_audio, best_audio: String?
     let enhanced: Bool?
     let spec_episode: Int?
+    var version_count: Int?
     private let year, tmdbid, season: FilmString?
     let local: Bool?
     let subscriptions: [FilmSubscription]?

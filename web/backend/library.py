@@ -175,6 +175,7 @@ def search_shelf(rows, server, movie_types, args, allow_path=False, *, opts=None
         choices = item.pop("choices")
         if choices:
             choice = next((c for c in choices if _matches(c, args)), choices[0])
+            item["version_count"] = choice["count"]
             item.update({k: choice[k] for k in ("resolution", "effect", "sound", "carrier", "enhanced",
                                                 "lossless_surround", "default_audio", "best_audio")})
             if item["type"] == "TV" and choice["season"] and choice["episode"]:
