@@ -54,7 +54,14 @@ class EmbyBatchItemsTest(TestCase):
             self.assertTrue(url.endswith("/emby/Shows/show-1/Episodes"))
             self.assertEqual(params["Season"], 3)
             self.assertFalse(params["EnableUserData"])
+            self.assertFalse(params["EnableImages"])
             self.assertIn("MediaSources", params["Fields"])
+            client.film_episodes("show-1", 3, images=True)
+            self.assertEqual(request.calls[1], (url, {**params, "EnableImages": True,
+                                                      "EnableImageTypes": "Primary", "ImageTypeLimit": 1}))
+            client.film_episodes("show-1", None)
+            self.assertFalse(request.calls[2][1]["EnableImages"])
+            self.assertNotIn("Fields", request.calls[2][1])
             request.response = FakeResponse(status_code=500)
             with self.assertRaises(RuntimeError):
                 client.film_episodes("show-1", 3)
@@ -201,7 +208,14 @@ class JellyfinBatchItemsTest(TestCase):
             self.assertTrue(url.endswith("/Shows/show-1/Episodes"))
             self.assertEqual(params["Season"], 2)
             self.assertFalse(params["EnableUserData"])
+            self.assertFalse(params["EnableImages"])
             self.assertIn("MediaStreams", params["Fields"])
+            client.film_episodes("show-1", 2, images=True)
+            self.assertEqual(request.calls[1], (url, {**params, "EnableImages": True,
+                                                      "EnableImageTypes": "Primary", "ImageTypeLimit": 1}))
+            client.film_episodes("show-1", None)
+            self.assertFalse(request.calls[2][1]["EnableImages"])
+            self.assertNotIn("Fields", request.calls[2][1])
             request.response = None
             with self.assertRaises(RuntimeError):
                 client.film_episodes("show-1", 2)

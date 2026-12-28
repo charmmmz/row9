@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import log
 from app.db.media_db import MediaDb
 from app.media import DouBan, Media
-from app.media.jellyfin_metadata import film_metadata
+from app.media.jellyfin_metadata import episode_metadata, film_metadata
 from app.mediaserver import MediaServer
 from app.movie_cut import movie_cut
 from app.subtitle_files import local_video
@@ -241,8 +241,8 @@ def _versions(info, path, url, expose_paths, *, probe=None, item_id=None, movie=
         yield version
 
 
-def _episode_items(media, row, season):
-    payload = media.server.film_episodes(row.ITEM_ID, season)
+def _episode_items(media, row, season, *, images=False):
+    payload = media.server.film_episodes(row.ITEM_ID, season, **({"images": True} if images else {}))
     episodes = payload.get("Items")
     if not isinstance(episodes, list) or (payload.get("TotalRecordCount") or 0) > len(episodes):
         raise ValueError("剧集列表不完整")
@@ -325,6 +325,8 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False,
               "versions": [], "episodes": {}, "local": bool(matches),
               "url": "", "complete": bool(matches) and server.value in _FILE_SERVERS}
     can_probe = server.value in ("Emby", "Jellyfin") and shutil.which("mediainfo")
+    include_episodes = (metadata and kind == "TV" and season is not None
+                        and server.value in ("Emby", "Jellyfin") and (not item_id or item_id in ids))
     # The synchronized database can contain several copies in different libraries.
     for row in matches:
         if not re.fullmatch(r"[a-zA-Z0-9-]+", row.ITEM_ID or ""):
@@ -337,12 +339,18 @@ def holdings(kind, mid, item_id, season, expose_paths, types, *, metadata=False,
         info = None
         try:
             if kind == "TV" and server.value in _FILE_SERVERS:
-                for number, item in _episode_items(media, row, season):
+                for number, item in _episode_items(media, row, season, images=include_episodes):
                     eid = str(item.get("Id") or "")
                     link = media.get_web_item_url(eid) if re.fullmatch(r"[a-zA-Z0-9-]+", eid) else ""
                     versions = result["episodes"].setdefault(str(number), [])
+                    first = not versions
                     versions.extend(_versions(item, item.get("Path"), link, expose_paths,
                                               probe=probe, item_id=row.ITEM_ID))
+                    # Requested copy first. Never fill a blank still from another library.
+                    if include_episodes and first and versions:
+                        details = episode_metadata(item, row.ITEM_ID)
+                        if details:
+                            result.setdefault("episode_details", {})[str(number)] = details
             elif kind == "MOV":
                 info = media.get_iteminfo(row.ITEM_ID) if server.value in _FILE_SERVERS else {}
                 if not info:

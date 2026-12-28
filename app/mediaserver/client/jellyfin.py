@@ -569,12 +569,14 @@ class Jellyfin(_IMediaClient):
         })
         return data.get("Items") or []
 
-    def film_episodes(self, series_id, season):
+    def film_episodes(self, series_id, season, *, images=False):
         """Read the selected series by id. Failed lookups must not imply an empty season."""
         if not re.fullmatch(r"[a-zA-Z0-9-]+", str(series_id)):
             raise ValueError("无效的剧集编号")
+        primary = images and season is not None
         return self.__get_sync_data(f"Shows/{series_id}/Episodes", params={
-            "UserId": self._user, "IsMissing": False, "EnableImages": False, "EnableUserData": False,
+            "UserId": self._user, "IsMissing": False, "EnableImages": primary, "EnableUserData": False,
+            **({"EnableImageTypes": "Primary", "ImageTypeLimit": 1} if primary else {}),
             **({"Season": season, "Fields": "Path,MediaSources,MediaStreams"} if season is not None else {}),
         })
 

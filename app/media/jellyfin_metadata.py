@@ -1,4 +1,4 @@
-"""Public film fields from a verified Jellyfin item. Never cache user state or streams."""
+"""Public film and episode fields from library items. Never cache user state or streams."""
 import re
 from datetime import date
 
@@ -16,6 +16,40 @@ def _text(value):
 
 def _names(values):
     return list(dict.fromkeys(v.strip() for v in values if _text(v))) if isinstance(values, list) else []
+
+
+def _image(item_id, kind, tag):
+    if re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", _text(tag)):
+        return f"/mediaserver/image?item_id={item_id}&image_type={kind}&tag={tag.strip()}"
+
+
+def _minutes(ticks):
+    if type(ticks) is int and 0 < ticks < 2**63:
+        return round(ticks / 600_000_000)
+
+
+def episode_metadata(item, series_id):
+    """Only a single, owned episode can supply an episode-specific still and title."""
+    eid = str(item["Id"]) if type(item.get("Id")) in (str, int) else ""
+    if (not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", eid) or eid == series_id
+            or item.get("Type", "Episode") != "Episode" or str(item.get("SeriesId", series_id)) != series_id
+            or (item.get("IndexNumberEnd") and item["IndexNumberEnd"] != item.get("IndexNumber"))):
+        return {}
+    result = {}
+    title = _text(item.get("Name"))
+    if title and not re.search(r"^/|://|[\\\r\n]", title):
+        result["title"] = title
+    tags = item.get("ImageTags")
+    if (isinstance(tags, dict) and str(item.get("PrimaryImageItemId") or eid) == eid
+            and tags.get("Primary") != item.get("SeriesPrimaryImageTag")):
+        result["still"] = _image(eid, "Primary", tags.get("Primary"))
+    # Match the file shown first. A merged item's duration may describe another cut.
+    sources = item.get("MediaSources") or []
+    ticks = sources[0].get("RunTimeTicks") if sources else None
+    if ticks is None and len(sources) <= 1:
+        ticks = item.get("RunTimeTicks")
+    result["runtime_minutes"] = _minutes(ticks)
+    return {key: value for key, value in result.items() if value}
 
 
 def _credits(values):
@@ -67,9 +101,7 @@ def _project(item, item_id, providers, etag):
         result["year"] = year
     elif result.get("premiere"):
         result["year"] = premiere[:4]
-    ticks = item.get("RunTimeTicks")
-    if isinstance(ticks, int) and 0 < ticks < 2**63:
-        result["runtime_minutes"] = round(ticks / 600_000_000)
+    result["runtime_minutes"] = _minutes(item.get("RunTimeTicks"))
     if re.fullmatch(r"tt[0-9]{7,12}", _text(providers.get("Imdb"))):
         result["imdb_id"] = providers["Imdb"].strip()
     rating = item.get("CommunityRating")
@@ -81,8 +113,7 @@ def _project(item, item_id, providers, etag):
     for key, kind, tag in (("image", "Primary", tags.get("Primary")),
                            ("logo", "Logo", tags.get("Logo")),
                            ("backdrop", "Backdrop", backdrops[0] if isinstance(backdrops, list) and backdrops else None)):
-        if re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", _text(tag)):
-            result[key] = f"/mediaserver/image?item_id={item_id}&image_type={kind}&tag={tag.strip()}"
+        result[key] = _image(item_id, kind, tag)
     return {key: value for key, value in result.items() if value}
 
 

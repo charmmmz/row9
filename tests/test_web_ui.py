@@ -897,6 +897,67 @@ class WebUiTest(TestCase):
 
     @patch("web.backend.film_detail.MediaDb")
     @patch("web.backend.film_detail.MediaServer")
+    def test_episode_details_follow_the_first_file_without_per_episode_requests(self, server, db):
+        self.login()
+        path = "/films/TV/42/library?item=chosen&season=2"
+        self.user.pris = "资源搜索"
+        self.assertEqual(self.client.get("/api/web" + path + "&metadata=1").status_code, 403)
+        with patch("web.security.token_user", return_value=self.user):
+            def mobile():
+                return self.client.get("/api/v1/mobile/companion" + path + "&metadata=1",
+                                       headers={"Authorization": "personal-test"})
+
+            self.assertEqual(mobile().status_code, 403)
+            server.assert_not_called()
+            self.user.pris = "我的媒体库"
+            db.return_value.film_rows.side_effect = lambda *args, **kw: [
+                SimpleNamespace(ITEM_ID="other"), SimpleNamespace(ITEM_ID="chosen")]
+            ms = server.return_value
+            ms.get_web_item_url.side_effect = lambda i: "https://library.test/" + i
+            ms.get_iteminfo.return_value = {"Id": "chosen", "Type": "Series", "Name": "末班来信"}
+            read = ms.server.film_episodes
+
+            def season(series, number, *, images=False):
+                if series == "other":
+                    return {"Items": [{"Id": "extra", "IndexNumber": 4, "Name": "另一副本",
+                                       "ImageTags": {"Primary": "other-version-art"}}]}
+                return {"Items": [
+                    {"Id": "e3", "SeriesId": series, "Name": "山间邮局", "ParentIndexNumber": number,
+                     "IndexNumber": 3, "RunTimeTicks": 67 * 600_000_000, "ImageTags": {"Primary": "v1"},
+                     "UserData": {"Played": True}, "MediaSources": [
+                         {"Path": "/private/A.mkv", "RunTimeTicks": 42 * 600_000_000},
+                         {"Path": "/private/B.mkv", "RunTimeTicks": 67 * 600_000_000}]},
+                    {"Id": "e4", "IndexNumber": 4, "Name": "车站", "SeriesPrimaryImageTag": "series-art"},
+                    {"Id": "e5", "IndexNumber": 5, "Name": "缺集", "IsMissing": True},
+                    {"Id": "e6", "IndexNumber": 6, "Name": "虚拟", "LocationType": "Virtual"},
+                    {"Id": "e7", "IndexNumber": 7, "IndexNumberEnd": 8, "Name": "两集合并"}]}
+
+            read.side_effect = season
+            for provider in ("Emby", "Jellyfin"):
+                ms.get_type.return_value.value = provider
+                baseline = self.client.get("/api/web" + path).json
+                self.assertNotIn("episode_details", baseline)
+                for query in (mobile, lambda: self.client.get("/api/web" + path + "&metadata=1")):
+                    ms.reset_mock()
+                    result = query().json
+                    self.assertTrue(result["complete"])
+                    self.assertEqual(result["episodes"], baseline["episodes"])
+                    self.assertEqual(set(result["episodes"]), {"3", "4", "7", "8"})
+                    self.assertEqual(result["episodes"]["4"][0]["item_id"], "chosen")
+                    self.assertEqual(result["episode_details"], {
+                        "3": {"title": "山间邮局", "runtime_minutes": 42,
+                              "still": "/mediaserver/image?item_id=e3&image_type=Primary&tag=v1"},
+                        "4": {"title": "车站"}})
+                    self.assertEqual(read.call_count, 2)
+                    for args, kw in read.call_args_list:
+                        self.assertEqual((args[1], kw), (2, {"images": True}))
+                    if provider == "Jellyfin":
+                        ms.get_iteminfo.assert_called_once_with("chosen")
+                    else:
+                        ms.get_iteminfo.assert_not_called()
+
+    @patch("web.backend.film_detail.MediaDb")
+    @patch("web.backend.film_detail.MediaServer")
     def test_movie_files_filter_paths_stream_urls_and_playback_history(self, server, db):
         self.login()
         path = "/api/web/films/MOV/1/library"

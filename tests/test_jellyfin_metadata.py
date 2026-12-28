@@ -49,3 +49,22 @@ class JellyfinMetadataTest(TestCase):
                 result = metadata.film_metadata(item, kind, kind, "local", "server")
                 expected = None if "?" in tag else f"/mediaserver/image?item_id={kind}&image_type=Logo&tag={tag}"
                 self.assertEqual(result.get("logo"), expected)
+
+    def test_episode_metadata_does_not_borrow_artwork_or_duration(self):
+        episode = dict(Id="e-3", SeriesId="show", Type="Episode", IndexNumber=3,
+                       Name="  山间邮局  ", RunTimeTicks=42 * 600_000_000,
+                       ImageTags={"Primary": "still_3"}, SeriesPrimaryImageTag="series-art")
+
+        def read(**values):
+            return metadata.episode_metadata({**episode, **values}, "show")
+
+        self.assertEqual(read(), {"title": "山间邮局", "runtime_minutes": 42,
+                                  "still": "/mediaserver/image?item_id=e-3&image_type=Primary&tag=still_3"})
+        for invalid in (dict(Id="show"), dict(Id="bad?tag"), dict(SeriesId="other"),
+                        dict(Type="Series"), dict(IndexNumberEnd=4)):
+            self.assertEqual(read(**invalid), {})
+        for tags in (None, [], {"Backdrop": "parent"}, {"Primary": "bad&tag"}, {"Primary": "series-art"}):
+            self.assertNotIn("still", read(ImageTags=tags))
+        self.assertNotIn("still", read(PrimaryImageItemId="show"))
+        self.assertNotIn("runtime_minutes", read(MediaSources=[{}, {"RunTimeTicks": 60 * 600_000_000}]))
+        self.assertEqual(read(ImageTags={}, Name="https://private/file", RunTimeTicks="bad"), {})

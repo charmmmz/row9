@@ -651,11 +651,13 @@ class Emby(_IMediaClient):
             raise RuntimeError("Emby 续播记录暂不可用")
         return response.json().get("Items") or []
 
-    def film_episodes(self, series_id, season):
+    def film_episodes(self, series_id, season, *, images=False):
         if not self.__valid_emby_id(series_id):
             raise ValueError("无效的剧集编号")
+        primary = images and season is not None
         response = RequestUtils().get_res(f"{self._host}emby/Shows/{series_id}/Episodes", params={
-            "api_key": self._apikey, "IsMissing": False, "EnableImages": False, "EnableUserData": False,
+            "api_key": self._apikey, "IsMissing": False, "EnableImages": primary, "EnableUserData": False,
+            **({"EnableImageTypes": "Primary", "ImageTypeLimit": 1} if primary else {}),
             **({"Season": season, "Fields": "Path,MediaSources,MediaStreams"} if season is not None else {}),
         })
         if response is None or response.status_code != 200:
