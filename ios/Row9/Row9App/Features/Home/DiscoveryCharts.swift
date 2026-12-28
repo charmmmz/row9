@@ -22,7 +22,6 @@ struct DiscoveryChart: Decodable, Hashable, Identifiable {
     }
 }
 
-#if os(iOS)
 struct ChartSelection: Hashable {
     let chart: DiscoveryChart
     var kind: String
@@ -49,6 +48,7 @@ struct ChartSelection: Hashable {
     }
 }
 
+#if os(iOS)
 extension CompanionFilm {
     var bangumiURL: URL? {
         guard key.wholeMatch(of: /TV:BG:[1-9][0-9]{0,15}/) != nil else { return nil }
@@ -61,6 +61,7 @@ extension CompanionFilm {
                        posterPath: image, backdropPath: backdrop, isFavorite: local == true)
     }
 }
+#endif
 
 @MainActor @Observable
 final class DiscoveryChartStore {
@@ -119,6 +120,7 @@ final class DiscoveryChartStore {
     }
 }
 
+#if os(iOS)
 struct DiscoveryChartControls: View {
     let options: [DiscoveryChart]
     @Binding var selection: ChartSelection
@@ -281,6 +283,7 @@ struct DiscoveryChartControls: View {
         }.font(.subheadline).tint(Cinema.quiet)
     }
 }
+#endif
 
 extension NastoolAPIClient {
     func discoveryChart(_ params: [String: String]) async throws -> CompanionPage {
@@ -288,6 +291,7 @@ extension NastoolAPIClient {
     }
 }
 
+#if os(iOS)
 struct DiscoveryCharts: View {
     let session: CompanionSession
     let store: DiscoveryChartStore

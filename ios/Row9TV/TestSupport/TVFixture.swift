@@ -8,6 +8,11 @@ final class TVFixture: URLProtocol {
         return env["ROW9_UI_TESTING"] == "1" && env["ROW9_TV_FIXTURE"] == "1"
     }
 
+    static func invitation(first: Bool) -> TVPairInvitation {
+        let short = enabled && first && ProcessInfo.processInfo.environment["ROW9_TV_SHORT_CODE"] == "1"
+        return TVPairInvitation(now: Date().addingTimeInterval(short ? 8 - TVPairCode.lifetime : 0))
+    }
+
     static func accountStore() -> VolatileCredentialStore {
         let store = VolatileCredentialStore()
         guard ProcessInfo.processInfo.environment["ROW9_TV_SAVED"] == "1" else { return store }

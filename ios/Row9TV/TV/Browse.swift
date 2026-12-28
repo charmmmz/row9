@@ -1,12 +1,12 @@
 import SwiftUI
 
 // Recheck on a later visit, never poll shelves while somebody is browsing.
-private struct TVVisit<Query: Equatable>: Equatable {
+struct TVVisit<Query: Equatable>: Equatable {
     let query: Query
     var revision = 0
 }
 
-private struct TVFreshness {
+struct TVFreshness {
     var loaded: ContinuousClock.Instant?
     var revision = 0
 
@@ -20,8 +20,13 @@ struct TVHome: View {
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @FocusState private var featureFocused: Bool
-    @State private var returnToFeature: String?
+    @FocusState private var focus: TVShelfNavigation.Stop?
+    @State private var column = 0
+    @State private var returnToResume: TVShelfNavigation.Stop?
+    @State private var returnToSection: TVShelfNavigation.Stop?
+    @State private var expandedFavorites = false
+    @State private var savedSelection: (id: String, index: Int)?
+
     @State private var feed: ForYouStore
     @State private var trending: [CompanionFilm] = []
     @State private var issue: String?
@@ -37,16 +42,29 @@ struct TVHome: View {
         let shelf: HomeShelf?
         let title: String
         let items: [TVListFilm]
+        let topic: [TVListFilm]
+        var posters = true
+        var featured = false
         var id: String { shelf?.rawValue ?? "picks" }
+        var singleResume: Bool { posters && shelf == .resume && items.count == 1 }
+        var visibleItems: [TVListFilm] { featured ? Array(items.dropFirst()) : items }
+
+        init?(_ shelf: HomeShelf?, title: String, rows: [TVListFilm]) {
+            var seen = Set<String>()
+            let films = rows.filter { seen.insert($0.id).inserted }
+            guard !films.isEmpty else { return nil }
+            self.shelf = shelf
+            self.title = title
+            let opensTopic = shelf != .resume && shelf != .saved && films.count > 1
+            topic = opensTopic ? films : []
+            items = opensTopic ? Array(films.prefix(10)) : films
+        }
     }
 
     private var personalShelves: [Shelf] {
         var sections: [Shelf] = []
         func add(_ shelf: HomeShelf?, _ title: String, _ rows: [TVListFilm]) {
-            var seen = Set<String>()
-            let films = rows.filter { seen.insert($0.id).inserted }
-            guard !films.isEmpty else { return }
-            sections.append(Shelf(shelf: shelf, title: title, items: films))
+            if let row = Shelf(shelf, title: title, rows: rows) { sections.append(row) }
         }
         func rows(_ items: [ForYouItem], showsLibraryStatus: Bool = true) -> [TVListFilm] {
             items.map { item in
@@ -55,20 +73,26 @@ struct TVHome: View {
                 return TVListFilm(film: film, program: item, showsLibraryStatus: showsLibraryStatus)
             }
         }
-        add(nil, feed.lineupTitle, rows(feed.lineup, showsLibraryStatus: false))
+        add(nil, feed.lineupTitle, rows(feed.fullLineup, showsLibraryStatus: false))
         for shelf in session.homeLayout.layout.visible {
             switch shelf {
             case .saved:
                 if session.canFavorite {
-                    add(shelf, shelf.title, session.favorites.items.prefix(10).map { TVListFilm(film: $0) })
+                    let saved = session.favorites.items
+                    add(shelf, shelf.title, saved.prefix(expandedFavorites ? saved.count : 10).map { TVListFilm(film: $0) })
                 }
-            case .festival: add(shelf, shelf.title, rows(feed.festival?.films ?? []))
+            case .festival:
+                if let festival = feed.festival {
+                    add(shelf, filmLine(shelf.title, festival.genre), rows(festival.films))
+                }
             case .resume: add(shelf, shelf.title, rows(feed.inProgress))
-            default: add(shelf, shelf.title, rows(feed.homeItems(shelf)))
+            default: add(shelf, shelf.title, rows(feed.sectionItems(shelf)))
             }
         }
         return sections
     }
+
+    private var canShowCharts: Bool { session.can("探索") && !session.charts.isEmpty }
 
     private var needsTrending: Bool {
         session.homeLayout.layout.visible.contains(.trending) && personalShelves.allSatisfy { $0.shelf == .saved }
@@ -77,10 +101,16 @@ struct TVHome: View {
     private var shelves: [Shelf] {
         var sections = personalShelves
         let visible = session.homeLayout.layout.visible
-        if needsTrending, !trending.isEmpty, let index = visible.firstIndex(of: .trending) {
+        if sections.allSatisfy({ $0.shelf == .saved }), let index = visible.firstIndex(of: .trending),
+           let row = Shelf(.trending, title: HomeShelf.trending.title, rows: trending.map({ TVListFilm(film: $0) })) {
             let position = visible.prefix(index).contains(.saved) ? sections.count : 0
-            sections.insert(Shelf(shelf: .trending, title: HomeShelf.trending.title,
-                                  items: trending.map { TVListFilm(film: $0) }), at: position)
+            sections.insert(row, at: position)
+        }
+        let layout = session.homeLayout.posters
+        for i in sections.indices {
+            let row = sections[i]
+            sections[i].posters = row.shelf.map { layout[$0] } ?? layout.picks
+            sections[i].featured = i == 0 && sections[i].posters && row.shelf != .resume && row.items.count > 1
         }
         return sections
     }
@@ -88,36 +118,68 @@ struct TVHome: View {
     var body: some View {
         let rows = shelves
         Group {
-            if let first = rows.first, let lead = first.items.first {
-                let featured = first.shelf != .resume && first.items.count > 1
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        Button {
-                            returnToFeature = lead.id
-                            nav.push(.detail(lead.film))
-                        } label: {
-                            TVFeature(title: first.title, item: lead, focused: featureFocused)
-                                .frame(height: featured && first.items.count == 6 ? 202 : 247)
+            if !rows.isEmpty {
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 22) {
+                            ForEach(rows) { row in
+                                if row.singleResume, let item = row.items.first {
+                                    if row.id == rows.first?.id && canShowCharts { chartsLink(first: row) }
+                                    resume(item, in: row, rows: rows)
+                                } else {
+                                    shelfView(row, in: rows)
+                                }
+                            }
+                            if let issue { Text(issue).foregroundStyle(Cinema.accent) }
+                            Button("刷新发现", systemImage: "arrow.clockwise") { Task { await load() } }
+                                .buttonStyle(TVButton())
+                                .focused($focus, equals: .refresh)
+                                .onMoveCommand { direction in
+                                    if direction == .up, let last = rows.last { enter(last, fromAbove: false) }
+                                }
+                        }.padding(.horizontal, 24).padding(.vertical, 13)
+                    }.accessibilityIdentifier("films.scroll")
+                    // A fast vertical swipe can land on the geometrically nearest card
+                    // before onMoveCommand runs. Restore the intended column and hero together.
+                    .onChange(of: focus) { previous, next in
+                        guard let first = rows.first, case .item(first.id, _) = next else { return }
+                        // Enter Continue Watching at the most recent title, not directly under the centered tab.
+                        if previous == nil, first.shelf == .resume, first.posters, !first.singleResume {
+                            enter(first, fromAbove: true)
                         }
-                        .buttonStyle(TVButton(tile: true, zoom: false))
-                        .focused($featureFocused)
-                        .onAppear {
-                            if returnToFeature == lead.id { featureFocused = true }
-                            returnToFeature = nil
-                        }
-                        .accessibilityIdentifier("home.featured")
-                        .accessibilityLabel(filmLine(first.title, lead.accessibilityTitle))
-                        .accessibilityHint("按确定查看作品详情")
-                        ForEach(rows) { row in shelfView(row, featuringFirst: featured && first.id == row.id) }
-                        if let issue { Text(issue).foregroundStyle(Cinema.accent) }
-                        Button("刷新发现", systemImage: "arrow.clockwise") { Task { await load() } }
-                            .buttonStyle(TVButton())
-                    }.padding(.horizontal, 24).padding(.vertical, 13)
-                }.accessibilityIdentifier("films.scroll")
+                        guard first.featured, previous != .feature else { return }
+                        if case .item(first.id, _) = previous { return }
+                        if case .item = previous { enter(first, fromAbove: false) }
+                        scroll.scrollTo(first.id, anchor: .top)
+                    }
+                }
             } else if !ready {
                 CinemaLoading("正在读取推荐")
             } else {
-                TVMessage(text: issue ?? "暂无推荐内容") { Task { await load() } }
+                VStack {
+                    if canShowCharts { chartsLink(first: nil) }
+                    TVMessage(text: issue ?? "暂无推荐内容") { Task { await load() } }
+                }
+            }
+        }
+        .onChange(of: focus) { _, next in
+            if case let .item(shelf, id) = next, shelf == HomeShelf.saved.rawValue,
+               let i = rows.first(where: { $0.shelf == .saved })?.visibleItems.firstIndex(where: { $0.id == id }) {
+                savedSelection = (id, i)
+            } else if next != nil {
+                savedSelection = nil
+            }
+        }
+        .onAppear {
+            if let returnToSection {
+                focus = returnToSection
+                self.returnToSection = nil
+            }
+            // Removing the focused favorite from its details also removes its focus target.
+            if let savedSelection, let row = rows.first(where: { $0.shelf == .saved }),
+               !row.visibleItems.contains(where: { $0.id == savedSelection.id }) {
+                let index = min(savedSelection.index, row.visibleItems.count - 1)
+                focus = .item(row.id, row.visibleItems[index].id)
             }
         }
         .task(id: nav.tab == .home && phase == .active && nav.path.isEmpty) {
@@ -125,33 +187,161 @@ struct TVHome: View {
         }
     }
 
-    private func shelfView(_ row: Shelf, featuringFirst: Bool) -> some View {
-        let store = session.homeLayout
-        let posters = row.shelf.map { store.posters[$0] } ?? store.posters.picks
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 24) {
-                Text(row.title).font(Cinema.heading(39)).lineLimit(1).accessibilityAddTraits(.isHeader)
-                Rectangle().fill(Cinema.line).frame(height: 1).accessibilityHidden(true)
-                TVLayoutButton(list: !posters, name: row.title, identifier: "home." + row.id, alternative: "海报墙") {
-                    var views = store.posters
-                    if let shelf = row.shelf { views[shelf] = !posters }
-                    else { views.picks = !posters }
-                    store.setPosters(views)
-                }
-                .contextMenu {
-                    Button("首页全部使用列表") { store.setPosters(HomeShelfViews(all: false)) }
-                    Button("首页全部使用海报墙") { store.setPosters(HomeShelfViews()) }
-                }
-            }.focusSection()
-            if posters {
-                let items = featuringFirst ? Array(row.items.dropFirst()) : row.items
-                TVFilmStrip(items: items, resume: row.shelf == .resume, identifier: row.id,
-                            fillFive: featuringFirst && items.count == 5)
-            } else {
-                TVFilmRows(items: row.items, identifier: "home." + row.id) { film in nav.push(.detail(film)) }
+    private func resume(_ item: TVListFilm, in row: Shelf, rows: [Shelf]) -> some View {
+        let stop: TVShelfNavigation.Stop = .item(row.id, item.id)
+        return Button {
+            returnToResume = stop
+            nav.push(.detail(item.film))
+        } label: {
+            TVResumeCard(title: row.title, item: item, focused: focus == stop)
+        }
+        .buttonStyle(TVButton(tile: true, zoom: false))
+        .focused($focus, equals: stop)
+        .onMoveCommand { direction in
+            move(direction, from: item.id, in: row, rows: rows)
+        }
+        .onAppear {
+            if returnToResume == stop {
+                focus = stop
+                returnToResume = nil
             }
         }
-        .animation(TVMotion.change(reduced), value: posters)
+        .accessibilityIdentifier("resume." + item.id)
+        .accessibilityLabel(filmLine(row.title, item.accessibilityTitle))
+        .accessibilityHint("按确定查看作品详情")
+    }
+
+    private func enter(_ row: Shelf, fromAbove: Bool) {
+        let items = row.visibleItems
+        guard !items.isEmpty else { return }
+        // A short shelf or a list shouldn't erase the column used on the next poster wall.
+        let index = row.posters ? min(column, items.count - 1) : (fromAbove ? 0 : items.count - 1)
+        focus = .item(row.id, items[index].id)
+    }
+
+    private func move(_ direction: MoveCommandDirection, from id: String, in row: Shelf, rows: [Shelf]) {
+        let items = row.visibleItems
+        let charts = row.id == rows.first?.id && canShowCharts
+        if row.featured, id == row.items.first?.id, direction == .right {
+            if !row.topic.isEmpty { focus = .topic(row.id) }
+            else if charts { focus = .charts }
+            return
+        }
+        guard let i = items.firstIndex(where: { $0.id == id }),
+              let r = rows.firstIndex(where: { $0.id == row.id }) else { return }
+        switch direction {
+        case .left, .right:
+            if direction == .left && (i == 0 || !row.posters) && !row.topic.isEmpty {
+                focus = .topic(row.id)
+                return
+            }
+            let next = i + (direction == .left ? -1 : 1)
+            if row.posters && items.indices.contains(next) {
+                column = next  // Let tvOS scroll horizontally.
+            } else if direction == .right, row.shelf == .saved, session.favorites.items.count > 10 {
+                focus = .allSaved
+            } else if direction == .right && charts {
+                focus = .charts
+            }
+        case .up, .down:
+            let down = direction == .down
+            if !row.posters && items.indices.contains(i + (down ? 1 : -1)) { return }
+            if row.posters && min(column, items.count - 1) != i { column = i }
+            let next = r + (down ? 1 : -1)
+            if rows.indices.contains(next) { enter(rows[next], fromAbove: down) }
+            else if down { focus = .refresh }
+            else if row.featured { focus = .feature }
+        default: break
+        }
+    }
+
+    private func shelfView(_ row: Shelf, in rows: [Shelf]) -> some View {
+        let navigation = TVShelfNavigation(shelf: row.id, focus: $focus) { id, direction in
+            move(direction, from: id, in: row, rows: rows)
+        }
+        return VStack(alignment: .leading, spacing: 9) {
+            if row.featured, let lead = row.items.first {
+                TVSpotlight(title: row.title, lead: lead, films: row.visibleItems, navigation: navigation,
+                            enter: { enter(row, fromAbove: true) }) {
+                    shelfHeading(row, in: rows)
+                }
+            } else {
+                shelfHeading(row, in: rows)
+                if row.posters {
+                    TVFilmStrip(items: row.items, resume: row.shelf == .resume, identifier: row.id,
+                                fillFive: rows.first?.featured == true && rows.first?.items.count == 6, navigation: navigation)
+                } else {
+                    TVFilmRows(items: row.items, identifier: "home." + row.id, navigation: navigation) { film in
+                        nav.push(.detail(film))
+                    }
+                }
+            }
+        }
+        .animation(TVMotion.change(reduced), value: row.posters)
+    }
+
+    private func chartsLink(first row: Shelf?) -> some View {
+        Button {
+            returnToSection = .charts
+            nav.push(.charts)
+        } label: {
+            Label("排行榜", systemImage: "chart.line.uptrend.xyaxis")
+                .font(.system(size: 29, weight: .semibold))
+                .padding(.horizontal, 18).frame(height: 54)
+        }
+        .buttonStyle(TVDetailLink())
+        .focused($focus, equals: .charts)
+        .accessibilityIdentifier("home.charts")
+        .onMoveCommand { direction in
+            guard let row else { return }
+            if direction == .down { enter(row, fromAbove: true) }
+            if direction == .left && !row.topic.isEmpty { focus = .topic(row.id) }
+            if direction == .up && row.featured { focus = .feature }
+        }
+    }
+
+    private func shelfHeading(_ row: Shelf, in rows: [Shelf]) -> some View {
+        let charts = rows.first?.id == row.id && canShowCharts
+        return HStack(spacing: 24) {
+            if row.topic.isEmpty {
+                Text(row.title).font(Cinema.heading(39)).lineLimit(1).accessibilityAddTraits(.isHeader)
+            } else {
+                Button {
+                    returnToSection = .topic(row.id)
+                    nav.push(.topic(row.title, row.topic))
+                } label: {
+                    HStack(spacing: 14) {
+                        Text(row.title).font(Cinema.heading(39)).lineLimit(1)
+                        Image(systemName: "chevron.right").font(.system(size: 24, weight: .semibold))
+                    }.frame(height: 54).padding(.horizontal, 16)
+                }
+                .buttonStyle(TVDetailLink()).padding(.leading, -16)
+                .focused($focus, equals: .topic(row.id))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(row.title + "，查看专题")
+                .accessibilityIdentifier("home.topic." + row.id)
+                .onMoveCommand { direction in
+                    if direction == .right && charts { focus = .charts }
+                    else if direction == .down || direction == .right { enter(row, fromAbove: true) }
+                    else if direction == .up && row.featured { focus = .feature }
+                }
+            }
+            Spacer()
+            if charts { chartsLink(first: row) }
+            if row.shelf == .saved && session.favorites.items.count > 10 {
+                Button(expandedFavorites ? "收起" : "全部收藏 · \(session.favorites.items.count)",
+                       systemImage: expandedFavorites ? "chevron.up" : "chevron.down") {
+                    withAnimation(CinemaDisclosure.motion(reduceMotion: reduced)) { expandedFavorites.toggle() }
+                }
+                .buttonStyle(TVButton()).fixedSize()
+                .focused($focus, equals: .allSaved)
+                .onMoveCommand { direction in
+                    if direction == .left && charts { focus = .charts }
+                    else if direction == .down || direction == .left { enter(row, fromAbove: true) }
+                }
+                .accessibilityIdentifier("home.saved.all")
+            }
+        }
     }
 
     private func load() async {
@@ -168,7 +358,11 @@ struct TVHome: View {
             do {
                 let response = try await session.api.fetchHomeFeed(group: .trending, filter: .week, region: nil, page: 1)
                 try Task.checkCancellation()
-                trending = response.data.items.map { CompanionFilm(home: $0.mediaDetailItem) }
+                trending = response.data.items.map { item in
+                    var film = CompanionFilm(home: item.mediaDetailItem)
+                    film.rating = film.rating ?? item.ratings.first { $0.visibleSource != nil }
+                    return film
+                }
             } catch {
                 if !Task.isCancelled { issue = error.displayMessage }
             }
@@ -176,7 +370,11 @@ struct TVHome: View {
             trending = []
         }
         guard !Task.isCancelled else { return }
-        if shelves.isEmpty { issue = issue ?? feed.errorMessage }
+        let rows = shelves
+        if rows.isEmpty { issue = issue ?? feed.errorMessage }
+        nav.layoutSamples.home = Dictionary(uniqueKeysWithValues: rows.filter { $0.shelf != .saved }.map { row in
+            (row.shelf.map(TVLayoutChoice.shelf) ?? .picks, Array(row.items.prefix(7)))
+        })
         ready = true
         freshness.loaded = .now
     }
@@ -186,20 +384,46 @@ struct TVHome: View {
     }
 }
 
-/// Give the still its own portion of the spread instead of cropping it to the entire 8:1 strip.
-private struct TVFeature: View {
+struct TVResumeCard: View {
     let title: String
     let item: TVListFilm
     let focused: Bool
+
+    var body: some View {
+        TVFeature(title: title, item: item, focused: focused)
+            .frame(height: 247)
+            .overlay(alignment: .bottom) {
+                if let progress = item.program?.progressPercent, progress.isFinite {
+                    GeometryReader { proxy in
+                        Rectangle().fill(Cinema.vermilion)
+                            .frame(width: proxy.size.width * min(1, max(0, progress / 100)))
+                    }.frame(height: 8).background(.black.opacity(0.45))
+                        .clipShape(Capsule()).padding(.horizontal, 30).padding(.bottom, 12)
+                }
+            }
+    }
+}
+
+/// Give the still its own portion of the spread instead of cropping it to the entire 8:1 strip.
+private struct TVFeature: View {
+    let title: String?
+    let item: TVListFilm
+    let focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(CompanionSession.self) private var session
+    @State private var titleImage: (key: String, image: UIImage)?
+
+    private var target: FilmLogoTarget? {
+        guard session.logoPreload, !session.legacy else { return nil }
+        return FilmLogoTarget(item.film, library: session.can("我的媒体库"))
+    }
 
     var body: some View {
         GeometryReader { bounds in
             let width = bounds.size.width
-            let short = bounds.size.height < 220
             ZStack(alignment: .leading) {
                 Cinema.wash
-                TVArtwork(path: item.backdrop ?? item.poster, size: .large)
+                TVArtwork(path: item.backdrop ?? item.poster, size: .large, previewPath: item.poster, backdropFallback: item)
                     .frame(width: width * 0.62)
                     .scaleEffect(focused && !reduced ? 1.035 : 1)
                     .mask {
@@ -209,15 +433,21 @@ private struct TVFeature: View {
                                        startPoint: .leading, endPoint: .trailing)
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                VStack(alignment: .leading, spacing: short ? 9 : 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 16) {
                         Rectangle().frame(width: 45, height: 3)
-                        Text(title).tracking(2)
+                        if let title { Text(title).tracking(2) }
                         Text(filmLine(item.film.kind, item.season, item.status)).foregroundStyle(Cinema.quiet)
                     }
                     .font(.system(size: 26, weight: .semibold)).foregroundStyle(Cinema.accent).lineLimit(1)
-                    Text(item.film.title).font(Cinema.heading(short ? 66 : 73))
-                        .foregroundStyle(Cinema.ink).lineLimit(1).minimumScaleFactor(0.56)
+                    if let target, titleImage?.key == target.key, let logo = titleImage?.image {
+                        Image(uiImage: logo).resizable().scaledToFit()
+                            .frame(maxWidth: 510, maxHeight: 102, alignment: .leading)
+                            .accessibilityHidden(true)
+                    } else {
+                        Text(item.film.title).font(Cinema.heading(73))
+                            .foregroundStyle(Cinema.ink).lineLimit(1).minimumScaleFactor(0.56)
+                    }
                     let facts = item.program?.programFacts.filmText ?? filmLine(item.film.released, item.film.rating?.displayText)
                     if !facts.isEmpty {
                         Text(facts).font(.system(size: 27)).foregroundStyle(Cinema.quiet).lineLimit(1)
@@ -235,357 +465,13 @@ private struct TVFeature: View {
             }
             .animation(TVMotion.change(reduced), value: focused)
         }
-    }
-}
-
-struct TVSearch: View {
-    @Environment(TVNavigation.self) private var nav
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.scenePhase) private var phase
-    @State private var freshness = TVFreshness()
-    @State private var store: GlobalSearchStore
-    @State private var input = ""
-    @AppStorage private var list: Bool
-    private enum Filter: Hashable {
-        case scope(SearchSource?)
-        case type(String)
-    }
-    @FocusState private var filterFocus: Filter?
-
-    init(session: CompanionSession, username: String) {
-        _store = State(initialValue: GlobalSearchStore(session: session, username: username))
-        _list = AppStorage(wrappedValue: false, TVListPage.search.storageKey(for: session.api))
-    }
-
-    var body: some View {
-        let request = store.request
-        let active = nav.tab == .search && phase == .active && nav.path.isEmpty
-        let visit = active ? TVVisit(query: request, revision: nav.libraryRevision) : nil
-        VStack(alignment: .leading, spacing: 25) {
-            HStack(spacing: 30) {
-                TextField(store.prompt, text: $input).onSubmit { submit() }.accessibilityIdentifier("query")
-                Button("搜索", systemImage: "magnifyingglass") { submit() }.buttonStyle(TVButton())
-            }
-            if !request.term.isEmpty {
-                filters(request)
-                results(request)
-            } else if !store.recent.isEmpty {
-                TVHeading(title: "最近搜索")
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(store.recent, id: \.self) { word in
-                            Button(word) { input = word; submit() }.buttonStyle(TVButton())
-                                .contextMenu {
-                                    Button("删除这条记录", role: .destructive) { store.removeRecent(word) }
-                                }
-                        }
-                        Button("清除记录") { store.clearRecent() }.buttonStyle(TVButton())
-                    }.padding(10)
-                }
-            } else {
-                TVMessage(text: "输入中文译名或原名，选择作品后查找下载资源。")
-            }
-            Spacer(minLength: 0)
-        }
-        .task(id: visit) {
-            guard let visit else { return }
-            if !request.term.isEmpty, !store.pending, freshness.isStale(visit.revision) {
-                await store.refresh()
-            } else {
-                await store.search()
-            }
-            if !Task.isCancelled { freshness = TVFreshness(loaded: .now, revision: visit.revision) }
-        }
-        .onChange(of: request.sources) {
-            if let scope = store.scope, !store.sources.contains(scope) { store.scope = nil }
-        }
-    }
-
-    private func submit() {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-            store.reset()
-            return
-        }
-        if text == store.term {
-            Task { await store.refresh() }
-        } else {
-            store.text = text
-        }
-        store.remember()
-    }
-
-    private func filters(_ request: GlobalSearchStore.Request) -> some View {
-        HStack(spacing: 18) {
-            if request.sources.count > 1 {
-                Button("全部") { store.scope = nil }
-                    .buttonStyle(TVButton(selected: request.scope == nil))
-                    .focused($filterFocus, equals: .scope(nil))
-                    .accessibilityIdentifier("search.scope.all")
-                ForEach(request.sources, id: \.self) { source in
-                    Button(source.rawValue) { store.scope = source }
-                        .buttonStyle(TVButton(selected: request.scope == source))
-                        .focused($filterFocus, equals: .scope(source))
-                        .accessibilityIdentifier("search.scope." + source.rawValue)
-                }
-            }
-            Spacer()
-            Text("「\(request.term)」").lineLimit(1).foregroundStyle(Cinema.quiet)
-            ForEach(["", "MOV", "TV"], id: \.self) { type in
-                Button(type.isEmpty ? "全部类型" : type == "MOV" ? "电影" : "剧集") {
-                    store.mediaType = type
-                }
-                .buttonStyle(TVButton(selected: store.mediaType == type))
-                .focused($filterFocus, equals: .type(type))
-                .accessibilityIdentifier("search.type." + (type.isEmpty ? "all" : type))
-                .fixedSize()
-            }
-            if request.visible.contains(where: { $0 != .activity }) {
-                TVLayoutButton(list: list, name: "搜索", identifier: "search") { list.toggle() }
-            }
-        }.focusSection()
-    }
-
-    struct ResultGroup {
-        let source: SearchSource
-        let group: GlobalSearchStore.Group?
-        let hits: [SearchHit]
-        let showAll: Bool
-
-        @MainActor init(source: SearchSource, group: GlobalSearchStore.Group?, filtered: [SearchHit],
-                        grouped: Bool, list: Bool) {
-            self.source = source
-            self.group = group
-            let limit = list || source == .activity ? source.previewCount : TVLibrary.posterColumns.count
-            hits = grouped ? Array(filtered.prefix(limit)) : filtered
-            showAll = grouped && (filtered.count > limit || group?.cursor != nil)
-        }
-
-        var waiting: Bool { group == nil || group?.loading == .initial || group?.loading == .refresh }
-        var empty: Bool { hits.isEmpty && group?.cursor == nil && group?.error == nil }
-    }
-
-    private func results(_ request: GlobalSearchStore.Request) -> some View {
-        let sources = request.visible
-        let groups = sources.map {
-            ResultGroup(source: $0, group: store.groups[$0], filtered: store.filtered($0),
-                        grouped: sources.count > 1, list: list)
-        }
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18, pinnedViews: [.sectionHeaders]) {
-                if !store.pending {
-                    ForEach(groups, id: \.source) { group in
-                        if !group.empty || group.group?.notice != nil {
-                            Section {
-                                resultsSection(group)
-                            } header: {
-                                let hint = request.sources.count > 1 && request.scope != nil ? "按返回键切换来源" : nil
-                                TVHeading(title: group.source.heading, note: group.group?.error == nil ? (group.group?.notice ?? hint) : nil)
-                                    .padding(.bottom, 10)
-                                    .background(Cinema.paper)
-                            }
-                        }
-                    }
-                }
-                if store.pending || groups.contains(where: \.waiting) {
-                    CinemaLoading("正在搜索").frame(maxWidth: .infinity)
-                } else if groups.allSatisfy(\.empty) {
-                    TVMessage(text: "没有找到相关内容")
-                }
-            }.padding(12)
-        }
-        .id([request.term, request.scope?.rawValue ?? "", store.mediaType])
-        .animation(TVMotion.change(reduced), value: list)
-        .accessibilityIdentifier("films.scroll")
-        .onExitCommand {
-            // Reach the pinned source row from any page without scrolling back through results.
-            filterFocus = request.sources.count > 1 ? .scope(request.scope) : .type(store.mediaType)
-        }
-    }
-
-    @ViewBuilder private func resultsSection(_ section: ResultGroup) -> some View {
-        let source = section.source
-        let group = section.group
-        let hits = section.hits
-        if !hits.isEmpty {
-            if list && source != .activity {
-                let films = hits.compactMap { hit -> TVListFilm? in
-                    if case .film(let film) = hit { return TVListFilm(film: film) }
-                    return nil
-                }
-                TVFilmRows(items: films, identifier: "result." + source.rawValue) { nav.push(.detail($0)) }
-            } else {
-                grid(hits, source: source)
-            }
-        }
-        if let message = group?.error, group?.failedAppend != true {
-            TVMessage(text: message) {
-                Task { await store.load(source) }
-            }.accessibilityIdentifier("search.retry." + source.rawValue)
-        } else if section.showAll {
-            Button("查看全部\(source.rawValue)结果", systemImage: "chevron.right") {
-                store.scope = source
-                filterFocus = .scope(source)
-            }
-            .buttonStyle(TVButton())
-            .accessibilityIdentifier("search.all." + source.rawValue)
-        } else if group?.cursor != nil {
-            Button {
-                guard group?.loading == nil else { return }
-                Task { await store.load(source, more: true) }
-            } label: {
-                if group?.loading == .more { CinemaLoading("正在加载更多") }
-                else { Text(group?.error == nil ? "更多\(source.rawValue)结果" : "加载失败，重试本页") }
-            }
-            .buttonStyle(TVButton())
-            .accessibilityIdentifier("search.more." + source.rawValue)
-        }
-    }
-
-    private func grid(_ hits: [SearchHit], source: SearchSource) -> some View {
-        let columns = source == .activity
-            ? Array(repeating: GridItem(.flexible(), spacing: 30, alignment: .top), count: 3)
-            : Array(repeating: GridItem(.flexible(), spacing: 56, alignment: .top), count: TVLibrary.posterColumns.count)
-        return LazyVGrid(columns: columns, spacing: 30) {
-            ForEach(hits) { row in
-                switch row {
-                case .film(let film):
-                    TVPoster(item: TVListFilm(film: film)) { nav.push(.detail($0)) }
-                        .accessibilityIdentifier("result." + source.rawValue + "." + film.id)
-                case .task(let task):
-                    Button {
-                        nav.push(.activity(task.id))
-                    } label: {
-                        VStack(alignment: .leading, spacing: 13) {
-                            Text(task.title).lineLimit(2)
-                            Text(filmLine(task.episode, task.statusTitle)).lineLimit(1).foregroundStyle(Cinema.quiet)
-                        }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(TVButton(tile: true))
-                        .accessibilityIdentifier("result." + source.rawValue + ".\(task.id)")
-                }
-            }
-        }.focusSection()
-    }
-}
-
-struct TVLibrary: View {
-    static let posterColumns = Array(repeating: GridItem(.flexible(), spacing: 30, alignment: .top), count: 6)
-    @Environment(CompanionSession.self) private var session
-    @Environment(TVNavigation.self) private var nav
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var filter = ShelfFilters()
-    @Environment(\.scenePhase) private var phase
-    @State private var freshness = TVFreshness()
-    @State private var pages = 0
-    @State private var films: [CompanionFilm] = []
-    @State private var loading = false
-    @State private var next: Int?
-    @State private var issue: String?
-    @State private var failedPage = 1
-    @State private var notice: String?
-    @State private var request = UUID()
-    @State private var applied: ShelfFilters?
-    @AppStorage private var list: Bool
-
-    init(api: NastoolAPIClient) {
-        _list = AppStorage(wrappedValue: false, TVListPage.library.storageKey(for: api))
-    }
-
-    private func open(_ film: CompanionFilm) {
-        nav.push(.detail(film, filters: filter.filtersEditions ? filter : nil))
-    }
-
-    var body: some View {
-        let active = nav.tab == .library && phase == .active && nav.path.isEmpty
-        let visit = active ? TVVisit(query: filter, revision: nav.libraryRevision) : nil
-        VStack(alignment: .leading, spacing: 25) {
-            HStack(spacing: 20) {
-                Text("片库").font(Cinema.heading(49))
-                Spacer()
-                if session.unifiedSearch {
-                    ForEach(["all", "MOV", "TV"], id: \.self) { type in
-                        Button(type == "all" ? "全部" : type == "MOV" ? "电影" : "剧集") { filter.kind = type }
-                            .buttonStyle(TVButton(selected: filter.kind == type))
-                    }
-                    if session.streamSpecs {
-                        Button("4K") { filter.resolution = filter.resolution == .uhd ? .all : .uhd }
-                            .buttonStyle(TVButton(selected: filter.resolution == .uhd))
-                        Button("多版本") { filter.copies.toggle() }.buttonStyle(TVButton(selected: filter.copies))
-                        if session.subtitleCenter {
-                            Button("缺中文字幕") { filter.chinese = filter.chinese == .missing ? .all : .missing }
-                                .buttonStyle(TVButton(selected: filter.chinese == .missing))
-                        }
-                    }
-                }
-                TVLayoutButton(list: list, name: "片库", identifier: "library") { list.toggle() }
-                Button("刷新", systemImage: "arrow.clockwise") { Task { await load() } }.buttonStyle(TVButton())
-            }.focusSection()
-            if let notice { Text(notice).foregroundStyle(Cinema.quiet) }
-            ScrollView {
-                LazyVStack(spacing: 26) {
-                    if list {
-                        TVFilmRows(items: films.map { TVListFilm(film: $0) }, identifier: "library", open: open)
-                    } else {
-                        LazyVGrid(columns: Self.posterColumns, spacing: 33) {
-                            ForEach(films) { film in
-                                TVPoster(item: TVListFilm(film: film), open: open)
-                                    .accessibilityIdentifier("library." + film.id)
-                            }
-                        }.frame(maxWidth: .infinity).focusSection()
-                    }
-                    if loading { CinemaLoading("正在读取片库") }
-                    else if let issue { TVMessage(text: issue) { Task { await load(page: failedPage) } } }
-                    else if films.isEmpty { TVMessage(text: "暂无符合条件的作品") }
-                    else if let next {
-                        Button("加载更多") { Task { await load(page: next) } }.buttonStyle(TVButton())
-                    }
-                }.padding(14)
-            }
-            .animation(TVMotion.change(reduced), value: list)
-            .accessibilityIdentifier("films.scroll")
-        }
-        .task(id: visit) {
-            guard let visit else { return }
-            if applied != filter || freshness.isStale(visit.revision) { await load() }
-        }
-    }
-
-    private func load(page: Int = 1) async {
-        let ticket = UUID()
-        request = ticket
-        let criteria = filter
-        let revision = nav.libraryRevision
-        if applied != criteria { films = []; next = nil; notice = nil; applied = nil; pages = 0 }
-        loading = true
-        issue = nil
-        defer { if ticket == request { loading = false } }
-        do {
-            var items = page == 1 ? [] : films
-            var keys = Set(items.map(\.id))
-            var more = false
-            var message: String?
-            var last = page
-            // Publish an updated snapshot only after replaying all previously visible pages.
-            for number in page...max(pages, page) {
-                let result = try await session.filmPage("", library: true, page: number, filters: criteria.parameters)
-                guard !Task.isCancelled, criteria == filter, ticket == request else { return }
-                items.append(contentsOf: result.items.filter { keys.insert($0.id).inserted })
-                message = result.notice ?? message
-                last = number
-                more = result.more ?? (number < (result.pages ?? 1))
-                if !more { break }
-            }
-            films = items
-            applied = criteria
-            pages = last
-            notice = message
-            next = more ? last + 1 : nil
-            freshness = TVFreshness(loaded: .now, revision: revision)
-        } catch {
-            if !Task.isCancelled && request == ticket {
-                failedPage = page
-                issue = error.displayMessage
-            }
+        .task(id: target) {
+            guard let target else { titleImage = nil; return }
+            let cache = session.filmLogos
+            await cache.preload([target], using: session.api)
+            let image = await cache.pendingImage(target.key)
+            guard !Task.isCancelled, cache === session.filmLogos else { return }
+            titleImage = image.map { (target.key, $0) }
         }
     }
 }

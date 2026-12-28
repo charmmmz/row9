@@ -3,8 +3,164 @@ import Testing
 @testable import Row9TV
 
 struct TVBrowsingTests {
+    @Test func layoutControlsFollowAvailableShelvesAndKeepHiddenPreferences() {
+        let options = TVLayoutOptions(picks: true, shelves: [.recent, .resume], search: true, library: true)
+        #expect(options.main == [.all, .custom, .search, .library])
+        #expect(options.home == [.picks, .shelf(.recent), .shelf(.resume)])
+        var initial = HomeShelfViews()
+        initial[.saved] = false
+        #expect(options.mode(for: .all, views: initial) == .strip)
+        let mixed = options.toggled(.shelf(.recent), views: initial)
+        #expect(options.mode(for: .all, views: mixed) == .mixed)
+        #expect(!mixed[.recent] && mixed[.resume] && mixed.picks)
+        let lists = options.toggled(.all, views: mixed)
+        #expect(options.mode(for: .all, views: lists) == .list)
+        #expect(!lists.picks && !lists[.recent] && !lists[.resume])
+        #expect(!lists[.saved] && lists[.trending] && lists.explore)
+        #expect(options.toggled(.all, views: lists) == initial)
+    }
+
+    @Test func layoutControlsSkipRedundantMenusAndUnavailablePages() {
+        let discovery = TVLayoutOptions(picks: false, shelves: [.trending], search: false, library: false)
+        #expect(discovery.main == [.shelf(.trending)])
+        let onlyLibrary = TVLayoutOptions(picks: false, shelves: [], search: false, library: true)
+        #expect(onlyLibrary.main == [.library])
+        let noLayouts = TVLayoutOptions(picks: false, shelves: [], search: false, library: false)
+        #expect(noLayouts.main.isEmpty && noLayouts.home.isEmpty)
+    }
+
+    @Test func layoutPreferencesStayScopedToPageServerAndAccount() throws {
+        let first = try #require(URL(string: "https://one.invalid"))
+        let second = try #require(URL(string: "https://two.invalid"))
+        let clients = [NastoolAPIClient(baseURL: first, accountName: "one"),
+                       NastoolAPIClient(baseURL: first, accountName: "two"),
+                       NastoolAPIClient(baseURL: second, accountName: "one")]
+        let keys = clients.flatMap { [TVListPage.library.storageKey(for: $0), TVListPage.search.storageKey(for: $0)] }
+        #expect(Set(keys).count == 6)
+        #expect(Set(clients.compactMap(\.homeLayoutKey)).count == 3)
+    }
+
+    @Test func chartFiltersRespectSourceAndRanking() {
+        let weekly = DiscoveryChart(id: "week", provider: "TMDB", title: "本周趋势",
+                                    kinds: ["all", "MOV", "TV"], regional: false, interleave: false)
+        var choice = ChartSelection(weekly)
+        #expect(choice.ranked)
+        choice.kind = "TV"
+        let mixed = DiscoveryChart(id: "tmdb", provider: "TMDB", title: "热门",
+                                   kinds: ["MOV", "TV", "all"], regional: false, interleave: true)
+        choice = ChartSelection(mixed, previous: choice)
+        #expect(choice.kind == "TV")
+        choice.kind = "all"
+        #expect(!choice.ranked)
+        #expect(choice.query(region: "JP") == ["source": "tmdb", "kind": "all"])
+        let airing = DiscoveryChart(id: "bangumi", provider: "Bangumi", title: "放送表",
+                                    kinds: ["TV"], regional: false, interleave: false)
+        var schedule = ChartSelection(airing, previous: choice)
+        schedule.weekday = 3
+        #expect(!schedule.ranked)
+        #expect(schedule.query(region: "JP") == ["source": "bangumi", "kind": "TV", "weekday": "3"])
+    }
+
+    @Test func chartPreviewDecodesCompanionFields() throws {
+        let item = try decode(CompanionFilm.self, """
+        {"key":"MOV:901","type":"MOV","title":"春日环线","year":2025,
+         "overview":"穿过小镇的列车。","rating":{"label":"TMDB","display":"8.4"}}
+        """)
+        #expect(item.overview == "穿过小镇的列车。")
+        #expect(item.premiere == nil)
+        #expect(item.released == "2025")
+        #expect(TVDetailScore.scores(film: item, catalog: nil).first?.logo == "rating-tmdb")
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder().decode(type, from: Data(json.utf8))
+    }
+
+    @Test func downloadAmountsUseTheConfirmedFileSize() {
+        #expect(QueueTransfer.tvAmount(size: 67_000_000_000, progress: 62.7) == "39.1 GB / 62.4 GB")
+        #expect(QueueTransfer.tvAmount(size: nil, progress: 0) == nil)
+        #expect(QueueTransfer.tvAmount(size: 1_048_576, progress: nil) == "1 MB")
+        #expect(QueueTransfer.tvAmount(size: 1_048_576, progress: 0) == "0 MB / 1 MB")
+        #expect(QueueTransfer.tvAmount(size: .max, progress: 101) == "\(diskSpace(.max)) / \(diskSpace(.max))")
+    }
+
+    @Test func archiveKeepsSubmissionAndPersonalTaskIdentitiesSeparate() throws {
+        let job = try decode(QueueTransfer.self, """
+        {"id":"12","title":"春日环线","type":"MOV","tmdbid":"901","site":"Sunrise",
+         "date":"2026-12-27 10:00:23","activity":12,"stage":"ready"}
+        """)
+        let submitted = try #require(TVArchiveItem(.history(job), view: .submissions))
+        #expect(submitted.taskID == nil && !submitted.shared)
+        #expect(submitted.status == "Sunrise" && submitted.time == "2026/12/27 10:00")
+        #expect(submitted.infoPath == "films/MOV/901/info")
+        let task = try #require(TVArchiveItem(.history(job), view: .tasks))
+        #expect(task.taskID == 12 && task.status == "已入库")
+        #expect(TVArchiveItem(.history(job), view: .seed) == nil)
+        #expect(TVArchiveItem(.transfer(job), view: .seed) == nil)
+        #expect(TVArchiveItem(.transfer(job), view: .queue) == nil)
+    }
+
+    @Test func archiveSearchUsesHistoricalStatusAndDates() throws {
+        let task = try decode(QueueTransfer.self, """
+        {"id":"task","title":"夜行","episode":"S02E04","stage":"ready","resolution":"4K",
+         "client":"Qbittorrent","date":"2026/12/27 13:16"}
+        """)
+        let history = try #require(TVArchiveItem(.history(task), view: .tasks))
+        for word in ["已入库", "4k", "qbittorrent", "s02e04", "12/27 13:16"] {
+            #expect(history.matchesHistory(word))
+        }
+        #expect(!history.matchesHistory("下载中"))
+        let release = try decode(QueueTransfer.self, """
+        {"id":"post","title":"电影","name":"Spring.Line.1080p","date":"2026-12-27 09:30:11","site":"Sunrise"}
+        """)
+        let submission = try #require(TVArchiveItem(.history(release), view: .submissions))
+        for word in ["spring.line", "Sunrise", "2026-12-27", "2026/12/27 09:30"] {
+            #expect(submission.matchesHistory(word))
+        }
+        #expect(!submission.matchesHistory("下载中"))
+    }
+
+    @Test func unlinkedTransferRowsDoNotAdvertiseAnOpenAction() throws {
+        for field in ["", #","activity":0"#, #","activity":-1"#] {
+            let row = try decode(QueueTransfer.self, #"{"id":"q","state":"Error"\#(field)}"#)
+            #expect(!TVActivityEntry.transfer(row).opensOnSelect)
+            #expect(TVActivityEntry.transfer(row).taskID == nil)
+        }
+        let linked = try decode(QueueTransfer.self, #"{"id":"q","activity":42,"state":"Error"}"#)
+        #expect(TVActivityEntry.transfer(linked).opensOnSelect)
+    }
+
+    @Test func seedingDistinguishesZeroAndMissingMetrics() throws {
+        let idle = try decode(QueueTransfer.self, """
+        {"id":"one","complete":true,"state":"Seeding","up":0,"uploaded":0,"ratio":0,
+         "type":"TV","tmdbid":"902","backdrop":"/stills/902"}
+        """)
+        let shared = try #require(TVArchiveItem(.transfer(idle), view: .seed))
+        #expect(shared.shared && shared.taskID == nil && shared.infoPath == nil)
+        #expect(shared.speed == "0 B/s" && shared.uploaded == "0 B" && shared.ratio == "0.00")
+        #expect(shared.trailing == "分享率 0.00")
+        let paused = try decode(QueueTransfer.self, """
+        {"id":"two","complete":true,"state":"Paused","activity":9,"type":"TV","tmdbid":"bad",
+         "up":0,"ratio":-1}
+        """)
+        let personal = try #require(TVArchiveItem(.transfer(paused), view: .seed))
+        #expect(!personal.shared && personal.taskID == 9 && personal.infoPath == nil)
+        #expect(personal.speed == nil && personal.uploaded == nil && personal.ratio == nil)
+        #expect(personal.trailing == "已暂停")
+    }
+
+    @Test func receiptShowsOnlyCurrentDownloadInformation() throws {
+        func progress(_ state: String, at: Double) throws -> TVReceiptProgress? {
+            let receipt = try decode(DownloadReceipt.self, """
+            {"id":1,"revision":1,"state":"\(state)","client":"test","live":{"progress":62.7,"speed":1000,"at":\(at)},
+             "options":{"setting":"test","disk":"A","method":"save","rename":false}}
+            """)
+            return TVReceiptProgress(receipt, size: 67_000_000_000, now: 200)
+        }
+        #expect(try progress("running", at: 200)?.note.hasSuffix("/s") == true)
+        #expect(try progress("running", at: 100) == nil)
+        #expect(try progress("paused", at: 100)?.note == "39.1 GB / 62.4 GB")
+        #expect(try progress("ready", at: 200) == nil)
     }
 
     @Test func episodeFormatsFollowTheCurrentFile() throws {
@@ -69,9 +225,138 @@ extension TVBrowsingTests {
         let items = pairs.map { id, revision in
             #"{"id":\#(id),"revision":\#(revision),"title":"同一片名","state":"ready","unread":false,"events":[]}"#
         }
+        return try activityPage(records: items, more: more)
+    }
+
+    private func activityPage(records: [String], more: Bool = false) throws -> InboxPage {
         return try decode(InboxPage.self, """
-        {"items":[\(items.joined(separator: ","))],"revision":49,"issues":0,"unread":0,"more":\(more)}
+        {"items":[\(records.joined(separator: ","))],"revision":49,"issues":0,"unread":0,"more":\(more)}
         """)
+    }
+
+    private func episodeRecord(_ id: Int, _ episode: String, series: String = "902", type: String = "TV",
+                               state: String = "ready", watchable: Bool = false, unread: Bool = false,
+                               time: Int? = 1_735_689_600, delivery: String = "") -> String {
+        let event = time.map { #"{"kind":"\#(state)","time":\#($0)}"# } ?? ""
+        return """
+        {"id":\(id),"revision":\(id),"title":"同一片名","type":"\(type)","tmdbid":"\(series)",
+         "episode":"\(episode)","state":"\(state)","delivery":"\(delivery)","watchable":\(watchable),
+         "unread":\(unread),"events":[\(event)]}
+        """
+    }
+
+    @Test func seasonGroupsKeepFirstPositionAndAllEpisodeTasks() throws {
+        let records = try activityPage(records: [
+            episodeRecord(9, "S01E12"), episodeRecord(8, "S01E02", series: "903"),
+            episodeRecord(7, "S01E02"), episodeRecord(6, "S02E01"),
+            episodeRecord(5, "s1 e2", unread: true), episodeRecord(4, "S01E01", type: "MOV"),
+            episodeRecord(3, "S01E08")
+        ]).items
+        let job = try decode(QueueTransfer.self, #"{"id":"live","activity":9,"title":"同一片名","state":"Downloading"}"#)
+        var entries = records.map(TVActivityEntry.record)
+        entries.insert(.transfer(job), at: 1)
+        let grouped = TVActivityGroup.collect(entries, bySeason: true)
+        #expect(grouped.map(\.id) == ["a:9", "q:live", "a:8", "a:6", "a:4"])
+        let season = try #require(grouped.first)
+        #expect(season.isSeason && season.unread)
+        #expect(season.first.id == "a:9")
+        #expect(season.members.map(\.id) == ["a:7", "a:5", "a:3", "a:9"])
+        #expect(season.caption == "S01 · 3 集 · 4 条记录")
+        #expect(season.contains("a:5"))
+        #expect(!season.contains("a:8"))
+        #expect(grouped.dropFirst().allSatisfy { !$0.isSeason && $0.caption == nil })
+        let separate = TVActivityGroup.collect(entries, bySeason: false)
+        #expect(separate.map(\.id) == entries.map(\.id))
+        #expect(separate.allSatisfy { !$0.isSeason && $0.members.count == 1 && $0.caption == nil })
+        #expect(separate.filter(\.unread).map(\.id) == ["a:5"])
+    }
+
+    @Test func seasonGroupsRespectLocalMidnightAndTaskOutcome() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 8 * 3600))
+        let midnight = 1_735_660_800 // Jan 1, 2025 at 00:00 in UTC+8
+        let rows = try activityPage(records: [
+            episodeRecord(9, "S02E05", time: midnight + 86_399),
+            episodeRecord(8, "S02E03", state: "paused"),
+            episodeRecord(7, "S02E04", watchable: true),
+            episodeRecord(6, "S02E01", state: "paused"),
+            episodeRecord(5, "S02E08", state: "complete", delivery: "save"),
+            episodeRecord(4, "S02E07", state: "complete"),
+            episodeRecord(3, "S02E06", watchable: true),
+            episodeRecord(2, "S02E02", time: midnight),
+            episodeRecord(1, "S02E01", time: midnight - 1)
+        ]).items
+        let grouped = TVActivityGroup.collect(rows.map(TVActivityEntry.record), bySeason: true, calendar: calendar)
+        #expect(grouped.map { $0.members.map(\.id) } == [
+            ["a:2", "a:9"], ["a:6", "a:8"], ["a:7", "a:3"], ["a:5"], ["a:4"], ["a:1"]
+        ])
+        #expect(grouped.first?.caption == "S02 · 2 集")
+        #expect(!grouped.contains { $0.unread })
+    }
+
+    @Test func seasonGroupsNeverGuessEpisodeIdentityOrDate() throws {
+        let rows = try activityPage(records: [
+            episodeRecord(11, "S01E05"), episodeRecord(10, "S01"), episodeRecord(9, "S01E01-E02"),
+            episodeRecord(8, "S01E00"), episodeRecord(7, "E01"),
+            episodeRecord(6, "S01E01", time: nil), episodeRecord(5, "S01E03", time: 0),
+            episodeRecord(4, "S01E02", series: ""), episodeRecord(3, "S01E03", series: ""),
+            episodeRecord(2, "S01E02", series: "DB:"), episodeRecord(1, "S01E04", series: "DB:")
+        ]).items.map(TVActivityEntry.record)
+        let groups = TVActivityGroup.collect(rows, bySeason: true)
+        #expect(groups.map(\.id) == rows.map(\.id))
+        #expect(groups.allSatisfy { !$0.isSeason })
+    }
+
+    @Test func seasonGroupsUseVisibleStatusAndKeepCatalogsSeparate() throws {
+        let entries = try activityPage(records: [
+            episodeRecord(8, "S01E01", state: "ready"),
+            episodeRecord(7, "S01E02", series: "DB:902"),
+            episodeRecord(6, "S01E03", state: "indexed"),
+            episodeRecord(5, "S01E04", series: "DB:902"),
+            episodeRecord(4, "S01E05", state: "complete"),
+            episodeRecord(3, "S01E06", state: "sorted"),
+            episodeRecord(2, "S01E07", state: "unknown-a"),
+            episodeRecord(1, "S01E08", state: "unknown-b")
+        ]).items.map(TVActivityEntry.record)
+        let groups = TVActivityGroup.collect(entries, bySeason: true)
+        #expect(groups.map { $0.members.map(\.id) } == [
+            ["a:8", "a:6"], ["a:7", "a:5"], ["a:4", "a:3"], ["a:2"], ["a:1"]
+        ])
+    }
+
+    @MainActor @Test func seasonGroupsSpanPagesAndUpdateAfterRefresh() throws {
+        let feed = TVActivityFeed()
+        let request = TVActivityQuery()
+        feed.receive(try activityPage(records: [
+            episodeRecord(4, "S02E03"), episodeRecord(3, "S01E01")
+        ], more: true), for: request)
+        feed.receive(try activityPage(records: [
+            episodeRecord(3, "S01E01"), episodeRecord(2, "S02E01", unread: true)
+        ], more: true), for: request, next: true)
+        let initial = TVActivityGroup.collect(feed.records.map(TVActivityEntry.record), bySeason: true)
+        #expect(initial.map(\.id) == ["a:4", "a:3"])
+        #expect(initial.first?.members.map(\.id) == ["a:2", "a:4"])
+        #expect(initial.first?.unread == true)
+        feed.receive(try activityPage(records: [episodeRecord(5, "S02E02")], more: true),
+                     for: request, keepTail: true)
+        let refreshed = TVActivityGroup.collect(feed.records.map(TVActivityEntry.record), bySeason: true)
+        #expect(refreshed.map(\.id) == ["a:5", "a:3"])
+        #expect(refreshed.first?.contains("a:4") == true)
+        #expect(refreshed.first?.members.map(\.id) == ["a:2", "a:5", "a:4"])
+    }
+
+    @Test func queueSummaryKeepsUnknownProgressDistinctFromZero() throws {
+        let zero = try decode(QueueTransfer.self, #"{"id":"a","title":"A","size":100,"state":"Downloading","progress":0}"#)
+        let unknown = try decode(QueueTransfer.self, #"{"id":"b","title":"B","size":200,"state":"Downloading"}"#)
+        let done = try decode(QueueTransfer.self, #"{"id":"c","title":"C","size":300,"state":"Downloading","progress":100}"#)
+        #expect(TVQueueSummary([]).label == "暂无下载任务")
+        #expect(TVQueueSummary([zero]).fraction == 0)
+        #expect(TVQueueSummary([unknown]).fraction == nil)
+        #expect(TVQueueSummary([unknown]).label.contains("等待进度"))
+        #expect(TVQueueSummary([zero, done]).fraction == 0.75)
+        let some = TVQueueSummary([unknown, zero, done])
+        #expect(some.fraction == 0.75)
+        #expect(some.label.contains("已知 2 项"))
     }
 
     @Test func receiptCannotSelectAnotherTransferOrAnOlderRecord() throws {
@@ -110,6 +395,62 @@ extension TVBrowsingTests {
         #expect(feed.records.map(\.id) == [2])
     }
 
+    @MainActor @Test func activityReloadPreservesLaterPagesAcrossBackfilledEvents() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BackfilledActivity.self]
+        let url = try #require(URL(string: "https://activity.invalid"))
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel() }
+        let session = CompanionSession(api: NastoolAPIClient(baseURL: url, session: transport, token: "fixture"))
+        await session.connect()
+        let store = TVActivityStore()
+        let feed = store.recent
+        let query = TVActivityQuery()
+        feed.receive(try activityPage([(1, 59)]), for: query)
+        feed.receive(try activityPage([(2, 50)]), for: query, next: true)
+        feed.receive(try activityPage([(3, 40)]), for: query, next: true)
+        let selected = TVActivityEntry.record(try #require(feed.records.last)).selection
+
+        await store.refresh(session)
+        #expect(feed.records.map(\.revision) == [60, 50, 40])
+        await store.refresh(session, reloadRecentPages: true)
+        #expect(feed.records.map(\.revision) == [60, 89, 41])
+        #expect(selected.resolve(in: feed.records.map(TVActivityEntry.record))?.id == "a:3")
+        #expect(feed.before == 41)
+        feed.receive(try activityPage([(1, 60)]), for: query, next: true)
+        #expect(feed.before == nil)
+    }
+
+    private final class BackfilledActivity: URLProtocol {
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+
+        override func startLoading() {
+            guard let url = request.url else { return }
+            let json: String
+            if url.lastPathComponent == "capabilities" {
+                json = #"{"permissions":["订阅管理"],"activityTools":true}"#
+            } else {
+                let before = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "before" }?.value
+                guard url.lastPathComponent == "activity",
+                      let (id, revision) = ["": (1, 60), "60": (2, 89), "89": (3, 41)][before ?? ""] else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                json = """
+                {"items":[{"id":\(id),"revision":\(revision),"title":"同一片名","state":"ready","unread":false,"events":[]}],
+                 "revision":89,"issues":0,"unread":0,"more":true}
+                """
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(json.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
     @Test func activityQueueAliasesAreExplicitAndItemRequestsStayScoped() {
         let words = TVActivityQuery(tab: "issues", term: "来信")
         #expect(words.fields(before: 45) == ["tab": "issues", "q": "来信", "before": "45"])
@@ -117,5 +458,69 @@ extension TVBrowsingTests {
         #expect(matched.fields(before: nil)["queue"] == "1")
         let exact = TVActivityQuery(tab: "issues", term: "来信", item: 32, aliases: true)
         #expect(exact.fields(before: 50) == ["item": "32"])
+    }
+}
+
+extension TVBrowsingTests {
+    @Test func libraryTypeUsesShelfQueryValuesAndOmitsAll() {
+        var query = TVLibraryQuery()
+        #expect(query.parameters(sorting: true) == ["sort": "added"])
+        #expect(query.parameters(sorting: false).isEmpty)
+        let choices: [(TVLibraryQuery.Kind, String, String)] = [(.movie, "movie", "电影"), (.series, "series", "剧集")]
+        for (kind, type, label) in choices {
+            query.kind = kind
+            #expect(query.conditions == label)
+            #expect(query.secondary.isEmpty)
+            #expect(query.parameters(sorting: false) == ["type": type])
+            #expect(query.parameters(sorting: true) == ["type": type, "sort": "added"])
+        }
+        query.kind = .all
+        query.filter.chinese = .missing
+        #expect(query.parameters(sorting: true) == ["subtitles": "no", "sort": "added"])
+        #expect(query.secondary == "缺中文字幕")
+        #expect(query.conditions == "缺中文字幕")
+    }
+
+    @Test func librarySortingKeepsConditionsAndSeparateSearchOrder() {
+        var query = TVLibraryQuery()
+        query.kind = .movie
+        query.filter.resolution = .fhd
+        query.filter.chinese = .missing
+        query.filter.copies = true
+        query.sort = .year
+        query.term = "Spring"
+        #expect(query.sort == .relevance)
+        query.sort = .title
+        #expect(query.parameters(sorting: true) == [
+            "sort": "title", "type": "movie", "resolution": "1080p", "subtitles": "no", "copies": "true"
+        ])
+        #expect(query.conditions == "「Spring」 · 电影 · 缺中文字幕 · 1080p · 多版本")
+        #expect(query.secondary == "1080p · 多版本 · 缺中文字幕")
+        query.term = ""
+        #expect(query.sort == .year)
+        #expect(query.parameters(sorting: false)["sort"] == nil)
+        query.term = "Line"
+        #expect(query.sort == .title)
+        query.kind = .series
+        query.filter.lossless = true
+        #expect(query.parameters(sorting: true) == [
+            "sort": "title", "type": "series", "resolution": "1080p", "subtitles": "no",
+            "copies": "true", "lossless_surround": "true"
+        ])
+        #expect(query.secondary == "1080p · 多版本 · 无损环绕声 · 缺中文字幕")
+        #expect(query.conditions == "「Line」 · 剧集 · 缺中文字幕 · 1080p · 多版本 · 无损环绕声")
+    }
+
+    @Test func versionCountsHaveToComeFromTheLibrary() throws {
+        var film = try decode(CompanionFilm.self, """
+        {"key":"TV:9","type":"TV","title":"长长的片名第 907 集","local":true,"season":2,"spec_episode":3}
+        """)
+        let legacy = TVListFilm(film: film, showsLibraryStatus: false)
+        #expect(legacy.status.isEmpty)
+        #expect(legacy.season == "S02E03")
+        #expect(legacy.coverTitle.count <= 8)
+        film.version_count = 2
+        #expect(TVListFilm(film: film, showsLibraryStatus: false).status == "2 个版本")
+        #expect(TVListFilm(film: film).status == "已入库")
     }
 }

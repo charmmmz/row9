@@ -62,150 +62,6 @@ struct Row9TVApp: App {
     }
 }
 
-struct TVManualLogin: View {
-    @Environment(SessionStore.self) private var session
-    @State private var discovery = ServerDiscovery()
-    @State private var address = ""
-    @State private var username = ""
-    @State private var password = ""
-    @State private var remember = true
-    @State private var scan = 0
-    @State private var check: NearbyServer?
-    @State private var note: String?
-    @FocusState private var addressFocus: Bool
-    @FocusState private var passwordFocus: Bool
-
-    private var url: URL? { ServerAddress.parse(address) }
-
-    var body: some View {
-        HStack(spacing: 100) {
-            VStack(alignment: .leading, spacing: 27) {
-                TVBrand(width: 238)
-                Text("连接你的服务器").font(Cinema.heading(54))
-                Text("选择已保存或附近的 Row 9，也可以在右侧输入地址。")
-                    .font(.system(size: 28)).foregroundStyle(Cinema.quiet)
-                servers
-            }
-            .frame(width: 700, alignment: .leading)
-            .disabled(session.isLoading)
-            VStack(alignment: .leading, spacing: 32) {
-                Text("个人账号").font(Cinema.heading(45))
-                TextField("https://服务器地址", text: $address)
-                    .keyboardType(.URL).textContentType(.URL).accessibilityIdentifier("address")
-                    .focused($addressFocus)
-                    .onChange(of: address) {
-                        password = ""
-                        note = nil
-                        if check?.local != url { check = nil }
-                    }
-                TextField("用户名", text: $username).textContentType(.username).accessibilityIdentifier("username")
-                    .onChange(of: username) { password = "" }
-                SecureField("密码", text: $password).textContentType(.password).accessibilityIdentifier("password")
-                    .focused($passwordFocus)
-                Toggle("在这台 Apple TV 上保持登录", isOn: $remember)
-                if let error = note ?? session.errorMessage {
-                    Text(error).foregroundStyle(Cinema.accent)
-                } else if url?.scheme == "http" {
-                    Text("当前连接未加密，仅在可信局域网中使用。").foregroundStyle(Cinema.accent)
-                }
-                Button(session.isLoading ? "登录中…" : "登录") {
-                    guard let url else { note = "请输入有效的服务器地址。"; return }
-                    note = nil
-                    Task {
-                        await session.login(serverURL: url, username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            password: password, remember: remember)
-                    }
-                }
-                .disabled(username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                          password.isEmpty || address.isEmpty || session.isLoading)
-                .accessibilityIdentifier("login")
-            }
-            .frame(width: 730)
-            .disabled(session.isLoading)
-        }
-        .padding(.vertical, 75)
-        .task(id: scan) { await discovery.browse() }
-        .onAppear {
-            let hint = session.loginHint
-            address = hint?.serverURL.absoluteString ?? session.servers.first?.url.absoluteString ?? ""
-            username = hint?.username ?? session.servers.first?.username ?? ""
-            remember = hint?.remember ?? true
-            addressFocus = address.isEmpty
-        }
-    }
-
-    private var servers: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if !session.servers.isEmpty {
-                    Text("已保存").font(Cinema.heading(32))
-                    ForEach(Array(session.servers.enumerated()), id: \.element.id) { index, server in
-                        serverButton(server.name, url: server.url, user: server.username) {
-                            check = nil
-                            fill(server.url, user: server.username)
-                        }.accessibilityIdentifier("login.saved.\(index)")
-                    }
-                }
-                Text("附近的服务器").font(Cinema.heading(32)).padding(.top, 10)
-                ForEach(discovery.nearby) { server in
-                    serverButton(server.name, url: server.local, user: nil) {
-                        check = server
-                        let known = session.servers.first { $0.url == server.local }
-                        fill(server.local, user: known?.username ?? "")
-                    }.accessibilityIdentifier("login.nearby." + server.id)
-                    if server == check, let preferred = server.preferred {
-                        Button("改用 \(ServerAddress.label(preferred))") {
-                            Task {
-                                let matches = await server.matchesPreferred()
-                                guard check == server, url == server.local, !session.isLoading else { return }
-                                if matches { fill(preferred, user: username) }
-                                else { note = "无法核对服务器地址，请确认后手动输入。" }
-                            }
-                        }.buttonStyle(TVButton())
-                    }
-                }
-                if discovery.searching {
-                    CinemaLoading("正在查找附近的服务器")
-                } else {
-                    if let problem = discovery.problem {
-                        Text(problem).font(.system(size: 26)).foregroundStyle(Cinema.quiet)
-                    } else if discovery.nearby.isEmpty {
-                        Text("暂未发现附近的 Row 9").font(.system(size: 26)).foregroundStyle(Cinema.quiet)
-                    }
-                    Button("重新查找", systemImage: "arrow.clockwise") { scan += 1 }
-                        .buttonStyle(TVButton()).accessibilityIdentifier("login.rescan")
-                }
-            }.padding(12)
-        }.focusSection()
-    }
-
-    private func serverButton(_ name: String, url endpoint: URL, user: String?,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 22) {
-                Image(systemName: user == nil ? "network" : "externaldrive")
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(filmLine(name, user)).lineLimit(1)
-                    Text(endpoint.absoluteString).font(.system(size: 23)).foregroundStyle(Cinema.quiet)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-                if url == endpoint { Image(systemName: "checkmark") }
-            }.padding(.horizontal, 26).padding(.vertical, 20)
-        }
-        .buttonStyle(TVButton(selected: url == endpoint, tile: true))
-    }
-
-    private func fill(_ endpoint: URL, user: String) {
-        password = ""
-        address = endpoint.absoluteString
-        username = user
-        note = nil
-        session.errorMessage = nil
-        if !user.isEmpty { passwordFocus = true }
-    }
-}
-
 enum TVTab: String, Identifiable, CaseIterable {
     case home = "发现", search = "搜索", calendar = "日历", library = "片库", activity = "动态"
     var id: Self { self }
@@ -234,6 +90,8 @@ enum TVTab: String, Identifiable, CaseIterable {
 
 struct TVRoute: Hashable {
     enum Screen {
+        case topic(String, [TVListFilm])
+        case charts
         case detail(CompanionFilm, episode: Int? = nil, filters: ShelfFilters? = nil, origin: InboxItem? = nil)
         case file(CompanionFilm, FilmHoldings.Version, Int, Int?)
         case person(FilmCatalog.Credit, isTV: Bool)
@@ -253,6 +111,8 @@ struct TVRoute: Hashable {
 @MainActor @Observable
 final class TVNavigation {
     let artwork = TVArtworkCache()
+    var canvas: CGSize = .zero
+    var layoutSamples = TVLayoutSamples()
     var tab: TVTab = .home
     var path: [TVRoute] = []
     var libraryRevision = 0
@@ -275,10 +135,11 @@ struct TVWorkspace: View {
     @State private var activity = TVActivityStore()
     @State private var connecting = true
     @State private var opened = Set<TVTab>()
-    @State private var confirmLogout = false
-    @State private var logoutError: String?
+    @FocusState private var accountFocused: Bool
+    @State private var returningFromAccount = false
     @FocusState private var focused: TVTab?
     @FocusState private var headerFocused: Bool
+    @FocusState private var queueFocused: Bool
 
     init(api: NastoolAPIClient) {
         _session = State(initialValue: CompanionSession(api: api))
@@ -286,10 +147,17 @@ struct TVWorkspace: View {
 
     private var tabs: [TVTab] { TVTab.available(in: session) }
 
+    // Leave Back to tvOS on the active tab, and to the navigation stack on detail pages.
+    private var returnToActiveTab: (() -> Void)? {
+        let tab = nav.tab
+        guard !connecting, nav.path.isEmpty, tabs.contains(tab), focused != tab else { return nil }
+        return { focused = tab }
+    }
+
     var body: some View {
         NavigationStack(path: $nav.path) {
             VStack(spacing: 32) {
-                header.focused($headerFocused)
+                header.focusSection().focused($headerFocused).zIndex(1)
                 Group {
                     if connecting { CinemaLoading("正在读取账号权限") }
                     else if tabs.isEmpty {
@@ -304,9 +172,11 @@ struct TVWorkspace: View {
                                 Group {
                                     switch tab {
                                     case .home: TVHome(session: session)
-                                    case .search: TVSearch(session: session, username: account.credentials?.username ?? "")
+                                    case .search:
+                                        TVSearch(session: session, username: account.credentials?.username ?? "",
+                                                 headerFocused: headerFocused)
                                     case .calendar: TVCalendar(session: session)
-                                    case .library: TVLibrary(api: session.api)
+                                    case .library: TVLibrary(api: session.api, headerFocused: headerFocused)
                                     case .activity: TVActivity(headerFocused: headerFocused)
                                     }
                                 }
@@ -314,6 +184,9 @@ struct TVWorkspace: View {
                                 .disabled(nav.tab != tab)
                                 .allowsHitTesting(nav.tab == tab)
                                 .accessibilityHidden(nav.tab != tab)
+                                .transformPreference(TVSpotlightArtwork.self) { path in
+                                    if nav.tab != tab { path = nil }
+                                }
                                 .onAppear { opened.insert(tab) }
                                 .transition(.opacity)
                             }
@@ -323,10 +196,33 @@ struct TVWorkspace: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .backgroundPreferenceValue(TVSpotlightArtwork.self) { frame in
+                if let frame {
+                    if nav.tab == .activity {
+                        TVActivityBackdrop(frame: frame).ignoresSafeArea()
+                    } else {
+                        TVSpotlightBackdrop(frame: frame).ignoresSafeArea()
+                    }
+                    if nav.tab == .calendar || nav.tab == .library || nav.tab == .activity {
+                        let library = nav.tab == .library
+                        LinearGradient(stops: [.init(color: .black.opacity(library ? 0.6 : 0.5), location: library ? 0.48 : 0.4),
+                                               .init(color: .clear, location: library ? 0.74 : 0.63)],
+                                       startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
+                    }
+                    if frame.shadeBottom {
+                        LinearGradient(stops: [.init(color: .black.opacity(0.53), location: 0.39),
+                                               .init(color: .clear, location: 0.65)],
+                                       startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
+                    }
+                }
+            }
             .tvPage()
+            .onExitCommand(perform: returnToActiveTab)
             .navigationDestination(for: TVRoute.self) { route in
                 Group {
                     switch route.screen {
+                    case let .topic(title, items): TVTopic(title: title, items: items)
+                    case .charts: TVCharts()
                     case let .detail(film, episode, filters, origin):
                         TVDetail(film: film, episode: episode, filters: filters, origin: origin)
                     case let .file(film, file, season, episode):
@@ -339,13 +235,29 @@ struct TVWorkspace: View {
                     case let .subtitles(target, title, file):
                         TVSubtitles(session: session, target: target, title: title, file: file)
                     case .player(let target): TVPlayer(target: target)
-                    case .account: accountPage
+                    case .account:
+                        TVSettings(session: session)
+                            .onAppear { returningFromAccount = true }
                     }
                 }
                 .tvPage()
             }
         }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            let insets = proxy.safeAreaInsets
+            return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
+                          height: proxy.size.height + insets.top + insets.bottom)
+        } action: { nav.canvas = $0 }
         .environment(nav).environment(session).environment(activity)
+        .onChange(of: headerFocused) { _, entered in
+            guard entered, !connecting, nav.path.isEmpty else { return }
+            if returningFromAccount {
+                returningFromAccount = false
+                accountFocused = true
+            } else if tabs.contains(nav.tab) {
+                focused = nav.tab
+            }
+        }
         .onChange(of: connecting) {
             if !connecting { focused = tabs.first }
         }
@@ -366,7 +278,9 @@ struct TVWorkspace: View {
 
     private var header: some View {
         HStack(spacing: 26) {
-            TVBrand(width: 204)
+            CinemaLettering(height: 68)
+                .frame(width: 204, alignment: .leading)
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
             Spacer()
             HStack(spacing: 10) {
                 ForEach(tabs) { tab in
@@ -378,7 +292,7 @@ struct TVWorkspace: View {
                         Label(tab.rawValue, systemImage: tab.icon)
                             .font(.system(size: 29, weight: .medium))
                             .frame(width: 168, height: 70)
-                            .foregroundStyle(selected ? Cinema.paper : focused == tab ? Cinema.ink : Cinema.quiet)
+                            .foregroundStyle(selected ? Cinema.paper : focused == tab ? Cinema.ink : Cinema.ink.opacity(0.86))
                             .background {
                                 if selected {
                                     Capsule().fill(Cinema.ink)
@@ -400,67 +314,58 @@ struct TVWorkspace: View {
                     .accessibilityIdentifier("tab." + tab.rawValue)
                 }
             }
-            .padding(9).background(Cinema.wash, in: .capsule)
+            .padding(9)
+            .background(.black.opacity(0.32), in: .capsule)
+            .background(.thinMaterial, in: .capsule)
+            .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1))
             .animation(TVMotion.change(reduced), value: nav.tab)
             .focusSection()
             Spacer()
             HStack(spacing: 16) {
                 if session.can("下载管理"), session.activityTools {
+                    let summary = activity.summary
                     Button {
                         activity.openDownloads()
                         nav.activity()
                     } label: {
                         ZStack {
                             Circle().stroke(Cinema.line, lineWidth: 5)
-                            Circle().trim(from: 0, to: activity.progress)
+                            Circle().trim(from: 0, to: summary.fraction ?? 0)
                                 .stroke(Cinema.accent, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .animation(TVMotion.change(reduced), value: activity.progress)
+                                .animation(TVMotion.change(reduced), value: summary.fraction)
                             Text("\(activity.queue.entries.count)").font(.system(size: 25, weight: .medium))
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68).frame(width: 44)
                         }.frame(width: 53, height: 53).frame(width: 76, height: 76)
+                            .background(.black.opacity(0.44), in: .circle)
                     }
                     .buttonStyle(TVMastButton())
                     .accessibilityLabel("下载队列，\(activity.queue.entries.count) 个任务")
-                    .accessibilityValue(activity.progressLabel)
+                    .focused($queueFocused)
+                    .accessibilityValue(summary.label)
                     .accessibilityIdentifier("queue.shortcut")
+                    .overlay(alignment: .bottomTrailing) {
+                        if queueFocused {
+                            Text(summary.label).font(.system(size: 25, weight: .medium)).monospacedDigit()
+                                .fixedSize().padding(.horizontal, 16).background(Cinema.paper)
+                                .offset(y: 38).accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                    }
                 }
                 Button { nav.push(.account) } label: {
-                    Image(systemName: "person.crop.circle").font(.system(size: 39))
-                        .frame(width: 76, height: 76).background(Cinema.wash, in: .circle)
+                    TVAccountAvatar(size: 76)
                 }.buttonStyle(TVMastButton())
+                .focused($accountFocused)
                 .disabled(connecting)
-                .accessibilityLabel("账号")
+                .accessibilityLabel("账号与设置")
                 .accessibilityIdentifier("account")
             }.frame(width: 204, alignment: .trailing)
         }.frame(height: 90)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Cinema.line).frame(height: 1).offset(y: 16).accessibilityHidden(true)
-        }
-    }
-
-    private var accountPage: some View {
-        VStack(alignment: .leading, spacing: 36) {
-            TVBrand(width: 240)
-            Text("连接与账号").font(Cinema.heading(54))
-            Text(account.credentials?.username ?? "")
-            Text(ServerAddress.label(session.api.baseURL)).foregroundStyle(Cinema.quiet)
-            if let logoutError { Text(logoutError).foregroundStyle(Cinema.accent) }
-            Button("退出登录", role: .destructive) { confirmLogout = true }
-                .accessibilityIdentifier("logout")
-                .confirmationDialog("退出这台 Apple TV 上的 Row 9 账号？", isPresented: $confirmLogout, titleVisibility: .visible) {
-                    Button("确认退出", role: .destructive) {
-                        do { try account.logout() } catch { logoutError = "无法移除登录信息，请重试。" }
-                    }
-                    Button("取消", role: .cancel) {}
-                }
-            Button("返回") { nav.path.removeLast() }
-        }
     }
 }
 
 // Keep the active page filled while the remote's focus ring travels independently.
-private struct TVMastButton: ButtonStyle {
+struct TVMastButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration)
     }

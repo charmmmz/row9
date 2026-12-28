@@ -13,25 +13,12 @@ final class TVActivityStore {
         queueRequest += 1
     }
 
-    var progress: Double { knownProgress ?? 0 }
-    var progressLabel: String {
-        knownProgress.map { "按已知大小计算，已下载 \($0.formatted(.percent.precision(.fractionLength(0...1))))" } ?? ""
-    }
+    var summary: TVQueueSummary { TVQueueSummary(queue.entries) }
 
-    private var knownProgress: Double? {
-        var bytes = 0.0, total = 0.0
-        for row in queue.entries {
-            guard let size = row.info?.size, size > 0, let progress = row.progress else { continue }
-            total += Double(size)
-            bytes += Double(size) * progress / 100
-        }
-        return total > 0 ? min(1, max(0, bytes / total)) : nil
-    }
-
-    func refresh(_ session: CompanionSession, keepTail: Bool = false) async {
+    func refresh(_ session: CompanionSession, reloadRecentPages: Bool = false) async {
         guard session.hasInbox else { return }
         async let update: Void = updateQueue(session)
-        await recent.load(TVActivityQuery(), session: session, keepTail: keepTail)
+        await recent.load(TVActivityQuery(), session: session, mode: reloadRecentPages ? .refreshLoaded : .monitor)
         await update
     }
 
@@ -41,7 +28,7 @@ final class TVActivityStore {
 
     func monitor(_ session: CompanionSession) async {
         while !Task.isCancelled {
-            await refresh(session, keepTail: true)
+            await refresh(session)
             do { try await Task.sleep(for: .seconds(queue.entries.isEmpty ? 25 : 5)) }
             catch { return }
         }
@@ -69,21 +56,50 @@ extension InboxItem {
     }
 }
 
+struct TVQueueSummary {
+    let fraction: Double?
+    let label: String
+
+    init(_ entries: [QueueTransfer]) {
+        var known = 0, done = 0.0, total = 0.0
+        var speed: Int64 = 0
+        for row in entries {
+            if row.task.state == "Downloading", let down = row.info?.down, down > 0 {
+                speed += min(down, Int64.max - speed)
+            }
+            guard let size = row.info?.size, size > 0, let progress = row.progress else { continue }
+            known += 1
+            total += Double(size)
+            done += Double(size) * (progress / 100)
+        }
+        fraction = total > 0 ? min(1, done / total) : nil
+        let percent = fraction.map { $0.formatted(.percent.precision(.fractionLength(0...1))) }
+        let scope = known < entries.count && known > 0 ? "已知 \(known) 项 " : ""
+        label = entries.isEmpty ? "暂无下载任务" : filmLine("下载 \(entries.count) 项",
+            scope + (percent ?? "等待进度"), speed > 0 ? QueueTransfer.speed(speed) : nil)
+    }
+}
+
 struct TVActivity: View {
     var target: Int? = nil
     var headerFocused = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @Environment(TVActivityStore.self) private var activity
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.displayScale) private var scale
+    @State private var cover = CoverStage<TVActivityCaption>()
     @State private var filtered = TVActivityFeed()
     @State private var filter: RecentFilter = .all
     @State private var download: TVDownloadView = .queue
     @State private var sorting = QueueFilter()
     @State private var seeds = ActivityQueue(seeding: true)
     @State private var history = DownloadHistory()
-    @State private var files: [ReviewFile] = []
+    @State private var historyScope: DownloadHistory.Scope?
+    @State private var archiveArt: [String: String] = [:]
+    @State private var files: [ReviewFile]?
     @State private var fileError: String?
     @State private var searching = false
     @State private var term = ""
@@ -94,7 +110,7 @@ struct TVActivity: View {
     @State private var fetching = false
     @State private var request = UUID()
     @FocusState private var focus: String?
-    @Namespace private var segment
+    @FocusState private var episodeFocus: String?
 
     private var downloads: Bool { session.can("下载管理") }
     private var organize: Bool { session.can("媒体整理") && session.activityTools }
@@ -124,7 +140,7 @@ struct TVActivity: View {
     }
     private var liveQueue: ActivityQueue { archive && download == .seed ? seeds : queue }
     private var issueCount: Int {
-        (activity.recent.page?.issues ?? 0) + (organize ? files.count : 0) + (downloads ? queue.extraIssues.count : 0)
+        (activity.recent.page?.issues ?? 0) + (organize ? files?.count ?? 0 : 0) + (downloads ? queue.extraIssues.count : 0)
     }
 
     private struct Visit: Hashable {
@@ -147,7 +163,10 @@ struct TVActivity: View {
         }
         if archive {
             if download == .seed { return seeds.entries.filter { $0.matches(word) }.map(TVActivityEntry.transfer) }
-            return history.items.filter { $0.matches(word) }.map(TVActivityEntry.history)
+            guard historyScope == download.history else { return [] }
+            return history.items.map(TVActivityEntry.history).filter {
+                word.isEmpty || TVArchiveItem($0, view: download)?.matchesHistory(word) == true
+            }
         }
         let keys = current ? feed.page?.queueKeys ?? [] : []
         var entries: [TVActivityEntry] = []
@@ -167,14 +186,17 @@ struct TVActivity: View {
         if section != .downloads || sorting.state.isEmpty {
             entries += records.filter { !live.contains($0.id) }.map(TVActivityEntry.record)
         }
-        if section == .issues && organize {
+        if section == .issues, organize, let files {
             entries += files.filter { word.isEmpty || $0.path.localizedCaseInsensitiveContains(word) }.map(TVActivityEntry.file)
         }
         return entries
     }
 
     private var waiting: Bool {
-        if archive { return download == .seed ? !seeds.loaded && seeds.fetching : history.loading && !history.loaded }
+        if archive {
+            return download == .seed ? !seeds.loaded && seeds.error == nil
+                : historyScope != download.history || !history.loaded && history.error == nil
+        }
         let needQueue = downloads && (target != nil || section != .recent) && !queue.loaded && queue.error == nil
         let needFeed = usesRecords && (feed.query != query || (feed.page == nil && feed.error == nil))
         return fetching || needQueue || needFeed
@@ -182,15 +204,23 @@ struct TVActivity: View {
 
     private var issue: String? {
         if let markError { return markError }
-        if archive { return download == .seed ? seeds.error : history.error }
+        if archive { return download == .seed ? seeds.error : historyScope == download.history ? history.error : nil }
         if usesRecords, feed.query == query, let error = feed.error { return error }
         if downloads, target != nil || section != .recent, let error = queue.error { return error }
         return section == .issues ? fileError : nil
     }
 
+    private var archiveSummary: String {
+        if download == .seed {
+            return seeds.more || seeds.page > 1 ? "第 \(seeds.page) 页 · 本页 \(seeds.entries.count) 项"
+                : "做种 · \(seeds.entries.count) 项"
+        }
+        return "已加载 \(history.items.count) 条"
+    }
+
     private var empty: String {
         if target != nil { return "暂未找到这条任务，请稍后刷新。" }
-        if !word.isEmpty || (section == .downloads && sorting.state != "") { return "没有匹配的结果" }
+        if !word.isEmpty || (section == .downloads && !archive && !sorting.state.isEmpty) { return "没有匹配的结果" }
         switch section {
         case .issues: return "没有待处理事项"
         case .downloads: return archive ? "暂无\(download.rawValue)" : "暂无下载任务"
@@ -204,80 +234,190 @@ struct TVActivity: View {
         }
     }
 
+    private func grouped(_ entries: [TVActivityEntry]) -> [TVActivityGroup] {
+        TVActivityGroup.collect(entries, bySeason: target == nil && section == .recent)
+    }
+
     var body: some View {
+        panel
+            .onChange(of: session.sharedDownloads) {
+                if !session.sharedDownloads {
+                    resetFilters()
+                    seeds.clear()
+                    history = DownloadHistory()
+                    historyScope = nil
+                    archiveArt = [:]
+                }
+            }
+            .onChange(of: session.watchableActivity) {
+                if !session.watchableActivity && filter == .watchable { filter = .all }
+            }
+            .onChange(of: visit) {
+                selected = nil
+                markError = nil
+            }
+            .onChange(of: activity.queueRequest) {
+                if target == nil { resetFilters() }
+            }
+            .onAppear {
+                if target != nil { focus = "return" }
+            }
+            .task(id: active ? requestVisit : nil) { await monitor() }
+            .onChange(of: queue.entries.compactMap { $0.info?.activity }) { previous, current in
+                guard active, !archive else { return }
+                if let target {
+                    guard previous.contains(target), !current.contains(target) else { return }
+                } else {
+                    guard section == .downloads, !Set(previous).isSubset(of: current) else { return }
+                }
+                let request = query
+                Task { await filtered.load(request, session: session, mode: .monitor) }
+            }
+    }
+
+    private func monitor() async {
+        guard active else { return }
+        if target != nil { await refresh() }
+        else { await loadSection() }
+        guard usesRecords, feed === filtered else { return }
+        let current = query
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(target == nil ? 25 : 8)) } catch { return }
+            guard active, current == query else { return }
+            await filtered.load(current, session: session, mode: .monitor)
+        }
+    }
+
+    private var panel: some View {
         let items = rows
-        let chosen = selected == nil ? items.first : selected?.resolve(in: items)
-        VStack(alignment: .leading, spacing: 16) {
+        let groups = grouped(items)
+        let chosen = target != nil || selected == nil ? items.first : selected?.resolve(in: items)
+        let current = chosen.flatMap { entry in groups.first { $0.contains(entry.id) } }
+        let caption = chosen.map {
+            TVActivityCaption(entry: $0, linked: matchingRecord($0), season: current?.isSeason == true,
+                              archive: archive ? download : nil)
+        }
+        let source = chosen.map { artwork($0) }
+        let info = caption?.archiveItem?.infoPath
+        let index = groups.firstIndex { $0.id == current?.id } ?? 0
+        let neighbours = [index + 1, index - 1, index + 2].compactMap { i -> CoverSource? in
+            guard groups.indices.contains(i) else { return nil }
+            return artwork(groups[i].first)
+        }
+        return VStack(alignment: .leading, spacing: 16) {
             toolbar
             if let issue, !items.isEmpty {
                 Text(issue).font(.system(size: 25)).foregroundStyle(Cinema.accent)
             } else if usesRecords, feed.query == query, !word.isEmpty, let notice = feed.page?.searchNotice {
                 Text(notice).font(.system(size: 25)).foregroundStyle(Cinema.quiet)
             }
-            if items.isEmpty && !hasMore {
+            if archive && (searching || items.isEmpty) {
+                archiveHeader(count: items.count)
+            } else if target == nil, section == .recent, !waiting, issue == nil, filter != .all || !word.isEmpty {
+                Text("已加载 \(items.count) 条匹配记录").font(.system(size: 25)).foregroundStyle(Cinema.quiet)
+            }
+            if items.isEmpty {
                 if let issue { TVMessage(text: issue) { Task { await refresh() } } }
-                else if waiting { CinemaLoading(target != nil ? "正在核对任务" : "正在读取动态") }
-                else { TVMessage(text: empty) }
+                else if waiting { CinemaLoading(archive ? "正在读取" + download.rawValue : target != nil ? "正在核对任务" : "正在读取动态") }
+                else {
+                    VStack(spacing: 22) {
+                        if section == .issues, word.isEmpty, target == nil {
+                            Image(systemName: "checkmark.circle").font(.system(size: 72, weight: .light))
+                                .foregroundStyle(Cinema.quiet)
+                        }
+                        Text(empty).font(.system(size: 35, weight: .medium))
+                        HStack(spacing: 20) {
+                            if hasMore { moreButton }
+                            if !word.isEmpty {
+                                Button("清空搜索", systemImage: "xmark") {
+                                    term = ""
+                                    focus = "search"
+                                }.buttonStyle(TVButton()).focused($focus, equals: "clear")
+                                    .accessibilityIdentifier("activity.clear")
+                            }
+                        }
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 95)
+                        .focusSection()
+                }
             } else {
-                HStack(alignment: .top, spacing: 40) {
-                    list(items, selectedID: chosen?.id)
-                        .frame(width: 762)
-                    if let chosen {
-                        TVActivityDetail(entry: chosen, linked: matchingRecord(chosen), queue: liveQueue,
-                                         mark: mark, marking: marking, open: open)
-                            .id(chosen.id)
+                HStack(alignment: .top, spacing: archive ? 66 : 53) {
+                    if target == nil {
+                        VStack(alignment: .leading, spacing: 16) {
+                            if archive && !searching { archiveHeader(count: items.count) }
+                            list(groups, chosen: chosen)
+                        }.frame(width: archive ? 780 : 766)
+                    }
+                    if let chosen, let caption, let source {
+                        TVActivityDetail(frame: cover.frame(caption, source: source),
+                                         entry: chosen, linked: caption.linked, queue: liveQueue,
+                                         mark: mark, marking: marking, open: open, group: current,
+                                         episodeFocus: $episodeFocus, solo: target != nil, archiveItem: caption.archiveItem)
+                            .id(current?.id ?? chosen.id)
+                            .focused($focus, equals: "preview")
                     } else {
                         TVMessage(text: "这条任务的状态已更新，请重新选择。")
                     }
-                }
+                }.padding(.top, target == nil && !(archive && searching) ? 13 : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, target == nil ? 24 : 0)
+        .tvCover(cover, value: caption, source: source, neighbours: neighbours,
+                 pixels: nav.coverPixels(activity: true, scale: scale), session: session,
+                 active: active && target == nil)
+        .task(id: active ? info : nil) {
+            if active, let info { await loadArtwork(info) }
+        }
         .onChange(of: headerFocused) {
             // The toolbar's search and filter buttons are directly below the main tab.
             // Enter the selected section first so a second Down reaches its records.
             if active, target == nil, !headerFocused { focus = "section.\(section)" }
         }
-        .onChange(of: focus) {
-            if active, let focus, let row = items.first(where: { $0.id == focus }) { selected = row.selection }
-        }
-        .onChange(of: session.watchableActivity) {
-            if !session.watchableActivity && filter == .watchable { filter = .all }
-        }
-        .onChange(of: visit) {
-            selected = nil
-            markError = nil
-        }
-        .onChange(of: activity.queueRequest) {
-            if target == nil { resetFilters() }
-        }
-        .onChange(of: items.first?.id, initial: true) {
-            if target != nil, active, let row = items.first {
-                selected = row.selection
-                focus = row.id
+        .onChange(of: focus) { previous, next in
+            guard active, let next, let group = groups.first(where: { $0.id == next }) else { return }
+            // Directional focus can choose the row nearest to an action in the preview.
+            if previous == "preview", let current, current.id != next {
+                focus = current.id
+            } else if selected == nil || current?.id != next {
+                selected = group.first.selection
             }
         }
-        .task(id: active ? requestVisit : nil) {
-            guard active else { return }
-            if target != nil { await refresh() }
-            else { await loadSection() }
-            guard usesRecords, feed === filtered else { return }
-            let current = query
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(target == nil ? 25 : 8)) } catch { return }
-                guard active, current == query else { return }
-                await filtered.load(current, session: session, keepTail: true)
+        .onChange(of: episodeFocus) { previous, id in
+            guard active, let id, let current else { return }
+            // Moving right can land on the nearest chip instead of the episode being previewed.
+            if previous == nil, let chosen, chosen.id != id {
+                episodeFocus = chosen.id
+            } else if let episode = current.members.first(where: { $0.id == id }) {
+                selected = episode.selection
             }
         }
-        .onChange(of: queue.entries.compactMap { $0.info?.activity }) { previous, current in
-            guard active, !archive else { return }
-            if let target {
-                guard previous.contains(target), !current.contains(target) else { return }
-            } else {
-                guard section == .downloads, !Set(previous).isSubset(of: current) else { return }
+        .onChange(of: current?.id) { previous, next in
+            if active, let previous, focus == previous, let next { focus = next }
+        }
+    }
+
+    private func artwork(_ entry: TVActivityEntry) -> CoverSource {
+        let source = entry.coverSource(session: session)
+        guard archive, let path = TVArchiveItem(entry, view: download)?.infoPath, let still = archiveArt[path] else {
+            return source
+        }
+        return CoverSource(path: still, poster: source.poster, target: source.target)
+    }
+
+    // Submissions often have only a poster. Look up a still only for a settled selection
+    // with a confirmed catalog ID, without inspecting files or matching on the release name.
+    private func loadArtwork(_ info: String) async {
+        struct Metadata: Decodable { let backdrop: String? }
+        guard archiveArt[info] == nil, session.sharedDownloads, !session.legacy,
+              TVFactRequest.canRead(session.permissions) else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(330))
+            let value: Metadata = try await session.api.companion(info)
+            if !Task.isCancelled, session.sharedDownloads, let still = value.backdrop?.filmText {
+                archiveArt[info] = still
             }
-            let request = query
-            Task { await filtered.load(request, session: session, keepTail: true) }
+        } catch {
+            // Keep the poster fallback.
         }
     }
 
@@ -302,7 +442,7 @@ struct TVActivity: View {
                 nav.push(.detail(film, episode: item.singleEpisode?.episode, origin: item))
             } else if target == nil { nav.push(.activity(item.id)) }
         case .transfer, .history:
-            if let id = entry.taskID, target == nil { nav.push(.activity(id)) }
+            if let id = entry.taskID, id > 0, target == nil { nav.push(.activity(id)) }
         case .file: break
         }
     }
@@ -318,7 +458,9 @@ struct TVActivity: View {
     private func refresh() async {
         guard !fetching else { return }
         markError = nil
-        async let refresh: Void = activity.refresh(session)
+        // Only replay the visible feed. Keep the background unread count and queue current.
+        let reloadRecent = usesRecords && feed === activity.recent
+        async let refresh: Void = activity.refresh(session, reloadRecentPages: reloadRecent)
         await loadSection(manual: true)
         await refresh
     }
@@ -334,29 +476,35 @@ struct TVActivity: View {
         guard !Task.isCancelled else { return }
         if archive {
             if let scope = download.history {
-                await history.load(session, scope: scope)
+                // Returning from a task must not discard older, already loaded pages.
+                if manual || historyScope != scope || !history.loaded {
+                    historyScope = scope
+                    await history.load(session, scope: scope)
+                }
             } else {
                 if !seeds.loaded && queue.client != seeds.client { seeds = ActivityQueue(client: queue.client, seeding: true) }
                 await seeds.refresh(session)
             }
         } else {
-            async let files: Void = loadFiles()
+            async let files: Void = loadFiles(manual: manual, requestID: id)
             if usesRecords && feed !== activity.recent {
-                await filtered.load(query, session: session)
+                await filtered.load(query, session: session, mode: manual ? .refreshLoaded : .monitor)
             }
             await files
         }
     }
 
-    private func loadFiles() async {
-        guard target == nil, organize, word.isEmpty else { return }
+    private func loadFiles(manual: Bool, requestID: UUID) async {
+        guard active, target == nil, organize, !archive else { return }
+        // Search locally, but let a failed or cancelled first load recover without clearing the term.
+        guard word.isEmpty || (section == .issues && (manual || files == nil || fileError != nil)) else { return }
         do {
             let result: ReviewResponse.Payload = try await session.api.companion("activity/unmatched")
-            guard !Task.isCancelled, organize else { return }
+            guard !Task.isCancelled, request == requestID, organize else { return }
             files = result.items
             fileError = nil
         } catch {
-            if !Task.isCancelled { fileError = error.displayMessage }
+            if !Task.isCancelled, request == requestID, organize { fileError = error.displayMessage }
         }
     }
 
@@ -380,9 +528,9 @@ struct TVActivity: View {
                                                   releases: undo == nil && session.releaseAlerts ? page.releaseUnread : nil)
                 default: return
                 }
-                await activity.recent.load(TVActivityQuery(), session: session)
+                await activity.recent.load(TVActivityQuery(), session: session, mode: .refreshLoaded)
                 if source !== activity.recent && source.query == filter {
-                    await source.load(filter, session: session)
+                    await source.load(filter, session: session, mode: .refreshLoaded)
                 }
                 if filter == query, let selected, selected.resolve(in: rows) == nil { self.selected = nil }
             } catch { markError = error.displayMessage }
@@ -391,12 +539,19 @@ struct TVActivity: View {
 }
 
 private extension TVActivity {
+    var compactQueue: Bool {
+        section == .downloads && session.sharedDownloads && !archive && queue.clients.count > 1
+    }
+
     var toolbar: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: compactQueue ? 12 : 16) {
             if target != nil {
+                Button("返回", systemImage: "chevron.left") { dismiss() }
+                    .buttonStyle(TVButton()).focused($focus, equals: "return")
+                    .accessibilityIdentifier("task.back")
                 TVHeading(title: "任务详情")
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     ForEach(InboxSection.available(downloads: downloads), id: \.self) { option in
                         let number = option == .recent ? session.unread : option == .downloads ? queue.entries.count : issueCount
                         Button {
@@ -404,36 +559,40 @@ private extension TVActivity {
                             resetFilters()
                             activity.section = option
                         } label: {
-                            HStack(spacing: 10) {
-                                Text(option.rawValue)
-                                if number > 0 {
-                                    Text(String(number)).font(.system(size: 23, weight: .medium)).monospacedDigit()
+                            HStack(spacing: 13) {
+                                Text(option.rawValue).fixedSize()
+                                if number > 0 && !(option == .downloads && archive) {
+                                    Text(option == .recent ? "\(number) 未读" : String(number))
+                                        .font(.system(size: 24, weight: .medium)).fixedSize().monospacedDigit().opacity(0.74)
                                         .contentTransition(reduced ? .identity : .numericText())
                                         .animation(TVMotion.change(reduced), value: number)
                                 }
                             }
                         }
-                        .buttonStyle(TVActivityTab(active: section == option, namespace: segment))
+                        .buttonStyle(TVActivityTab(active: section == option))
                         .focused($focus, equals: "section.\(option)")
                         .accessibilityIdentifier("activity.section.\(option)")
-                        .accessibilityValue(option == .recent ? "\(number) 条未读" : "\(number) 项")
+                        .accessibilityValue(option == .downloads && archive ? download.rawValue
+                                             : option == .recent ? "\(number) 条未读" : "\(number) 项")
                     }
                 }
+                .padding(6).background(.black.opacity(0.49), in: .capsule).background(.thinMaterial, in: .capsule)
                 .animation(TVMotion.change(reduced), value: section)
                 .focusSection()
                 Spacer(minLength: 8)
-                if searching {
-                    TextField(archive ? "搜索已加载的记录" : "搜索动态", text: $term)
+                if searching && !archive {
+                    TextField("搜索动态", text: $term)
                         .focused($focus, equals: "search").frame(maxWidth: 520).accessibilityIdentifier("activity.term")
                 } else {
                     tools
                 }
-                Button(searching ? "关闭搜索" : "搜索动态", systemImage: searching ? "xmark" : "magnifyingglass") {
+                Button(searching ? "关闭搜索" : archive ? archiveSearch : "搜索动态",
+                       systemImage: searching ? "xmark" : "magnifyingglass") {
                     searching.toggle()
                     term = ""
                     if searching { focus = "search" }
                 }
-                .labelStyle(.iconOnly).buttonStyle(TVButton(zoom: false))
+                .labelStyle(.iconOnly).buttonStyle(TVActivityTool(iconOnly: true))
                 .accessibilityIdentifier("activity.search")
             }
             Button {
@@ -442,11 +601,10 @@ private extension TVActivity {
                 if fetching && !rows.isEmpty { CinemaLoading("正在刷新", iconOnly: true) }
                 else { Image(systemName: "arrow.clockwise") }
             }
-            .buttonStyle(TVButton(zoom: false)).accessibilityLabel("刷新动态")
+            .buttonStyle(TVActivityTool(iconOnly: true)).accessibilityLabel("刷新动态")
             .accessibilityIdentifier("activity.refresh")
         }
-        .frame(minHeight: 72)
-        .padding(.horizontal, 12)
+        .frame(minHeight: 74)
     }
 
     @ViewBuilder var tools: some View {
@@ -456,42 +614,62 @@ private extension TVActivity {
                     Button(value.title) { filter = value }
                 }
             } label: { Label(filter.title, systemImage: "line.3.horizontal.decrease") }
+            .buttonStyle(TVActivityTool())
             .accessibilityIdentifier("activity.filter")
             if undo != nil || (session.unread > 0 && feed.page != nil) {
                 Button(undo == nil ? "全部已读" : "撤销已读", systemImage: undo == nil ? "checkmark.circle" : "arrow.uturn.backward") {
                     mark()
-                }.buttonStyle(TVButton(zoom: false))
+                }.buttonStyle(TVActivityTool())
                     .accessibilityIdentifier("activity.markAll")
             }
         } else if section == .downloads {
             if session.sharedDownloads {
-                Menu {
-                    ForEach(TVDownloadView.allCases, id: \.self) { view in
-                        Button(view.rawValue) {
-                            guard download != view else { return }
-                            selected = nil
-                            download = view
-                        }
+                TVArchiveTabs(selection: download, compact: compactQueue, focus: $focus) { view in
+                    guard download != view else { return }
+                    selected = nil
+                    term = ""
+                    searching = false
+                    download = view
+                }
+                .onMoveCommand { direction in
+                    if direction == .down {
+                        focus = searching ? "search" : rows.first?.id ?? focus
                     }
-                } label: { Label(download.rawValue, systemImage: "tray.full") }
-                .accessibilityIdentifier("activity.archive")
+                }
             }
             if !archive && (!queue.entries.isEmpty || !sorting.state.isEmpty || sorting.orderTitle != nil) {
                 Menu {
-                    Button("全部状态") { sorting.state = ""; selected = nil }
-                    ForEach(Array(Set(queue.entries.map(\.stateText))).sorted(), id: \.self) { title in
-                        Button(title) { sorting.state = title; selected = nil }
+                    let states = Set(queue.entries.map(\.stateText) + ["", sorting.state]).sorted()
+                    ForEach(states, id: \.self) { state in
+                        Button {
+                            sorting.state = state
+                            selected = nil
+                        } label: {
+                            let name = state.isEmpty ? "全部状态" : state
+                            if sorting.state == state { Label(name, systemImage: "checkmark") }
+                            else { Text(name) }
+                        }
                     }
                     Section("排序") {
                         ForEach(QueueFilter.Sort.allCases, id: \.self) { key in
-                            Button(sorting.sort == key ? sorting.orderTitle ?? key.rawValue : key.rawValue) {
-                                sorting.order(by: key)
+                            Button { sorting.order(by: key) } label: {
+                                if sorting.sort == key {
+                                    Label(sorting.orderTitle ?? key.rawValue, systemImage: "checkmark")
+                                } else { Text(key.rawValue) }
                             }
                         }
                     }
+                    if !sorting.state.isEmpty || sorting.sort != .original {
+                        Button("重置筛选与排序") { sorting = QueueFilter(); selected = nil }
+                    }
                 } label: {
-                    Label(sorting.state.filmText ?? sorting.orderTitle ?? "筛选与排序", systemImage: "arrow.up.arrow.down")
-                }.accessibilityIdentifier("activity.sort")
+                    let order = sorting.sort == .original ? nil : sorting.sort.rawValue + (sorting.ascending ? " ↑" : " ↓")
+                    let title = filmLine(sorting.state, order).filmText ?? "筛选与排序"
+                    if compactQueue { Text(title) }
+                    else { Label(title, systemImage: "arrow.up.arrow.down") }
+                }
+                .buttonStyle(TVActivityTool())
+                .accessibilityIdentifier("activity.sort")
             }
             if liveQueue.clients.count > 1 && (!archive || download == .seed) {
                 Menu {
@@ -503,27 +681,52 @@ private extension TVActivity {
                         }
                     }
                 } label: {
-                    Text(liveQueue.clients.first { $0.id == liveQueue.client }?.label ?? "下载器").lineLimit(1)
+                    Text(liveQueue.clients.first { $0.id == liveQueue.client }?.label ?? "下载器")
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: compactQueue ? 154 : 182)
                 }
+                .buttonStyle(TVActivityTool())
+                .accessibilityIdentifier("activity.client")
             }
         }
     }
 
+    var archiveSearch: String { download == .seed ? "搜索本页做种任务" : "搜索已加载的记录" }
+
+    func archiveHeader(count: Int) -> some View {
+        HStack(spacing: 18) {
+            if searching {
+                TextField(archiveSearch, text: $term)
+                    .font(.system(size: 27)).frame(width: 340)
+                    .focused($focus, equals: "search").accessibilityIdentifier("activity.term")
+                    .onMoveCommand { direction in
+                        guard direction == .down, count == 0, !waiting, issue == nil else { return }
+                        if !hasMore { focus = "clear" }
+                        else if download != .seed { focus = "more" }
+                        else { focus = seeds.more ? "next" : "previous" }
+                    }
+            }
+            if !waiting && issue == nil {
+                Text(filmLine(archiveSummary, word.isEmpty ? nil : "匹配 \(count) 条"))
+                    .font(.system(size: 26, weight: .medium)).foregroundStyle(Cinema.quiet)
+                    .accessibilityIdentifier("activity.archive.count")
+            }
+        }.padding(.leading, 6)
+    }
+
     var hasMore: Bool {
         guard target == nil else { return false }
-        if archive { return download == .seed ? seeds.page > 1 || seeds.more : history.more }
+        if archive { return download == .seed ? seeds.page > 1 || seeds.more : historyScope == download.history && history.more }
         return usesRecords && feed.query == query && feed.before != nil && (section != .downloads || sorting.state.isEmpty)
     }
 
     func heading(_ item: TVActivityEntry) -> String? {
-        guard target == nil else { return nil }
+        guard target == nil, !archive else { return nil }
         switch item {
         case .release: return "热门上线"
         case .file: return "待识别文件"
-        case .history: return download.rawValue
+        case .history: return nil
         case .transfer:
             if section == .issues { return "下载异常" }
-            if archive { return "做种 · 第 \(seeds.page) 页" }
             return filmLine("下载队列", queue.totalSpeed > 0 ? QueueTransfer.speed(queue.totalSpeed) : nil)
         case .record(let item):
             if section == .downloads { return "最近完成" }
@@ -535,39 +738,61 @@ private extension TVActivity {
         }
     }
 
-    func list(_ items: [TVActivityEntry], selectedID: String?) -> some View {
+    func list(_ groups: [TVActivityGroup], chosen: TVActivityEntry?) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 7) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if let heading = heading(item), index == 0 || heading != self.heading(items[index - 1]) {
-                        Text(heading).font(Cinema.heading(30)).foregroundStyle(Cinema.quiet)
-                            .padding(.top, index == 0 ? 0 : 16).padding(.leading, 16)
-                            .accessibilityAddTraits(.isHeader)
+            LazyVStack(alignment: .leading, spacing: 11) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    let current = chosen.flatMap { group.contains($0.id) ? $0 : nil }
+                    VStack(alignment: .leading, spacing: 13) {
+                        if let heading = heading(group.first),
+                           index == 0 || heading != self.heading(groups[index - 1].first) {
+                            Text(heading).font(.system(size: 27, weight: .semibold)).foregroundStyle(Cinema.quiet)
+                                .padding(.top, index == 0 ? 0 : 18).padding(.leading, 3)
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        Group {
+                            if archive, let item = TVArchiveItem(group.first, view: download) {
+                                TVArchiveRow(item: item, focused: focus == group.id, selected: current != nil) {
+                                    open(group.first)
+                                }
+                            } else {
+                                TVActivityRow(group: group, selected: current != nil, focused: focus == group.id,
+                                              compactTransfer: section == .downloads) {
+                                    if group.isSeason { episodeFocus = current?.id ?? group.first.id }
+                                    else { open(group.first) }
+                                }
+                            }
+                        }
+                        .focused($focus, equals: group.id)
+                        .onMoveCommand { direction in
+                            if direction == .up, index == 0 {
+                                focus = archive ? (searching ? "search" : download.focusID) : "section.\(section)"
+                            }
+                            if direction == .right, group.isSeason { episodeFocus = current?.id ?? group.first.id }
+                        }
+                        .accessibilityIdentifier("activity." + group.id)
                     }
-                    Button {
-                        selected = item.selection
-                        open(item)
-                    } label: {
-                        TVActivityRow(entry: item, selected: item.id == selectedID)
-                    }
-                    .buttonStyle(TVActivityRowStyle(selected: selectedID == item.id))
-                    .focused($focus, equals: item.id)
-                    .accessibilityIdentifier("activity." + item.id)
-                    .accessibilityValue(item.unread ? "未读" : "")
                 }
                 if hasMore { moreButton }
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.vertical, 7)
         }
         .id(visit)
+        .scrollIndicators(.hidden)
         .focusSection()
     }
 
     @ViewBuilder var moreButton: some View {
         if archive && download == .seed {
             HStack {
-                if seeds.page > 1 { Button("上一页") { changeSeedPage(-1) } }
-                if seeds.more { Button("下一页") { changeSeedPage(1) } }
+                if seeds.page > 1 {
+                    Button("上一页") { changeSeedPage(-1) }
+                        .focused($focus, equals: "previous").accessibilityIdentifier("activity.previous")
+                }
+                if seeds.more {
+                    Button("下一页") { changeSeedPage(1) }
+                        .focused($focus, equals: "next").accessibilityIdentifier("activity.next")
+                }
             }.buttonStyle(TVButton())
         } else {
             Button {
@@ -578,19 +803,27 @@ private extension TVActivity {
                     if archive, let scope = download.history {
                         await history.load(session, scope: scope, next: true)
                     } else {
-                        await feed.load(query, session: session, next: true)
+                        await feed.load(query, session: session, mode: .next)
                     }
-                    if active, current == visit, let added = rows.first(where: { !previous.contains($0.id) }) {
+                    guard active, current == visit else { return }
+                    // An older page can add episodes to a group without adding a visible row.
+                    let updated = grouped(rows)
+                    if let added = updated.first(where: { !previous.contains($0.id) }) {
                         focus = added.id
+                    } else if let extended = updated.first(where: { group in
+                        group.members.contains { !previous.contains($0.id) }
+                    }) {
+                        focus = extended.id
                     }
                 }
             } label: {
-                if archive ? history.loading : feed.appending && feed.loading {
+                if archive ? history.loading && !fetching : feed.appending && feed.loading {
                     CinemaLoading("正在加载更多")
                 } else {
                     Text(!archive && feed.pageError != nil ? "加载失败，重试本页" : "更早的记录")
                 }
-            }.buttonStyle(TVButton(zoom: false)).accessibilityIdentifier("activity.more")
+            }.buttonStyle(TVButton(zoom: false)).focused($focus, equals: "more")
+                .accessibilityIdentifier("activity.more")
         }
     }
 
@@ -600,8 +833,37 @@ private extension TVActivity {
             await seeds.refresh(session, page: seeds.page + offset)
             if seeds.error == nil && active && download == .seed {
                 selected = nil
-                focus = rows.first?.id
+                focus = rows.first?.id ?? (searching ? "search" : "section.downloads")
             }
+        }
+    }
+}
+
+private struct TVActivityTool: ButtonStyle {
+    var iconOnly = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(iconOnly: iconOnly, configuration: configuration)
+    }
+
+    private struct Face: View {
+        let iconOnly: Bool
+        let configuration: ButtonStyle.Configuration
+        @Environment(\.isFocused) private var focused
+        @Environment(\.accessibilityReduceMotion) private var reduced
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 28, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.76)
+                .padding(.horizontal, iconOnly ? 0 : 24)
+                .frame(minWidth: 70, minHeight: 70)
+                .background(.black.opacity(0.52), in: .capsule)
+                .background(.thinMaterial, in: .capsule)
+                .contentShape(Capsule())
+                .overlay(Capsule().stroke(Cinema.accent, lineWidth: 5).padding(-4).opacity(focused ? 1 : 0))
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .animation(TVMotion.focus(reduced), value: focused)
         }
     }
 }

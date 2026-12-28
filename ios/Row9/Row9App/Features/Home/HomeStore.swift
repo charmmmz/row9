@@ -531,9 +531,13 @@ final class ForYouStore {
     }
 
     var lineup: [ForYouItem] {
+        Array(fullLineup.prefix(10))
+    }
+
+    var fullLineup: [ForYouItem] {
         var available = Set(cards.map { $0.item.key })
         let items = lineupSection?.items ?? []
-        return Array(items.filter { available.remove($0.key) != nil }.prefix(10))
+        return items.filter { available.remove($0.key) != nil }
     }
 
     var inProgress: [ForYouItem] {
@@ -541,12 +545,16 @@ final class ForYouStore {
     }
 
     func homeItems(_ shelf: HomeShelf) -> [ForYouItem] {
+        Array(sectionItems(shelf).prefix(10))
+    }
+
+    func sectionItems(_ shelf: HomeShelf) -> [ForYouItem] {
         guard let source = sections.first(where: { $0.id == shelf.rawValue }) else { return [] }
         var seen = Set<String>()
         let available = Set(cards.map(\.item.key))
-        return Array(source.items.filter {
+        return source.items.filter {
             (!$0.local || available.contains($0.key)) && seen.insert($0.key).inserted
-        }.prefix(10))
+        }
     }
 
     var localPicks: [ForYouItem] {

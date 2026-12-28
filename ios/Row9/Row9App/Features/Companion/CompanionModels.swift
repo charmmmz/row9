@@ -39,6 +39,9 @@ struct CompanionFilm: Decodable, Identifiable {
     var releaseSchedule: MovieReleaseSchedule?
     var weekday: String?
     var rating: HomeMediaRating?
+    #if os(tvOS)
+    var overview, premiere: String?
+    #endif
     var favoriteKey: String? {
         if let mid = catalogID { return type + ":" + mid }
         if let id = item_id?.filmText { return "local:" + id }
@@ -129,6 +132,9 @@ extension CompanionFilm {
     }
 
     init(home: MediaDetailItem) {
+        #if os(tvOS)
+        overview = home.overview
+        #endif
         let identified = home.tmdbID.wholeMatch(of: /(?:DB:)?[1-9][0-9]{0,15}/) != nil
         type = ["TV", "SHOW"].contains(home.mediaType.uppercased()) ? "TV" : "MOV"
         key = identified ? type + ":" + home.tmdbID : "home:" + home.id + ":" + home.title

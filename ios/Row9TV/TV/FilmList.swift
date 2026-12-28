@@ -9,23 +9,6 @@ enum TVListPage: String {
     }
 }
 
-struct TVLayoutButton: View {
-    let list: Bool
-    let name: String
-    let identifier: String
-    var alternative = "网格"
-    let change: () -> Void
-
-    var body: some View {
-        let destination = list ? alternative : "列表"
-        Button(destination, systemImage: list ? "square.grid.2x2" : "list.bullet", action: change)
-            .buttonStyle(TVButton())
-            .fixedSize()
-            .accessibilityLabel(name + "切换到" + destination)
-            .accessibilityIdentifier("layout." + identifier)
-    }
-}
-
 struct TVListFilm: Identifiable {
     let film: CompanionFilm
     var program: ForYouItem?
@@ -33,6 +16,11 @@ struct TVListFilm: Identifiable {
     var id: String { film.id }
     var poster: String? { program?.imagePath?.filmText ?? film.image?.filmText }
     var backdrop: String? { program?.heroPath?.filmText ?? film.art }
+
+    var coverTitle: String {
+        let title = film.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.count <= 10 ? title : String(title.prefix(4)) + "…" + String(title.suffix(3))
+    }
 
     var accessibilityTitle: String {
         let formats = film.listFormats
@@ -53,7 +41,13 @@ struct TVListFilm: Identifiable {
         return filmLine(context, film.kind, season)
     }
 
+    var editions: String? {
+        guard !showsLibraryStatus, program == nil, let count = film.version_count, count > 1 else { return nil }
+        return "\(count) 个版本"
+    }
+
     var status: String {
+        if let editions { return editions }
         if let progress = program?.progressPercent, progress.isFinite, progress > 0 {
             return "已看 \(Int(min(100, progress)))%"
         }
@@ -69,10 +63,30 @@ struct TVListFilm: Identifiable {
     }
 }
 
+/// The same film can occur on several home shelves.
+struct TVShelfNavigation {
+    enum Stop: Hashable {
+        case feature, item(String, String), topic(String), charts, allSaved, refresh
+    }
+    let shelf: String
+    let focus: FocusState<Stop?>.Binding
+    let move: (String, MoveCommandDirection) -> Void
+}
+
+extension View {
+    @ViewBuilder func tvShelfItem(_ id: String, in navigation: TVShelfNavigation?) -> some View {
+        if let navigation {
+            self.focused(navigation.focus, equals: .item(navigation.shelf, id))
+                .onMoveCommand { navigation.move(id, $0) }
+        } else { self }
+    }
+}
+
 /// Each shelf owns its preview. Leaving it for the toolbar or a detail page keeps the last still.
 struct TVFilmRows: View {
     let items: [TVListFilm]
     let identifier: String
+    var navigation: TVShelfNavigation? = nil
     let open: (CompanionFilm) -> Void
     @FocusState private var focused: String?
     @State private var selected: String?
@@ -98,6 +112,7 @@ struct TVFilmRows: View {
                     }
                 }
                 .focused($focused, equals: item.id)
+                .tvShelfItem(item.id, in: navigation)
                 .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
                 .accessibilityHint("按确定查看作品详情")
                 .accessibilityIdentifier(identifier + "." + item.id)
@@ -116,10 +131,11 @@ struct TVFilmRows: View {
     }
 }
 
-private struct TVFilmBand: View {
+struct TVFilmBand: View {
     let item: TVListFilm
     let index: Int
     let expanded: Bool
+    @State private var hasBackdrop = false
     private let height: CGFloat = 248
     private var film: CompanionFilm { item.film }
 
@@ -138,9 +154,9 @@ private struct TVFilmBand: View {
                     }
                     Text(item.facts).font(.system(size: 27)).foregroundStyle(Cinema.quiet).lineLimit(1)
                     information
-                }.frame(maxWidth: 760, alignment: .leading)
+                }.frame(maxWidth: hasBackdrop ? 760 : .infinity, alignment: .leading)
             } else {
-                TVArtwork(path: item.poster ?? item.backdrop, size: .thumbnail)
+                TVArtwork(path: item.poster ?? item.backdrop, size: .thumbnail, posterFallback: item)
                     .frame(width: 66, height: 90).clipShape(.rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 7) {
                     Text(film.title).font(.system(size: 33, weight: .semibold)).lineLimit(1)
@@ -151,7 +167,7 @@ private struct TVFilmBand: View {
                 Text(film.released ?? "").font(.custom("Baskerville", fixedSize: 34)).monospacedDigit()
                     .foregroundStyle(Cinema.quiet).frame(width: 95)
             }
-            if expanded { Spacer(minLength: 0) }
+            if expanded && hasBackdrop { Spacer(minLength: 0) }
             Image(systemName: expanded ? "arrow.up.right" : "chevron.right")
                 .font(.system(size: expanded ? 27 : 22, weight: .medium))
                 .foregroundStyle(expanded ? Color.white : Cinema.quiet)
@@ -165,7 +181,7 @@ private struct TVFilmBand: View {
         .frame(height: height)
         .background {
             if expanded {
-                TVListBackdrop(path: item.backdrop, poster: item.poster)
+                TVListBackdrop(path: item.backdrop, poster: item.poster, visible: $hasBackdrop)
                     .mask {
                         LinearGradient(colors: [.clear, .black],
                                        startPoint: UnitPoint(x: 0.35, y: 0.5),
@@ -197,31 +213,42 @@ private struct TVFilmBand: View {
 private struct TVListBackdrop: View {
     let path: String?
     let poster: String?
+    @Binding var visible: Bool
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @State private var scene: StillImage?
-    @State private var loaded: URL?
+    @Environment(\.displayScale) private var scale
+    @State private var loaded: StillRequest?
 
     var body: some View {
         let api = session.api
         let url = TVArtwork.url(for: path, baseURL: api.baseURL)
         GeometryReader { proxy in
-            LineupBackdrop(scene: scene, active: true, width: proxy.size.width)
+            let pixels = BackdropSize.pixels(proxy.size, scale: scale, mode: .lineup)
+            let request = StillRequest(source: url, pixels: pixels)
+            LineupBackdrop(scene: scene, active: scene != nil, width: proxy.size.width)
+                .task(id: request) { await load(request) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: url) {
-            guard url != loaded else { return }
+    }
+
+    private func load(_ request: StillRequest) async {
+        guard request != loaded, request.pixels > 0 else { return }
+        if request.source != loaded?.source {
             scene = nil
+            visible = false
             loaded = nil
-            guard let url else { return }
-            // Avoid loading each intermediate backdrop during a fast remote scroll.
-            do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
-            let posterURL = TVArtwork.url(for: poster, baseURL: api.baseURL)
-            let image = await nav.artwork.lineup.backdrop(url, poster: posterURL, scale: 2, api: api)
-            guard !Task.isCancelled, let image else { return }
-            scene = image
-            loaded = url
         }
+        guard let url = request.source else { return }
+        // Avoid loading each intermediate backdrop during a fast remote scroll.
+        do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
+        let api = session.api
+        let posterURL = TVArtwork.url(for: poster, baseURL: api.baseURL)
+        let image = await nav.artwork.lineup.backdrop(url, poster: posterURL, scale: scale, api: api, pixels: request.pixels)
+        guard !Task.isCancelled, let image else { return }
+        scene = image
+        visible = true
+        loaded = request
     }
 }

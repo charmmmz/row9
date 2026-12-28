@@ -56,12 +56,23 @@ final class TVAgenda {
                             digitalOnly: true, region: session.tmdbRegion, format: canExplore ? filters.format : "")
     }
 
+    private func outsideRange(_ day: Date) -> Bool {
+        guard let start = feed?.start, let end = feed?.end, start <= end else { return false }
+        return !(start...end).contains(BroadcastDay.iso(day))
+    }
+
+    func showsCount(_ count: Int, on day: Date) -> Bool {
+        // Missing coverage cannot tell us that a day has zero releases.
+        if count > 0 { return true }
+        guard let feed, !feed.pending, !feed.partial, !outsideRange(day) else { return false }
+        return !canFollow || subscriptions.errorMessage == nil
+    }
+
     var note: String? {
         if let issue { return issue }
         if let error = subscriptions.errorMessage { return "订阅读取失败 · " + error }
         if feed?.pending == true { return "服务器正在更新日程" }
-        if let start = feed?.start, let end = feed?.end, start <= end,
-           !(start...end).contains(BroadcastDay.iso(selected)) { return "超出已保存的发行日程范围" }
+        if outsideRange(selected) { return "超出已保存的发行日程范围" }
         if feed?.partial == true { return "部分日期暂时不可用" }
         if feed?.stale == true { return "显示上一次更新的日程" }
         return nil
@@ -98,12 +109,33 @@ final class TVAgenda {
     }
 }
 
+// Build the index once per feed or filter change. Moving the remote should not
+// merge every release and subscription again.
+struct TVCalendarDays {
+    private let entries: [CalendarEntry]
+    private let days: [Date: [CalendarEntry]]
+
+    init(_ entries: [CalendarEntry]) {
+        self.entries = entries
+        days = Dictionary(grouping: entries, by: \.date)
+    }
+
+    func count(on day: Date) -> Int { days[day]?.count ?? 0 }
+
+    func next(after day: Date) -> Date? { entries.first { $0.date > day }?.date }
+
+    func rows(on day: Date) -> [CalendarEntry] {
+        let items = days[day] ?? []
+        guard items.count == 1 else { return items }
+        return items + entries.lazy.filter { $0.date > day }.prefix(3)
+    }
+}
+
 struct TVCalendar: View {
     @State private var agenda: TVAgenda
     @State private var reload = 0
     @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
-    @FocusState private var dayFocus: Date?
 
     init(session: CompanionSession) {
         _agenda = State(initialValue: TVAgenda(session: session))
@@ -112,56 +144,8 @@ struct TVCalendar: View {
     private var active: Bool { phase == .active && nav.tab == .calendar && nav.path.isEmpty }
 
     var body: some View {
-        let rows = agenda.entries
-        let days = Dictionary(grouping: rows, by: \.date)
-        let items = days[agenda.selected] ?? []
-        VStack(alignment: .leading, spacing: 33) {
-            controls
-            HStack(spacing: 20) {
-                Button("上周", systemImage: "chevron.left") { agenda.week(-1) }
-                    .labelStyle(.iconOnly).buttonStyle(TVButton())
-                    .accessibilityIdentifier("calendar.previous")
-                ForEach(BroadcastDay.days(around: agenda.selected, month: false), id: \.self) { day in
-                    dayButton(day, count: days[day]?.count ?? 0)
-                }
-                Button("下周", systemImage: "chevron.right") { agenda.week(1) }
-                    .labelStyle(.iconOnly).buttonStyle(TVButton())
-                    .accessibilityIdentifier("calendar.next")
-            }.focusSection()
-            TVHeading(title: BroadcastDay.label(agenda.selected), note: agenda.note ?? "\(items.count) 项日程")
-            if !items.isEmpty {
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 32), count: 4), spacing: 35) {
-                        ForEach(items) { entry in
-                            Button { nav.push(.detail(entry.tvDetailFilm, episode: entry.film.spec_episode)) } label: {
-                                TVFilmCard(film: entry.film, caption: filmLine(entry.label, entry.status))
-                            }
-                            .buttonStyle(TVButton(tile: true))
-                            .accessibilityIdentifier("event." + entry.film.id)
-                        }
-                    }.padding(14)
-                }.focusSection()
-            } else if agenda.loading && agenda.feed == nil {
-                CinemaLoading("正在读取日历")
-            } else if agenda.note == nil {
-                TVMessage(text: "当天没有符合条件的日程")
-                HStack(spacing: 24) {
-                    if let later = rows.first(where: { $0.date > agenda.selected }) {
-                        Button("下一次更新") { agenda.selected = later.date }
-                    }
-                    if agenda.filters.kind != "all" || (agenda.canExplore && agenda.canFollow && agenda.filters.onlySubscribed) {
-                        Button("清空筛选") { agenda.filters.reset() }
-                            .accessibilityIdentifier("calendar.reset")
-                    }
-                }.buttonStyle(TVButton()).frame(maxWidth: .infinity)
-            }
-            Spacer(minLength: 0)
-        }
-        .onChange(of: dayFocus) { previous, day in
-            guard active, let day else { return }
-            // Enter the strip on the date being viewed, even when the control above is off-centre.
-            if previous == nil && day != agenda.selected { dayFocus = agenda.selected }
-            else { agenda.selected = day }
+        TVCalendarWeek(agenda: agenda, days: TVCalendarDays(agenda.entries), active: active) {
+            if !agenda.loading { reload += 1 }
         }
         .task(id: active ? reload : nil) {
             guard active else { return }
@@ -173,54 +157,364 @@ struct TVCalendar: View {
             }
         }
     }
+}
 
-    private var controls: some View {
-        HStack(spacing: 19) {
-            Text(String(BroadcastDay.iso(agenda.selected).prefix(7)).replacingOccurrences(of: "-", with: " 年 ") + " 月")
-                .font(Cinema.heading(49))
-            Button("今天") { agenda.selected = agenda.today }.buttonStyle(TVButton())
-                .accessibilityIdentifier("calendar.today")
-            Spacer()
-            ForEach(["all", "MOV", "TV"], id: \.self) { type in
-                Button(type == "all" ? "全部" : type == "MOV" ? "电影" : "剧集") {
-                    agenda.filters.selectKind(type)
-                }.buttonStyle(TVButton(selected: agenda.filters.kind == type))
-                    .accessibilityIdentifier("calendar.kind." + type)
+private struct TVCalendarWeek: View {
+    private enum EmptyAction { case retry, next, reset }
+    private struct ListSelection: Hashable {
+        let date: Date
+        let kind, format: String
+        let onlySubscribed: Bool
+    }
+
+    let agenda: TVAgenda
+    let days: TVCalendarDays
+    let active: Bool
+    let refresh: () -> Void
+    @Environment(TVNavigation.self) private var nav
+    @FocusState private var dayFocus: Date?
+    @FocusState private var kindFocus: String?
+    @FocusState private var eventFocus: CalendarEntry.ID?
+    @FocusState private var actionFocus: EmptyAction?
+    @State private var lastEvent: CalendarEntry.ID?
+    @State private var cover = CoverStage<CalendarEntry>()
+    @Environment(\.displayScale) private var scale
+
+    private var filtered: Bool {
+        agenda.filters.kind != "all" || (agenda.canExplore && agenda.canFollow && agenda.filters.onlySubscribed)
+    }
+
+    private var selection: ListSelection {
+        ListSelection(date: agenda.selected, kind: agenda.filters.kind,
+                      format: agenda.filters.format, onlySubscribed: agenda.filters.onlySubscribed)
+    }
+
+    var body: some View {
+        let dates = BroadcastDay.days(around: agenda.selected, month: false)
+        let rows = days.rows(on: agenda.selected)
+        let preview = rows.first { $0.id == lastEvent } ?? rows.first
+        let source = preview.map { CoverSource(path: $0.film.art, poster: $0.film.image) }
+        let index = rows.firstIndex { $0.id == preview?.id } ?? 0
+        let neighbours = [index + 1, index - 1, index + 2].compactMap { i -> CoverSource? in
+            guard rows.indices.contains(i) else { return nil }
+            return CoverSource(path: rows[i].film.art, poster: rows[i].film.image)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            controls(dates: dates, showNote: preview != nil)
+            HStack(spacing: 17) {
+                changeWeek(-1)
+                ForEach(dates, id: \.self) { day in
+                    dayButton(day)
+                        .onMoveCommand { direction in
+                            if direction == .down {
+                                if let preview { eventFocus = preview.id }
+                                else if agenda.note != nil { actionFocus = .retry }
+                                else if days.next(after: day) != nil { actionFocus = .next }
+                                else if filtered { actionFocus = .reset }
+                            }
+                            if direction == .up { kindFocus = agenda.filters.kind }
+                        }
+                }
+                changeWeek(1)
             }
-            if agenda.filters.kind == "MOV", agenda.canExplore {
-                Menu(agenda.filters.format.filmText ?? "发行类型") {
-                    Button("全部发行") { agenda.selectFormat("") }
-                    ForEach(CalendarEntry.formats, id: \.self) { value in
-                        Button(value) { agenda.selectFormat(value) }
-                    }
-                }.accessibilityIdentifier("calendar.format")
+            .padding(.top, 24).focusSection()
+            if let preview, let source {
+                let frame = cover.frame(preview, source: source)
+                HStack(alignment: .bottom, spacing: 66) {
+                    events(rows, preview: preview.id)
+                    CoverLayers(identity: frame.source.identity) {
+                        TVCalendarPreview(entry: frame.value)
+                    }.padding(.bottom, 31)
+                }
+                .padding(.top, 30).focusSection()
+            } else {
+                empty
             }
-            if agenda.canExplore && agenda.canFollow {
-                Button("只看已订阅") { agenda.filters.onlySubscribed.toggle() }
-                    .buttonStyle(TVButton(selected: agenda.filters.onlySubscribed))
-                    .accessibilityIdentifier("calendar.subscribed")
+        }
+        .padding(.horizontal, 24)
+        .tvCover(cover, value: preview, source: source, neighbours: neighbours,
+                 pixels: nav.coverPixels(activity: false, scale: scale), session: agenda.session, active: active)
+        .onChange(of: dayFocus) { previous, day in
+            guard active, let day else { return }
+            // Align entry from the header or controls with the selected day.
+            if previous == nil && day != agenda.selected { dayFocus = agenda.selected }
+            else { agenda.selected = day }
+        }
+        .onChange(of: selection) { _, selection in
+            lastEvent = nil
+            if active, dayFocus != nil, dayFocus != selection.date { dayFocus = selection.date }
+        }
+        .onChange(of: eventFocus) { previous, id in
+            guard active, let id else { return }
+            // tvOS may enter at the top visible row after Back, even when a
+            // different row is still previewed. Keep selection and focus together.
+            if previous == nil, let lastEvent, id != lastEvent, rows.contains(where: { $0.id == lastEvent }) {
+                eventFocus = lastEvent
+            } else {
+                lastEvent = id
             }
-            Button("刷新日历", systemImage: "arrow.clockwise") { if !agenda.loading { reload += 1 } }
-                .labelStyle(.iconOnly).buttonStyle(TVButton())
-                .accessibilityIdentifier("calendar.refresh")
         }
     }
 
-    private func dayButton(_ day: Date, count: Int) -> some View {
-        let cal = BroadcastDay.calendar
-        let weekday = ["日","一","二","三","四","五","六"][cal.component(.weekday, from: day) - 1]
-        return Button { agenda.selected = day } label: {
-            VStack(spacing: 10) {
-                Text(day == agenda.today ? "今天" : "周" + weekday).font(.system(size: 26))
-                Text(String(cal.component(.day, from: day))).font(.system(size: 45, weight: .semibold))
-                HStack(spacing: 7) {
-                    ForEach(0..<min(count, 4), id: \.self) { _ in Circle().fill(Cinema.accent).frame(width: 8, height: 8) }
-                }.frame(height: 8)
-            }.frame(maxWidth: .infinity).padding(.vertical, 23)
+    private func events(_ rows: [CalendarEntry], preview: CalendarEntry.ID) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 11) {
+                ForEach(rows) { entry in
+                    let later = entry.date != agenda.selected
+                    let first = rows.first?.id == entry.id
+                    VStack(alignment: .leading, spacing: 11) {
+                        if later && rows.dropFirst().first?.id == entry.id {
+                            Text("接下来").font(.system(size: 27, weight: .semibold)).foregroundStyle(Cinema.quiet)
+                                .accessibilityAddTraits(.isHeader).padding(.vertical, 6)
+                        }
+                        Button {
+                            nav.push(.detail(entry.tvDetailFilm, episode: entry.film.spec_episode))
+                        } label: {
+                            TVCalendarRow(entry: entry, later: later, focused: eventFocus == entry.id,
+                                          previewed: preview == entry.id && eventFocus == nil)
+                        }
+                        .buttonStyle(TVMediaButton())
+                        .focused($eventFocus, equals: entry.id)
+                        .accessibilityAddTraits(preview == entry.id ? .isSelected : [])
+                        .accessibilityLabel(filmLine(BroadcastDay.label(entry.date), entry.film.title, entry.label, entry.status))
+                        .accessibilityIdentifier(later ? "upcoming." + entry.id : "event." + entry.film.id)
+                        .onMoveCommand { direction in
+                            if direction == .up && first { dayFocus = agenda.selected }
+                        }
+                    }
+                }
+            }.padding(.vertical, 5)
         }
-        .buttonStyle(TVButton(selected: day == agenda.selected, tile: true))
+        .scrollIndicators(.hidden).frame(width: 777)
+        .id(selection)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 24) {
+            if agenda.loading && agenda.feed == nil {
+                CinemaLoading("正在读取日历")
+            } else {
+                TVMessage(text: agenda.note ?? "当天没有符合条件的日程")
+                HStack(spacing: 24) {
+                    if agenda.note != nil {
+                        Button(action: refresh) {
+                            if agenda.loading { CinemaLoading("正在重试") }
+                            else { Label("重试", systemImage: "arrow.clockwise") }
+                        }.focused($actionFocus, equals: .retry).accessibilityIdentifier("calendar.retry")
+                    }
+                    if let later = days.next(after: agenda.selected) {
+                        Button("下一次更新") { agenda.selected = later; dayFocus = later }
+                            .focused($actionFocus, equals: .next)
+                    }
+                    if filtered {
+                        Button("清空筛选") { agenda.filters.reset(); dayFocus = agenda.selected }
+                            .focused($actionFocus, equals: .reset)
+                            .accessibilityIdentifier("calendar.reset")
+                    }
+                }.buttonStyle(TVButton()).frame(maxWidth: .infinity).focusSection()
+                    .onMoveCommand { if $0 == .up { dayFocus = agenda.selected } }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func controls(dates: [Date], showNote: Bool) -> some View {
+        let note = agenda.note
+        return HStack(spacing: 16) {
+            if let first = dates.first, let last = dates.last {
+                Text([first, last].map { BroadcastDay.label($0).replacingOccurrences(of: " ", with: "") }
+                    .joined(separator: " – "))
+                    .font(Cinema.heading(39)).fixedSize().shadow(radius: 4)
+            }
+            Button("今天") { agenda.selected = agenda.today; dayFocus = agenda.today }
+                .buttonStyle(TVButton()).fixedSize().accessibilityIdentifier("calendar.today")
+            Spacer(minLength: 0)
+            if showNote, let note, !agenda.loading {
+                Label(note, systemImage: agenda.feed?.pending == true ? "clock" : "exclamationmark.circle")
+                    .font(.system(size: 24, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                    .lineLimit(2).minimumScaleFactor(0.85).shadow(color: .black, radius: 5)
+            }
+            kinds
+            if agenda.filters.kind == "MOV", agenda.canExplore {
+                format
+            }
+            if agenda.canExplore && agenda.canFollow {
+                let subscribed = agenda.filters.onlySubscribed
+                Button { agenda.filters.onlySubscribed.toggle() } label: {
+                    Label("只看已订阅", systemImage: subscribed ? "bookmark.fill" : "bookmark")
+                        .foregroundStyle(subscribed ? Cinema.accent : Cinema.ink)
+                        .calendarControl()
+                }
+                .buttonStyle(TVMastButton())
+                .accessibilityAddTraits(subscribed ? .isSelected : [])
+                .accessibilityIdentifier("calendar.subscribed")
+            }
+            if showNote || note == nil {
+                Button(action: refresh) {
+                    Group {
+                        if agenda.loading && (showNote || agenda.feed != nil) {
+                            CinemaLoading("正在刷新日历", iconOnly: true)
+                        } else {
+                            Image(systemName: "arrow.clockwise").font(.system(size: 29, weight: .medium))
+                        }
+                    }.frame(width: 70, height: 70).background(.black.opacity(0.52), in: .circle)
+                        .background(.thinMaterial, in: .circle)
+                }
+                .buttonStyle(TVMastButton())
+                .accessibilityLabel(agenda.loading ? "正在刷新日历" : note == nil ? "刷新日历" : "重试")
+                .accessibilityIdentifier(note == nil ? "calendar.refresh" : "calendar.retry")
+            }
+        }
+        .frame(height: 73)
+        .onMoveCommand { direction in
+            if direction == .down { dayFocus = agenda.selected }
+        }
+    }
+
+    private var kinds: some View {
+        HStack(spacing: 0) {
+            ForEach(["all", "MOV", "TV"], id: \.self) { kind in
+                let selected = agenda.filters.kind == kind
+                Button { agenda.filters.selectKind(kind) } label: {
+                    Text(kind == "all" ? "全部" : kind == "MOV" ? "电影" : "剧集")
+                        .font(.system(size: 29, weight: .medium)).frame(width: 105, height: 59)
+                        .foregroundStyle(selected ? Cinema.paper : Cinema.ink)
+                        .background(selected ? Cinema.ink : .clear, in: .capsule)
+                }
+                .buttonStyle(TVMastButton())
+                .focused($kindFocus, equals: kind)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("calendar.kind." + kind)
+            }
+        }.padding(6).background(.black.opacity(0.52), in: .capsule).background(.thinMaterial, in: .capsule)
+    }
+
+    private var format: some View {
+        Menu {
+            ForEach([""] + CalendarEntry.formats, id: \.self) { value in
+                Button { agenda.selectFormat(value) } label: {
+                    let title = value.filmText ?? "全部发行"
+                    if value == agenda.filters.format { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Text(agenda.filters.format.filmText ?? "发行类型")
+                Image(systemName: "chevron.down").font(.system(size: 18, weight: .semibold))
+            }.calendarControl()
+        }.buttonStyle(TVMastButton())
+        .accessibilityIdentifier("calendar.format")
+        .accessibilityLabel("发行类型")
+        .accessibilityValue(agenda.filters.format.filmText ?? "全部发行")
+    }
+
+    private func changeWeek(_ offset: Int) -> some View {
+        Button { agenda.week(offset) } label: {
+            Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 25, weight: .semibold)).frame(width: 59, height: 59)
+                .background(.black.opacity(0.5), in: .circle).background(.thinMaterial, in: .circle)
+        }
+        .buttonStyle(TVMastButton())
+        .accessibilityLabel(offset < 0 ? "上周" : "下周")
+        .accessibilityIdentifier(offset < 0 ? "calendar.previous" : "calendar.next")
+    }
+
+    private func dayButton(_ day: Date) -> some View {
+        let calendar = BroadcastDay.calendar
+        let weekday = ["日","一","二","三","四","五","六"][calendar.component(.weekday, from: day) - 1]
+        let title = day == agenda.today ? "今天" : "周" + weekday
+        let count = days.count(on: day)
+        let known = agenda.showsCount(count, on: day)
+        let selected = day == agenda.selected
+        let focused = dayFocus == day
+        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        return Button { agenda.selected = day } label: {
+            HStack(spacing: 18) {
+                Text(String(calendar.component(.day, from: day)))
+                    .font(.system(size: 46, weight: .semibold, design: .rounded))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 24, weight: .medium))
+                    Text(known ? "\(count) 项" : "—").font(.system(size: 22)).opacity(0.73)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 99)
+            .foregroundStyle(focused ? Cinema.paper : .white)
+            .background(focused ? Cinema.ink : .black.opacity(0.55), in: shape)
+            .background(.thinMaterial, in: shape)
+            .overlay(alignment: .bottom) {
+                if selected { Capsule().fill(Cinema.accent).frame(width: 124, height: 5).offset(y: 12) }
+            }
+        }
+        .buttonStyle(TVMediaButton())
         .focused($dayFocus, equals: day)
         .accessibilityIdentifier("day." + BroadcastDay.iso(day))
-        .accessibilityLabel("\(BroadcastDay.label(day))，\(count) 项日程")
+        .accessibilityLabel(filmLine(BroadcastDay.label(day), title, known ? "\(count) 项日程" : "日程数未知"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private extension View {
+    func calendarControl() -> some View {
+        font(.system(size: 27, weight: .medium)).frame(height: 70).padding(.horizontal, 18).fixedSize()
+            .background(.black.opacity(0.54), in: .capsule).background(.thinMaterial, in: .capsule)
+    }
+}
+
+private struct TVCalendarRow: View {
+    let entry: CalendarEntry
+    let later: Bool
+    let focused: Bool
+    let previewed: Bool
+
+    var body: some View {
+        HStack(spacing: 21) {
+            TVArtwork(path: entry.film.art ?? entry.film.image, size: .thumbnail,
+                      posterFallback: TVListFilm(film: entry.film))
+                .frame(width: 159, height: 89).clipShape(.rect(cornerRadius: 11))
+            VStack(alignment: .leading, spacing: 9) {
+                Text(entry.film.title).font(.system(size: 32, weight: .semibold))
+                HStack(spacing: 16) {
+                    Text(filmLine(later ? BroadcastDay.label(entry.date) : nil, entry.label))
+                        .foregroundStyle(focused ? Cinema.paper.opacity(0.78) : Cinema.quiet)
+                    if !entry.status.isEmpty {
+                        Text(entry.status).foregroundStyle(focused ? Cinema.paper : Cinema.accent)
+                    }
+                }.font(.system(size: 24, weight: .medium))
+            }.lineLimit(1)
+            Spacer(minLength: 0)
+            // Keep the focus target and title width stable when entering the list.
+            Image(systemName: "chevron.right").font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(Cinema.accent).opacity(previewed ? 1 : 0).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .foregroundStyle(focused ? Cinema.paper : Cinema.ink)
+        .background(focused ? Cinema.ink : previewed ? Cinema.ink.opacity(0.13) : Color.black.opacity(0.62),
+                    in: .rect(cornerRadius: 20))
+    }
+}
+
+private struct TVCalendarPreview: View {
+    let entry: CalendarEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text(entry.film.title).font(Cinema.heading(69))
+                .lineLimit(2).minimumScaleFactor(0.62)
+                .shadow(color: .black.opacity(0.75), radius: 6, y: 2)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("calendar.preview.title")
+            HStack(spacing: 20) {
+                Text(filmLine(BroadcastDay.label(entry.date), entry.film.kind, entry.label))
+                if !entry.status.isEmpty {
+                    Label(entry.status, systemImage: entry.film.local == true ? "checkmark.circle.fill" :
+                          entry.subscribed ? "bookmark.fill" : "magnifyingglass")
+                        .foregroundStyle(Cinema.accent)
+                }
+            }
+            .font(.system(size: 28, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            .shadow(color: .black, radius: 5)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
