@@ -5,6 +5,34 @@ import Testing
 struct TVTests {
     private let decoder = JSONDecoder()
 
+    @MainActor @Test func foregroundCoverUsesTheSameRenditionAsItsPreload() {
+        let nav = TVNavigation()
+        nav.canvas = CGSize(width: 1920, height: 1080)
+        #expect(nav.coverPixels(activity: true, scale: 1) == 1600)
+        #expect(nav.coverPixels(activity: false, scale: 2) == 3840)
+        let a = CoverSource(path: "one"), b = CoverSource(path: "two"), c = CoverSource(path: "three")
+        #expect(CoverArtwork.neighbours([b, a, b, c], excluding: a) == [b, c])
+        #expect(CoverArtwork.neighbours([a, a], excluding: a).isEmpty)
+    }
+
+    @MainActor @Test func backdropResolutionFollowsTheDisplayAndKeepsRevisionTags() throws {
+        let screen = CGSize(width: 1920, height: 1080)
+        #expect(TVArtwork.Size.large.pixels(in: screen, scale: 1) == 1920)
+        #expect(TVArtwork.Size.large.pixels(in: screen, scale: 2) == 3840)
+        #expect(TVArtwork.Size.card.pixels(in: CGSize(width: 252, height: 378), scale: 2) == 720)
+        #expect(TVArtwork.Size.thumbnail.pixels(in: CGSize(width: 66, height: 90), scale: 2) == 180)
+        let strip = BackdropSize.pixels(CGSize(width: 1712, height: 248), scale: 2, mode: .lineup)
+        #expect(strip >= 1488)
+        let base = try #require(URL(string: "https://library.invalid:8443"))
+        let path = "/mediaserver/image?item_id=abc&image_type=Backdrop&tag=revision1"
+        let url = try #require(TVArtwork.url(for: path, baseURL: base))
+        #expect(BackdropSize.sources(url, pixels: 1600) == [url])
+        for pixels in [1920, 2560, 3840] {
+            let large = try #require(TVArtwork.url(for: path + "&size=w\(pixels)", baseURL: base))
+            #expect(BackdropSize.sources(url, pixels: pixels) == [large, url])
+        }
+    }
+
     @MainActor @Test func listChoicesBelongToOneScreenAndAccount() throws {
         let name = "tv-layout-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -47,6 +75,19 @@ struct TVTests {
         #expect(entry.status == "已看 32%")
     }
 
+    @Test func spotlightUsesConciseDurationAndOnlyAvailableFacts() throws {
+        func facts(minutes: Int, genres: [String] = []) -> String {
+            let item = ForYouItem(key: "MOV:17", local: true, itemID: "17", tmdbID: "17",
+                                  title: "夏日", year: "2025", genres: genres, runtimeMinutes: minutes)
+            return TVListFilm(film: CompanionFilm(home: item.resumeDetailItem), program: item).spotlightFacts
+        }
+        #expect(facts(minutes: 178, genres: ["动作", "冒险", "剧情"]) == "2025 · 2 小时 58 分 · 动作 / 冒险")
+        #expect(facts(minutes: 120) == "2025 · 2 小时 · 电影")
+        #expect(facts(minutes: 49) == "2025 · 49 分钟 · 电影")
+        #expect(facts(minutes: 0) == "2025 · 电影")
+        #expect(TVListFilm(film: try film()).spotlightFacts == "电影")
+    }
+
     private func film(_ type: String = "MOV", mid: String = "157") throws -> CompanionFilm {
         try decoder.decode(CompanionFilm.self, from: Data("""
         {"key":"\(type):\(mid)","type":"\(type)","title":"试映","tmdbid":"\(mid)","season":2}
@@ -74,6 +115,22 @@ struct TVTests {
         #expect(episode.link(play: true)?.absoluteString == "infuse://series/157-2-3?play")
         #expect(TVPlayerTarget(film: show, season: 2, episode: 4, library: owned) == nil)
         #expect(TVPlayerTarget(film: show, season: 0, episode: 3, library: owned) == nil)
+    }
+
+    @Test func infuseActionOnlyOffersVersionChoiceForAnIdentifiableMovieOrEpisode() throws {
+        let multiple = try library(count: 2)
+        let movie = try film()
+        let show = try film("TV")
+        let single = try library()
+        #expect(TVPlayerTarget(film: movie, season: 1, episode: nil, library: single)?.actionTitle == "Infuse 选项")
+        #expect(TVPlayerTarget(film: movie, season: 1, episode: nil, library: multiple)?.actionTitle == "在 Infuse 选版")
+        #expect(TVPlayerTarget(film: show, season: 2, episode: 3, library: single)?.actionTitle == "Infuse 选项")
+        #expect(TVPlayerTarget(film: show, season: 2, episode: 3, library: multiple)?.actionTitle == "在 Infuse 选版")
+        let season = try #require(TVPlayerTarget(film: show, season: 2, episode: nil, library: multiple))
+        #expect(season.actionTitle == "Infuse 选项")
+        #expect(season.files.isEmpty)
+        let unmatched = try film(mid: "unmatched")
+        #expect(TVPlayerTarget(film: unmatched, season: 1, episode: nil, library: multiple)?.actionTitle == "Infuse 选项")
     }
 
     @Test(arguments: ["DB:157", "0", "157?play", "0157", "unmatched"])
