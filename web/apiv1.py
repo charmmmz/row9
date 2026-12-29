@@ -1431,6 +1431,7 @@ class MobileHomeFeaturedContinue(ClientResource):
 @mobile.route('/for-you')
 class MobileForYou(ClientResource):
     parser = reqparse.RequestParser()
+    parser.add_argument('resume_episodes', choices=('1',), location='form', store_missing=False)
     parser.add_argument(
         'limit',
         type=int,

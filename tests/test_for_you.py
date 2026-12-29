@@ -324,6 +324,36 @@ class ForYouServiceTest(TestCase):
 
 
 class ForYouWebContractTest(TestCase):
+    def test_tv_episode_resume_is_opt_in_and_keeps_the_bound_viewer(self):
+        from types import SimpleNamespace
+        from web.action import WebAction
+        from web.backend import discover_pages
+
+        movie = {"type": "MOV", "last_played_date": "2026-12-22T14:12:00Z"}
+        episode = {"type": "TV", "season": 1, "spec_episode": 3, "last_played_date": "2026-12-23T14:12:00Z"}
+        sections = [{"id": "continue", "items": [movie]}, {"id": "top_picks", "items": []}]
+        viewer = SimpleNamespace(media_user="bound", scope="personal")
+        user = SimpleNamespace(pris="我的媒体库,探索")
+        with patch("web.action.account_key", return_value="viewer"), patch("web.action.request_user", return_value=user), \
+                patch("web.action.ViewingProfiles") as profiles, patch("web.action.ForYouService") as service, \
+                patch("web.action._warm_discovery_logos"), patch.object(discover_pages, "_episodes") as episodes:
+            profiles.return_value.resolve.return_value = viewer
+            service.return_value.get_page.side_effect = lambda **kw: {"code": 0, "sections": sections}
+            episodes.return_value = [episode]
+            self.assertEqual(WebAction.get_mobile_for_you()["sections"], sections)
+            episodes.assert_not_called()
+            request = {"resume_episodes": "1", "user_id": "unrelated"}
+            result = WebAction.get_mobile_for_you(request)
+            episodes.assert_called_once_with(viewer)
+            self.assertEqual(result["sections"][0]["items"], [episode, movie])
+            self.assertEqual(sections[0]["items"], [movie])
+            episodes.side_effect = RuntimeError("unavailable")
+            self.assertEqual(WebAction.get_mobile_for_you(request)["sections"], sections)
+            episodes.reset_mock()
+            user.pris = "我的媒体库"
+            self.assertEqual(WebAction.get_mobile_for_you(request)["sections"], sections)
+            episodes.assert_not_called()
+
     def test_mobile_payload_excludes_internal_recommendation_scope(self):
         from web.action import WebAction
 

@@ -13,6 +13,8 @@ from app.db.media_db import MediaDb
 from app.db.models import DiscoveryOption
 from app.film_favorites import BindingChanged, FavoriteShelf, favorite_lock
 from app.media import Media
+from app.media.for_you import FOR_YOU_DEFAULT_LIMIT, FOR_YOU_MAX_LIMIT
+from app.media.library_recommendation import media_timestamp
 from app.media.recommendation import regional_chart_params
 from app.media.upnext import UP_NEXT_DAY_OPTIONS, UP_NEXT_REGIONS
 from app.mediaserver import MediaServer
@@ -358,7 +360,7 @@ def _episodes(viewer):
         mid = str(matches[0].TMDBID or "") if matches else ""
         items.append({
             "key": "local:" + episode, "item_id": series, "type": "TV", "local": True,
-            "title": row["SeriesName"], "episode": f"S{season:02}E{index:02}", "season": season,
+            "title": row["SeriesName"], "episode": f"S{season:02}E{index:02}", "season": season, "spec_episode": index,
             "tmdbid": mid if re.fullmatch(r"[1-9][0-9]{0,15}", mid) else "",
             "image": "/mediaserver/image?item_id=%s&image_type=Primary" % series,
             "media_server": viewer.server_type, "media_server_url": media.get_web_item_url(episode),
@@ -368,6 +370,26 @@ def _episodes(viewer):
         })
         seen.add(series)
     return items
+
+
+def add_episode_resume(sections, viewer, limit):
+    """Mix the bound viewer's resumable episodes into a copy of the movie shelf."""
+    try:
+        episodes = _episodes(viewer)
+    except Exception as exc:
+        log.warn(f"【发现】读取剧集续播失败：{type(exc).__name__}")
+        return sections
+    if not episodes:
+        return sections
+    try:
+        limit = max(4, min(int(limit or FOR_YOU_DEFAULT_LIMIT), FOR_YOU_MAX_LIMIT))
+    except (TypeError, ValueError):
+        limit = FOR_YOU_DEFAULT_LIMIT
+    movies = next((s.get("items") for s in sections if s["id"] == "continue"), None) or []
+    items = sorted([*movies, *episodes], key=lambda row: media_timestamp(row.get("last_played_date")) or 0,
+                   reverse=True)
+    shelf = {"id": "continue", "title": "继续观看", "subtitle": "", "items": items[:limit]}
+    return [shelf, *(s for s in sections if s["id"] != "continue")]
 
 
 def register(ui, access):

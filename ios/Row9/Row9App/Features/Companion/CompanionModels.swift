@@ -156,9 +156,15 @@ extension CompanionFilm {
         default_audio = nil
         best_audio = nil
         enhanced = nil
+        #if os(tvOS)
+        spec_episode = home.resumeEpisode
+        season = home.resumeSeason.map { FilmString(String($0)) }
+        local = home.libraryItemID?.filmText == nil ? nil : true
+        #else
         spec_episode = nil
         season = nil
         local = nil
+        #endif
         subscriptions = nil
         task = nil
         pending = nil

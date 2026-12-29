@@ -3744,6 +3744,12 @@ class WebAction:
         )
         result.pop("scope", None)
         if result.get("code") == 0:
+            if data.get("resume_episodes") == "1" and account_key():
+                allowed = set((request_user().pris or "").split(","))
+                if {"我的媒体库", "探索"} <= allowed and viewer.media_user:
+                    # Use the same bound viewer as the movie feed, never the media server default.
+                    from web.backend.discover_pages import add_episode_resume
+                    result["sections"] = add_episode_resume(result.get("sections") or [], viewer, data.get("limit"))
             for section in result.get("sections") or []:
                 _warm_discovery_logos((section.get("items") or [])[:10])
         return result

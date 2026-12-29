@@ -78,6 +78,10 @@ struct MediaDetailItem: Identifiable, Equatable, Hashable {
     var libraryServer: String? = nil
     var libraryURL: URL? = nil
     var inProgress = false
+    #if os(tvOS)
+    var resumeSeason: Int?
+    var resumeEpisode: Int?
+    #endif
 
     var id: String {
         if tmdbID.isEmpty, let libraryItemID { return "local:" + libraryItemID }
@@ -161,6 +165,10 @@ extension ForYouItem {
     var resumeDetailItem: MediaDetailItem {
         var item = makeDetail(tmdbID: tmdbID.nilIfEmpty ?? "")
         item.libraryURL = playbackLink
+        #if os(tvOS)
+        item.resumeSeason = resumeSeason
+        item.resumeEpisode = resumeEpisode
+        #endif
         return item
     }
 

@@ -1311,6 +1311,10 @@ struct ForYouSection: Decodable, Equatable, Hashable, Identifiable {
 }
 
 struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
+    #if os(tvOS)
+    private(set) var resumeSeason: Int?
+    private(set) var resumeEpisode: Int?
+    #endif
     let key: String
     let local: Bool
     let isTV: Bool
@@ -1355,6 +1359,10 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
         case mediaServerURL = "media_server_url"
         case progressPercent = "progress_percent"
         case playbackPositionTicks = "playback_position_ticks"
+        #if os(tvOS)
+        case resumeSeason = "season"
+        case resumeEpisode = "spec_episode"
+        #endif
     }
 
     init(
@@ -1404,6 +1412,14 @@ struct ForYouItem: Decodable, Equatable, Hashable, Identifiable {
         key = try container.decodeFlexibleString(forKey: .key)
         local = try container.decodeFlexibleBoolIfPresent(forKey: .local) ?? false
         isTV = try container.decodeIfPresent(String.self, forKey: .type) == "TV"
+        #if os(tvOS)
+        if isTV, local, let season = try? container.decodeFlexibleIntIfPresent(forKey: .resumeSeason),
+           let episode = try? container.decodeFlexibleIntIfPresent(forKey: .resumeEpisode),
+           (1...999).contains(season), (1...9999).contains(episode) {
+            resumeSeason = season
+            resumeEpisode = episode
+        }
+        #endif
         itemID = try container.decodeFlexibleStringIfPresent(forKey: .itemID) ?? ""
         tmdbID = try container.decodeFlexibleStringIfPresent(forKey: .tmdbID) ?? ""
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? key

@@ -462,10 +462,11 @@ final class NastoolAPIClient: @unchecked Sendable {
     }
 
     func fetchForYou(limit: Int = 10) async throws -> ForYouResponse {
-        try await postForm(
-            path: "/api/v1/mobile/for-you",
-            fields: ["limit": String(min(20, max(4, limit)))]
-        )
+        var fields = ["limit": String(min(20, max(4, limit)))]
+        #if os(tvOS)
+        fields["resume_episodes"] = "1"
+        #endif
+        return try await postForm(path: "/api/v1/mobile/for-you", fields: fields)
     }
 
     func fetchAuthenticatedImage(from url: URL) async throws -> Data {

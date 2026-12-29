@@ -289,6 +289,7 @@ class DiscoveryPagesTest(TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["progress_percent"], 50)
         self.assertEqual(items[0]["episode"], "S02E03")
+        self.assertEqual((items[0]["season"], items[0]["spec_episode"]), (2, 3))
         self.assertEqual(items[0]["tmdbid"], "")
         self.assertEqual(items[0]["item_id"], "show-1")
         self.assertNotIn("UserData", items[0])
