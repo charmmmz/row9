@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Row9TV
 
 struct TVTests {
@@ -188,5 +189,126 @@ struct TVTests {
         #expect(BroadcastDay.days(around: agenda.selected, month: false).map(BroadcastDay.iso).first == "2026-12-28")
         agenda.week(-1)
         #expect(BroadcastDay.iso(agenda.selected) == "2026-12-26")
+    }
+}
+
+@MainActor
+private extension TVTests {
+    func artworkSession() -> CompanionSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [TVArtworkProtocol.self]
+        return CompanionSession(api: NastoolAPIClient(baseURL: URL(string: "https://row9.invalid")!,
+                                                       session: URLSession(configuration: config)))
+    }
+
+    func cover(_ path: String?, target: FilmLogoTarget? = nil, alternate: String? = nil) -> CoverRequest {
+        let source = CoverSource(path: path, poster: "/poster", target: target, alternate: alternate)
+        return CoverRequest(source: source, pixels: 1600, framed: false)
+    }
+}
+
+extension TVTests {
+    @MainActor @Test(arguments: [true, false])
+    func slowLogoJoinsFirstVisitWithOrWithoutBackdrop(_ hasStill: Bool) async throws {
+        let session = artworkSession()
+        let stage = CoverStage<String>()
+        let target = try #require(FilmLogoTarget(try film(), library: false))
+        let item = cover(hasStill ? "/still" : nil, target: target)
+        await stage.present("First", request: item, session: session, progressive: true)
+        let frame = stage.frame("First", source: item.source)
+        #expect((frame.still != nil) == hasStill)
+        #expect(frame.logo != nil)
+        #expect(frame.logo === session.filmLogos.cached(target.key))
+    }
+
+    @MainActor @Test func lateTitleCannotReplaceNewSelection() async throws {
+        let session = artworkSession()
+        let stage = CoverStage<String>()
+        let first = cover("/first", target: try FilmLogoTarget(film(), library: false))
+        let pending = Task { await stage.present("Old", request: first, session: session, progressive: true) }
+        try await Task.sleep(for: .milliseconds(120))
+        await stage.present("Current", request: cover("/next"), session: session, progressive: true)
+        await pending.value
+        #expect(stage.shown?.value == "Current")
+        #expect(stage.shown?.logo == nil)
+        #expect(stage.shown?.still != nil)
+    }
+
+    @MainActor @Test func releaseDeadlineDoesNotMeanStillFailed() async throws {
+        let session = artworkSession()
+        let stage = CoverStage<String>()
+        let slow = cover("/slow")
+        await stage.present("First", request: cover("/first"), session: session, progressive: true)
+        let pending = Task { await stage.present("Slow", request: slow, session: session, progressive: true) }
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(stage.frame("Slow", source: slow.source).value == "First")
+        let limit = ContinuousClock.now + .seconds(2)
+        while stage.shown?.value != "Slow", ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let intermediate = stage.frame("Slow", source: slow.source)
+        #expect(!intermediate.settled)
+        #expect(TVBackdropFrame(intermediate).poster == nil)
+        await pending.value
+        #expect(stage.shown?.still != nil)
+        #expect(stage.shown?.settled == true)
+    }
+
+    @MainActor @Test func alternateStillBeforePosterAndUniqueThumbnailCandidates() async throws {
+        let session = artworkSession()
+        let stage = CoverStage<String>()
+        let primary = cover("/missing", alternate: "/still")
+        await stage.present("A", request: primary, session: session, progressive: true)
+        #expect(stage.shown?.still != nil)
+        let missing = cover("/missing-again")
+        await stage.present("B", request: missing, session: session, progressive: true)
+        let frame = stage.frame("B", source: missing.source)
+        #expect(frame.still == nil)
+        #expect(TVBackdropFrame(frame).poster == "/poster")
+        let base = session.api.baseURL
+        let paths = TVArtwork.candidates(["/missing", "/missing", nil, "/still"], baseURL: base, pixels: 180, wide: false)
+        #expect(paths.map(\.url.path) == ["/missing", "/still"])
+        let thumbnail = await TVArtworkCache().cards.firstAvailable(paths, api: session.api)
+        #expect(thumbnail != nil)
+    }
+
+    @MainActor @Test func posterPreloadIsBoundedToSameOriginAndSkipsRepeatedEpisodes() throws {
+        let base = try #require(URL(string: "https://row9.invalid"))
+        let poster = "https://image.tmdb.org/t/p/w500/scene.jpg"
+        let assets = TVArtwork.candidates([poster, "/mediaserver/image", "https://other.invalid/tmdb/image",
+                                          "https://row9.invalid:1234/tmdb/image", "file:///private/image"],
+                                         baseURL: base, pixels: 180, wide: false)
+        #expect(assets.map { $0.canPreload(from: base) } == [true, false, false, false])
+        let first = CoverSource(path: nil, poster: poster)
+        let second = CoverSource(path: "/second")
+        let third = CoverSource(path: "/third")
+        #expect(CoverArtwork.neighbours([first, first, second, third], excluding: nil,
+                                        includePosters: true) == [first, second])
+    }
+}
+
+private final class TVArtworkProtocol: URLProtocol {
+    private var reply: DispatchWorkItem?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() { reply?.cancel() }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let metadata = url.path.hasSuffix("/info")
+            let data = metadata ? Data(#"{"logo":"/tmdb/logo?kind=MOV&id=157"}"#.utf8)
+                : UIGraphicsImageRenderer(size: CGSize(width: 64, height: 32)).pngData { _ in }
+            let response = HTTPURLResponse(url: url, statusCode: url.path.hasPrefix("/missing") ? 404 : 200,
+                                           httpVersion: nil, headerFields: ["Content-Type": metadata ? "application/json" : "image/png"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        reply = work
+        let delay = url.path == "/slow" ? 950 : url.path == "/tmdb/logo" ? 360 : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
     }
 }

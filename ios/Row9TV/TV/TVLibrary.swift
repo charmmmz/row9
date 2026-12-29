@@ -63,7 +63,15 @@ struct TVLibrary: View {
     @State private var input = ""
     @State private var items: [TVListFilm] = []
     @State private var total: Int?
+    @State private var firstPage = 1
     @State private var pages = 0
+    @State private var pageCount: Int?
+    @State private var years = TVLibraryYearPages()
+    @State private var dial: TVLibraryDialTarget?
+    @State private var dialLanding: String?
+    @State private var locating = false
+    @State private var loadingBefore = false
+    @State private var beforeIssue: String?
     @State private var next: Int?
     @State private var loadingPage: Int?
     @State private var issue: String?
@@ -73,14 +81,13 @@ struct TVLibrary: View {
     @State private var applied: TVLibraryQuery?
     @State private var freshness = TVFreshness()
     @State private var selection: String?
+    @State private var gridColumn: Int?
     @State private var returning: String?
     @State private var enterAfter: ContinuousClock.Instant?
     @FocusState private var focus: Stop?
-    @FocusState private var inControls: Bool
-    @State private var returningToMenu = false
 
     private enum Stop: Hashable {
-        case term, clear, kind(TVLibraryQuery.Kind), sort, filters, refresh, film(String), footer, reset
+        case term, clear, kind(TVLibraryQuery.Kind), sort, filters, refresh, film(String), previous, footer, reset
 
         var isControl: Bool {
             switch self {
@@ -98,19 +105,25 @@ struct TVLibrary: View {
     private var entry: Stop { session.unifiedSearch ? .kind(query.kind) : .term }
     private var canFilter: Bool { session.unifiedSearch && session.streamSpecs }
     private var active: Bool { nav.tab == .library && phase == .active && nav.path.isEmpty }
-    private var refreshing: Bool { loadingPage == 1 && !items.isEmpty }
+    private var refreshing: Bool { loadingPage == 1 && !loadingBefore && !items.isEmpty }
     private var refreshIssue: String? { !items.isEmpty && failedPage == 1 ? issue : nil }
     private var footerIssue: String? { refreshIssue == nil ? issue : nil }
     private var hasFooter: Bool { footerIssue != nil || next != nil || (loadingPage != nil && focus == .footer) }
     private var canReset: Bool { !query.conditions.isEmpty }
+    private var byYear: Bool { canFilter && query.sort == .year }
+    private var canDial: Bool {
+        guard active, !headerFocused, !refreshing, !loadingBefore, query == applied, returning == nil else { return false }
+        if case .film = focus { return true }
+        return dialLanding != nil
+    }
 
     var body: some View {
         let visit = active ? TVVisit(query: query, revision: nav.libraryRevision) : nil
         let current = items.first { $0.id == selection } ?? items.first
         let target = current.map { Stop.film($0.id) } ?? emptyTarget
+        let neighbours = current?.neighbours(in: items) ?? []
         VStack(alignment: .leading, spacing: 0) {
             controls
-                .onMoveCommand { if $0 == .down, let target { focus = target } }
             if let refreshIssue {
                 Text(refreshIssue).font(.system(size: 25)).foregroundStyle(Cinema.accent).lineLimit(2)
                     .padding(.top, 14)
@@ -127,16 +140,53 @@ struct TVLibrary: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .tvCover(cover, value: current, source: current?.pageCover, neighbours: current?.neighbours(in: items) ?? [],
-                 pixels: nav.coverPixels(activity: false, scale: scale), session: session, active: active)
+        .tvDial(active: canDial, steps: byYear ? 10 : 7, interrupt: cancelDial) { turn($0) }
+        .task(id: dial) {
+            guard let dial else { return }
+            await resolve(dial)
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled, dial == self.dial else { return }
+            self.dial = nil
+        }
+        .onChange(of: canDial) { if !canDial { cancelDial() } }
+        .tvVerticalMove { direction in
+            guard active else { return nil }
+            let down = direction == .down
+            if headerFocused, down { return { focus = entry } }
+            if focus?.isControl == true, down, let target { return { focus = target } }
+            if focus == .previous { return { focus = down ? target : entry } }
+            if focus == .footer || focus == .reset {
+                guard !down else { return nil }
+                return { focus = current.map { .film($0.id) } ?? entry }
+            }
+            guard case let .film(id) = focus, let index = items.firstIndex(where: { $0.id == id }) else { return nil }
+            let columns = list ? 1 : Self.columns.count
+            if let step = TVGridStep(from: index, direction: direction, count: items.count,
+                                     columns: columns, preferredColumn: gridColumn) {
+                // Keep native scrolling for full rows. Project a missing column onto the
+                // last card and restore it when moving back up from that short row.
+                guard abs(step.index - index) != columns else { return nil }
+                let destination = items[step.index].id
+                return {
+                    gridColumn = step.column
+                    focus = .film(destination)
+                }
+            }
+            if !down { return { focus = firstPage > 1 ? .previous : entry } }
+            if hasFooter { return { focus = .footer } }
+            return nil
+        }
+        .tvCover(cover, value: current, source: current?.pageCover, neighbours: active ? neighbours : [],
+                 pixels: nav.coverPixels(activity: false, scale: scale), session: session,
+                 active: nav.tab == .library && phase == .active)
+        .prefetchPosters(active && list ? neighbours.map(\.poster) : [], cache: nav.artwork.cards, api: session.api)
+        .onChange(of: list) { gridColumn = nil; cancelDial() }
         .onChange(of: headerFocused) { if headerFocused { enterAfter = nil } }
         .onChange(of: focus) { previous, stop in
-            if case .film(let id) = stop {
-                // A down swipe from the toolbar can first land on the nearest column.
-                if previous?.isControl == true, let current, current.id != id {
-                    focus = .film(current.id)
-                    return
-                }
+            if let dialLanding, stop != .film(dialLanding) { return }
+            if case .film(let id) = stop, active, returning == nil {
+                if selection != id { cancelDial() }
+                if id != items.last?.id { gridColumn = nil }
                 selection = id
             }
             if let stop, stop != .term { enterAfter = nil }
@@ -189,7 +239,6 @@ struct TVLibrary: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusSection()
-        .onMoveCommand { if $0 == .up { focus = entry } }
     }
 
     private var footer: some View {
@@ -200,7 +249,7 @@ struct TVLibrary: View {
                 let page = footerIssue == nil ? next : failedPage
                 if let page { Task { await load(page: page) } }
             } label: {
-                if loadingPage != nil && !refreshing {
+                if loadingPage != nil && !refreshing && !loadingBefore && !locating {
                     CinemaLoading(loadingPage == 1 ? "正在重试" : "正在加载更多")
                 } else {
                     Text(footerIssue == nil ? "加载更多" : "重试")
@@ -208,18 +257,16 @@ struct TVLibrary: View {
             }
             .buttonStyle(TVButton()).focused($focus, equals: .footer)
             .accessibilityIdentifier(footerIssue == nil ? "library.more" : "library.retry")
-            .onMoveCommand { direction in
-                guard direction == .up else { return }
-                focus = selection.map(Stop.film) ?? items.last.map { .film($0.id) } ?? entry
-            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 22)
+        .focusSection()
     }
 }
 
 extension TVLibrary {
-    static let columns = Array(repeating: GridItem(.flexible(), spacing: 27, alignment: .top), count: 7)
+    private static let columnSpacing: CGFloat = 27
+    static let columns = Array(repeating: GridItem(.flexible(), spacing: columnSpacing, alignment: .top), count: 7)
 }
 
 private extension TVLibrary {
@@ -243,48 +290,187 @@ private extension TVLibrary {
     var scroll: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                if firstPage > 1 {
+                    VStack(spacing: 14) {
+                        if let beforeIssue { Text(beforeIssue).foregroundStyle(Cinema.quiet).lineLimit(2) }
+                        Button {
+                            guard loadingPage == nil else { return }
+                            Task { await load(page: firstPage - 1, before: true) }
+                        } label: {
+                            if loadingBefore { CinemaLoading("正在加载上一页") }
+                            else { Text(beforeIssue == nil ? "加载上一页" : "重试") }
+                        }
+                        .buttonStyle(TVButton()).focused($focus, equals: .previous)
+                        .accessibilityIdentifier("library.previous")
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 20).focusSection()
+                }
                 if list {
-                    LazyVStack(spacing: 11) { cells }.padding(.vertical, 5)
+                    LazyVStack(spacing: 11) { ForEach(items) { cell($0) } }.padding(.vertical, 5)
                 } else {
-                    LazyVGrid(columns: Self.columns, spacing: 30) { cells }.padding(.vertical, 14)
+                    TVGridRows(items: items, columns: Self.columns.count, columnSpacing: Self.columnSpacing, rowSpacing: 30) {
+                        cell($0)
+                    }.padding(.vertical, 14)
                 }
                 if hasFooter { footer }
             }
             .scrollIndicators(.hidden)
             .accessibilityIdentifier("films.scroll")
+            .task(id: dialLanding) {
+                guard let id = dialLanding, let index = items.firstIndex(where: { $0.id == id }) else { return }
+                if list { proxy.scrollTo(id, anchor: .center) }
+                else { proxy.scrollTo(TVGridRowID(index: index / Self.columns.count), anchor: .center) }
+                // Materialise the lazy row before handing it the focus ring.
+                await Task.yield()
+                guard !Task.isCancelled, active, !headerFocused, dialLanding == id else { return }
+                focus = .film(id)
+                dialLanding = nil
+            }
             .onAppear {
-                if let selection, selection != items.first?.id { proxy.scrollTo(selection, anchor: .center) }
+                guard let selection, let i = items.firstIndex(where: { $0.id == selection }), i > 0 else { return }
+                if list { proxy.scrollTo(selection, anchor: .center) }
+                else { proxy.scrollTo(TVGridRowID(index: i / Self.columns.count), anchor: .center) }
             }
         }
     }
 
-    var cells: some View {
-        ForEach(items) { item in
-            Button {
-                returning = item.id
-                nav.push(.detail(item.film, filters: query.filter.filtersEditions ? query.filter : nil))
-            } label: {
-                TVLibraryFilm(item: item, list: list, focused: focus == .film(item.id))
-            }
-            .buttonStyle(TVMediaButton())
-            .focused($focus, equals: .film(item.id))
-            .accessibilityIdentifier("library." + item.id)
-            .accessibilityLabel(item.accessibilityTitle)
-            .accessibilityHint("按确定查看作品详情")
-            .onMoveCommand { direction in
-                let columns = list ? 1 : Self.columns.count
-                if direction == .up && items.prefix(columns).contains(where: { $0.id == item.id }) {
-                    focus = entry
-                } else if direction == .down && items.suffix(columns).contains(where: { $0.id == item.id }) {
-                    let lastCount = (items.count - 1) % columns + 1
-                    if !items.suffix(lastCount).contains(where: { $0.id == item.id }), let last = items.last {
-                        focus = .film(last.id)
-                    } else if hasFooter {
-                        focus = .footer
-                    }
-                }
+    func cell(_ item: TVListFilm) -> some View {
+        Button {
+            cancelDial()
+            returning = item.id
+            nav.push(.detail(item.film, filters: query.filter.filtersEditions ? query.filter : nil))
+        } label: {
+            TVLibraryFilm(item: item, list: list, focused: focus == .film(item.id))
+        }
+        .buttonStyle(TVMediaButton())
+        .focused($focus, equals: .film(item.id))
+        .accessibilityIdentifier("library." + item.id)
+        .accessibilityLabel(item.accessibilityTitle)
+        .accessibilityHint("按确定查看作品详情")
+        .tvAlignRow(when: focus == .film(item.id))
+        .onMoveCommand { direction in
+            // A centred footer may have no candidate under the outermost columns.
+            // Ignore a late release after native focus has already left this card.
+            let width = list ? 1 : Self.columns.count
+            guard direction == .down, focus == .film(item.id), hasFooter,
+                  let index = items.firstIndex(where: { $0.id == item.id }),
+                  index / width == (items.count - 1) / width else { return }
+            focus = .footer
+        }
+    }
+}
+
+private extension TVLibrary {
+    func cancelDial() {
+        guard dial != nil || dialLanding != nil || locating else { return }
+        dial = nil
+        dialLanding = nil
+        locating = false
+    }
+
+    func land(on id: String) {
+        gridColumn = nil
+        selection = id
+        dialLanding = id
+    }
+
+    func turn(_ delta: Int) {
+        guard canDial, delta != 0 else { return }
+        let current: TVLibraryDialTarget
+        if let dial {
+            current = dial
+        } else {
+            guard case let .film(id) = focus, let index = items.firstIndex(where: { $0.id == id }) else { return }
+            if byYear, let year = TVLibraryDialTarget.year(of: items[index].film) {
+                current = .year(year)
+            } else {
+                current = .position(index)
             }
         }
+        dial = current.moved(by: delta, in: items, preceding: firstPage > 1, following: next != nil)
+    }
+
+    func resolve(_ target: TVLibraryDialTarget) async {
+        guard canDial, target == dial, !Task.isCancelled else { return }
+        locating = false
+        switch target {
+        case .position(let position):
+            if position >= items.count {
+                try? await Task.sleep(for: .milliseconds(130))
+                guard !Task.isCancelled, canDial, target == dial else { return }
+            }
+            while position >= items.count, let page = next {
+                let count = items.count
+                locating = true
+                await load(page: page)
+                guard canDial, target == dial, !Task.isCancelled else { return }
+                locating = false
+                if issue != nil { cancelDial(); return }
+                if next == page || items.count == count { break }
+            }
+            guard !items.isEmpty else { return }
+            let index = min(position, items.count - 1)
+            if index != position { dial = .position(index) }
+            land(on: items[index].id)
+        case .year(let year):
+            guard let index = target.closest(in: items), let nearest = TVLibraryDialTarget.year(of: items[index].film)
+            else { return }
+            let outside: ClosedRange<Int>?
+            if firstPage > 1, let first = items.first, let latest = TVLibraryDialTarget.year(of: first.film),
+               year > latest {
+                outside = 1...(firstPage - 1)
+            } else if let next, let last = items.last, let earliest = TVLibraryDialTarget.year(of: last.film),
+                      year < earliest {
+                outside = next...max(next, pageCount ?? next)
+            } else {
+                outside = nil
+            }
+            if let outside {
+                // Coalesce rapid turns. Only the final out-of-window target
+                // should start a page search when the user spins the ring.
+                do {
+                    try await Task.sleep(for: .milliseconds(180))
+                    guard canDial, target == dial else { return }
+                    locating = true
+                    let criteria = query
+                    let match = try await years.find(year, in: outside) { number in
+                        try await session.filmPage(criteria.term, library: true, page: number,
+                                                   filters: criteria.parameters(sorting: true))
+                    }
+                    guard !Task.isCancelled, canDial, query == criteria, target == dial else { return }
+                    locating = false
+                    if let match, abs(match.year - year) < abs(nearest - year) {
+                        show(match)
+                        return
+                    }
+                } catch {
+                    guard !Task.isCancelled, canDial, target == dial else { return }
+                    cancelDial()
+                    failedPage = 1
+                    issue = error.displayMessage
+                    return
+                }
+            }
+            if let selected = items.first(where: { $0.id == selection }),
+               TVLibraryDialTarget.year(of: selected.film) == nearest { return }
+            land(on: items[index].id)
+        }
+    }
+
+    func show(_ match: TVLibraryYearPages.Match) {
+        let response = match.response
+        var keys = Set<String>()
+        items = response.items.filter { keys.insert($0.id).inserted }
+            .map { TVListFilm(film: $0, showsLibraryStatus: false) }
+        firstPage = match.number
+        pages = match.number
+        pageCount = response.pages ?? pageCount
+        total = response.total ?? total
+        next = (response.more ?? (pages < (pageCount ?? pages))) ? pages + 1 : nil
+        issue = nil
+        beforeIssue = nil
+        notice = response.notice
+        land(on: response.items[match.index].id)
     }
 }
 
@@ -292,7 +478,9 @@ private extension TVLibrary {
     var controls: some View {
         HStack(spacing: 16) {
             search
-            if let total, total > 0 {
+            if let dial {
+                TVLibraryDialIndicator(target: dial, waiting: locating)
+            } else if let total, total > 0 {
                 Text(total.formatted(.number.locale(Locale(identifier: "zh_CN"))) + " 部")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(Cinema.ink.opacity(0.84))
@@ -321,12 +509,7 @@ private extension TVLibrary {
             .accessibilityIdentifier("library.refresh")
         }
         .frame(height: 74)
-        .focusSection().focused($inControls)
-        .onChange(of: inControls) { _, entered in
-            guard entered, enterAfter == nil, focus != .term else { return }
-            if returningToMenu { returningToMenu = false }
-            else { focus = entry }
-        }
+        .focusSection()
     }
 
     var search: some View {
@@ -419,7 +602,6 @@ private extension TVLibrary {
             }
             if !labels.isEmpty {
                 Button("清空更多筛选") {
-                    returningToMenu = true
                     query.filter = ShelfFilters(kind: query.filter.kind)
                 }
             }
@@ -444,16 +626,18 @@ private extension TVLibrary {
     }
 
     func optionButton(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            returningToMenu = true
-            action()
-        } label: {
+        Button(action: action) {
             if selected { Label(name, systemImage: "checkmark") }
             else { Text(name) }
         }
     }
 
-    func load(page: Int = 1) async {
+    func load(page: Int = 1, before: Bool = false) async {
+        let refresh = page == 1 && !before
+        if refresh {
+            cancelDial()
+            years = TVLibraryYearPages()
+        }
         let ticket = UUID()
         request = ticket
         let criteria = query
@@ -465,24 +649,47 @@ private extension TVLibrary {
             notice = nil
             applied = nil
             selection = nil
+            gridColumn = nil
+            firstPage = 1
+            pageCount = nil
             pages = 0
         }
+        loadingBefore = before
+        beforeIssue = nil
         loadingPage = page
         issue = nil
-        defer { if ticket == request { loadingPage = nil } }
+        defer {
+            if ticket == request {
+                loadingPage = nil
+                loadingBefore = false
+            }
+        }
         do {
-            var updated = page == 1 ? [] : items
+            var updated = refresh ? [] : items
             let previousCount = updated.count
             var keys = Set(updated.map(\.id))
             var more = false
             var message: String?
-            var count = page == 1 ? nil : total
+            var count = refresh ? nil : total
             var last = page
-            // Publish a consistent snapshot after replaying the visible pages.
-            for number in page...max(pages, page) {
+            // After a year jump replay only the contiguous window on screen.
+            let start = refresh ? firstPage : page
+            let end = refresh ? max(pages, start) : page
+            for number in start...end {
                 let result = try await session.filmPage(criteria.term, library: true, page: number,
                                                         filters: criteria.parameters(sorting: canFilter))
                 guard !Task.isCancelled, criteria == query, ticket == request else { return }
+                pageCount = result.pages ?? pageCount
+                if before {
+                    let earlier = result.items.filter { keys.insert($0.id).inserted }
+                        .map { TVListFilm(film: $0, showsLibraryStatus: false) }
+                    items = earlier + items
+                    firstPage = number
+                    if active, focus == .previous, let id = earlier.last?.id ?? items.first?.id {
+                        land(on: id)
+                    }
+                    return
+                }
                 for film in result.items where keys.insert(film.id).inserted {
                     updated.append(TVListFilm(film: film, showsLibraryStatus: false))
                 }
@@ -491,6 +698,12 @@ private extension TVLibrary {
                 last = number
                 more = result.more ?? (number < (result.pages ?? 1))
                 if !more { break }
+            }
+            if refresh, start > 1, updated.isEmpty {
+                firstPage = 1
+                pages = 0
+                await load()
+                return
             }
             let lostSelection = selection.map { !keys.contains($0) } ?? false
             items = updated
@@ -512,6 +725,10 @@ private extension TVLibrary {
             }
         } catch {
             if !Task.isCancelled && criteria == query && request == ticket {
+                if before {
+                    beforeIssue = error.displayMessage
+                    return
+                }
                 failedPage = page
                 issue = error.displayMessage
             }

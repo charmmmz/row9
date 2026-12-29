@@ -19,7 +19,7 @@ struct TVSearch: View {
     @FocusState private var focus: Stop?
 
     fileprivate enum Stop: Hashable {
-        case query, clear, submit, recent(String), scope(SearchSource?), type
+        case query, clear, submit, recent(String), clearRecent, scope(SearchSource?), type
         case result(SearchHit.ID), action(SearchSource)
 
         var isControl: Bool {
@@ -61,9 +61,14 @@ struct TVSearch: View {
         let hit: SearchHit
         var id: SearchHit.ID { hit.id }
 
+        var film: CompanionFilm? {
+            if case let .film(item) = hit { return item }
+            return nil
+        }
+
         var artwork: CoverSource {
             switch hit {
-            case .film(let film): CoverSource(path: film.art, poster: film.image)
+            case .film(let film): TVListFilm(film: film).pageCover
             case .task(let task): CoverSource(path: task.backdrop, poster: task.image)
             }
         }
@@ -98,12 +103,6 @@ struct TVSearch: View {
         VStack(alignment: .leading, spacing: 0) {
             controls(request)
                 .focusSection()
-                .onMoveCommand { direction in
-                    guard direction == .down else { return }
-                    if request.term.isEmpty {
-                        if let word = store.recent.first { focus = .recent(word) }
-                    } else if let destination { focus = destination }
-                }
             if request.term.isEmpty {
                 history.padding(.top, 25)
                 Spacer(minLength: 0)
@@ -112,16 +111,41 @@ struct TVSearch: View {
                     Text("当前结果来自「\(request.term)」").font(.system(size: 24)).lineLimit(1)
                 }
                 if let current {
-                    results(matches, current: current, firstAction: firstAction)
+                    results(matches, current: current)
                 }
-                footer(sections, actions: actions, current: current)
+                footer(sections, actions: actions, hasResults: current != nil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 24).padding(.top, 10)
-        .tvCover(cover, value: current, source: current?.artwork, neighbours: neighbours,
+        .tvVerticalMove { direction in
+            guard active else { return nil }
+            let down = direction == .down
+            let entry: Stop = request.term.isEmpty || request.sources.count < 2 ? .query : .scope(store.scope)
+            if headerFocused, down { return { focus = entry } }
+            if focus?.isControl == true {
+                guard down else { return nil }
+                let target = request.term.isEmpty ? store.recent.first.map(Stop.recent) : destination
+                guard let target else { return nil }
+                return { focus = target }
+            }
+            switch focus {
+            case .result(let id):
+                // Within a vertical list tvOS can repeat freely. Only intercept its edges.
+                if !down, !list || id == matches.first?.id { return { focus = entry } }
+                if down, !list || id == matches.last?.id, let firstAction { return { focus = firstAction } }
+            case .action where !down:
+                return { focus = current.map { .result($0.id) } ?? entry }
+            case .recent(let word) where !down && store.recent.prefix(3).contains(word):
+                return { focus = .query }
+            default: break
+            }
+            return nil
+        }
+        .tvCover(cover, value: current, source: current?.artwork, neighbours: active ? neighbours : [],
                  pixels: nav.coverPixels(activity: false, scale: scale), session: session,
-                 active: active, shadeBottom: !list)
+                 active: nav.tab == .search && phase == .active, shadeBottom: !list)
+        .prefetchPosters(active && list ? neighbours.map(\.poster) : [], cache: nav.artwork.cards, api: session.api)
         .onChange(of: matches.prefix(6).map(\.id)) {
             // A layout preview never includes task rows or the user's query.
             let group = sections.first { $0.source != .activity && !$0.hits.isEmpty }
@@ -132,13 +156,8 @@ struct TVSearch: View {
             } ?? []
         }
         .onChange(of: headerFocused) { if headerFocused { enterAfter = nil } }
-        .onChange(of: focus) { previous, next in
-            if case .result(let id) = next {
-                // The system may pick the nearest poster before the control's down command runs.
-                if previous?.isControl == true, let current, current.id != id {
-                    focus = .result(current.id)
-                    return
-                }
+        .onChange(of: focus) { _, next in
+            if case .result(let id) = next, returning == nil, active {
                 selection = id
             }
             if let next, next != .query { enterAfter = nil }
@@ -225,6 +244,7 @@ struct TVSearch: View {
                     }
                 }.padding(10).focusSection()
                 Button("清除记录") { clearingRecent = true }.buttonStyle(TVButton())
+                    .focused($focus, equals: .clearRecent)
                     .confirmationDialog("清除最近搜索？", isPresented: $clearingRecent, titleVisibility: .visible) {
                         Button("清除最近搜索", role: .destructive) {
                             store.clearRecent()
@@ -342,7 +362,7 @@ struct TVSearch: View {
 }
 
 private extension TVSearch {
-    @ViewBuilder func results(_ matches: [Match], current: Match, firstAction: Stop?) -> some View {
+    @ViewBuilder func results(_ matches: [Match], current: Match) -> some View {
         let frame = cover.frame(current, source: current.artwork)
         let caption = CoverLayers(identity: frame.source.identity) { preview(frame.value) }
         if list {
@@ -350,7 +370,8 @@ private extension TVSearch {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(matches) { match in
-                            cell(match, matches: matches, firstAction: firstAction)
+                            cell(match)
+                                .tvAlignRow(when: focus == .result(match.id))
                         }
                     }
                 }
@@ -376,7 +397,7 @@ private extension TVSearch {
                                 Rectangle().fill(Cinema.ink.opacity(0.22))
                                     .frame(width: 1, height: 385).padding(.horizontal, 8)
                             }
-                            cell(match, matches: matches, firstAction: firstAction)
+                            cell(match)
                         }
                     }
                 }
@@ -406,7 +427,7 @@ private extension TVSearch {
         }
     }
 
-    func cell(_ match: Match, matches: [Match], firstAction: Stop?) -> some View {
+    func cell(_ match: Match) -> some View {
         let focused = focus == .result(match.id)
         return Button {
             returning = match.id
@@ -426,23 +447,15 @@ private extension TVSearch {
         .focused($focus, equals: .result(match.id))
         .accessibilityIdentifier(match.identifier)
         .accessibilityLabel(match.label)
-        .onMoveCommand { direction in
-            if direction == .up && (!list || match.id == matches.first?.id) {
-                focus = store.sources.count > 1 ? .scope(store.scope) : .query
-            }
-            if direction == .down, let firstAction, !list || match.id == matches.last?.id {
-                focus = firstAction
-            }
-        }
     }
 
-    @ViewBuilder func footer(_ sections: [ResultGroup], actions: [ResultGroup], current: Match?) -> some View {
+    @ViewBuilder func footer(_ sections: [ResultGroup], actions: [ResultGroup], hasResults: Bool) -> some View {
         let loading = store.pending || sections.contains(where: \.waiting)
         let messages = sections.compactMap { section -> String? in
             guard let text = section.group?.error ?? section.group?.notice else { return nil }
             return filmLine(section.source.rawValue, text)
         }
-        if current == nil && !loading && sections.allSatisfy(\.empty) {
+        if !hasResults && !loading && sections.allSatisfy(\.empty) {
             TVMessage(text: "没有找到相关内容")
         }
         if loading || !actions.isEmpty || !messages.isEmpty {
@@ -454,9 +467,6 @@ private extension TVSearch {
                 }
                 ForEach(actions, id: \.source) { action in
                     footerButton(action)
-                        .onMoveCommand { direction in
-                            if direction == .up, let current { focus = .result(current.id) }
-                        }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 70)
@@ -479,8 +489,10 @@ private extension TVSearch {
                 Task {
                     guard store.groups[source]?.loading == nil else { return }
                     let ids = Set(section.hits.map(\.id))
+                    let request = store.request
                     await store.load(source, more: !retry)
-                    guard focus == .action(source), store.groups[source]?.error == nil else { return }
+                    guard nav.tab == .search, nav.path.isEmpty, store.request == request,
+                          focus == .action(source), store.groups[source]?.error == nil else { return }
                     let updated = store.filtered(source)
                     if let first = updated.first(where: { !ids.contains($0.id) }) {
                         focus = .result(first.id)
@@ -553,7 +565,8 @@ private struct TVSearchTask: View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         let layout = list ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
         layout {
-            TVArtwork(path: task.image ?? task.backdrop, size: list ? .thumbnail : .card, initials: String(task.title.prefix(1)))
+            TVArtwork(path: task.image?.filmText ?? task.backdrop, size: list ? .thumbnail : .card,
+                      initials: String(task.title.prefix(1)), alternatePath: task.backdrop)
                 .frame(width: list ? 72 : 274, height: list ? 108 : 411)
                 .clipShape(shape)
                 .overlay { if !list && focused { shape.strokeBorder(Cinema.ink, lineWidth: 6) } }

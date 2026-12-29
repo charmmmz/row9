@@ -6,6 +6,7 @@ struct TVTopic: View {
     @Environment(TVNavigation.self) private var nav
     @FocusState private var focus: String?
     @State private var selection: String?
+    @State private var cover = CoverStage<TVListFilm>()
 
     var body: some View {
         let current = items.first { $0.id == selection } ?? items.first
@@ -13,7 +14,10 @@ struct TVTopic: View {
             heading
             if let current {
                 Spacer(minLength: 14)
-                TVDiscoveryInfo(item: current, chart: false)
+                let frame = cover.frame(current, source: current.pageCover)
+                CoverLayers(identity: frame.source.identity) {
+                    TVDiscoveryInfo(item: frame.value, chart: false)
+                }
                 Spacer(minLength: 32)
                 posters.defaultFocus($focus, current.id)
             } else {
@@ -22,11 +26,15 @@ struct TVTopic: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { TVDiscoveryBackdrop(item: current, chart: false).ignoresSafeArea() }
+        .modifier(TVDiscoveryPreview(stage: cover, item: current,
+                                     neighbours: current?.neighbours(in: items) ?? [], chart: false))
         .foregroundStyle(Cinema.ink)
         .onChange(of: focus) { _, next in
             // Preserve the same backdrop while the detail screen takes focus.
-            if let next { selection = next }
+            if case .topic? = nav.path.last?.screen, let next { selection = next }
+        }
+        .onAppear {
+            if let selection, focus != selection { focus = selection }
         }
     }
 
@@ -51,7 +59,10 @@ struct TVTopic: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 30) {
                 ForEach(items) { item in
-                    TVPoster(item: item, caption: .year) { nav.push(.detail($0)) }
+                    TVPoster(item: item, caption: .year) { film in
+                        selection = item.id
+                        nav.push(.detail(film))
+                    }
                         .containerRelativeFrame(.horizontal, count: 6, spacing: 30)
                         .focused($focus, equals: item.id)
                         .accessibilityIdentifier("topic.film." + item.id)

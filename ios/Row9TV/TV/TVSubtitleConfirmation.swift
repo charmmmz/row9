@@ -19,7 +19,7 @@ struct TVSubtitleConfirmation: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 26) {
                         metadata
-                        filenames
+                        filenames.focusSection()
                         HStack(spacing: 18) {
                             saveButton
                             if option.can_sync == true {
@@ -33,8 +33,10 @@ struct TVSubtitleConfirmation: View {
                                 .accessibilityIdentifier("subtitle.autoSync")
                             }
                         }
+                        // In some layouts the narrow file menu sits entirely outside
+                        // the button's vertical projection, so tvOS proposes no move.
                         .onMoveCommand { direction in
-                            if direction == .up && store.options.count > 1 { focus.wrappedValue = "files" }
+                            if direction == .up, canEnterFiles { focus.wrappedValue = "files" }
                         }
                         if option.can_sync == true && store.autoSync {
                             Text("需要调整时另存校时版，保留原字幕。")
@@ -47,6 +49,18 @@ struct TVSubtitleConfirmation: View {
                                      candidate: nil, videoRate: candidate.video_rate?.filmText)
             }
         }
+        .tvVerticalMove { direction in
+            if direction == .up, canEnterFiles { return { focus.wrappedValue = "files" } }
+            if direction == .down, focus.wrappedValue == "files" {
+                return { focus.wrappedValue = "save" }
+            }
+            return nil
+        }
+    }
+
+    private var canEnterFiles: Bool {
+        store.busy == nil && store.options.count > 1
+            && (focus.wrappedValue == "save" || focus.wrappedValue == "autoSync")
     }
 
     private var metadata: some View {
@@ -87,7 +101,7 @@ struct TVSubtitleConfirmation: View {
                     .disabled(store.busy != nil)
                     .focused(focus, equals: "files")
                     .onMoveCommand { direction in
-                        if direction == .down { focus.wrappedValue = "save" }
+                        if direction == .down, focus.wrappedValue == "files" { focus.wrappedValue = "save" }
                     }
                     .accessibilityIdentifier("subtitle.files")
                 }

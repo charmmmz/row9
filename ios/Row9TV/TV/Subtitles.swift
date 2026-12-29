@@ -73,7 +73,7 @@ struct TVSubtitles: View {
             ZStack {
                 Color(white: 0.04)
                 if let backdrop {
-                    TVSpotlightBackdrop(path: backdrop)
+                    TVPageBackdrop(source: CoverSource(path: backdrop))
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
                                                      .init(color: .black, location: 0.12)],
                                              startPoint: .top, endPoint: .bottom))
@@ -88,6 +88,7 @@ struct TVSubtitles: View {
         .onDisappear { lookup?.cancel() }
         .task {
             if store.listing == nil { await store.refresh() }
+            guard !Task.isCancelled, store.page == .library else { return }
             focused = store.canSearch ? "search" : "refresh"
         }
         .task(id: phase == .active && store.followingSync) {
@@ -117,7 +118,8 @@ struct TVSubtitles: View {
             if Task.isCancelled {
                 store.back()
                 focused = "search"
-            } else {
+            } else if !store.visibleResults.contains(where: { $0.id == focused }) {
+                // A retry keeps the old list usable while fetching new results.
                 focused = store.error == nil ? store.visibleResults.first?.id ?? "retry" : "retry"
             }
         }
@@ -132,7 +134,7 @@ struct TVSubtitles: View {
             if store.page == .review {
                 store.choose(.copy)
                 focused = "save"
-            } else {
+            } else if focused == nil || focused == candidate.id {
                 focused = candidate.id
             }
         }

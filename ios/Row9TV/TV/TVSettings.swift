@@ -135,13 +135,14 @@ struct TVSettings: View {
             .buttonStyle(TVButton(zoom: false))
             .onExitCommand(perform: exit)
             .onAppear { focused = entry }
-            .onChange(of: focused) { previous, next in
-                // A down swipe from the wide layout row should land on Back, never Sign Out.
-                if next == "logout", choices.contains(where: { $0.id == previous }) {
-                    focused = "back"
-                } else if let item = choices.first(where: { $0.id == next }) {
-                    preview = item
-                }
+            .tvVerticalMove { direction in
+                guard let last = choices.last?.id else { return nil }
+                if direction == .down, focused == last { return { focused = "back" } }
+                if direction == .up, focused == "back" || focused == "logout" { return { focused = last } }
+                return nil
+            }
+            .onChange(of: focused) { _, next in
+                if let item = choices.first(where: { $0.id == next }) { preview = item }
             }
             .onChange(of: custom) {
                 focused = !custom && options.main.contains(.custom) ? TVLayoutChoice.custom.id : entry

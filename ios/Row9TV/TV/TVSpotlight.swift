@@ -15,13 +15,44 @@ extension TVListFilm {
     }
 }
 
+// Only the backdrop reads this value. Scrolling must not invalidate the cards
+// or change the identity of the image being loaded.
+@MainActor @Observable
+final class TVHomeBackdropFade {
+    var opacity = 1.0
+
+    nonisolated static func opacity(for frame: CGRect, reduced: Bool) -> Double {
+        guard frame.height > 0 else { return 0 }
+        let visible = Double(frame.maxY / frame.height)
+        if reduced { return visible > 0.5 ? 1 : 0 }
+        // Leave both resting positions steady. Follow the scroll in either
+        // direction with a smooth transition through the middle of the hero.
+        let t = min(1, max(0, (visible - 0.2) / 0.6))
+        return t * t * (3 - 2 * t)
+    }
+}
+
 // A page publishes the exact pixels committed with its heading. The workspace
 // must not start a second request when the focus changes.
 struct TVBackdropFrame: Sendable {
-    let identity: [String?]
+    struct Identity: Hashable {
+        let source: [String?]
+        let image: ObjectIdentifier?
+        let poster: String?
+    }
+
+    let identity: Identity
     let still: StillImage?
     let poster: String?
     let shadeBottom: Bool
+    fileprivate var homeFade: TVHomeBackdropFade?
+
+    init<Value>(_ frame: CoverFrame<Value>, shadeBottom: Bool = false) {
+        still = frame.still
+        poster = frame.settled && frame.still == nil ? frame.source.poster : nil
+        identity = Identity(source: frame.source.identity, image: still.map(ObjectIdentifier.init), poster: poster)
+        self.shadeBottom = shadeBottom
+    }
 }
 
 struct TVSpotlightArtwork: PreferenceKey {
@@ -36,12 +67,13 @@ struct TVPreparedStill: View {
 
     var body: some View {
         GeometryReader { box in
+            // A preview, its HD upgrade and a late first image share the same film identity.
             CoverLayers(identity: frame.identity) {
                 Group {
                     if let image = frame.still {
                         Image(decorative: image.pixels, scale: 1).resizable().scaledToFill()
                     } else if let poster = frame.poster {
-                        TVArtwork(path: poster, size: .thumbnail).blur(radius: 26)
+                        TVArtwork(path: poster, size: .thumbnail, previewPath: poster).blur(radius: 26)
                     } else {
                         Color(red: 0.04, green: 0.043, blue: 0.05)
                     }
@@ -61,7 +93,7 @@ extension TVNavigation {
 }
 
 extension TVListFilm {
-    var pageCover: CoverSource { CoverSource(path: backdrop, poster: poster) }
+    var pageCover: CoverSource { CoverSource(path: backdrop, poster: poster, alternate: film.backdrop) }
 
     func neighbours(in items: [Self]) -> [CoverSource] {
         let index = items.firstIndex { $0.id == id } ?? -1
@@ -74,47 +106,66 @@ extension TVListFilm {
 extension View {
     func tvCover<Value>(_ stage: CoverStage<Value>, value: Value?, source: CoverSource?,
                         neighbours: [CoverSource], pixels: Int, session: CompanionSession,
-                        active: Bool, shadeBottom: Bool = false) -> some View {
-        let request = source.map { CoverRequest(source: $0, pixels: pixels, framed: false) }
+                        active: Bool, shadeBottom: Bool = false, inline: Bool = false,
+                        awaitingBackdrop: Bool = false) -> some View {
         let frame = value.flatMap { value in source.map { stage.frame(value, source: $0) } }
-        let background = frame.flatMap { frame -> TVBackdropFrame? in
-            guard frame.source.path != nil || frame.source.poster != nil else { return nil }
-            return TVBackdropFrame(identity: frame.source.identity, still: frame.still,
-                                   poster: frame.settled ? frame.source.poster : nil, shadeBottom: shadeBottom)
-        }
-        return preference(key: TVSpotlightArtwork.self, value: active ? background : nil)
-            .task(id: active ? request : nil) {
-                guard active, let request, let value, pixels > 0 else { return }
-                let hit = request.assets(baseURL: session.api.baseURL).first.flatMap(session.covers.cached)
-                if hit == nil, source?.path != nil, stage.shown != nil, stage.shown?.source.identity != source?.identity {
-                    // A sweep across the remote should not start a full-size request per row.
-                    do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
-                }
-                await stage.present(value, request: request, session: session)
+        let background = frame.map { TVBackdropFrame($0, shadeBottom: shadeBottom) }
+        return preference(key: TVSpotlightArtwork.self, value: active && !inline ? background : nil)
+            .prepareTVCover(stage, value: value, source: source, neighbours: neighbours,
+                            pixels: pixels, session: session, active: active, awaitingBackdrop: awaitingBackdrop)
+    }
+
+    fileprivate func prepareTVCover<Value>(_ stage: CoverStage<Value>, value: Value?, source: CoverSource?,
+                                          neighbours: [CoverSource], pixels: Int, session: CompanionSession,
+                                          active: Bool, awaitingBackdrop: Bool = false) -> some View {
+        let request = source.map { CoverRequest(source: $0, pixels: pixels, framed: false) }
+        let nearby = active ? CoverArtwork.neighbours(neighbours, excluding: source, includePosters: true) : []
+        return task(id: active ? request : nil) {
+            guard active, let request, let value, pixels > 0 else { return }
+            let hit = request.assets(baseURL: session.api.baseURL).first.flatMap(session.covers.cached)
+            if awaitingBackdrop {
+                // A confirmed title without a still is being resolved. Give that lookup
+                // one bounded chance before enlarging its poster; a new path cancels this wait.
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            } else if hit == nil, stage.shown != nil, stage.shown?.source.identity != source?.identity {
+                // A sweep across the remote should not start a full-size request per row.
+                do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
             }
-            .preloadCovers(active ? CoverArtwork.neighbours(neighbours, excluding: source) : [],
-                           pixels: pixels, framed: false, session: session)
+            await stage.present(value, request: request, session: session, progressive: true)
+        }
+        .preloadCovers(nearby, pixels: pixels, framed: false, session: session,
+                       logoTargets: active ? neighbours.compactMap(\.target).filter { $0.key != source?.target?.key } : [])
+    }
+}
+
+// Nested pages do not publish a backdrop to the tab bar. They still share the decoded
+// images, timing and cancellation rules with the main screens.
+struct TVPageBackdrop: View {
+    let source: CoverSource
+    var neighbours: [CoverSource] = []
+    @Environment(CompanionSession.self) private var session
+    @Environment(TVNavigation.self) private var nav
+    @Environment(\.displayScale) private var scale
+    @Environment(\.scenePhase) private var phase
+    @State private var stage = CoverStage<CoverSource>()
+
+    var body: some View {
+        TVSpotlightBackdrop(frame: TVBackdropFrame(stage.frame(source, source: source)))
+            .prepareTVCover(stage, value: source, source: source, neighbours: neighbours,
+                            pixels: nav.coverPixels(activity: false, scale: scale),
+                            session: session, active: phase == .active)
     }
 }
 
 struct TVSpotlightBackdrop: View {
-    var path: String? = nil
-    var frame: TVBackdropFrame? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    let frame: TVBackdropFrame
 
     var body: some View {
         GeometryReader { bounds in
             let base = Color(red: 0.04, green: 0.043, blue: 0.05)
             ZStack(alignment: .topTrailing) {
                 base
-                Group {
-                    if let frame {
-                        TVPreparedStill(frame: frame)
-                    } else if let path {
-                        TVArtwork(path: path, size: .large, previewPath: path)
-                            .id(path).transition(.opacity)
-                    }
-                }
+                TVPreparedStill(frame: frame)
                     .frame(width: bounds.size.width * 0.8, height: bounds.size.height * 0.8)
                     .mask {
                         LinearGradient(stops: [.init(color: .clear, location: 0),
@@ -129,8 +180,8 @@ struct TVSpotlightBackdrop: View {
                                        .init(color: base, location: 0.77)],
                                startPoint: .top, endPoint: .bottom)
             }
-            .animation(TVMotion.change(reduced), value: path)
         }
+        .opacity(frame.homeFade?.opacity ?? 1)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -141,21 +192,27 @@ struct TVSpotlight<Heading: View>: View {
     let lead: TVListFilm
     let films: [TVListFilm]
     let navigation: TVShelfNavigation
-    let enter: () -> Void
     @ViewBuilder let heading: Heading
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @State private var returnTo: TVShelfNavigation.Stop?
     @State private var logos: [String: UIImage] = [:]
-    @State private var nearTop = true
+    @State private var backdropFade = TVHomeBackdropFade()
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.displayScale) private var scale
     @Environment(\.scenePhase) private var phase
     @State private var cover = CoverStage<TVListFilm>()
 
     private var preview: TVListFilm {
-        guard case let .item(shelf, id) = navigation.focus.wrappedValue, shelf == navigation.shelf,
-              let item = films.first(where: { $0.id == id }) else { return lead }
-        return item
+        let stop = navigation.focus.wrappedValue
+        if case let .item(shelf, id) = stop, shelf == navigation.shelf {
+            return films.first { $0.id == id } ?? lead
+        }
+        // Keep the visible card while the user browses lower shelves. Otherwise the
+        // lead briefly flashes over the returning row before its artwork is ready.
+        if stop != .feature, let id = cover.shown?.value.id,
+           let film = films.first(where: { $0.id == id }) { return film }
+        return lead
     }
 
     private var targets: [FilmLogoTarget] {
@@ -164,12 +221,14 @@ struct TVSpotlight<Heading: View>: View {
     }
 
     private func logo(_ item: TVListFilm) -> UIImage? {
-        logos[item.film.logoKey(library: session.can("我的媒体库"), legacy: session.legacy)]
+        let key = item.film.logoKey(library: session.can("我的媒体库"), legacy: session.legacy)
+        if let shown = cover.shown, shown.source.target?.key == key, let image = shown.logo { return image }
+        return logos[key] ?? session.filmLogos.cached(key)
     }
 
     private func source(_ item: TVListFilm) -> CoverSource {
         guard session.logoPreload else { return item.pageCover }
-        return CoverSource(film: item.film, path: item.backdrop, poster: item.poster, session: session)
+        return CoverSource(film: item.film, path: item.backdrop, poster: item.poster, session: session, alternate: item.film.backdrop)
     }
 
     var body: some View {
@@ -180,17 +239,20 @@ struct TVSpotlight<Heading: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 480)
                 .focusSection()
-                .onGeometryChange(for: Bool.self) { proxy in
-                    proxy.frame(in: .scrollView).maxY > proxy.size.height / 2
-                } action: { nearTop = $0 }
+                .onGeometryChange(for: Double.self) { [reduced] proxy in
+                    TVHomeBackdropFade.opacity(for: proxy.frame(in: .scrollView), reduced: reduced)
+                } action: { backdropFade.opacity = $0 }
             heading.padding(.top, 15)
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 30) {
+                // At most nine cards. Recycling one can momentarily lose focus and
+                // replace the current preview with the lead while scrolling sideways.
+                HStack(spacing: TVShelfViewport.spacing) {
                     ForEach(films) { film in
                         card(film)
-                            .containerRelativeFrame(.horizontal, count: 5, spacing: 30)
+                            .containerRelativeFrame(.horizontal, count: 5, spacing: TVShelfViewport.spacing)
                     }
                 }
+                .tvShelfViewport(films.count, in: navigation)
                 .padding(.vertical, 12)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -201,7 +263,10 @@ struct TVSpotlight<Heading: View>: View {
         .padding(.bottom, 106)
         .tvCover(cover, value: item, source: source(item), neighbours: item.neighbours(in: films),
                  pixels: nav.coverPixels(activity: false, scale: scale), session: session,
-                 active: nearTop && nav.tab == .home && nav.path.isEmpty && phase == .active)
+                 active: nav.tab == .home && nav.path.isEmpty && phase == .active)
+        .transformPreference(TVSpotlightArtwork.self) { [backdropFade] frame in
+            frame?.homeFade = backdropFade
+        }
         .onAppear {
             guard let stop = returnTo else { return }
             returnTo = nil
@@ -228,7 +293,7 @@ struct TVSpotlight<Heading: View>: View {
         let frame = cover.frame(item, source: source(item))
         return VStack(alignment: .leading, spacing: 0) {
             CoverLayers(identity: frame.source.identity) {
-                TVSpotlightTitle(item: frame.value, logo: frame.settled ? frame.logo : logo(frame.value))
+                TVSpotlightTitle(item: frame.value, logo: frame.logo ?? logo(frame.value))
             }
             Button {
                 returnTo = .feature
@@ -241,10 +306,7 @@ struct TVSpotlight<Heading: View>: View {
             }
             .buttonStyle(TVMastButton())
             .focused(navigation.focus, equals: .feature)
-            .onMoveCommand { direction in
-                if direction == .down { enter() }
-                if direction == .right { navigation.move(lead.id, direction) }
-            }
+            .onMoveCommand { navigation.move(lead.id, $0) }
             .accessibilityIdentifier("home.featured")
             .accessibilityLabel(filmLine(title, item.accessibilityTitle, "查看详情"))
             .padding(.top, 41)
@@ -259,7 +321,8 @@ struct TVSpotlight<Heading: View>: View {
             TVSpotlightTile(item: item, logo: logo(item))
         }
         .buttonStyle(TVButton(tile: true))
-        .tvShelfItem(item.id, in: navigation)
+        .tvCardTilt(focused: navigation.focus.wrappedValue == .item(navigation.shelf, item.id), radius: 24)
+        .tvShelfItem(item, in: navigation)
         .accessibilityLabel(item.accessibilityTitle)
         .accessibilityHint("按确定查看作品详情")
         .accessibilityIdentifier("poster." + navigation.shelf + "." + item.id)
@@ -272,14 +335,10 @@ struct TVSpotlightTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if let image = logo {
-                    Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
-                } else {
-                    Text(item.film.title).font(Cinema.heading(83)).lineLimit(2).minimumScaleFactor(0.54)
-                }
+            TVTitleMark(logo: logo, alignment: .bottomLeading) {
+                Text(item.film.title).font(Cinema.heading(83)).lineLimit(2).minimumScaleFactor(0.54)
+                    .frame(width: 645, height: 172, alignment: .bottomLeading)
             }
-            .frame(width: 645, height: 172, alignment: .bottomLeading)
             .shadow(color: .black.opacity(0.58), radius: 8, y: 4)
             .accessibilityHidden(true)
             Text(item.spotlightFacts)
@@ -302,15 +361,11 @@ struct TVSpotlightTile: View {
             TVArtwork(path: item.backdrop ?? item.poster, previewPath: item.poster, backdropFallback: item)
             LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.76)],
                            startPoint: .top, endPoint: .bottom)
-            Group {
-                if let image = logo {
-                    Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
-                } else {
-                    Text(item.film.title).font(Cinema.heading(31)).multilineTextAlignment(.center)
-                        .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.66)
-                }
+            TVTitleMark(logo: logo, alignment: .bottom) {
+                Text(item.film.title).font(Cinema.heading(31)).multilineTextAlignment(.center)
+                    .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.66)
+                    .frame(maxWidth: .infinity, maxHeight: 68, alignment: .bottom)
             }
-            .frame(maxWidth: .infinity, maxHeight: 68, alignment: .bottom)
             .shadow(color: .black.opacity(0.85), radius: 5, y: 2)
             .padding(.horizontal, 22).padding(.bottom, 17)
         }

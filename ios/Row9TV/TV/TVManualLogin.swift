@@ -47,8 +47,10 @@ struct TVManualLogin: View {
             if check?.local != url { check = nil }
         }
         .onChange(of: username) { password = "" }
-        .onChange(of: field) { previous, next in
-            if previous == .password, next == .login { field = .remember }
+        .tvVerticalMove { direction in
+            if field == .password && direction == .down { return { field = .remember } }
+            if (field == .login || field == .remember) && direction == .up { return { field = .password } }
+            return nil
         }
         .task(id: scan) { await discovery.browse() }
         .confirmationDialog("忘记\(forgetting?.name ?? "此服务器")？",

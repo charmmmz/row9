@@ -76,6 +76,10 @@ targets:
         CFBundleDisplayName: Row 9
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        GCSupportsControllerUserInteraction: true
+        GCSupportsMultipleMicroGamepads: true
+        GCSupportedGameControllers:
+          - ProfileName: DirectionalGamepad
         UIAppFonts: [SourceHanSerifCN-SemiBold.otf]
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Row 9 通过本地网络接收手机扫码登录请求，并查找和连接你的媒体服务器。

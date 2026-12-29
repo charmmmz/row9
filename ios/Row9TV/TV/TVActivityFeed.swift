@@ -248,6 +248,24 @@ struct TVActivityGroup: Identifiable {
 
     func contains(_ id: String) -> Bool { members.contains { $0.id == id } }
 
+    func acceptsDial(rowFocused: Bool, episodeFocus: String?) -> Bool {
+        isSeason && (rowFocused || episodeFocus.map(contains) == true)
+    }
+
+    // Step through the displayed tasks, not the numeric range of the season.
+    // Two versions of the same episode have separate histories and unread flags.
+    func dialEntry(from id: String, by delta: Int) -> TVActivityEntry? {
+        guard isSeason, let index = members.firstIndex(where: { $0.id == id }) else { return nil }
+        let step = max(-index, min(members.count - 1 - index, delta))
+        return step == 0 ? nil : members[index + step]
+    }
+
+    var previewSeries: CompanionFilm? {
+        guard isSeason, case .record(let item) = first, item.state == "ready" || item.state == "indexed",
+              let film = CompanionFilm(task: item), film.mediaID != nil else { return nil }
+        return film
+    }
+
     private struct Season: Hashable {
         let day: Date
         let series: String
@@ -290,5 +308,25 @@ struct TVActivityGroup: Identifiable {
             groups[batch.position] = Self(first: first, members: members, episodeCount: count)
         }
         return groups
+    }
+}
+
+// Keep only stills and titles for the last browsed season. A film can have the
+// same episode number in multiple seasons, or records for files no longer owned.
+struct TVActivitySeasonPreview {
+    let key: String
+    private let details: [String: FilmHoldings.EpisodeDetail]
+
+    static func key(_ film: CompanionFilm) -> String { "\(film.id):\(film.seasonNumber)" }
+
+    init(film: CompanionFilm, library: FilmHoldings) {
+        key = Self.key(film)
+        details = (library.episode_details ?? [:]).filter { library.episodes[$0.key]?.isEmpty == false }
+    }
+
+    func episode(for entry: TVActivityEntry) -> FilmHoldings.EpisodeDetail? {
+        guard case .record(let item) = entry, let part = item.singleEpisode,
+              let film = CompanionFilm(task: item), Self.key(film) == key else { return nil }
+        return details[String(part.episode)]
     }
 }

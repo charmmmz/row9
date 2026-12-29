@@ -22,6 +22,25 @@ struct TVTitleSource: Equatable {
     }
 }
 
+/// Let text reserve the final bounds. A late title image must never reflow the controls below it.
+struct TVTitleMark<Label: View>: View {
+    let logo: UIImage?
+    var alignment: Alignment = .leading
+    @ViewBuilder let label: Label
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        label.opacity(logo == nil ? 1 : 0)
+            .overlay(alignment: alignment) {
+                if let logo {
+                    Image(uiImage: logo).renderingMode(.original).resizable().scaledToFit()
+                        .accessibilityHidden(true).transition(.opacity)
+                }
+            }
+            .animation(TVMotion.change(reduced), value: logo != nil)
+    }
+}
+
 struct TVDetailCover: View {
     let film: CompanionFilm
     let catalog: FilmCatalog?
@@ -30,9 +49,9 @@ struct TVDetailCover: View {
     let formats: FilmFormats?
     let versionNumber: Int?
     let source: TVTitleSource
+    var preview: TVEpisodePreview?
     @Environment(CompanionSession.self) private var session
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var choice: FilmLogoChoice?
+    @State private var choice: (key: String, image: UIImage?)?
     @State private var failed = Set<URL>()
 
     private var title: String { catalog?.title?.filmText ?? film.title }
@@ -42,7 +61,9 @@ struct TVDetailCover: View {
 
     var body: some View {
         Group {
-            if film.isTV { seriesHeading } else { movieHeading }
+            if let preview { episodeHeading(preview) }
+            else if film.isTV { seriesHeading }
+            else { movieHeading }
         }
         .task(id: source) { await resolveTitle() }
     }
@@ -91,16 +112,44 @@ struct TVDetailCover: View {
         .accessibilityIdentifier("detail.series.hero")
     }
 
-    private var titleMark: some View {
-        Group {
-            if let logo {
-                Image(uiImage: logo).renderingMode(.original).resizable().scaledToFit()
-            } else {
-                Text(title).font(Cinema.heading(68)).lineLimit(2).minimumScaleFactor(0.52)
+    private func episodeHeading(_ preview: TVEpisodePreview) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                if let episodeLabel {
+                    Text(preview.position.index == preview.position.selectedIndex ? "·" : "· 已选")
+                    Text(episodeLabel).monospacedDigit().fixedSize()
+                }
+            }
+            .font(.system(size: 26, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+            Text(preview.title)
+                .font(.system(size: 64, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.56)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("episode.preview.title")
+            Text(preview.details)
+                .font(.system(size: 29, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Cinema.accent)
+                .accessibilityIdentifier("episode.preview.details")
+            if let overview = preview.overview {
+                Text(overview)
+                    .font(.system(size: 28)).lineSpacing(5).lineLimit(2, reservesSpace: true)
+                    .foregroundStyle(.white.opacity(0.92))
+                    .accessibilityIdentifier("episode.preview.overview")
             }
         }
-        .frame(width: film.isTV ? 590 : 615, height: film.isTV ? 134 : 150,
-               alignment: .bottomLeading)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.65), radius: 6, y: 2)
+        .frame(width: 855, height: 315, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("detail.series.hero")
+    }
+
+    private var titleMark: some View {
+        TVTitleMark(logo: logo, alignment: .bottomLeading) {
+            Text(title).font(Cinema.heading(68)).lineLimit(2).minimumScaleFactor(0.52)
+                .frame(width: film.isTV ? 590 : 615, height: film.isTV ? 134 : 150, alignment: .bottomLeading)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title)).accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier(logo == nil ? "detail.title.text" : "detail.title.logo")
@@ -135,19 +184,19 @@ struct TVDetailCover: View {
     private func resolveTitle() async {
         let cache = session.filmLogos
         if choice?.key != source.key {
+            choice = (source.key, cache.cached(source.key))
             failed.removeAll()
-            choice = FilmLogoChoice(key: source.key, cached: cache.cached(source.key))
         }
-        guard choice?.ready == false else { return }
+        guard choice?.image == nil else { return }
+        // The label is usable immediately. Accept the first confirmed image even on a slow server.
         while let url = source.url(baseURL: session.api.baseURL, failed: failed) {
             let image = await cache.load(url, for: source.key, using: session.api)
-            guard !Task.isCancelled, choice?.key == source.key, session.filmLogos === cache else { return }
+            guard !Task.isCancelled, session.filmLogos === cache else { return }
             if let image {
-                withAnimation(TVMotion.change(reduced)) { choice?.finish(image) }
+                choice = (source.key, image)
                 return
             }
             failed.insert(url)
         }
-        if !source.pending { choice?.finish(nil) }
     }
 }

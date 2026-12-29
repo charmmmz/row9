@@ -82,15 +82,28 @@ struct TVSubtitleLibrary: View {
                 .padding(.bottom, 66).focusSection()
             }
         }
-        .onChange(of: focus.wrappedValue, initial: true) { previous, key in
-            if key == "sync" { selection = current?.id; return }
-            guard tracks.contains(where: { $0.id == key }) else { return }
-            // The focus engine may enter the nearest row before the left command runs.
-            if previous == "sync", let current, current.id != key {
-                focus.wrappedValue = current.id
-                return
+        .tvHorizontalMove { direction in
+            guard let current else { return nil }
+            if direction == .left, focus.wrappedValue == "sync" {
+                return { focus.wrappedValue = current.id }
             }
-            selection = key
+            if direction == .right, focus.wrappedValue == current.id, canSync(current) {
+                return { focus.wrappedValue = "sync" }
+            }
+            return nil
+        }
+        .tvVerticalMove { direction in
+            if direction == .down, let current, focus.wrappedValue == "search" || focus.wrappedValue == "refresh" {
+                return { focus.wrappedValue = current.id }
+            }
+            if direction == .up, let first = tracks.first, focus.wrappedValue == first.id {
+                return { focus.wrappedValue = store.canSearch ? "search" : "refresh" }
+            }
+            return nil
+        }
+        .onChange(of: focus.wrappedValue, initial: true) { _, key in
+            if key == "sync" { selection = current?.id }
+            else if tracks.contains(where: { $0.id == key }) { selection = key }
         }
     }
 
@@ -143,10 +156,8 @@ struct TVSubtitleLibrary: View {
             }
         }
         .focusable().focused(focus, equals: row.id)
+        .tvAlignRow(when: hot)
         .accessibilityIdentifier(row.added ? "subtitle.added" : "subtitle.track.\(row.entry.id)")
-        .onMoveCommand { direction in
-            if direction == .right && canSync(row) { focus.wrappedValue = "sync" }
-        }
     }
 
     private func sync(_ row: Row) -> SubtitleSync? {
@@ -196,6 +207,7 @@ struct TVSubtitleLibrary: View {
             guard store.busy == nil else { return }
             Task {
                 await store.sync(row.entry)
+                guard focus.wrappedValue == "sync" || focus.wrappedValue == nil else { return }
                 focus.wrappedValue = store.error == nil && rows.contains(where: { $0.id == row.id }) ? row.id : "refresh"
             }
         } label: {
@@ -206,8 +218,5 @@ struct TVSubtitleLibrary: View {
             }
         }
         .buttonStyle(TVButton(zoom: false)).focused(focus, equals: "sync")
-        .onMoveCommand { direction in
-            if direction == .left { focus.wrappedValue = row.id }
-        }
     }
 }

@@ -10,6 +10,7 @@ struct TVCharts: View {
     @State private var store = DiscoveryChartStore()
     @FocusState private var focus: Stop?
     @State private var previewID: String?
+    @State private var cover = CoverStage<TVListFilm>()
     @State private var returnTo: String?
 
     private let weekdays = ["全部放送日", "周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -42,26 +43,50 @@ struct TVCharts: View {
             HStack(alignment: .top, spacing: 65) {
                 VStack(alignment: .leading, spacing: 24) {
                     header(selection, charts: charts)
-                    results(films, selection: selection, charts: charts, request: request)
+                    results(films, selection: selection, request: request)
                         .id(request)
                 }
                 .frame(width: 785, alignment: .topLeading)
                 if let preview {
-                    TVDiscoveryInfo(item: preview, chart: true)
-                        .padding(.bottom, 32)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    let frame = cover.frame(preview, source: preview.pageCover)
+                    CoverLayers(identity: frame.source.identity) {
+                        TVDiscoveryInfo(item: frame.value, chart: true)
+                    }
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
             }
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background { TVDiscoveryBackdrop(item: preview, chart: true).ignoresSafeArea() }
+            .modifier(TVDiscoveryPreview(stage: cover, item: preview,
+                                         neighbours: preview?.neighbours(in: films.map { TVListFilm(film: $0) }) ?? [],
+                                         chart: true))
             .foregroundStyle(Cinema.ink)
+            .tvVerticalMove { direction in
+                guard case .charts? = nav.path.last?.screen, store.query == request else { return nil }
+                switch (focus, direction) {
+                case (.filter, .down):
+                    if let first = films.first { return { focus = .film(first.id) } }
+                    if store.loading == nil { return { focus = .footer } }
+                case (.film(let id), .up) where id == films.first?.id:
+                    if let field = firstFilter(selection, charts: charts) { return { focus = .filter(field) } }
+                case (.footer, .up):
+                    if let last = films.last { return { focus = .film(last.id) } }
+                    if let field = firstFilter(selection, charts: charts) { return { focus = .filter(field) } }
+                default: break
+                }
+                return nil
+            }
             .onChange(of: focus) { _, next in
-                if case let .film(id) = next { previewID = id }
+                if case .charts? = nav.path.last?.screen, returnTo == nil, case let .film(id) = next {
+                    previewID = id
+                }
             }
             .onAppear {
                 if let returnTo {
-                    focus = .film(returnTo)
+                    let id = films.contains { $0.id == returnTo } ? returnTo : films.first?.id
+                    previewID = id
+                    focus = id.map(Stop.film) ?? .footer
                     self.returnTo = nil
                 }
             }
@@ -70,9 +95,10 @@ struct TVCharts: View {
                 let changed = store.query != request
                 if changed { previewID = nil }
                 await store.load(request, fetch: session.api.discoveryChart)
-                guard !Task.isCancelled, store.query == request else { return }
-                // Returning from details must not replace the restored row with the first one.
-                if firstVisit || (changed && focus == nil) {
+                guard !Task.isCancelled, case .charts? = nav.path.last?.screen, store.query == request else { return }
+                // Keep a restored row or another filter chosen while the first page was loading.
+                let initial = firstFilter(selection, charts: charts).map(Stop.filter)
+                if changed && (focus == nil || (firstVisit && focus == initial)) {
                     focus = store.films.first.map { .film($0.id) } ?? .footer
                 }
             }
@@ -153,17 +179,12 @@ struct TVCharts: View {
         return current.chart.kinds.count > 1 ? .kind : nil
     }
 
-    private func results(_ films: [CompanionFilm], selection: ChartSelection, charts: [DiscoveryChart],
-                         request: Query) -> some View {
+    private func results(_ films: [CompanionFilm], selection: ChartSelection, request: Query) -> some View {
         ScrollView {
             LazyVStack(spacing: 12) {
                 ForEach(Array(films.enumerated()), id: \.element.id) { index, film in
                     row(TVListFilm(film: film), rank: selection.ranked ? index + 1 : nil)
-                        .onMoveCommand { direction in
-                            if index == 0, direction == .up, let field = firstFilter(selection, charts: charts) {
-                                focus = .filter(field)
-                            }
-                        }
+                        .tvAlignRow(when: focus == .film(film.id))
                 }
                 if store.query != request || (store.page == 0 && store.failure == nil && store.loading != .refresh) {
                     CinemaLoading("正在读取榜单")
@@ -189,7 +210,8 @@ struct TVCharts: View {
                     guard store.query == request, store.loading == nil else { return }
                     let count = store.films.count
                     await store.load(request, next ? .next : .refresh, fetch: session.api.discoveryChart)
-                    guard store.query == request, focus == .footer else { return }
+                    guard case .charts? = nav.path.last?.screen, store.query == request,
+                          focus == .footer, store.failure == nil else { return }
                     if store.films.indices.contains(count) {
                         focus = .film(store.films[count].id)
                     } else if !store.more, let last = store.films.last {

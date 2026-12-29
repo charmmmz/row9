@@ -16,7 +16,7 @@ extension TVActivityEntry {
         case .record(let item): .record(item, session: session)
         case .transfer(let job), .history(let job): .job(job, session: session)
         case .release(let alert):
-            CoverSource(film: alert.film, path: backdrop, poster: poster, session: session)
+            CoverSource(film: alert.film, path: backdrop, poster: poster, session: session, alternate: alert.film.backdrop)
         case .file: CoverSource(path: nil)
         }
     }
@@ -137,8 +137,14 @@ struct TVTransferMeter: View {
 struct TVActivityCaption {
     let entry: TVActivityEntry
     let linked: InboxItem?
-    let season: Bool
+    let group: TVActivityGroup?
     let archive: TVDownloadView?
+    let episodeTitle: String?
+
+    var note: String {
+        guard let episodeTitle, case .record(let item) = entry else { return entry.coverNote }
+        return filmLine(item.episode, episodeTitle, item.size, item.tvClient)
+    }
 
     var archiveItem: TVArchiveItem? { TVArchiveItem(entry, view: archive) }
 
@@ -148,18 +154,38 @@ struct TVActivityCaption {
     }
 }
 
+struct TVActivityTitle: View {
+    let title: String
+    let logo: UIImage?
+    let size: CGFloat
+
+    var body: some View {
+        TVTitleMark(logo: logo) {
+            Text(title).font(Cinema.heading(size)).foregroundStyle(.white)
+                .lineLimit(2).minimumScaleFactor(0.58)
+                .frame(maxWidth: .infinity, minHeight: 102, alignment: .leading)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title)).accessibilityAddTraits([.isHeader, .isStaticText])
+        .accessibilityIdentifier("activity.preview.title")
+    }
+}
+
 struct TVActivityDetail: View {
     let frame: CoverFrame<TVActivityCaption>
-    let entry: TVActivityEntry
-    let linked: InboxItem?
+    private var entry: TVActivityEntry { frame.value.entry }
+    private var linked: InboxItem? { frame.value.linked }
+    private var group: TVActivityGroup? { frame.value.group }
     let queue: ActivityQueue
     let mark: (TVActivityEntry?) -> Void
     let marking: Bool
     let open: (TVActivityEntry) -> Void
-    let group: TVActivityGroup?
+    let listFocus: FocusState<String?>.Binding
     let episodeFocus: FocusState<String?>.Binding
+    @Binding var entering: String?
+    private enum Action { case film, mark, toggle, archive, queue }
+    @FocusState private var action: Action?
     var solo = false
-    var archiveItem: TVArchiveItem?
     @State private var timeline: InboxItem?
     @State private var timelineHeight: CGFloat = 590
     @FocusState private var timelineFocused: Bool
@@ -174,17 +200,13 @@ struct TVActivityDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: solo ? 28 : 22) {
                     if solo {
-                        taskCover(entry.backdrop, note: entry.coverNote, formats: frame.value.formats)
+                        taskCover(note: entry.coverNote, formats: frame.value.formats)
+                    } else if let item = frame.value.archiveItem {
+                        TVArchiveCaption(item: item, logo: frame.logo, readOnly: !session.activityTools || queue.readOnly)
                     } else {
-                        CoverLayers(identity: frame.source.identity) {
-                            if let item = frame.value.archiveItem {
-                                TVArchiveCaption(item: item, logo: frame.logo, readOnly: !session.activityTools || queue.readOnly)
-                            } else {
-                                caption(frame.value.entry, note: frame.value.entry.coverNote, formats: frame.value.formats)
-                            }
-                        }
+                        caption(entry, note: frame.value.note, formats: frame.value.formats)
                     }
-                    if let archiveItem {
+                    if let archiveItem = frame.value.archiveItem {
                         archiveActions(archiveItem)
                     } else {
                         content
@@ -200,11 +222,55 @@ struct TVActivityDetail: View {
             }
             .focusSection()
         }
+        .tvHorizontalMove { direction in
+            guard direction == .left, !solo, let group, listFocus.wrappedValue == "preview",
+                  atLeadingEdge else { return nil }
+            return { listFocus.wrappedValue = group.id }
+        }
+        .tvVerticalMove { direction in
+            guard direction == .up, !solo, group?.isSeason == true,
+                  action == .film || action == .mark || timelineFocused else { return nil }
+            return { episodeFocus.wrappedValue = entry.id }
+        }
+        .onChange(of: entering, initial: true) { _, requested in
+            guard requested == entry.id else { return }
+            entering = nil
+            guard !solo, listFocus.wrappedValue == group?.id else { return }
+            if group?.isSeason == true { episodeFocus.wrappedValue = entry.id }
+            else if let archive = frame.value.archiveItem { action = archive.taskID == nil ? .toggle : .archive }
+            else {
+                switch entry {
+                case .record(let item): action = showsFilm(item) ? .film : .mark
+                case .release: action = .film
+                case .transfer(let job): action = job.action == nil && linked != nil ? .film : .toggle
+                default: break
+                }
+            }
+        }
         .fullScreenCover(item: $timeline, onDismiss: { timelineFocused = true }) { item in
             timelineDialog(item)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black.opacity(0.66), ignoresSafeAreaEdges: .all)
                 .presentationBackground(.clear).preferredColorScheme(.dark)
+        }
+    }
+
+    // Only the leading control may leave the preview. In particular Left must
+    // still traverse episode chips and the queue's action buttons.
+    private var atLeadingEdge: Bool {
+        if let episode = episodeFocus.wrappedValue { return episode == group?.members.first?.id }
+        if action == .archive || action == .queue { return true }
+        if action == .toggle { return frame.value.archiveItem?.taskID == nil }
+        switch entry {
+        case .file: return true
+        case .release: return action == .film
+        case .record(let item):
+            if showsFilm(item) { return action == .film }
+            return timelineFocused || (action == .mark && !hasTimeline(item))
+        case .transfer(let job):
+            if timelineFocused && session.activityTools && !queue.readOnly && job.action != nil { return true }
+            return !canControl(job) && (action == .film || (timelineFocused && linked.map(showsFilm) != true))
+        case .history: return false
         }
     }
 
@@ -227,7 +293,7 @@ struct TVActivityDetail: View {
             if solo { record(item) }
         case .release:
             Button("查看作品", systemImage: "film") { open(entry) }
-                .accessibilityIdentifier("activity.alert.open")
+                .focused($action, equals: .film).accessibilityIdentifier("activity.alert.open")
         case .file(let file):
             Text("来源").font(Cinema.heading(32))
             textBlock(file.path)
@@ -252,16 +318,8 @@ struct TVActivityDetail: View {
                         .accessibilityLabel("当前下载队列只读")
                 }
             }.font(.system(size: 28, weight: .medium)).shadow(color: .black, radius: 6)
-            Text(entry.title).font(Cinema.heading(frame.value.season ? 68 : 74))
-                .foregroundStyle(frame.logo == nil ? Color.white : .clear)
-                .overlay(alignment: .leading) {
-                    if let logo = frame.logo {
-                        Image(uiImage: logo).resizable().scaledToFit().accessibilityHidden(true)
-                    }
-                }
-                .lineLimit(2).minimumScaleFactor(0.58)
+            TVActivityTitle(title: entry.title, logo: frame.logo, size: group?.isSeason == true ? 68 : 74)
                 .shadow(color: .black.opacity(0.7), radius: 5)
-                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("activity.preview.title")
             if !note.isEmpty || formats?.isEmpty == false {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 21) { facts(note, formats) }.fixedSize()
@@ -281,9 +339,9 @@ struct TVActivityDetail: View {
         }
     }
 
-    private func taskCover(_ art: String?, note: String, formats: FilmFormats?) -> some View {
+    private func taskCover(note: String, formats: FilmFormats?) -> some View {
         ZStack(alignment: .bottomLeading) {
-            TVArtwork(path: art?.filmText ?? entry.poster, size: .large, previewPath: entry.poster)
+            TVPreparedStill(frame: TVBackdropFrame(frame))
             LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.80)], startPoint: .top, endPoint: .bottom)
             LinearGradient(colors: [.black.opacity(0.62), .clear], startPoint: .leading, endPoint: .trailing)
             VStack(alignment: .leading, spacing: 13) {
@@ -291,7 +349,7 @@ struct TVActivityDetail: View {
                     Image(systemName: entry.symbol)
                     Text(entry.status).font(.system(size: 27, weight: .medium))
                 }.foregroundStyle(Color(red: 1, green: 0.67, blue: 0.52))
-                Text(entry.title).font(Cinema.heading(55)).lineLimit(2).minimumScaleFactor(0.72)
+                TVActivityTitle(title: entry.title, logo: frame.logo, size: 55)
                 if !note.isEmpty { Text(note).font(.system(size: 26)).lineLimit(2) }
                 if let formats, !formats.isEmpty { FilmListFormats(formats: formats, detail: true) }
             }
@@ -336,14 +394,17 @@ struct TVActivityDetail: View {
         if let linked, solo { record(linked) }
     }
 
+    private func canControl(_ job: QueueTransfer) -> Bool {
+        session.can("下载管理") && session.activityTools && !queue.readOnly && queue.error == nil
+            && job.info?.client?.filmText != nil && ["pause", "resume", "retry"].contains(job.action ?? "")
+    }
+
     @ViewBuilder private func transferButtons(_ job: QueueTransfer) -> some View {
-        if session.can("下载管理"), session.activityTools, !queue.readOnly, queue.error == nil,
-           job.info?.client?.filmText != nil, let action = job.action,
-           ["pause", "resume", "retry"].contains(action) {
+        if canControl(job) {
             Button(queue.busy.contains(job.id) ? "正在更新…" : job.actionTitle,
                    systemImage: job.failed ? "arrow.clockwise" : job.paused ? "play.fill" : "pause.fill") {
                 Task { await queue.perform(job, session: session) }
-            }.accessibilityIdentifier("transfer.toggle")
+            }.focused($action, equals: .toggle).accessibilityIdentifier("transfer.toggle")
             if !job.controls.isEmpty {
                 Menu {
                     ForEach(job.controls, id: \.rawValue) { control in
@@ -373,7 +434,7 @@ struct TVActivityDetail: View {
         HStack(spacing: 16) {
             if item.taskID != nil {
                 Button("查看任务", systemImage: "arrow.up.right") { open(entry) }
-                    .accessibilityIdentifier("activity.archive.open")
+                    .focused($action, equals: .archive).accessibilityIdentifier("activity.archive.open")
             }
             if item.view == .seed { transferButtons(item.job) }
         }
@@ -395,10 +456,14 @@ struct TVActivityDetail: View {
         }
     }
 
+    private func showsFilm(_ item: InboxItem) -> Bool {
+        CompanionFilm(task: item) != nil && (session.can("我的媒体库") || session.can("探索"))
+    }
+
     @ViewBuilder private func filmButton(_ item: InboxItem) -> some View {
-        if CompanionFilm(task: item) != nil, session.can("我的媒体库") || session.can("探索") {
+        if showsFilm(item) {
             Button("查看作品", systemImage: "film") { open(.record(item)) }
-                .accessibilityIdentifier("activity.film")
+                .focused($action, equals: .film).accessibilityIdentifier("activity.film")
         }
     }
 
@@ -411,18 +476,23 @@ struct TVActivityDetail: View {
                 if !solo { timelineButton(item) }
                 Button(label, systemImage: item.unread ? "envelope.open" : "envelope") {
                     if !marking { mark(.record(item)) }
-                }.accessibilityIdentifier("activity.mark")
+                }.focused($action, equals: .mark).accessibilityIdentifier("activity.mark")
             }
             if !solo, session.can("下载管理"), queue.entries.contains(where: { $0.info?.activity == item.id }) {
                 Button("下载队列", systemImage: "arrow.down.circle") { nav.push(.activity(item.id)) }
+                    .focused($action, equals: .queue)
                     .accessibilityIdentifier("activity.transfer")
             }
         }
     }
 
+    private func hasTimeline(_ item: InboxItem) -> Bool {
+        !item.timeline.isEmpty || (session.can("媒体整理") && (item.conflict != nil || item.files?.isEmpty == false))
+    }
+
     @ViewBuilder private func timelineButton(_ item: InboxItem) -> some View {
-        let count = item.timeline.count
-        if count > 0 || (session.can("媒体整理") && (item.conflict != nil || item.files?.isEmpty == false)) {
+        if hasTimeline(item) {
+            let count = item.timeline.count
             Button(count == 0 ? "任务记录" : "时间线 · \(count)", systemImage: "clock.arrow.circlepath") {
                 timeline = item
             }
@@ -530,6 +600,10 @@ struct TVActivityEpisodes: View {
             }
             .scrollIndicators(.hidden)
             .onAppear { proxy.scrollTo(entry.id, anchor: .center) }
+            .onChange(of: entry.id) { _, id in
+                // A turn on the left keeps focus there, so tvOS won't reveal the new chip for us.
+                if episodeFocus.wrappedValue == nil { proxy.scrollTo(id, anchor: .center) }
+            }
         }
         .frame(height: 76).focusSection()
     }

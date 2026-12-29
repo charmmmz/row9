@@ -63,6 +63,82 @@ struct TVListFilm: Identifiable {
     }
 }
 
+/// Keep the intended column when the last row is short. A horizontal move
+/// leaves the projected cell and therefore changes the intended column.
+struct TVGridStep {
+    let index: Int
+    let column: Int
+
+    init?(from index: Int, direction: MoveCommandDirection, count: Int, columns: Int, preferredColumn: Int?) {
+        guard columns > 0, index >= 0, index < count, direction == .up || direction == .down else { return nil }
+        let start = index - index % columns
+        let next = start + (direction == .down ? columns : -columns)
+        guard next >= 0, next < count else { return nil }
+        if let preferredColumn, (0..<columns).contains(preferredColumn),
+           min(start + preferredColumn, count - 1) == index {
+            column = preferredColumn
+        } else {
+            column = index - start
+        }
+        self.index = min(next + column, count - 1)
+    }
+}
+
+struct TVGridRowID: Hashable {
+    let index: Int
+}
+
+/// tvOS needs a focus section spanning the empty columns of a short row to even
+/// propose a vertical move. Keep the full row lazy and independently addressable.
+struct TVGridRows<Item: Identifiable, Cell: View>: View {
+    let items: [Item]
+    let columns: Int
+    let columnSpacing: CGFloat
+    let rowSpacing: CGFloat
+    @ViewBuilder let cell: (Item) -> Cell
+
+    var body: some View {
+        LazyVStack(spacing: rowSpacing) {
+            ForEach(Array(stride(from: 0, to: items.count, by: columns)), id: \.self) { start in
+                let end = min(start + columns, items.count)
+                HStack(alignment: .top, spacing: columnSpacing) {
+                    ForEach(items[start..<end]) { item in
+                        cell(item).frame(minWidth: 0, maxWidth: .infinity)
+                    }
+                    ForEach(end..<(start + columns), id: \.self) { _ in
+                        Color.clear.frame(minWidth: 0, maxWidth: .infinity).frame(height: 1)
+                    }
+                }
+                .focusSection()
+                .id(TVGridRowID(index: start / columns))
+            }
+        }
+    }
+}
+
+/// Geometry of one horizontal strip, measured in its own scroll view.
+/// Its content index and the column currently on screen are different after scrolling.
+struct TVShelfViewport: Equatable {
+    static let spacing: CGFloat = 30
+    let offset: CGFloat
+    let width: CGFloat
+    let stride: CGFloat
+
+    private var firstCenter: CGFloat { (stride - Self.spacing) / 2 - offset }
+
+    func center(_ index: Int) -> CGFloat {
+        min(width, max(0, firstCenter + CGFloat(index) * stride))
+    }
+
+    func nearest(to x: CGFloat, count: Int) -> Int {
+        // A partially visible card must not pull the whole strip sideways on entry.
+        let first = max(0, Int(ceil(-firstCenter / stride)))
+        let last = min(count - 1, Int(floor((width - firstCenter) / stride)))
+        let index = Int(((x - firstCenter) / stride).rounded())
+        return min(max(0, last), max(first, index))
+    }
+}
+
 /// The same film can occur on several home shelves.
 struct TVShelfNavigation {
     enum Stop: Hashable {
@@ -70,14 +146,29 @@ struct TVShelfNavigation {
     }
     let shelf: String
     let focus: FocusState<Stop?>.Binding
+    var viewport: ((TVShelfViewport) -> Void)? = nil
     let move: (String, MoveCommandDirection) -> Void
 }
 
 extension View {
-    @ViewBuilder func tvShelfItem(_ id: String, in navigation: TVShelfNavigation?) -> some View {
+    @ViewBuilder func tvShelfViewport(_ count: Int, in navigation: TVShelfNavigation?) -> some View {
+        if let update = navigation?.viewport, count > 0 {
+            self.onGeometryChange(for: TVShelfViewport?.self) { proxy in
+                guard let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)),
+                      bounds.minX.isFinite, bounds.width.isFinite, bounds.width > 0,
+                      proxy.size.width.isFinite, proxy.size.width > 0 else { return nil }
+                return TVShelfViewport(offset: bounds.minX, width: bounds.width,
+                                       stride: (proxy.size.width + TVShelfViewport.spacing) / CGFloat(count))
+            } action: { view in
+                if let view { update(view) }
+            }
+        } else { self }
+    }
+
+    @ViewBuilder func tvShelfItem(_ item: TVListFilm, in navigation: TVShelfNavigation?) -> some View {
         if let navigation {
-            self.focused(navigation.focus, equals: .item(navigation.shelf, id))
-                .onMoveCommand { navigation.move(id, $0) }
+            self.focused(navigation.focus, equals: .item(navigation.shelf, item.id))
+                .onMoveCommand { navigation.move(item.id, $0) }
         } else { self }
     }
 }
@@ -112,7 +203,7 @@ struct TVFilmRows: View {
                     }
                 }
                 .focused($focused, equals: item.id)
-                .tvShelfItem(item.id, in: navigation)
+                .tvShelfItem(item, in: navigation)
                 .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
                 .accessibilityHint("按确定查看作品详情")
                 .accessibilityIdentifier(identifier + "." + item.id)
@@ -181,7 +272,7 @@ struct TVFilmBand: View {
         .frame(height: height)
         .background {
             if expanded {
-                TVListBackdrop(path: item.backdrop, poster: item.poster, visible: $hasBackdrop)
+                TVListBackdrop(source: item.pageCover, visible: $hasBackdrop)
                     .mask {
                         LinearGradient(colors: [.clear, .black],
                                        startPoint: UnitPoint(x: 0.35, y: 0.5),
@@ -211,8 +302,7 @@ struct TVFilmBand: View {
 }
 
 private struct TVListBackdrop: View {
-    let path: String?
-    let poster: String?
+    let source: CoverSource
     @Binding var visible: Bool
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
@@ -222,7 +312,7 @@ private struct TVListBackdrop: View {
 
     var body: some View {
         let api = session.api
-        let url = TVArtwork.url(for: path, baseURL: api.baseURL)
+        let url = TVArtwork.url(for: source.path, baseURL: api.baseURL)
         GeometryReader { proxy in
             let pixels = BackdropSize.pixels(proxy.size, scale: scale, mode: .lineup)
             let request = StillRequest(source: url, pixels: pixels)
@@ -244,11 +334,17 @@ private struct TVListBackdrop: View {
         // Avoid loading each intermediate backdrop during a fast remote scroll.
         do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
         let api = session.api
-        let posterURL = TVArtwork.url(for: poster, baseURL: api.baseURL)
-        let image = await nav.artwork.lineup.backdrop(url, poster: posterURL, scale: scale, api: api, pixels: request.pixels)
-        guard !Task.isCancelled, let image else { return }
-        scene = image
-        visible = true
-        loaded = request
+        let posterURL = TVArtwork.url(for: source.poster, baseURL: api.baseURL)
+        let alternate = TVArtwork.url(for: source.alternate, baseURL: api.baseURL)
+        for candidate in [url, alternate].compactMap({ $0 }) {
+            guard !Task.isCancelled else { return }
+            let image = await nav.artwork.lineup.backdrop(candidate, poster: posterURL, scale: scale,
+                                                         api: api, pixels: request.pixels)
+            guard !Task.isCancelled, let image else { continue }
+            scene = image
+            visible = true
+            loaded = request
+            return
+        }
     }
 }

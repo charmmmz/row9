@@ -69,8 +69,14 @@ struct TVDetail: View {
     @State private var expandedCast = false
     @State private var onlyMissing = false
     @State private var pickingVersion = false
-    @State private var nearTop = true
+    @State private var coverFade = TVHomeBackdropFade()
+    @State private var gridColumn: Int?
+    @State private var lastEpisodeFocus: Int?
+    @State private var dialTarget: Int?
+    @State private var episodeToolsAboveScreen = false
+    @State private var episodeNearTop = false
     @State private var failedStills: Set<String> = []
+    private static let episodeColumns = 7
 
     private enum Section: String, CaseIterable {
         case about, episodes, files, tasks
@@ -87,7 +93,7 @@ struct TVDetail: View {
 
     private enum Control: Hashable {
         case player, find, watch, favorite, currentTask, file(Int), subtitles(Int), tab(Section)
-        case episode(Int)
+        case episodeTools, episode(Int)
 
         var isAction: Bool {
             switch self {
@@ -182,7 +188,19 @@ struct TVDetail: View {
                     self.returnTo = nil
                 }
             }
-            .onChange(of: focused, navigate)
+            .tvVerticalMove { direction in
+                guard let target = verticalTarget(direction) else { return nil }
+                return { focused = target }
+            }
+            .onChange(of: focused) { previous, next in
+                if next?.isAction == true { lastAction = next }
+                if case .episode(let id) = next {
+                    lastEpisodeFocus = id
+                    if dialTarget == id { dialTarget = nil }
+                } else if next != nil { dialTarget = nil }
+                // Controls inside an overview or task panel have separate bindings.
+                if previous == nil, case .tab(let page) = next, page != section { focused = .tab(section) }
+            }
     }
 
     private var currentEpisode: FilmHoldings.EpisodeDetail? {
@@ -207,24 +225,36 @@ struct TVDetail: View {
         return filmLine(catalog?.year ?? film.released, genres, count > 0 ? "共 \(count) 季" : nil)
     }
 
-    private var cover: some View {
-        TVDetailCover(film: film, catalog: catalog, episodeLabel: episodeLabel, details: seriesDetails,
-                      formats: formats, versionNumber: viewedIndex.map { $0 + 1 }, source: titleSource)
+    private func preview(in list: FilmEpisodes) -> TVEpisodePreview? {
+        guard case .episode(let id) = focused else { return nil }
+        let rows = list.visible(onlyMissing: onlyMissing && holdings?.complete == true)
+        guard let position = TVEpisodeDial(rows: rows, from: dialTarget ?? id, selected: episode) else { return nil }
+        let firstVersion = position.id != episode || (viewedIndex ?? matchingFile ?? 0) == 0
+        return TVEpisodePreview(position: position, row: rows[position.index], season: season,
+                                lastAired: catalog?.lastAired, library: holdings, firstVersion: firstVersion)
+    }
+
+    private func cover(_ preview: TVEpisodePreview?) -> some View {
+        TVDetailCover(film: film, catalog: catalog, episodeLabel: episodeLabel, details: preview == nil ? seriesDetails : "",
+                      formats: formats, versionNumber: viewedIndex.map { $0 + 1 }, source: titleSource, preview: preview)
     }
 
     private var detail: some View {
-        ScrollViewReader { proxy in
+        let list = section == .episodes ? episodes : nil
+        let preview = list.flatMap(self.preview(in:))
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    cover
+                    cover(preview)
                         .id("detail.top")
-                        .onGeometryChange(for: Bool.self) { frame in
-                            frame.frame(in: .scrollView).maxY > frame.size.height / 2
-                        } action: { nearTop = $0 }
+                        .onGeometryChange(for: Double.self) { [reduced] frame in
+                            TVHomeBackdropFade.opacity(for: frame.frame(in: .scrollView), reduced: reduced)
+                        } action: { coverFade.opacity = $0 }
                     if let note = film.tvCalendarNote(inLibrary: holdings?.local),
                        !film.isTV || (season == film.seasonNumber && episode == film.spec_episode) {
                         Text(note).font(.system(size: 26)).foregroundStyle(Cinema.accent)
                             .lineLimit(2).padding(.bottom, 18)
+                            .opacity(preview == nil ? 1 : 0).accessibilityHidden(preview != nil)
                     }
                     VStack(alignment: .leading, spacing: 12) { actions }
                     HStack(spacing: 36) {
@@ -239,40 +269,86 @@ struct TVDetail: View {
                     if !film.isTV {
                         TVMovieReleases(film: film, inLibrary: holdings?.local, visible: section == .about)
                     }
-                    sectionContents.padding(.vertical, film.isTV ? 24 : 28)
+                    sectionContents(list: list, preview: preview, scroll: proxy).padding(.vertical, film.isTV ? 24 : 28)
                 }
                 .padding(.horizontal, 24)
             }
             .scrollIndicators(.hidden)
+            .overlay(alignment: episodeNearTop ? .bottom : .top) {
+                if episodeToolsAboveScreen, let preview {
+                    // Long grids can scroll both the heading and the season controls off screen.
+                    // Keep the counter on the edge opposite the focused row.
+                    HStack(spacing: 32) {
+                        Text(preview.title).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                        Text(preview.details).font(.system(size: 25)).foregroundStyle(Cinema.accent).fixedSize()
+                        Spacer()
+                        TVEpisodeProgress(position: preview.position)
+                    }
+                    .padding(.horizontal, 28).frame(height: 78)
+                    .background(.black.opacity(0.92), in: .rect(cornerRadius: 18))
+                    .padding(.horizontal, 24).allowsHitTesting(false)
+                }
+            }
             .onChange(of: onlyMissing) {
-                guard !onlyMissing, let episode, section == .episodes else { return }
-                proxy.scrollTo(Control.episode(episode), anchor: .center)
-                focused = .episode(episode)
+                gridColumn = nil
+                lastEpisodeFocus = nil
+                dialTarget = nil
+                guard !onlyMissing, let episode, section == .episodes,
+                      let index = episodes.rows.firstIndex(where: { $0.id == episode }) else { return }
+                // The selected episode can now live in a different, still lazy row.
+                // Reveal that row before asking the focus engine to select its button.
+                if !episodes.hasStills(in: holdings, excluding: failedStills) {
+                    proxy.scrollTo(TVGridRowID(index: index / Self.episodeColumns), anchor: .center)
+                }
+                Task { @MainActor in
+                    await Task.yield()
+                    guard !onlyMissing, section == .episodes, self.episode == episode,
+                          focused == .episodeTools || focused == nil else { return }
+                    focused = .episode(episode)
+                }
             }
             .onChange(of: focused) { previous, next in
                 if next?.isAction == true && previous?.isAction != true {
-                    proxy.scrollTo("detail.top", anchor: .top)
+                    withAnimation(TVMotion.change(reduced)) { proxy.scrollTo("detail.top", anchor: .top) }
                 }
             }
         }
         .background {
+            Backdrop(source: coverArtwork(preview: preview), fade: coverFade).ignoresSafeArea()
+        }
+    }
+
+    // Only redraw the backdrop as its visibility changes, not the entire episode grid.
+    private struct Backdrop: View {
+        let source: CoverSource
+        let fade: TVHomeBackdropFade
+
+        var body: some View {
             ZStack {
                 Color(white: 0.04)
-                if let path = backdrop {
-                    TVSpotlightBackdrop(path: path)
-                        .opacity(nearTop ? 1 : 0.12)
-                        .animation(TVMotion.change(reduced), value: nearTop)
-                }
-            }.ignoresSafeArea()
+                TVPageBackdrop(source: source).opacity(0.12 + 0.88 * fade.opacity)
+            }
         }
     }
 
     private var backdrop: String? {
-        if let still = currentEpisode?.imagePath, !failedStills.contains(still) { return still }
-        return artwork ?? catalog?.backdrop ?? film.image ?? catalog?.image
+        let source = coverArtwork()
+        return source.path ?? source.poster
     }
 
-    private var sectionContents: some View {
+    private func coverArtwork(preview: TVEpisodePreview? = nil) -> CoverSource {
+        let series = artwork ?? catalog?.backdrop
+        let poster = film.image ?? catalog?.image
+        let image = preview == nil ? currentEpisode?.imagePath : preview?.still
+        if let still = image, !failedStills.contains(still) {
+            return CoverSource(path: still, poster: poster, alternate: series)
+        }
+        let alternate = [film.backdrop, remote?.backdrop, library?.metadata?.backdrop]
+            .compactMap { $0?.filmText }.first { $0 != series }
+        return CoverSource(path: series, poster: poster, alternate: alternate)
+    }
+
+    private func sectionContents(list: FilmEpisodes?, preview: TVEpisodePreview?, scroll: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 21) {
             if let error {
                 TVMessage(text: error) { Task { await load(season) } }
@@ -289,7 +365,7 @@ struct TVDetail: View {
                 TVFilmOverview(film: film, catalog: catalog, loading: loading || readingInfo || infoIssue != nil || error != nil,
                                expandedCast: $expandedCast)
             case .episodes:
-                episodeControls
+                if let list { episodeControls(list, preview: preview, scroll: scroll) }
             case .files:
                 versions
             case .tasks:
@@ -298,25 +374,28 @@ struct TVDetail: View {
         }
     }
 
-    // The task link is narrower than the action bar. Keep it in the path even
-    // under the rightmost buttons, and remember which action led here.
-    private func navigate(from previous: Control?, to next: Control?) {
-        guard let next else { return }
-        if previous?.isAction == true && !next.isAction {
-            lastAction = previous
-            if currentTask != nil {
-                if next != .currentTask { focused = .currentTask }
-                return
+    // The task link is narrower than the actions above it. Pick the destination
+    // before tvOS can highlight a different action or an inactive tab.
+    private func verticalTarget(_ direction: MoveCommandDirection) -> Control? {
+        guard let focused else { return nil }
+        if direction == .down {
+            if focused.isAction { return currentTask == nil ? .tab(section) : .currentTask }
+            if focused == .currentTask { return .tab(section) }
+            if case .tab = focused, section == .files, !files.isEmpty { return .file(0) }
+            if focused == .episodeTools, let lastEpisodeFocus,
+               episodes.visible(onlyMissing: onlyMissing).contains(where: { $0.id == lastEpisodeFocus }) {
+                return .episode(lastEpisodeFocus)
             }
+            return nil
         }
-        if case .tab = previous {
-            if next.isAction { focused = currentTask == nil ? lastAction ?? next : .currentTask }
-            return
+        switch focused {
+        case .file(0), .subtitles(0), .episodeTools: return .tab(section)
+        case .tab, .currentTask:
+            if focused != .currentTask, currentTask != nil { return .currentTask }
+            if lastAction == .player && player == nil { return nil }
+            return lastAction
+        default: return nil
         }
-        if previous == .currentTask, next.isAction, let lastAction, next != lastAction {
-            focused = lastAction
-        }
-        if case .tab(let page) = next, page != section { focused = .tab(section) }
     }
 
     private var sections: some View {
@@ -376,6 +455,9 @@ struct TVDetail: View {
             error = nil
             loading = true
             onlyMissing = false
+            gridColumn = nil
+            lastEpisodeFocus = nil
+            dialTarget = nil
             failedStills.removeAll()
         }
         season = number
@@ -385,8 +467,7 @@ struct TVDetail: View {
         watchIssue = nil
     }
 
-    private var episodeControls: some View {
-        let list = episodes
+    private func episodeControls(_ list: FilmEpisodes, preview: TVEpisodePreview?, scroll: ScrollViewProxy) -> some View {
         let canFilter = holdings?.complete == true && !list.gaps.isEmpty
         let filtering = canFilter && onlyMissing
         let rows = list.visible(onlyMissing: filtering)
@@ -417,9 +498,16 @@ struct TVDetail: View {
                         .accessibilityIdentifier("episode.missing")
                 }
                 Spacer()
-                Text(filtering ? "缺 \(list.gaps.count) 集" : list.tvSummary)
-                    .font(.system(size: 26)).foregroundStyle(Cinema.quiet).lineLimit(1).minimumScaleFactor(0.8)
-            }.focusSection()
+                if let preview, !episodeToolsAboveScreen {
+                    TVEpisodeProgress(position: preview.position)
+                } else {
+                    Text(filtering ? "缺 \(list.gaps.count) 集" : list.tvSummary)
+                        .font(.system(size: 26)).foregroundStyle(Cinema.quiet).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }.focusSection().focused($focused, equals: .episodeTools)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 38 } action: {
+                episodeToolsAboveScreen = $0
+            }
             Group {
                 if wide {
                     ScrollViewReader { proxy in
@@ -440,13 +528,25 @@ struct TVDetail: View {
                         .onAppear {
                             if let episode { proxy.scrollTo(Control.episode(episode), anchor: .center) }
                         }
+                        .onChange(of: dialTarget) {
+                            if let dialTarget { proxy.scrollTo(Control.episode(dialTarget), anchor: .center) }
+                        }
                     }
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20), count: 7), spacing: 16) {
-                        ForEach(rows) { row in
-                            episodeButton(row, wide: false).id(Control.episode(row.id))
+                    TVGridRows(items: rows, columns: Self.episodeColumns, columnSpacing: 20, rowSpacing: 16) { row in
+                        episodeButton(row, wide: false)
+                    }
+                    .padding(.top, 12)
+                    .tvVerticalMove { direction in
+                        guard case .episode(let id) = focused,
+                              let index = rows.firstIndex(where: { $0.id == id }),
+                              let step = TVGridStep(from: index, direction: direction, count: rows.count,
+                                                    columns: Self.episodeColumns, preferredColumn: gridColumn) else { return nil }
+                        return {
+                            gridColumn = step.column
+                            focused = .episode(rows[step.index].id)
                         }
-                    }.padding(.top, 12)
+                    }
                 }
             }
             .focusSection()
@@ -465,6 +565,18 @@ struct TVDetail: View {
                     .foregroundStyle(Cinema.quiet)
             }
         }
+        .tvDial(active: preview != nil && rows.count > 1 && !pickingVersion, steps: TVEpisodeDial.steps) { delta in
+            guard !pickingVersion, section == .episodes, case .episode(let id) = focused,
+                  let next = TVEpisodeDial(rows: rows, from: dialTarget ?? id, selected: episode, delta: delta),
+                  next.id != (dialTarget ?? id) else { return }
+            // The remote can report more steps before a lazy destination has appeared.
+            // Accumulate from the last requested card, never from the selected episode.
+            gridColumn = nil
+            dialTarget = next.id == id ? nil : next.id
+            if !wide {
+                scroll.scrollTo(TVGridRowID(index: next.index / Self.episodeColumns))
+            }
+        }
     }
 
     private func episodeButton(_ row: FilmEpisodes.Row, wide: Bool) -> some View {
@@ -476,7 +588,10 @@ struct TVDetail: View {
         let pending = subject.map { session.resourceSearches.submitting.contains($0) } ?? false
         let action = selected && !files.isEmpty ? "看文件" : subject != nil ? (pending ? "查找中…" : "查找本集") : nil
         return Button {
-            if !selected {
+            if let dialTarget, dialTarget != row.id {
+                // A click during a long jump commits the preview, never the previous card's file action.
+                choose(season, episode: dialTarget)
+            } else if !selected {
                 choose(season, episode: row.id)
             } else if files.count > 1 {
                 pickingVersion = true
@@ -494,6 +609,21 @@ struct TVDetail: View {
         }
         .buttonStyle(TVButton(selected: selected, tile: true))
         .focused($focused, equals: .episode(row.id))
+        .onChange(of: dialTarget == row.id, initial: true) { _, requested in
+            guard requested else { return }
+            Task { @MainActor in
+                await Task.yield()
+                guard section == .episodes, dialTarget == row.id, !pickingVersion else { return }
+                focused = .episode(row.id)
+            }
+        }
+        .background {
+            if !wide, focused == .episode(row.id) {
+                Color.clear.onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 120 } action: {
+                    episodeNearTop = $0
+                }
+            }
+        }
         .accessibilityLabel(filmLine("第 \(row.id) 集", info?.title, info?.duration, state.status, action))
         .accessibilityIdentifier("episode.\(row.id)")
     }

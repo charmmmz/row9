@@ -1,4 +1,5 @@
 #if DEBUG && targetEnvironment(simulator)
+import GameController
 import UIKit
 
 /// Synthetic API only. The pairing UI test uses real local Bonjour with a synthetic ticket.
@@ -6,6 +7,48 @@ final class TVFixture: URLProtocol {
     static var enabled: Bool {
         let env = ProcessInfo.processInfo.environment
         return env["ROW9_UI_TESTING"] == "1" && env["ROW9_TV_FIXTURE"] == "1"
+    }
+
+    // XCUIRemote only sends button presses. Treat each press and its native
+    // repeat events as one touch for the swipe regression test.
+    static let simulateSwipe = enabled && ProcessInfo.processInfo.environment["ROW9_TV_SWIPE"] == "1"
+
+    // XCUIRemote has no touch surface. Drive the real D-pad handler with a
+    // writable GameController snapshot, one simulated contact per Play/Pause.
+    @MainActor static let dialRemote: GCController? = {
+        guard enabled, ProcessInfo.processInfo.environment["ROW9_TV_DIAL"] == "1" else { return nil }
+        return GCController.withMicroGamepad()
+    }()
+
+    @MainActor private static var movements = ProcessInfo.processInfo.environment["ROW9_TV_TURNS"]?
+        .split(separator: ",").compactMap { Int($0) } ?? [1, -1, 7, -7, 7, 1]
+    @MainActor private static var replay: Task<Void, Never>?
+    @MainActor static var replayDial: (() -> Void)? {
+        guard dialRemote != nil else { return nil }
+        return { turnDial() }
+    }
+
+    @MainActor private static func turnDial() {
+        guard let pad = dialRemote?.microGamepad?.dpad, !movements.isEmpty else { return }
+        let steps = movements.removeFirst()
+        if steps == 0 {
+            let touching = pad.xAxis.value != 0
+            pad.setValueForXAxis(touching ? 0 : 0.63, yAxis: touching ? 0 : 0.39)
+            return
+        }
+        let count = Int(ProcessInfo.processInfo.environment["ROW9_TV_DIVISIONS"] ?? "") ?? 7
+        // A focus assertion can finish before a full turn reaches the end of its trace.
+        // Never interleave two fingers on the same simulated D-pad.
+        let previous = replay
+        replay = Task {
+            await previous?.value
+            defer { pad.setValueForXAxis(0, yAxis: 0) }
+            for i in 0...(abs(steps) * 8) {
+                let angle = Double(i * steps.signum()) * .pi / (4 * Double(count))
+                pad.setValueForXAxis(Float(sin(angle)), yAxis: Float(cos(angle)))
+                do { try await Task.sleep(for: .milliseconds(18)) } catch { return }
+            }
+        }
     }
 
     static func invitation(first: Bool) -> TVPairInvitation {
@@ -51,19 +94,31 @@ final class TVFixture: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    private var delayedArtwork: DispatchWorkItem?
+    private var slowArtwork: Bool { ProcessInfo.processInfo.environment["ROW9_TV_SLOW_ARTWORK"] == "1" }
+    override func stopLoading() { delayedArtwork?.cancel() }
     override func startLoading() {
         guard let url = request.url, url.host == "row9.invalid" else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        let still = url.path.hasPrefix("/stills/") ? self.still(url.lastPathComponent) : nil
+        let delayed = slowArtwork && (url.path == "/cold/901" || url.path == "/mediaserver/image")
+        let still = url.path.hasPrefix("/stills/") || url.path == "/cold/901" ? self.still(url.lastPathComponent) : nil
         if let data = still ?? titleImage(url) {
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                            headerFields: ["Content-Type": still == nil ? "image/png" : "image/jpeg"])!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
+            let send = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            if delayed {
+                delayedArtwork = send
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1350), execute: send)
+            } else {
+                send.perform()
+            }
             return
         }
         if downloadMode == "delayed", url.path.contains("/downloads/confirm/") {
@@ -108,10 +163,11 @@ final class TVFixture: URLProtocol {
         for (index, title) in Self.episodeTitles.enumerated() {
             let n = index + 1
             let filename = String(format: "Last.Letter.S02E%02d.mkv", n)
-            files.append(#""\#(n)":[{"file":"\#(filename)","item_id":"e\#(n)","file_key":"\#(key)","resolution":"4K"}]"#)
+            // film_detail.holdings puts the synchronized series ID on each version.
+            files.append(#""\#(n)":[{"file":"\#(filename)","item_id":"letters","file_key":"\#(key)","resolution":"4K"}]"#)
             // One missing still in an otherwise illustrated season should not change the layout.
             let still = withStills && n != 6 ? #","still":"/stills/\#(901 + index % 6)""# : ""
-            details.append(#""\#(n)":{"title":"\#(title)","runtime_minutes":\#(40 + n)\#(still)}"#)
+            details.append(#""\#(n)":{"title":"\#(title)","overview":"第 \#(n) 集的来信。","runtime_minutes":\#(40 + n)\#(still)}"#)
         }
         return """
         {"local":true,"complete":true,"media_server":"jellyfin","item_id":"letters","versions":[],
@@ -333,7 +389,7 @@ final class TVFixture: URLProtocol {
         let alert = #"{"id":"MOV:905:0","date":"2026-12-28","film":{"type":"MOV","key":"MOV:905","title":"日落公路","tmdbid":"905","year":"2026","backdrop":"/stills/905"},"unread":\#(unread)}"#
         let ready = """
         {"id":12,"revision":41,"state":"ready","watchable":true,"title":"春日环线","tmdbid":"901","year":"2025","type":"MOV","unread":\(unread),
-        "backdrop":"/stills/901","size":"24.3 GB","client":"qBittorrent","formats":{"resolution":"2160p","effect":"DV","sound":"TrueHD Atmos 7.1"},
+        "backdrop":"\(slowArtwork ? "/cold/901" : "/stills/901")","size":"24.3 GB","client":"qBittorrent","formats":{"resolution":"2160p","effect":"DV","sound":"TrueHD Atmos 7.1"},
         "files":["Spring.Line.2160p.mkv"],"events":[{"kind":"ready","time":1798353600,"watchable":true,"detail":"Jellyfin 已确认影片"},
         {"kind":"sorted","time":1798353300,"detail":"已硬链接到电影目录"},{"kind":"complete","time":1798353200},
         {"kind":"running","time":1798350100},{"kind":"submitted","time":1798350050}]}
@@ -403,6 +459,13 @@ final class TVFixture: URLProtocol {
         case "year": rows.sort { ($0["year"] as? Int ?? 0) > ($1["year"] as? Int ?? 0) }
         case "title": rows.sort { ($0["title"] as? String ?? "") < ($1["title"] as? String ?? "") }
         default: return nil
+        }
+        if ProcessInfo.processInfo.environment["ROW9_TV_LIBRARY_PAGES"] == "dial" {
+            guard (1...4).contains(page) else { return nil }
+            let partial = ((page - 1) * 4 ..< page * 4).map { i in
+                #"{"key":"MOV:\#(901 + i)","type":"MOV","tmdbid":"\#(901 + i)","title":"片库电影 \#(901 + i)","year":\#(2026 - i),"local":true}"#
+            }.joined(separator: ",")
+            return #"{"total":16,"pages":4,"more":\#(page < 4),"items":[\#(partial)]}"#
         }
         var total = rows.count
         var more = false
@@ -583,6 +646,24 @@ final class TVFixture: URLProtocol {
                 let extra = (907...911).map { n in
                     #"{"key":"MOV:\#(n)","type":"MOV","tmdbid":"\#(n)","title":"海上 \#(n)","local":true,"item_id":"sea\#(n)"}"#
                 }.joined(separator: ",")
+                if let mode = ProcessInfo.processInfo.environment["ROW9_TV_LONG_SHELVES"] {
+                    var sections = ["top_picks", "recent", "trending", "high_rated"].map { id in
+                        #"{"id":"\#(id)","title":"\#(id)","items":[\#(films),\#(extra)]}"#
+                    }
+                    if mode == "single" {
+                        sections.insert(#"""
+                        {"id":"continue","title":"继续观看","items":[
+                          {"key":"MOV:925","type":"MOV","tmdbid":"925","title":"海上 925","progress_percent":15}]}
+                        """#, at: 1)
+                    } else if mode == "resume" {
+                        sections.insert(#"""
+                        {"id":"continue","title":"继续观看","items":[
+                          {"key":"MOV:925","type":"MOV","tmdbid":"925","title":"海上 925","progress_percent":15},
+                          {"key":"MOV:926","type":"MOV","tmdbid":"926","title":"海上 926","progress_percent":29}]}
+                        """#, at: 1)
+                    }
+                    return #"{"code":0,"data":{"personalized":true,"sections":[\#(sections.joined(separator: ","))]}}"#
+                }
                 return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"top_picks","title":"片库精选","items":[\#(films),\#(extra)]}]}}"#
             }
             if ProcessInfo.processInfo.environment["ROW9_TV_PICKS"] == "1" {
@@ -602,8 +683,9 @@ final class TVFixture: URLProtocol {
                 """
             }
             if let mode = ProcessInfo.processInfo.environment["ROW9_TV_RESUME"] {
+                let episode = mode == "episode" ? #",{"key":"local:e3","type":"TV","tmdbid":"902","title":"末班来信","local":true,"season":2,"spec_episode":3,"item_id":"letters","media_server":"jellyfin","progress_percent":35}"# : ""
                 let extra = mode == "two" ? #",{"key":"MOV:903","type":"MOV","tmdbid":"903","title":"长夜尽头","year":2026,"local":true,"item_id":"night","backdrop":"/stills/903","progress_percent":21.8}"# : ""
-                return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"continue","title":"继续观看","items":[{"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","year":2025,"local":true,"item_id":"spring","backdrop":"/stills/901","progress_percent":48.2}\#(extra)]},{"id":"recent","title":"最近入库","items":[\#(films)]}]}}"#
+                return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"continue","title":"继续观看","items":[{"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","year":2025,"local":true,"item_id":"spring","backdrop":"/stills/901","progress_percent":48.2}\#(extra)\#(episode)]},{"id":"recent","title":"最近入库","items":[\#(films)]}]}}"#
             }
             return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"recent","title":"最近入库","items":[\#(films)]}]}}"#
         case "/api/v1/search/films" where !shelf && query["q"] == "Mixed":

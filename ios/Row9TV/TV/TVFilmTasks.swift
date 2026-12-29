@@ -13,6 +13,7 @@ struct TVFilmTasks: View {
     private enum Target: Hashable { case item(String), more, refresh }
     @FocusState private var focused: Target?
     @FocusState private var episodeFocus: String?
+    @FocusState private var openFocused: Bool
     @State private var selected: String?
     @State private var returnTo: Target?
 
@@ -125,6 +126,7 @@ struct TVFilmTasks: View {
     private func rows(_ scope: FilmTaskStore.Scope) -> some View {
         let (list, notes) = sections
         let current = selected.flatMap { id in list.first { $0.contains(id) } } ?? list.first
+        let canDial = current.map { $0.acceptsDial(rowFocused: focused == .item($0.id), episodeFocus: episodeFocus) } ?? false
         return HStack(alignment: .top, spacing: 58) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -147,23 +149,44 @@ struct TVFilmTasks: View {
             if let current {
                 let entry = preview(in: current)
                 TVFilmTaskPreview(group: current, entry: entry, series: film.isTV, current: isCurrent(entry),
-                                  returns: returns(entry), episodeFocus: $episodeFocus,
+                                  returns: returns(entry), episodeFocus: $episodeFocus, openFocus: $openFocused,
                                   open: { open($0) })
                     .frame(width: 904, alignment: .topLeading)
                     .focusSection()
                     .onExitCommand { focused = .item(current.id) }
             }
         }
+        .tvDial(active: canDial, steps: 5) { delta in
+            guard let current, let next = current.dialEntry(from: preview(in: current).id, by: delta) else { return }
+            selected = next.id
+            if episodeFocus != nil { episodeFocus = next.id }
+        }
+        .tvHorizontalMove { direction in
+            guard let current else { return nil }
+            if direction == .right, focused == .item(current.id) {
+                let entry = preview(in: current)
+                if current.isSeason { return { episodeFocus = entry.id } }
+                return { openFocused = true }
+            }
+            // Left traverses the episode chips before it leaves the preview.
+            if direction == .left, openFocused || episodeFocus == current.members.first?.id {
+                return { focused = .item(current.id) }
+            }
+            return nil
+        }
+        .tvVerticalMove { direction in
+            guard direction == .up, openFocused, let current, current.isSeason else { return nil }
+            let entry = preview(in: current)
+            return { episodeFocus = entry.id }
+        }
         .onChange(of: focused) { _, target in
             if case .item(let id) = target, let group = list.first(where: { $0.id == id }) {
                 selected = preview(in: group).id
             }
         }
-        .onChange(of: episodeFocus) { previous, id in
+        .onChange(of: episodeFocus) { _, id in
             guard let id, let current, current.contains(id) else { return }
-            let expected = preview(in: current).id
-            if previous == nil && expected != id { episodeFocus = expected }
-            else { selected = id }
+            selected = id
         }
     }
 
@@ -179,9 +202,7 @@ struct TVFilmTasks: View {
         }
         .buttonStyle(TVMediaButton())
         .focused($focused, equals: target)
-        .onMoveCommand { direction in
-            if direction == .right && group.isSeason { episodeFocus = entry.id }
-        }
+        .tvAlignRow(when: focused == target)
         .accessibilityIdentifier("task.\(group.first.taskID ?? 0)")
     }
 

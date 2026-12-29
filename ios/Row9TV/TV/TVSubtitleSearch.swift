@@ -33,26 +33,45 @@ struct TVSubtitleSearch: View {
     let search: () -> Void
     let preview: (SubtitleCandidate) -> Void
     @State private var selectedID: String?
+    @FocusState private var controlsFocused: Bool
 
     var body: some View {
         let results = store.visibleResults
         let current = results.first { $0.id == focus.wrappedValue }
             ?? results.first { $0.id == selectedID } ?? results.first
+        let entry = current?.id ?? (!store.results.isEmpty && store.error == nil ? "clear" : nil)
         VStack(alignment: .leading, spacing: 42) {
-            controls(count: results.count, first: current?.id)
+            controls(count: results.count)
+                .focused($controlsFocused)
+                .onMoveCommand { direction in
+                    // The rightmost filters can have no focusable item directly below.
+                    guard direction == .down, store.busy == nil, let entry,
+                          focus.wrappedValue != "clear",
+                          !results.contains(where: { $0.id == focus.wrappedValue }) else { return }
+                    focus.wrappedValue = entry
+                }
             HStack(alignment: .top, spacing: 74) {
                 catalog(results, selected: current?.id).frame(width: 768)
                 TVSubtitleComparison(title: title, episode: store.target.episodeLabel,
                                      file: file, candidate: current)
-            }
+            }.focusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tvVerticalMove { direction in
+            guard store.busy == nil else { return nil }
+            if direction == .down, controlsFocused, let entry {
+                return { focus.wrappedValue = entry }
+            } else if direction == .up, let first = results.first, focus.wrappedValue == first.id {
+                return { focus.wrappedValue = "language" }
+            }
+            return nil
+        }
         .onChange(of: focus.wrappedValue, initial: true) { _, id in
             if let id, results.contains(where: { $0.id == id }) { selectedID = id }
         }
     }
 
-    private func controls(count: Int, first: String?) -> some View {
+    private func controls(count: Int) -> some View {
         HStack(spacing: 18) {
             Button("返回", systemImage: "chevron.left", action: back)
                 .labelStyle(.iconOnly).buttonStyle(TVButton(zoom: false))
@@ -80,11 +99,6 @@ struct TVSubtitleSearch: View {
             .accessibilityIdentifier("subtitle.retry")
         }
         .focusSection()
-        .onMoveCommand { direction in
-            guard direction == .down, store.busy == nil else { return }
-            if let first { focus.wrappedValue = first }
-            else if !store.results.isEmpty { focus.wrappedValue = "clear" }
-        }
     }
 
     @ViewBuilder private var filters: some View {
@@ -149,11 +163,7 @@ struct TVSubtitleSearch: View {
                     }
                     .focused(focus, equals: candidate.id)
                     .accessibilityIdentifier("source." + candidate.sourceID)
-                    .onMoveCommand { direction in
-                        if direction == .up, candidate.id == results.first?.id, store.busy == nil {
-                            focus.wrappedValue = "language"
-                        }
-                    }
+                    .tvAlignRow(when: focus.wrappedValue == candidate.id)
                 }
             }.padding(.vertical, 6)
         }.scrollIndicators(.hidden).focusSection()

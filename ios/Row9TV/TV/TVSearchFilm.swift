@@ -58,6 +58,7 @@ struct TVSearchFilm: View {
         return VStack(alignment: .leading, spacing: 12) {
             artwork.frame(width: 274, height: 411).clipShape(shape)
                 .overlay(shape.strokeBorder(focused ? Color.white : Cinema.line, lineWidth: focused ? 6 : 1))
+                .tvCardTilt(focused: focused)
                 .scaleEffect(focused && !reduced ? 1.028 : 1)
                 .animation(TVMotion.focus(reduced), value: focused)
             Text(item.searchTitle).font(.system(size: 29, weight: .semibold))
@@ -92,11 +93,15 @@ struct TVSearchPreview: View {
                 facts(compact: true)
             }
             .shadow(color: .black, radius: 6)
-            if list, let text = overview?.trimmingCharacters(in: .whitespacesAndNewlines).filmText {
-                Text(text).font(.system(size: 30)).lineSpacing(7).lineLimit(4)
+            if list {
+                // A summary may arrive after the selection. Reserve its lines so the
+                // bottom-aligned title and metadata never move when it fills in.
+                let text = overview?.trimmingCharacters(in: .whitespacesAndNewlines).filmText
+                Text(text ?? " ").font(.system(size: 30)).lineSpacing(7).lineLimit(4, reservesSpace: true)
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(Cinema.ink.opacity(0.86))
                     .accessibilityIdentifier("search.preview.overview")
+                    .accessibilityHidden(text == nil)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

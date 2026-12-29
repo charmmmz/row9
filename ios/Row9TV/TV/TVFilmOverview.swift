@@ -69,12 +69,10 @@ struct TVFilmOverview: View {
             if synopsis != nil || !credits.isEmpty {
                 HStack(alignment: .top, spacing: 64) {
                     if let synopsis {
-                        TVSynopsis(text: synopsis, title: catalog?.title?.filmText ?? film.title) {
-                            // A short shelf can start well to the left of the disclosure button.
-                            if let first = related.first {
-                                relatedFocus = .item("related", first.id)
-                            }
-                        }
+                        TVSynopsis(text: synopsis, title: catalog?.title?.filmText ?? film.title,
+                                   enterRelated: related.first.map { first -> TVMoveAction in
+                                       { relatedFocus = .item("related", first.id) }
+                                   })
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !credits.isEmpty {
@@ -194,6 +192,8 @@ struct TVFilmography: View {
     @State private var visited: Set<String>
     @State private var movies = FilmographyResults()
     @State private var shows = FilmographyResults()
+    @State private var previewByKind: [String: String] = [:]
+    @State private var gridColumn: Int?
     @FocusState private var focus: String?
     @Namespace private var indicator
 
@@ -210,11 +210,27 @@ struct TVFilmography: View {
         [profile?.image, credit.image].compactMap { $0?.filmText }.first { !failedPortraits.contains($0) }
     }
 
-    private var backdrop: String? {
-        if let focus, let film = works.items.first(where: { $0.id == focus }) {
-            return film.art
+    private var preview: CompanionFilm? {
+        works.items.first { $0.id == focus }
+            ?? works.items.first { $0.id == previewByKind[kind] }
+            ?? works.items.first
+    }
+
+    private func move(_ direction: MoveCommandDirection) -> TVMoveAction? {
+        guard let focus else { return nil }
+        if focus == "MOV" || focus == "TV" {
+            guard direction == .down, let preview else { return nil }
+            return { self.focus = preview.id }
         }
-        return works.items.first?.art
+        guard let index = works.items.firstIndex(where: { $0.id == focus }) else { return nil }
+        if direction == .up && index < TVPersonFilms.columns { return { self.focus = kind } }
+        guard let step = TVGridStep(from: index, direction: direction, count: works.items.count,
+                                    columns: TVPersonFilms.columns, preferredColumn: gridColumn) else { return nil }
+        let id = works.items[step.index].id
+        return {
+            gridColumn = step.column
+            self.focus = id
+        }
     }
 
     var body: some View {
@@ -235,19 +251,28 @@ struct TVFilmography: View {
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: focus) { _, next in
-                    if next == "MOV" || next == "TV" || works.items.prefix(TVPersonFilms.columns).contains(where: { $0.id == next }) {
-                        proxy.scrollTo("person.top", anchor: .top)
+                .onChange(of: focus) { previous, next in
+                    guard let next else { return }
+                    if let index = works.items.firstIndex(where: { $0.id == next }) {
+                        previewByKind[kind] = next
+                        guard index < TVPersonFilms.columns,
+                              !works.items.prefix(TVPersonFilms.columns).contains(where: { $0.id == previous }) else { return }
+                    } else {
+                        guard next == "MOV" || next == "TV", previous != "MOV", previous != "TV" else { return }
                     }
+                    withAnimation(TVMotion.change(reduced)) { proxy.scrollTo("person.top", anchor: .top) }
                 }
             }
             .scrollIndicators(.hidden)
             .defaultFocus($focus, kind)
+            .tvVerticalMove(move)
             .background {
                 ZStack {
                     Color(white: 0.04)
-                    if let backdrop {
-                        TVSpotlightBackdrop(path: backdrop)
+                    if let preview {
+                        let backdrop = TVListFilm(film: preview)
+                        TVPageBackdrop(source: backdrop.pageCover,
+                                       neighbours: backdrop.neighbours(in: works.items.map { TVListFilm(film: $0) }))
                         LinearGradient(stops: [
                             .init(color: .black.opacity(0.52), location: 0.33),
                             .init(color: .clear, location: 0.67)
@@ -289,6 +314,7 @@ struct TVFilmography: View {
                 let count = results.items.count
                 Button {
                     visited.insert(value)
+                    if value != kind { gridColumn = nil }
                     kind = value
                 } label: {
                     HStack(spacing: 15) {
@@ -341,13 +367,10 @@ private struct TVPersonFilms: View {
     private var moreFocus: String { "more." + kind }
 
     var body: some View {
-        let column = GridItem(.flexible(), spacing: 30, alignment: .top)
-        LazyVGrid(columns: Array(repeating: column, count: Self.columns), alignment: .leading, spacing: 38) {
-            ForEach(works.items) { film in
-                TVPoster(item: TVListFilm(film: film), caption: .filmography) { nav.push(.detail($0)) }
-                    .focused(focus, equals: film.id)
-                    .accessibilityIdentifier("person.film." + film.id)
-            }
+        TVGridRows(items: works.items, columns: Self.columns, columnSpacing: 30, rowSpacing: 38) { film in
+            TVPoster(item: TVListFilm(film: film), caption: .filmography) { nav.push(.detail($0)) }
+                .focused(focus, equals: film.id)
+                .accessibilityIdentifier("person.film." + film.id)
         }
         .focusSection()
         if works.nextPage == 1 && !works.failed && !requesting {

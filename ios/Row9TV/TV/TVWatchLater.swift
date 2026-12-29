@@ -132,9 +132,10 @@ struct TVWatchLater: View {
         }
         .buttonStyle(TVDetailAction(selected: added, inline: true))
         .focused($focused)
-        // Dismissing the second dialog can reset tvOS focus to the first action.
-        .onChange(of: removal != nil || operation?.removing == true) { _, pending in
-            if !pending, !busy, active == selection { focused = true }
+        // Restore at dismissal. A later response must not pull focus away from
+        // an action the viewer has already moved to.
+        .onChange(of: removal != nil) { _, presented in
+            if !presented, active == selection { focused = true }
         }
         .accessibilityIdentifier("detail.watchLater")
         .accessibilityHint(retry ? "重新读取待播" : added ? "管理待播记录，长按选择本次待播方式" : "按确定使用默认方式，长按选择本次待播方式")

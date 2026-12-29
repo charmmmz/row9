@@ -77,8 +77,8 @@ struct TVLayoutPreview: View {
             .frame(width: 1920, height: 1080)
             .background {
                 Color(red: 0.04, green: 0.043, blue: 0.05)
-                if featured || tab != .home, let lead = films.first, let path = lead.backdrop ?? lead.poster {
-                    TVSpotlightBackdrop(path: path)
+                if featured || tab != .home, let lead = films.first {
+                    TVPageBackdrop(source: lead.pageCover)
                 }
             }
             .clipped()

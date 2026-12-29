@@ -94,6 +94,82 @@ struct TVDetailHeading: View {
     }
 }
 
+/// Dial steps count visible cards, including in a sparse list of missing episodes.
+struct TVEpisodeDial: Equatable {
+    static let steps = 12
+    let id: Int
+    let index: Int
+    let count: Int
+    let selectedIndex: Int?
+
+    init?(rows: [FilmEpisodes.Row], from id: Int, selected: Int?, delta: Int = 0) {
+        guard let start = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        count = rows.count
+        index = start + min(count - start - 1, max(-start, delta))
+        self.id = rows[index].id
+        selectedIndex = selected.flatMap { number in rows.firstIndex { $0.id == number } }
+    }
+}
+
+struct TVEpisodePreview {
+    let position: TVEpisodeDial
+    let title: String
+    let details: String
+    let overview: String?
+    let still: String?
+
+    init(position: TVEpisodeDial, row: FilmEpisodes.Row, season: Int, lastAired: FilmCatalog.Aired?,
+         library: FilmHoldings?, firstVersion: Bool) {
+        self.position = position
+        let info = row.file == nil ? nil : library?.episode_details?[String(row.id)]
+        let name = info?.title?.filmText
+        let number = "第 \(row.id) 集"
+        title = name ?? number
+        let status = row.transfer != nil || row.file == nil || name == nil
+            ? row.tvState(season: season, lastAired: lastAired).status : nil
+        details = filmLine(name == nil ? nil : number, firstVersion ? info?.duration : nil,
+                           status, position.selectedIndex == position.index ? "已选" : "预览")
+        overview = info?.overview?.filmText
+        still = info?.imagePath
+    }
+}
+
+struct TVEpisodeProgress: View {
+    let position: TVEpisodeDial
+
+    var body: some View {
+        HStack(spacing: 24) {
+            // Bound the drawing work and keep marks legible even for very long seasons.
+            Canvas { context, size in
+                let ticks = min(position.count, 48)
+                let stride = size.width / CGFloat(ticks)
+                let width = min(36, stride * 0.76)
+                func tick(_ index: Int) -> Int {
+                    (index * (ticks - 1) + (position.count - 1) / 2) / max(1, position.count - 1)
+                }
+                let here = tick(position.index)
+                for index in 0..<ticks {
+                    let height: CGFloat = index == here ? 19 : 8
+                    let rect = CGRect(x: (CGFloat(index) + 0.5) * stride - width / 2, y: size.height / 2 - height / 2,
+                                      width: width, height: height)
+                    let color = index == here ? Cinema.accent : index < here ? Cinema.accent.opacity(0.54) : .white.opacity(0.28)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(color))
+                }
+                if let selected = position.selectedIndex {
+                    let x = (CGFloat(tick(selected)) + 0.5) * stride
+                    context.fill(Path(ellipseIn: CGRect(x: x - 4, y: size.height / 2 + 14, width: 8, height: 8)),
+                                 with: .color(.white))
+                }
+            }
+            .frame(width: min(560, CGFloat(position.count) * 46), height: 46)
+            .accessibilityHidden(true)
+            Text("\(position.index + 1) / \(position.count)")
+                .font(.system(size: 27, weight: .medium)).monospacedDigit().fixedSize()
+                .accessibilityIdentifier("episode.preview.position")
+        }
+    }
+}
+
 struct TVEpisodeCard: View {
     let number: Int
     let title: String?
@@ -112,6 +188,7 @@ struct TVEpisodeCard: View {
                 Group {
                     if let still {
                         TVArtwork(path: still, previewPath: still, onFailure: failed)
+                            .tvCardTilt(focused: focused)
                     } else {
                         // A gap in a photographed season must occupy the same space as its neighbours.
                         LinearGradient(colors: [Cinema.wash, Cinema.paper], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -163,7 +240,7 @@ struct TVSynopsis: View {
     let text: String
     let title: String
     var compact = false
-    var enterRelated: (() -> Void)?
+    var enterRelated: TVMoveAction?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @FocusState private var triggerFocused: Bool
     @State private var reading = false
@@ -216,7 +293,9 @@ struct TVSynopsis: View {
         .accessibilityLabel("展开简介")
         .accessibilityValue(reading ? "已展开" : "已收起")
         .accessibilityIdentifier("detail.synopsis")
-        .onMoveCommand { if $0 == .down && !reading { enterRelated?() } }
+        .tvVerticalMove { direction in
+            direction == .down && triggerFocused && !reading ? enterRelated : nil
+        }
     }
 
     private func present(_ value: Bool) {

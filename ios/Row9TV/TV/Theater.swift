@@ -184,9 +184,28 @@ struct TVMessage: View {
 // Images live only in the authenticated workspace. Downsample before presenting a shelf of posters.
 @MainActor
 final class TVArtworkCache {
-    let cache = NSCache<NSString, UIImage>()
+    let cards = CoverArtwork(countLimit: 200)
     let lineup = LineupArtwork()
-    init() { cache.totalCostLimit = 80 * 1024 * 1024 }
+}
+
+extension View {
+    // Avoid separate requests from a lazy row, the next selection and the background fallback.
+    // Only prefetch known same-origin movie artwork. No metadata or file lookups.
+    func prefetchPosters(_ paths: [String?], cache: CoverArtwork, api: NastoolAPIClient) -> some View {
+        let assets = TVArtwork.candidates(paths, baseURL: api.baseURL,
+                                          pixels: TVArtwork.Size.thumbnail.rawValue, wide: false)
+            .filter { $0.canPreload(from: api.baseURL) }
+        return task(id: assets, priority: .utility) {
+            guard !assets.isEmpty else { return }
+            do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+            var remaining = 2
+            for asset in assets where cache.cached(asset) == nil {
+                guard !Task.isCancelled, remaining > 0 else { break }
+                _ = await cache.load(asset, api: api, preload: true)
+                remaining -= 1
+            }
+        }
+    }
 }
 
 struct TVArtwork: View {
@@ -207,13 +226,13 @@ struct TVArtwork: View {
     var previewPath: String?
     var posterFallback: TVListFilm?
     var backdropFallback: TVListFilm?
+    var alternatePath: String?
     var onFailure: ((String) -> Void)?
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.displayScale) private var scale
-    @State private var image: UIImage?
-    @State private var loaded: StillRequest?
+    @State private var loaded: (assets: [CoverRequest.Asset], image: StillImage?)?
 
     static func url(for path: String?, baseURL: URL) -> URL? {
         guard let url = HomeImageURLResolver.resolvedURL(path: path, baseURL: baseURL),
@@ -222,28 +241,43 @@ struct TVArtwork: View {
         return url
     }
 
-    private func cacheKey(_ url: URL, pixels: Int) -> NSString {
-        "\(pixels):\(url.absoluteString)" as NSString
+    // Try another real image for the same work before showing an initial or a placeholder.
+    static func candidates(_ paths: [String?], baseURL: URL, pixels: Int, wide: Bool) -> [CoverRequest.Asset] {
+        guard pixels > 0 else { return [] }
+        var seen = Set<URL>()
+        return paths.compactMap { url(for: $0?.filmText, baseURL: baseURL) }
+            .flatMap { wide ? BackdropSize.sources($0, pixels: pixels) : [$0] }
+            .filter { seen.insert($0).inserted }
+            .map { CoverRequest.Asset(url: $0, pixels: pixels, framed: false) }
     }
 
-    private func preview(_ path: String) -> UIImage? {
+    private func preview(_ path: String?) -> StillImage? {
         guard let url = Self.url(for: path, baseURL: session.api.baseURL) else { return nil }
-        if size == .large, let card = nav.artwork.cache.object(forKey: cacheKey(url, pixels: Size.card.rawValue)) {
+        let cards = nav.artwork.cards
+        if size == .large, let card = cards.cached(.init(url: url, pixels: Size.card.rawValue, framed: false)) {
             return card
         }
-        return nav.artwork.cache.object(forKey: cacheKey(url, pixels: Size.thumbnail.rawValue))
+        return cards.cached(.init(url: url, pixels: Size.thumbnail.rawValue, framed: false))
     }
 
     var body: some View {
         GeometryReader { box in
+            let pixels = size.pixels(in: box.size, scale: scale)
             let wide = size != .thumbnail && box.size.width > box.size.height
-            let request = StillRequest(source: Self.url(for: path, baseURL: session.api.baseURL),
-                                       pixels: size.pixels(in: box.size, scale: scale))
-            Group {
-                if loaded?.source == request.source, let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else if let previewPath, let preview = preview(previewPath) {
-                    Image(uiImage: preview).resizable().scaledToFill()
+            let item = posterFallback ?? backdropFallback
+            let paths = [path, alternatePath, item?.backdrop, item?.film.backdrop, item?.poster, previewPath]
+            let assets = Self.candidates(paths, baseURL: session.api.baseURL, pixels: pixels, wide: wide)
+            let cache = size == .large ? session.covers : nav.artwork.cards
+            let resolved = loaded?.assets == assets
+            let hit = assets.first.flatMap(cache.cached)
+            let image = hit ?? (resolved ? loaded?.image : nil) ?? preview(previewPath)
+            ZStack {
+                if let image {
+                    Image(decorative: image.pixels, scale: 1).resizable().scaledToFill()
+                        .id(ObjectIdentifier(image))
+                        .transition(.opacity)
+                } else if !resolved && !assets.isEmpty {
+                    Cinema.wash
                 } else if let backdropFallback {
                     // The title is already drawn over this background.
                     backdropFallback.missingArtwork
@@ -262,40 +296,20 @@ struct TVArtwork: View {
             }
             .frame(width: box.size.width, height: box.size.height)
             .clipped()
-            .animation(previewPath == nil ? nil : TVMotion.focus(reduced), value: loaded)
-            .task(id: request) {
-                if request.pixels > 0 { await load(request, wide: wide) }
+            .animation(TVMotion.focus(reduced), value: image.map(ObjectIdentifier.init))
+            .task(id: assets) {
+                guard pixels > 0, !resolved else { return }
+                if let hit { loaded = (assets, hit); return }
+                if previewPath != nil && size == .large {
+                    do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                }
+                let result = await cache.firstAvailable(assets, api: session.api)
+                guard !Task.isCancelled else { return }
+                loaded = (assets, result)
+                if result == nil, let path { onFailure?(path) }
             }
         }
         .accessibilityHidden(true)
-    }
-
-    private func load(_ request: StillRequest, wide: Bool) async {
-        guard let path, loaded != request else { return }
-        guard let source = request.source else { onFailure?(path); return }
-        let cache = nav.artwork.cache
-        let sources = wide ? BackdropSize.sources(source, pixels: request.pixels) : [source]
-        for url in sources {
-            guard !Task.isCancelled else { return }
-            let key = cacheKey(url, pixels: request.pixels)
-            if let hit = cache.object(forKey: key) {
-                image = hit
-                loaded = request
-                return
-            }
-            // Let a rapid pass over the task list use just the row's existing thumbnail.
-            if previewPath != nil && url == sources.first {
-                do { try await Task.sleep(for: .milliseconds(85)) } catch { return }
-            }
-            guard let data = try? await session.api.fetchAuthenticatedImage(from: url), !Task.isCancelled,
-                  let decoded = await StillImage.decode(data, maxPixels: request.pixels), !Task.isCancelled else { continue }
-            let result = UIImage(cgImage: decoded)
-            cache.setObject(result, forKey: key, cost: decoded.bytesPerRow * decoded.height)
-            image = result
-            loaded = request
-            return
-        }
-        if !Task.isCancelled && loaded?.source != source { onFailure?(path) }
     }
 }
 
@@ -337,19 +351,23 @@ struct TVCover: View {
     var film: CompanionFilm?
     @Environment(CompanionSession.self) private var session
 
+    @State private var mark: (key: String, image: UIImage)?
+
     var body: some View {
+        let source = CoverSource(film: film, path: path, poster: film?.image, session: session)
+        let logo = source.target.flatMap { target in
+            mark?.key == target.key ? mark?.image : session.filmLogos.cached(target.key)
+        }
         ZStack(alignment: .bottomLeading) {
-            TVArtwork(path: path, size: .large)
+            TVArtwork(path: path, size: .large, backdropFallback: film.map { TVListFilm(film: $0) })
             LinearGradient(colors: [.clear, .black.opacity(0.32), .black.opacity(0.93)],
                            startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 19) {
-                if let film, let logo = session.filmLogos.cached(film.logoKey(library: session.can("我的媒体库"), legacy: session.legacy)) {
-                    Image(uiImage: logo).resizable().scaledToFit()
-                        .frame(maxWidth: 465, maxHeight: 116, alignment: .leading)
-                        .accessibilityLabel(Text(title)).accessibilityAddTraits(.isHeader)
-                } else {
+                TVTitleMark(logo: logo) {
                     Text(title).font(Cinema.heading(55)).minimumScaleFactor(0.7).lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .accessibilityRepresentation { Text(title).accessibilityAddTraits(.isHeader) }
                 if let note, !note.isEmpty { Text(note).font(.system(size: 29)).lineLimit(2) }
                 if let overview, !overview.isEmpty {
                     Text(overview).font(.system(size: 26)).lineSpacing(6).lineLimit(3)
@@ -358,6 +376,13 @@ struct TVCover: View {
             }
             .padding(38).foregroundStyle(.white)
         }.frame(height: height).clipShape(.rect(cornerRadius: 32))
+        .task(id: source.target) {
+            guard let target = source.target else { return }
+            let cache = session.filmLogos
+            let image = await cache.taskLogo(target, using: session.api)
+            guard !Task.isCancelled, session.filmLogos === cache else { return }
+            mark = image.map { (target.key, $0) }
+        }
     }
 }
 
@@ -418,6 +443,7 @@ struct TVPoster: View {
                     .overlay(shape.strokeBorder(focused ? Cinema.paper : .clear, lineWidth: 8))
                     .overlay(shape.strokeBorder(focused ? Cinema.ink : Cinema.line, lineWidth: focused ? 6 : 1))
                     .shadow(color: .black.opacity(focused ? 0.26 : 0), radius: 12, y: 7)
+                    .tvCardTilt(focused: focused)
                     .scaleEffect(focused && !reduced ? 1.036 : 1)
                     .animation(TVMotion.focus(reduced), value: focused)
                 Text(film.title).font(.system(size: 29, weight: .semibold)).lineLimit(1)
@@ -483,7 +509,7 @@ struct TVFilmStrip: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 30) {
+            LazyHStack(alignment: .top, spacing: TVShelfViewport.spacing) {
                 ForEach(items) { item in
                     if resume {
                         Button {
@@ -493,20 +519,23 @@ struct TVFilmStrip: View {
                             TVFilmCard(film: item.film, caption: filmLine(item.season, item.status),
                                        progress: item.program?.progressPercent).frame(width: 392)
                         }.buttonStyle(TVButton(tile: true))
+                        .tvCardTilt(focused: focused == item.id, radius: 24)
                         .focused($focused, equals: item.id)
-                        .tvShelfItem(item.id, in: navigation)
+                        .tvShelfItem(item, in: navigation)
                         .accessibilityLabel(item.accessibilityTitle)
                         .accessibilityIdentifier("resume." + item.id)
                     } else {
                         TVPoster(item: item) { nav.push(.detail($0)) }
-                            .tvShelfItem(item.id, in: navigation)
+                            .tvShelfItem(item, in: navigation)
                             .containerRelativeFrame(.horizontal) { width, _ in
-                                fillFive ? (width - 120) / 5 : 252
+                                fillFive ? (width - 4 * TVShelfViewport.spacing) / 5 : 252
                             }
                             .accessibilityIdentifier("poster." + identifier + "." + item.id)
                     }
                 }
-            }.padding(.vertical, 10)
+            }
+            .tvShelfViewport(items.count, in: navigation)
+            .padding(.vertical, 10)
         }.scrollClipDisabled().focusSection()
         .onAppear {
             guard let returnTo else { return }

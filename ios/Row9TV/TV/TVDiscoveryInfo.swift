@@ -1,14 +1,34 @@
 import SwiftUI
 
-struct TVDiscoveryBackdrop: View {
+// Keep the preview and the background on the same selection, including on nested routes.
+struct TVDiscoveryPreview: ViewModifier {
+    let stage: CoverStage<TVListFilm>
     let item: TVListFilm?
+    let neighbours: [CoverSource]
+    let chart: Bool
+    @Environment(CompanionSession.self) private var session
+    @Environment(TVNavigation.self) private var nav
+    @Environment(\.displayScale) private var scale
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.tvCover(stage, value: item, source: item?.pageCover, neighbours: neighbours,
+                        pixels: nav.coverPixels(activity: false, scale: scale), session: session, active: phase == .active)
+            .backgroundPreferenceValue(TVSpotlightArtwork.self) { frame in
+                TVDiscoveryBackdrop(frame: frame, chart: chart).ignoresSafeArea()
+            }
+    }
+}
+
+private struct TVDiscoveryBackdrop: View {
+    let frame: TVBackdropFrame?
     let chart: Bool
 
     var body: some View {
         ZStack {
             Color(red: 0.04, green: 0.043, blue: 0.05)
-            if let path = item?.backdrop ?? item?.poster {
-                TVSpotlightBackdrop(path: path)
+            if let frame {
+                TVSpotlightBackdrop(frame: frame)
                 LinearGradient(stops: [
                     .init(color: .black.opacity(chart ? 0.55 : 0.61), location: chart ? 0.28 : 0.47),
                     .init(color: .clear, location: 0.68)
@@ -53,6 +73,7 @@ struct TVDiscoveryInfo: View {
     var body: some View {
         let film = item.film
         let synopsis = item.program?.overview?.filmText ?? film.overview?.filmText
+            ?? item.original ?? item.program?.reason?.filmText
         VStack(alignment: .leading, spacing: chart ? 23 : 19) {
             Text(film.title).font(Cinema.heading(chart ? 71 : 84))
                 .lineLimit(chart ? 2 : 1).minimumScaleFactor(0.52)
@@ -74,13 +95,18 @@ struct TVDiscoveryInfo: View {
                 }
             }
             .font(.system(size: 28, weight: .medium)).lineLimit(1).minimumScaleFactor(0.76)
-            if let synopsis = synopsis ?? item.original ?? item.program?.reason?.filmText {
-                Text(synopsis).lineLimit(chart ? 4 : 3, reservesSpace: !chart).lineSpacing(7)
-                    .font(.system(size: 30)).foregroundStyle(Cinema.ink.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .shadow(color: .black.opacity(0.9), radius: 6)
-                    .accessibilityIdentifier("discovery.overview")
+            // Keep the preview anchored across titles with and without a synopsis.
+            Group {
+                if let synopsis {
+                    Text(synopsis).accessibilityIdentifier("discovery.overview")
+                } else {
+                    Text(" ").hidden()
+                }
             }
+            .lineLimit(chart ? 4 : 3, reservesSpace: true).lineSpacing(7)
+            .font(.system(size: 30)).foregroundStyle(Cinema.ink.opacity(0.85))
+            .fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(0.9), radius: 6)
         }.frame(width: chart ? 835 : 925, alignment: .leading)
     }
 }

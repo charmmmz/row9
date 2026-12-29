@@ -60,7 +60,7 @@ struct TVLibraryFilm: View {
     }
 
     private var artwork: some View {
-        TVArtwork(path: item.poster ?? item.backdrop, posterFallback: item)
+        TVArtwork(path: item.poster ?? item.backdrop, size: list ? .thumbnail : .card, posterFallback: item)
     }
 
     private var row: some View {
@@ -96,6 +96,7 @@ struct TVLibraryFilm: View {
         return VStack(alignment: .leading, spacing: 0) {
             artwork.aspectRatio(2 / 3, contentMode: .fit).clipShape(shape)
                 .overlay(shape.strokeBorder(focused ? Color.white : Cinema.line, lineWidth: focused ? 6 : 1))
+                .tvCardTilt(focused: focused, radius: 17)
                 .scaleEffect(focused && !reduced ? 1.034 : 1)
                 .animation(TVMotion.focus(reduced), value: focused)
             Text(item.libraryTitle).font(.system(size: 28, weight: .semibold)).lineLimit(1)

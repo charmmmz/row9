@@ -83,7 +83,8 @@ struct TVActivityRow: View {
                     .font(.system(size: 34)).frame(width: 48)
                     .foregroundStyle(focused ? Cinema.paper : Cinema.quiet)
             } else {
-                TVArtwork(path: entry.poster, size: .thumbnail, initials: String(title.prefix(1)))
+                TVArtwork(path: entry.poster, size: .thumbnail, initials: String(title.prefix(1)),
+                          alternatePath: entry.backdrop)
                     .frame(width: 71, height: 106).clipShape(.rect(cornerRadius: 10))
             }
         }

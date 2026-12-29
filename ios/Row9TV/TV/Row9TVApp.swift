@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct Row9TVApp: App {
@@ -37,9 +38,11 @@ struct Row9TVApp: App {
                 if !restored {
                     CinemaLoading("正在连接")
                 } else if let api = session.apiClient {
-                    TVWorkspace(api: api).id(session.workspaceID)
+                    TVWorkspaceHost(api: api, account: session)
+                        .id(session.workspaceID)
+                        .ignoresSafeArea(.container)
                 } else {
-                    TVLogin()
+                    TVWorkspaceHost(api: nil, account: session).ignoresSafeArea(.container)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,11 +116,21 @@ struct TVRoute: Hashable {
 @MainActor @Observable
 final class TVNavigation {
     let artwork = TVArtworkCache()
+    let remoteDial = TVRemoteDial()
     var canvas: CGSize = .zero
     var layoutSamples = TVLayoutSamples()
     var tab: TVTab = .home
     var path: [TVRoute] = []
     var libraryRevision = 0
+    let focusRoutes = TVFocusRoutes()
+    let signedIn: Bool
+
+    init(signedIn: Bool = true) { self.signedIn = signedIn }
+
+    var focusPage: TVFocusPage {
+        guard signedIn else { return .login }
+        return path.last.map { .destination($0.id) } ?? .tab(tab)
+    }
 
     func push(_ screen: TVRoute.Screen) { path.append(TVRoute(screen: screen)) }
 
@@ -127,14 +140,106 @@ final class TVNavigation {
     }
 }
 
+private struct TVRoot: View {
+    let api: NastoolAPIClient?
+    let account: SessionStore
+    let nav: TVNavigation
+
+    var body: some View {
+        Group {
+            if let api { TVWorkspace(api: api, account: account, nav: nav) }
+            else { TVLogin() }
+        }
+        .environment(nav).environment(account)
+        .tint(Cinema.accent)
+    }
+}
+
+private struct TVWorkspaceHost: UIViewControllerRepresentable {
+    let api: NastoolAPIClient?
+    let account: SessionStore
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(rootView: TVRoot(api: api, account: account, nav: TVNavigation(signedIn: api != nil)))
+    }
+
+    // The account is observable. Switching workspaces replaces this controller via workspaceID.
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIHostingController<TVRoot>, UIGestureRecognizerDelegate {
+        private var swipe = TVVerticalSwipe.unrestricted
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            // Observe the start of each input, declining it so the native focus engine
+            // still owns the gesture, its animation and horizontal momentum.
+            let observer = UITapGestureRecognizer()
+            observer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            observer.allowedPressTypes = [UIPress.PressType.upArrow, .downArrow, .leftArrow, .rightArrow, .select, .menu]
+                .map { NSNumber(value: $0.rawValue) }
+            observer.delegate = self
+            view.addGestureRecognizer(observer)
+            rootView.nav.remoteDial.acceptsInput = { [weak self] in
+                guard let self else { return false }
+                return handlesRemote && view.window?.windowScene?.activationState == .foregroundActive
+            }
+            view.addGestureRecognizer(rootView.nav.remoteDial)
+        }
+
+        private var handlesRemote: Bool {
+            presentedViewController == nil && !UIAccessibility.isVoiceOverRunning
+        }
+
+        private func beginSwipe() {
+            swipe = handlesRemote ? .ready : .unrestricted
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            beginSwipe()
+            return false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
+            swipe = .unrestricted
+            rootView.nav.remoteDial.press(interrupt: true)
+            #if DEBUG && targetEnvironment(simulator)
+            if TVFixture.simulateSwipe { beginSwipe() }
+            #endif
+            return false
+        }
+
+        override func shouldUpdateFocus(in context: UIFocusUpdateContext) -> Bool {
+            let heading = context.focusHeading
+            let allowed = super.shouldUpdateFocus(in: context)
+            guard allowed, !heading.isEmpty, handlesRemote else { return allowed }
+            let nav = rootView.nav
+            if nav.remoteDial.blocksMovement,
+               !heading.isDisjoint(with: [.up, .down, .left, .right]) { return false }
+            guard swipe.allows(heading) else { return false }
+            if nav.focusRoutes.handle(heading, on: nav.focusPage) {
+                swipe.didMove(heading)
+                return false
+            }
+            return true
+        }
+
+        override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+            super.didUpdateFocus(in: context, with: coordinator)
+            swipe.didMove(context.focusHeading)
+        }
+    }
+}
+
 struct TVWorkspace: View {
-    @Environment(SessionStore.self) private var account
+    let account: SessionStore
+    let nav: TVNavigation
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Namespace private var tabCapsule
     @State private var session: CompanionSession
-    @State private var nav = TVNavigation()
     @State private var activity = TVActivityStore()
+    @State private var firstActivityCover: CoverSource?
+    @Environment(\.displayScale) private var scale
     @State private var connecting = true
     @State private var opened = Set<TVTab>()
     @FocusState private var accountFocused: Bool
@@ -143,7 +248,9 @@ struct TVWorkspace: View {
     @FocusState private var headerFocused: Bool
     @FocusState private var queueFocused: Bool
 
-    init(api: NastoolAPIClient) {
+    init(api: NastoolAPIClient, account: SessionStore, nav: TVNavigation) {
+        self.nav = nav
+        self.account = account
         _session = State(initialValue: CompanionSession(api: api))
     }
 
@@ -157,6 +264,7 @@ struct TVWorkspace: View {
     }
 
     var body: some View {
+        @Bindable var nav = nav
         NavigationStack(path: $nav.path) {
             VStack(spacing: 32) {
                 header.focusSection().focused($headerFocused).zIndex(1)
@@ -173,15 +281,16 @@ struct TVWorkspace: View {
                             ForEach(tabs.filter { $0 == nav.tab || opened.contains($0) }) { tab in
                                 Group {
                                     switch tab {
-                                    case .home: TVHome(session: session)
+                                    case .home: TVHome(session: session, headerFocused: headerFocused)
                                     case .search:
                                         TVSearch(session: session, username: account.credentials?.username ?? "",
                                                  headerFocused: headerFocused)
-                                    case .calendar: TVCalendar(session: session)
+                                    case .calendar: TVCalendar(session: session, headerFocused: headerFocused)
                                     case .library: TVLibrary(api: session.api, headerFocused: headerFocused)
                                     case .activity: TVActivity(headerFocused: headerFocused)
                                     }
                                 }
+                                .environment(\.tvFocusPage, .tab(tab))
                                 .opacity(nav.tab == tab ? 1 : 0)
                                 .disabled(nav.tab != tab)
                                 .allowsHitTesting(nav.tab == tab)
@@ -245,6 +354,7 @@ struct TVWorkspace: View {
                     }
                 }
                 .tvPage()
+                .environment(\.tvFocusPage, .destination(route.id))
             }
         }
         .onGeometryChange(for: CGSize.self) { proxy in
@@ -252,7 +362,25 @@ struct TVWorkspace: View {
             return CGSize(width: proxy.size.width + insets.leading + insets.trailing,
                           height: proxy.size.height + insets.top + insets.bottom)
         } action: { nav.canvas = $0 }
-        .environment(nav).environment(session).environment(activity)
+        .environment(session).environment(activity)
+        #if DEBUG && targetEnvironment(simulator)
+        // A simulated contact must still reach the controller when focus is outside a dial.
+        .onPlayPauseCommand(perform: TVFixture.replayDial)
+        #endif
+        .onChange(of: activity.recent.page?.revision) {
+            // Use just the first item already returned with the badge. Never fetch a feed
+            // or scan a library in anticipation of a tab visit.
+            guard firstActivityCover == nil, !opened.contains(.activity), session.activityTools else { return }
+            if session.releaseAlerts, let alert = activity.recent.page?.releases?.first {
+                firstActivityCover = TVActivityEntry.release(alert).coverSource(session: session)
+            } else if let item = activity.records.first {
+                firstActivityCover = .record(item, session: session)
+            }
+        }
+        .preloadCovers(phase == .active ? [firstActivityCover].compactMap { $0 } : [],
+                       pixels: nav.coverPixels(activity: true, scale: scale), framed: false, session: session)
+        .prefetchPosters(phase == .active ? [firstActivityCover?.poster] : [],
+                         cache: nav.artwork.cards, api: session.api)
         .onChange(of: headerFocused) { _, entered in
             guard entered, !connecting, nav.path.isEmpty else { return }
             if returningFromAccount {

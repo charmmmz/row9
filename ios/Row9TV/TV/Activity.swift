@@ -98,13 +98,16 @@ struct TVActivity: View {
     @State private var seeds = ActivityQueue(seeding: true)
     @State private var history = DownloadHistory()
     @State private var historyScope: DownloadHistory.Scope?
-    @State private var archiveArt: [String: String] = [:]
+    @State private var supplementalArt: [String: String] = [:]
+    @State private var seasonPreview: TVActivitySeasonPreview?
     @State private var files: [ReviewFile]?
     @State private var fileError: String?
     @State private var searching = false
     @State private var term = ""
     @State private var selected: TVActivityEntry.Selection?
-    @State private var marking = false
+    @State private var enteringPreview: String?
+    private enum Marking { case individual, batch }
+    @State private var marking: Marking?
     @State private var markError: String?
     @State private var undo: String?
     @State private var fetching = false
@@ -246,7 +249,7 @@ struct TVActivity: View {
                     seeds.clear()
                     history = DownloadHistory()
                     historyScope = nil
-                    archiveArt = [:]
+                    supplementalArt = [:]
                 }
             }
             .onChange(of: session.watchableActivity) {
@@ -293,19 +296,33 @@ struct TVActivity: View {
         let groups = grouped(items)
         let chosen = target != nil || selected == nil ? items.first : selected?.resolve(in: items)
         let current = chosen.flatMap { entry in groups.first { $0.contains(entry.id) } }
+        let listEntry = current?.id ?? groups.first?.id
+        let canDial = active && !headerFocused && current?.acceptsDial(
+            rowFocused: focus == current?.id, episodeFocus: episodeFocus
+        ) == true
+        let series = canDial && canReadStills ? current?.previewSeries : nil
+        let episode = current?.isSeason == true && canReadStills ? chosen.flatMap { seasonPreview?.episode(for: $0) } : nil
         let caption = chosen.map {
-            TVActivityCaption(entry: $0, linked: matchingRecord($0), season: current?.isSeason == true,
-                              archive: archive ? download : nil)
+            TVActivityCaption(entry: $0, linked: matchingRecord($0), group: current,
+                              archive: archive ? download : nil, episodeTitle: episode?.title?.filmText)
         }
-        let source = chosen.map { artwork($0) }
-        let info = caption?.archiveItem?.infoPath
+        let source = chosen.map { artwork($0, still: episode?.imagePath) }
+        let info = chosen.flatMap { artworkInfo($0) }
         let index = groups.firstIndex { $0.id == current?.id } ?? 0
-        let neighbours = [index + 1, index - 1, index + 2].compactMap { i -> CoverSource? in
+        // Batch the next few available title marks. Only two neighbouring stills are decoded.
+        let neighbours = [1, -1, 2, 3, 4, 5, 6].compactMap { offset -> CoverSource? in
+            let i = index + offset
             guard groups.indices.contains(i) else { return nil }
             return artwork(groups[i].first)
         }
         return VStack(alignment: .leading, spacing: 16) {
             toolbar
+                .onMoveCommand { direction in
+                    // With no actions in the preview, tvOS may find nothing below
+                    // the right-hand tabs. Never replay a release after leaving them.
+                    guard direction == .down, let id = toolbarDestination(listEntry) else { return }
+                    focus = id
+                }
             if let issue, !items.isEmpty {
                 Text(issue).font(.system(size: 25)).foregroundStyle(Cinema.accent)
             } else if usesRecords, feed.query == query, !word.isEmpty, let notice = feed.page?.searchNotice {
@@ -348,12 +365,22 @@ struct TVActivity: View {
                         }.frame(width: archive ? 780 : 766)
                     }
                     if let chosen, let caption, let source {
-                        TVActivityDetail(frame: cover.frame(caption, source: source),
-                                         entry: chosen, linked: caption.linked, queue: liveQueue,
-                                         mark: mark, marking: marking, open: open, group: current,
-                                         episodeFocus: $episodeFocus, solo: target != nil, archiveItem: caption.archiveItem)
-                            .id(current?.id ?? chosen.id)
-                            .focused($focus, equals: "preview")
+                        let frame = previewFrame(caption, source: source)
+                        // Keep the caption, episode strip, progress and actions on one task.
+                        // A held frame cannot accept a command for the newly focused row.
+                        let identity = frame.value.group?.id ?? frame.value.entry.id
+                        let holding = frame.value.entry.id != chosen.id
+                        ZStack {
+                            TVActivityDetail(frame: frame, queue: liveQueue, mark: mark, marking: marking != nil,
+                                             open: open, listFocus: $focus, episodeFocus: $episodeFocus, entering: $enteringPreview,
+                                             solo: target != nil)
+                                .disabled(holding)
+                                .accessibilityHidden(holding)
+                                .id(identity)
+                                .transition(.opacity)
+                        }
+                        .animation(reduced ? nil : .easeInOut(duration: 0.18), value: identity)
+                        .focused($focus, equals: "preview")
                     } else {
                         TVMessage(text: "这条任务的状态已更新，请重新选择。")
                     }
@@ -364,14 +391,43 @@ struct TVActivity: View {
         .padding(.horizontal, target == nil ? 24 : 0)
         .tvCover(cover, value: caption, source: source, neighbours: neighbours,
                  pixels: nav.coverPixels(activity: true, scale: scale), session: session,
-                 active: active && target == nil)
+                 active: active, inline: target != nil, awaitingBackdrop: info != nil && source?.path == nil)
+        .prefetchPosters(active && target == nil ? neighbours.map(\.poster) : [],
+                         cache: nav.artwork.cards, api: session.api)
         .task(id: active ? info : nil) {
             if active, let info { await loadArtwork(info) }
         }
-        .onChange(of: headerFocused) {
-            // The toolbar's search and filter buttons are directly below the main tab.
-            // Enter the selected section first so a second Down reaches its records.
-            if active, target == nil, !headerFocused { focus = "section.\(section)" }
+        .task(id: series.map(TVActivitySeasonPreview.key)) {
+            if let series { await loadSeasonPreview(series) }
+        }
+        .tvDial(active: canDial, steps: 5) { delta in
+            guard let current, let next = current.dialEntry(from: selected?.id ?? current.first.id, by: delta) else { return }
+            selected = next.selection
+            if episodeFocus != nil { episodeFocus = next.id }
+        }
+        .tvVerticalMove { direction in
+            guard active, target == nil else { return nil }
+            if direction == .down {
+                if headerFocused { return { focus = "section.\(section)" } }
+                if let id = toolbarDestination(listEntry) { return { focus = id } }
+                if focus == "search", archive, items.isEmpty, !waiting, issue == nil {
+                    if !hasMore { return { focus = "clear" } }
+                    if download != .seed { return { focus = "more" } }
+                    return { focus = seeds.more ? "next" : "previous" }
+                }
+            } else if let first = groups.first, focus == first.id {
+                return { focus = archive ? (searching ? "search" : download.focusID) : "section.\(section)" }
+            }
+            return nil
+        }
+        .tvHorizontalMove { direction in
+            guard active, target == nil, direction == .right, let current, let chosen,
+                  focus == current.id else { return nil }
+            // Enter the chosen episode or primary action, independent of the row's height.
+            switch chosen {
+            case .record, .release: return { enterPreview(current, entry: chosen) }
+            default: return nil
+            }
         }
         .onChange(of: focus) { previous, next in
             guard active, let next, let group = groups.first(where: { $0.id == next }) else { return }
@@ -396,25 +452,62 @@ struct TVActivity: View {
         }
     }
 
-    private func artwork(_ entry: TVActivityEntry) -> CoverSource {
-        let source = entry.coverSource(session: session)
-        guard archive, let path = TVArchiveItem(entry, view: download)?.infoPath, let still = archiveArt[path] else {
-            return source
+    private func toolbarDestination(_ listEntry: String?) -> String? {
+        guard active, target == nil, let focus, focus.hasPrefix("section.") || focus.hasPrefix("archive.") else {
+            return nil
         }
-        return CoverSource(path: still, poster: source.poster, target: source.target)
+        return searching ? "search" : listEntry
     }
 
-    // Submissions often have only a poster. Look up a still only for a settled selection
+    private func artworkInfo(_ entry: TVActivityEntry) -> String? {
+        guard !session.legacy, TVFactRequest.canRead(session.permissions) else { return nil }
+        if archive { return TVArchiveItem(entry, view: download)?.infoPath }
+        guard entry.backdrop == nil, let target = entry.coverSource(session: session).target,
+              !target.mid.isEmpty, target.kind == "MOV" || target.kind == "TV" else { return nil }
+        return "films/\(target.kind)/\(target.mid)/info"
+    }
+
+    private var canReadStills: Bool { !session.legacy && session.can("我的媒体库") }
+
+    private func loadSeasonPreview(_ film: CompanionFilm) async {
+        guard canReadStills, seasonPreview?.key != TVActivitySeasonPreview.key(film) else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let library = try await session.api.holdings(film, season: film.seasonNumber, metadata: true)
+            guard !Task.isCancelled, canReadStills else { return }
+            seasonPreview = TVActivitySeasonPreview(film: film, library: library)
+        } catch {
+            // The task remains usable with the original series artwork.
+        }
+    }
+
+    private func previewFrame(_ caption: TVActivityCaption, source: CoverSource) -> CoverFrame<TVActivityCaption> {
+        let frame = cover.frame(caption, source: source)
+        guard let group = caption.group, group.isSeason, group.contains(frame.value.entry.id) else { return frame }
+        // Keep the strip interactive within the same season while the next still loads.
+        return CoverFrame(source: frame.source, value: caption, still: frame.still, logo: frame.logo, settled: frame.settled)
+    }
+
+    private func artwork(_ entry: TVActivityEntry, still: String? = nil) -> CoverSource {
+        let source = entry.coverSource(session: session)
+        let backdrop = source.path ?? artworkInfo(entry).flatMap { supplementalArt[$0] }
+        if let still {
+            return CoverSource(path: still, poster: source.poster, target: source.target, alternate: backdrop)
+        }
+        guard source.path == nil, let backdrop else { return source }
+        return CoverSource(path: backdrop, poster: source.poster, target: source.target)
+    }
+
+    // Older activity records and submissions may have only a poster. Look up a still for a settled selection
     // with a confirmed catalog ID, without inspecting files or matching on the release name.
     private func loadArtwork(_ info: String) async {
         struct Metadata: Decodable { let backdrop: String? }
-        guard archiveArt[info] == nil, session.sharedDownloads, !session.legacy,
-              TVFactRequest.canRead(session.permissions) else { return }
+        guard supplementalArt[info] == nil else { return }
         do {
             try await Task.sleep(for: .milliseconds(330))
             let value: Metadata = try await session.api.companion(info)
-            if !Task.isCancelled, session.sharedDownloads, let still = value.backdrop?.filmText {
-                archiveArt[info] = still
+            if !Task.isCancelled, let still = value.backdrop?.filmText {
+                supplementalArt[info] = still
             }
         } catch {
             // Keep the poster fallback.
@@ -509,13 +602,13 @@ struct TVActivity: View {
     }
 
     private func mark(_ entry: TVActivityEntry? = nil) {
-        guard !marking else { return }
+        guard marking == nil else { return }
         let source = feed
         let filter = query
-        marking = true
+        marking = entry == nil ? .batch : .individual
         markError = nil
         Task {
-            defer { marking = false }
+            defer { marking = nil }
             do {
                 switch entry {
                 case .record(let item):
@@ -616,7 +709,9 @@ private extension TVActivity {
             } label: { Label(filter.title, systemImage: "line.3.horizontal.decrease") }
             .buttonStyle(TVActivityTool())
             .accessibilityIdentifier("activity.filter")
-            if undo != nil || (session.unread > 0 && feed.page != nil) {
+            // The unread badge can reach zero one render before the undo token arrives.
+            // Do not unmount the focused button in between.
+            if undo != nil || marking == .batch || (session.unread > 0 && feed.page != nil) {
                 Button(undo == nil ? "全部已读" : "撤销已读", systemImage: undo == nil ? "checkmark.circle" : "arrow.uturn.backward") {
                     mark()
                 }.buttonStyle(TVActivityTool())
@@ -630,11 +725,6 @@ private extension TVActivity {
                     term = ""
                     searching = false
                     download = view
-                }
-                .onMoveCommand { direction in
-                    if direction == .down {
-                        focus = searching ? "search" : rows.first?.id ?? focus
-                    }
                 }
             }
             if !archive && (!queue.entries.isEmpty || !sorting.state.isEmpty || sorting.orderTitle != nil) {
@@ -698,12 +788,6 @@ private extension TVActivity {
                 TextField(archiveSearch, text: $term)
                     .font(.system(size: 27)).frame(width: 340)
                     .focused($focus, equals: "search").accessibilityIdentifier("activity.term")
-                    .onMoveCommand { direction in
-                        guard direction == .down, count == 0, !waiting, issue == nil else { return }
-                        if !hasMore { focus = "clear" }
-                        else if download != .seed { focus = "more" }
-                        else { focus = seeds.more ? "next" : "previous" }
-                    }
             }
             if !waiting && issue == nil {
                 Text(filmLine(archiveSummary, word.isEmpty ? nil : "匹配 \(count) 条"))
@@ -738,6 +822,15 @@ private extension TVActivity {
         }
     }
 
+    func enterPreview(_ group: TVActivityGroup, entry: TVActivityEntry) {
+        if group.isSeason, let shown = cover.shown, group.contains(shown.value.entry.id) {
+            episodeFocus = entry.id
+        } else {
+            cover.releasePrevious(for: artwork(entry))
+            enteringPreview = entry.id
+        }
+    }
+
     func list(_ groups: [TVActivityGroup], chosen: TVActivityEntry?) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 11) {
@@ -758,17 +851,20 @@ private extension TVActivity {
                             } else {
                                 TVActivityRow(group: group, selected: current != nil, focused: focus == group.id,
                                               compactTransfer: section == .downloads) {
-                                    if group.isSeason { episodeFocus = current?.id ?? group.first.id }
+                                    if group.isSeason { enterPreview(group, entry: current ?? group.first) }
                                     else { open(group.first) }
                                 }
                             }
                         }
                         .focused($focus, equals: group.id)
+                        .tvAlignRow(when: focus == group.id)
                         .onMoveCommand { direction in
-                            if direction == .up, index == 0 {
-                                focus = archive ? (searching ? "search" : download.focusID) : "section.\(section)"
+                            // During a slow cover swap the preview can still be disabled,
+                            // leaving UIKit without a candidate for a directional update.
+                            if direction == .right, focus == group.id, let current,
+                               cover.releasePrevious(for: artwork(current)) {
+                                enteringPreview = current.id
                             }
-                            if direction == .right, group.isSeason { episodeFocus = current?.id ?? group.first.id }
                         }
                         .accessibilityIdentifier("activity." + group.id)
                     }

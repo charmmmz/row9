@@ -112,10 +112,11 @@ final class RemoteTests: XCTestCase {
 
     private func checkLibraryRow(_ id: String) {
         check(id)
-        let row = app.buttons[id].frame
         let title = app.staticTexts["library.preview.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons[id].label.contains(title.label))
+        // Focus can precede the end of a page jump. Compare row and viewport at the same point.
+        let row = app.buttons[id].frame
         XCTAssertLessThan(row.maxX, title.frame.minX)
         XCTAssertEqual(row.height, 138, accuracy: 2)
         let viewport = app.scrollViews.matching(identifier: "films.scroll").containing(.button, identifier: id).firstMatch.frame
@@ -133,9 +134,12 @@ final class RemoteTests: XCTestCase {
         press(.select)
         let choice = app.cells.containing(.any, identifier: title).firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 4), "Missing \(title) \(app.debugDescription)")
+        // The menu can be visible before focus enters it. Don't press past its first option.
+        let current = app.cells.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 3), app.debugDescription)
         for _ in 0..<6 {
             if choice.hasFocus { break }
-            press(.down)
+            press(choice.frame.midY > current.frame.midY ? .down : .up)
         }
         XCTAssertTrue(choice.hasFocus)
         press(.select)
@@ -687,6 +691,180 @@ final class RemoteTests: XCTestCase {
         check("poster.saved.MOV:906")
     }
 
+    private func openLongShelves(resume: Bool = false) {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_CHARTS"] = "1"
+        app.launchEnvironment["ROW9_TV_LONG_SHELVES"] = resume ? "resume" : "full"
+        start()
+        press(.down, .down)
+        check("poster.picks.TV:902")
+    }
+
+    func testHomeScrolledRowsKeepScreenColumn() {
+        openLongShelves()
+        for _ in 0..<5 { press(.right) }
+        check("poster.picks.MOV:907")
+        let row = app.buttons["poster.picks.MOV:907"].frame.midY
+        press(.right, .right, .right)
+        check("poster.picks.MOV:910")
+        XCTAssertEqual(app.buttons["poster.picks.MOV:910"].frame.midY, row, accuracy: 14)
+        press(.right)
+        check("poster.picks.MOV:910")
+        press(.down)
+        check("poster.recent.MOV:906")
+        press(.right, .right, .right, .right)
+        check("poster.recent.MOV:910")
+        press(.down)
+        check("poster.trending.MOV:906")
+        press(.up)
+        check("poster.recent.MOV:910")
+        press(.left, .left, .left, .down)
+        check("poster.trending.MOV:903")
+        press(.up)
+        check("poster.recent.MOV:907")
+    }
+
+    func testHomeReturnThroughShortResumeRow() {
+        openLongShelves(resume: true)
+        for _ in 0..<6 { press(.right) }
+        check("poster.picks.MOV:908")
+        press(.down)
+        check("resume.MOV:926")
+        press(.down, .down, .down)
+        check("poster.high_rated.MOV:906")
+        press(.up, .up, .up, .up)
+        check("poster.picks.MOV:908")
+        press(.left, .down, .up)
+        check("poster.picks.MOV:907")
+    }
+
+    func testHomeUpFromSingleResumeKeepsSpotlightInPlace() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_CHARTS"] = "1"
+        app.launchEnvironment["ROW9_TV_LONG_SHELVES"] = "single"
+        start()
+        press(.down, .down, .right, .right, .right)
+        check("poster.picks.MOV:905")
+        let poster = app.buttons["poster.picks.MOV:905"]
+        let restingY = poster.frame.midY
+        press(.down)
+        check("resume.MOV:925")
+        XCTAssertTrue(app.buttons["home.featured"].label.contains("日落公路"))
+        press(.up)
+        check("poster.picks.MOV:905")
+        // A reversal must take precedence over the ongoing upward animation.
+        press(.down)
+        check("resume.MOV:925")
+        press(.up)
+        check("poster.picks.MOV:905")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(poster.frame.midY - restingY) < 12
+        }, object: nil)
+        wait(for: [settled], timeout: 3)
+        XCTAssertGreaterThan(app.buttons["home.featured"].frame.minY, app.buttons["tab.发现"].frame.maxY)
+        press(.right)
+        check("poster.picks.MOV:906")
+        XCTAssertEqual(app.buttons["poster.picks.MOV:906"].frame.midY, restingY, accuracy: 12)
+    }
+
+    func testHomeRowAlignmentAndButtonReentry() {
+        openLongShelves(resume: true)
+        let center = app.scrollViews["films.scroll"].frame.midY
+        func resumePosition() -> CGFloat {
+            check("resume.MOV:926")
+            let card = app.buttons["resume.MOV:926"]
+            let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(card.frame.midY - center) < 12
+            }, object: nil)
+            wait(for: [aligned], timeout: 3)
+            return card.frame.midY
+        }
+
+        press(.right, .right, .right)
+        check("poster.picks.MOV:905")
+        press(.down)
+        let fromTop = resumePosition()
+        press(.down)
+        check("poster.recent.MOV:905")
+        press(.up)
+        XCTAssertEqual(resumePosition(), fromTop, accuracy: 4)
+        press(.up)
+        check("poster.picks.MOV:905")
+
+        // Physical buttons must follow the same stops as a touch, even when tvOS
+        // remembers a different poster directly below the active tab.
+        XCUIRemote.shared.press(.right, forDuration: 1.4)
+        check("poster.picks.MOV:910")
+        press(.down, .up)
+        check("poster.picks.MOV:910")
+        press(.up)
+        check("home.featured")
+        press(.up)
+        check("tab.发现")
+        press(.down)
+        check("home.featured")
+        press(.down)
+        check("poster.picks.MOV:910")
+    }
+
+    func testHomeOneRowPerSwipe() {
+        app.launchEnvironment["ROW9_TV_SWIPE"] = "1"
+        openLongShelves(resume: true)
+        XCUIRemote.shared.press(.right, forDuration: 1.6)
+        check("poster.picks.MOV:910")
+        XCUIRemote.shared.press(.down, forDuration: 1.6)
+        check("resume.MOV:926")
+        XCUIRemote.shared.press(.up, forDuration: 1.6)
+        check("poster.picks.MOV:910")
+        press(.down, .down)
+        check("poster.recent.MOV:906")
+        press(.up, .up)
+        check("poster.picks.MOV:910")
+        XCUIRemote.shared.press(.up, forDuration: 1.2)
+        check("home.featured")
+        press(.up)
+        check("tab.发现")
+        XCUIRemote.shared.press(.down, forDuration: 1.2)
+        check("home.featured")
+        XCUIRemote.shared.press(.down, forDuration: 1.2)
+        check("poster.picks.MOV:910")
+    }
+
+    func testHomeReleasingHeldDirectionDoesNotRewind() {
+        openLongShelves()
+        XCUIRemote.shared.press(.right, forDuration: 1.6)
+        check("poster.picks.MOV:910")
+        XCUIRemote.shared.press(.down, forDuration: 1.6)
+        check("poster.high_rated.MOV:906")
+        XCUIRemote.shared.press(.up, forDuration: 1.6)
+        check("tab.发现")
+    }
+
+    func testSettingsKeepsHeldDirectionRepeating() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        openLayouts(from: "发现")
+        XCUIRemote.shared.press(.down, forDuration: 1.6)
+        check("account.back")
+    }
+
+    func testSettingsSwipeStopsAtOneChoiceAndAvoidsSignOut() {
+        app.launchEnvironment["ROW9_TV_SWIPE"] = "1"
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        openLayouts(from: "发现")
+        XCUIRemote.shared.press(.down, forDuration: 1.3)
+        check("layout.custom")
+        press(.down, .down, .down)
+        check("account.back")
+        press(.right)
+        check("logout")
+        press(.up)
+        check("layout.library")
+        press(.down)
+        check("account.back")
+    }
+
     func testHomeShortShelf() {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         app.launchEnvironment["ROW9_TV_EXTRA_SHELF"] = "1"
@@ -757,6 +935,27 @@ final class RemoteTests: XCTestCase {
         check("library.MOV:908")
         XCTAssertEqual(app.staticTexts["library.preview.title"].label, "无海报电影 908")
         capture("missing-posters")
+    }
+
+    func testLibraryShortRowRestoresOriginalColumn() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_LONG_LIST"] = "1"
+        app.launchEnvironment["ROW9_TV_SWIPE"] = "1"
+        start(readOnly: true)
+        press(.down, .down)
+        check("library.MOV:901")
+        for _ in 0..<6 { press(.right) }
+        check("library.MOV:907")
+        XCUIRemote.shared.press(.down, forDuration: 1.3)
+        check("library.MOV:914")
+        press(.down, .down)
+        check("library.MOV:922")
+        press(.up)
+        check("library.MOV:921")
+        press(.left, .down, .up)
+        check("library.MOV:920")
+        press(.up)
+        check("library.MOV:913")
     }
 
     func testLongListNavigation() {
@@ -830,8 +1029,14 @@ final class RemoteTests: XCTestCase {
         check("detail.player")
         press(.menu)
         check("resume.MOV:903")
+        let center = app.buttons["resume.MOV:903"].frame.midX
         press(.down)
-        check("poster.recent.TV:902")
+        // The second wide resume card is over the third narrow poster.
+        check("poster.recent.MOV:903")
+        XCTAssertLessThan(abs(center - app.buttons["poster.recent.MOV:903"].frame.midX),
+                          abs(center - app.buttons["poster.recent.TV:902"].frame.midX))
+        press(.up)
+        check("resume.MOV:903")
     }
 
     func testResumeProgressAndPosterFocus() {
@@ -1321,6 +1526,10 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(app.buttons["activity.mark"].label, "标记本集未读")
         press(.down)
         check("activity.film")
+        press(.up)
+        check("activity.episode.a:201")
+        press(.down)
+        check("activity.film")
         press(.right)
         check("activity.timeline")
         press(.select)
@@ -1392,6 +1601,28 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["activity.a:903"].exists)
     }
 
+    func testEnterActivityActionsWhileStillIsLoading() {
+        app.launchEnvironment["ROW9_TV_SLOW_ARTWORK"] = "1"
+        openInbox()
+        press(.down, .down)
+        check("activity.r:MOV:905:0")
+        press(.down, .right)
+        check("activity.film")
+        XCTAssertEqual(app.staticTexts["activity.preview.title"].label, "春日环线")
+        press(.select)
+        check("detail.player")
+    }
+
+    func testMovieTitleArrivingAfterFirstSecondKeepsFocus() {
+        app.launchEnvironment["ROW9_TV_SLOW_ARTWORK"] = "1"
+        app.launchEnvironment["ROW9_TV_TITLE"] = "local"
+        openFeatured()
+        let title = app.descendants(matching: .any)["detail.title.logo"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "春日环线")
+        check("detail.player")
+    }
+
     func testActivitySections() {
         openInbox()
         capture("activity-recent")
@@ -1411,6 +1642,10 @@ final class RemoteTests: XCTestCase {
         press(.down)
         check("activity.a:12")
         XCTAssertTrue(app.buttons["activity.mark"].label.contains("标为已读"))
+        press(.right)
+        check("activity.film")
+        press(.left)
+        check("activity.a:12")
         capture("activity-ready")
         press(.down)
         check("activity.a:88")
@@ -1704,6 +1939,207 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["activity.h:history"].waitForExistence(timeout: 4))
         XCTAssertFalse(first.exists)
         XCTAssertTrue(app.buttons["activity.archive.open"].exists)
+    }
+
+    private func dial(_ steps: String, divisions: Int) {
+        app.launchEnvironment["ROW9_TV_DIAL"] = "1"
+        app.launchEnvironment["ROW9_TV_TURNS"] = steps
+        app.launchEnvironment["ROW9_TV_DIVISIONS"] = String(divisions)
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+    }
+
+    func testRemoteEpisodeTurnPreviewsBeforeSelection() {
+        dial("3,-1", divisions: 12)
+        openSeriesEpisodes(stills: true)
+        press(.playPause)
+        check("episode.4")
+        XCTAssertTrue(app.buttons["episode.3"].isSelected)
+        XCTAssertFalse(app.buttons["episode.4"].isSelected)
+        XCTAssertEqual(app.staticTexts["episode.preview.overview"].label, "第 4 集的来信。")
+        capture("remote-episode")
+        press(.select)
+        XCTAssertTrue(app.buttons["episode.4"].isSelected)
+        press(.playPause)
+        check("episode.3")
+        XCTAssertTrue(app.buttons["episode.4"].isSelected)
+    }
+
+    func testRemoteEpisodeGridEnd() {
+        dial("12,-12", divisions: 12)
+        openSeriesEpisodes(stills: false)
+        press(.playPause)
+        check("episode.8")
+        XCTAssertTrue(app.buttons["episode.3"].isSelected)
+        press(.playPause)
+        check("episode.1")
+    }
+
+    func testRemoteTurnRespectsMissingEpisodeFilter() {
+        dial("1,-1", divisions: 12)
+        app.launchEnvironment["ROW9_TV_LONG_SEASON"] = "1"
+        start()
+        press(.right, .right, .select)
+        XCTAssertTrue(app.buttons["event.TV:902"].waitForExistence(timeout: 4))
+        press(.down, .down, .select)
+        check("detail.player")
+        press(.down, .down)
+        for _ in 0..<2 where !app.buttons["episode.missing"].hasFocus { press(.right) }
+        check("episode.missing")
+        press(.select, .down)
+        if app.buttons["episode.20"].hasFocus { press(.left) }
+        check("episode.17")
+        press(.playPause)
+        check("episode.20")
+        XCTAssertFalse(app.buttons["episode.18"].exists)
+        XCTAssertTrue(app.staticTexts["S02E03"].exists)
+        press(.playPause)
+        check("episode.17")
+        XCTAssertTrue(app.staticTexts["S02E03"].exists)
+    }
+
+    func testRemoteFilmTaskDial() {
+        dial("1,-1", divisions: 5)
+        app.launchEnvironment["ROW9_TV_SEASON_FEED"] = "1"
+        openEpisodeTasks()
+        press(.down)
+        check("task.203")
+        press(.playPause)
+        let preview = app.staticTexts["task.preview.episode"]
+        XCTAssertTrue(preview.wait(for: \.label, toEqual: "预览 · S02E09", timeout: 3), app.debugDescription)
+        check("task.203")
+        press(.select)
+        check("task.episode.a:209")
+        press(.playPause)
+        check("task.episode.a:203")
+    }
+
+    func testRemoteActivityDialSkipsGaps() {
+        dial("-1,1", divisions: 5)
+        openSeasonActivity()
+        press(.playPause)
+        let first = app.buttons["activity.episode.a:201"]
+        XCTAssertTrue(first.wait(for: \.isSelected, toEqual: true, timeout: 3), app.debugDescription)
+        check("activity.a:203")
+        XCTAssertEqual(app.buttons["activity.episode.a:203"].value as? String, "未读")
+        capture("remote-activity")
+        press(.playPause)
+        XCTAssertTrue(app.buttons["activity.episode.a:203"].wait(for: \.isSelected, toEqual: true, timeout: 3))
+    }
+
+    func testRemoteLibraryTurn() {
+        dial("1,-1,7", divisions: 7)
+        app.launchEnvironment["ROW9_TV_LONG_LIST"] = "1"
+        start(readOnly: true)
+        press(.down, .down)
+        check("library.MOV:901")
+        for id in ["902", "901", "908"] {
+            press(.playPause)
+            check("library." + (id == "902" ? "TV:" : "MOV:") + id)
+        }
+        capture("remote-library")
+        press(.up)
+        check("library.MOV:901")
+    }
+
+    func testRemoteLibraryYearPages() {
+        dial("-10,10", divisions: 10)
+        app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "dial"
+        start()
+        press(.right, .right, .right, .select, .down)
+        check("library.kind.all")
+        press(.right, .right, .right, .select)
+        XCTAssertTrue(app.descendants(matching: .any)["上映年份"].firstMatch.waitForExistence(timeout: 3))
+        press(.down, .select)
+        checkLibraryMenu("sort", "上映年份")
+        press(.down)
+        check("library.MOV:901")
+        press(.playPause)
+        check("library.MOV:911")
+        XCTAssertTrue(app.buttons["library.MOV:911"].label.contains("2016"))
+        capture("remote-year")
+        press(.playPause)
+        check("library.MOV:901")
+        XCTAssertTrue(app.buttons["library.MOV:901"].label.contains("2026"))
+    }
+
+    func testRemoteLibraryPageInList() {
+        dial("7,-7", divisions: 7)
+        app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "dial"
+        start()
+        press(.right, .right, .right, .select)
+        switchLayout("library", from: "片库", to: "列表")
+        press(.down, .down)
+        checkLibraryRow("library.MOV:901")
+        press(.playPause)
+        checkLibraryRow("library.MOV:908")
+        press(.playPause)
+        checkLibraryRow("library.MOV:901")
+    }
+
+    func testRemoteCardTiltsAndSettles() {
+        dial("0,0", divisions: 7)
+        openLongShelves()
+        let item = app.buttons["poster.picks.TV:902"]
+        func brightness() throws -> Double {
+            let raw = try XCTUnwrap(item.screenshot().image.cgImage)
+            let input = CIImage(cgImage: raw)
+            let mean = input.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: input.extent)])
+            var pixel = [UInt8](repeating: 0, count: 4)
+            CIContext().render(mean, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                               format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            return Double(pixel.prefix(3).map(Int.init).reduce(0, +)) / 3
+        }
+        do {
+            let flat = try brightness()
+            press(.playPause)
+            check("poster.picks.TV:902")
+            let raised = try brightness()
+            capture("remote-tilt")
+            press(.playPause)
+            check("poster.picks.TV:902")
+            let settled = try brightness()
+            XCTAssertGreaterThan(raised, flat + 1)
+            XCTAssertEqual(flat, settled, accuracy: 1.5)
+        } catch { XCTFail(String(describing: error)) }
+    }
+
+    func testCalendarDialKeepsTheDateInFocus() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_DIAL"] = "1"
+        start()
+        press(.right, .right, .select)
+        let today = "day.2026-12-26"
+        let tomorrow = "day.2026-12-27"
+        XCTAssertTrue(app.buttons[today].waitForExistence(timeout: 5))
+        press(.down)
+        check(today)
+        press(.playPause)
+        check(tomorrow)
+        XCTAssertTrue(app.buttons[tomorrow].isSelected)
+        XCTAssertTrue(app.buttons["event.MOV:903"].waitForExistence(timeout: 4))
+        press(.playPause)
+        check(today)
+        press(.playPause)
+        check("day.2027-01-02")
+        XCTAssertTrue(app.buttons["day.2027-01-02"].isSelected)
+        capture("calendar-dial-new-year")
+        press(.playPause)
+        check(today)
+        press(.down)
+        check("event.TV:902")
+        // A turn while browsing the list must have no effect on the selected day.
+        press(.playPause)
+        XCTAssertFalse(app.buttons["day.2027-01-02"].waitForExistence(timeout: 2))
+        check("event.TV:902")
+        XCTAssertTrue(app.buttons[today].isSelected)
+        press(.up)
+        check(today)
+        press(.playPause)
+        check(tomorrow)
+        press(.left)
+        check(today)
+        press(.menu)
+        check("tab.日历")
     }
 
     func testCalendarUpcomingAndReturn() {
@@ -2817,6 +3253,13 @@ final class RemoteTests: XCTestCase {
         check("episode.8")
         XCTAssertTrue(eighth.label.contains("始发站"))
         XCTAssertTrue(app.buttons["episode.3"].isSelected)
+        press(.up, .right, .right, .right)
+        check("episode.4")
+        press(.down)
+        check("episode.8")
+        press(.up)
+        check("episode.4")
+        XCTAssertTrue(app.buttons["episode.3"].isSelected)
     }
 
     func testLongSeasonKeepsSelectionAcrossGapsAndShortcuts() {
@@ -3441,7 +3884,12 @@ final class RemoteTests: XCTestCase {
 
     func testResourceComparison() {
         openResources()
-        press(.left, .select, .down, .select)
+        press(.left, .select)
+        let second = app.cells.containing(NSPredicate(format: "label BEGINSWITH %@", "版本 2")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 3), app.debugDescription)
+        press(.down)
+        XCTAssertTrue(second.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
+        press(.select)
         XCTAssertTrue(app.staticTexts["Spring.Line.1080p.mkv"].waitForExistence(timeout: 3), app.debugDescription)
         press(.right)
         check("resource.4")

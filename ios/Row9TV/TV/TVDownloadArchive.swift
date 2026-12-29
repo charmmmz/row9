@@ -146,7 +146,7 @@ struct TVArchiveRow: View {
         let note = filmLine(item.time, item.shared ? "共享" : nil)
         return HStack(spacing: 22) {
             TVArtwork(path: item.job.task.imagePath?.filmText ?? item.job.info?.backdrop,
-                      size: .thumbnail, initials: String(item.title.prefix(1)))
+                      size: .thumbnail, initials: String(item.title.prefix(1)), alternatePath: item.job.info?.backdrop)
                 .frame(width: 65, height: 97).clipShape(.rect(cornerRadius: 10))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 11) {
@@ -195,12 +195,7 @@ struct TVArchiveCaption: View {
                         .foregroundStyle(Cinema.quiet)
                 }
             }.font(.system(size: 29, weight: .medium)).lineLimit(2)
-            Text(item.title).font(Cinema.heading(68)).lineLimit(2).minimumScaleFactor(0.6)
-                .foregroundStyle(logo == nil ? Cinema.ink : .clear)
-                .overlay(alignment: .leading) {
-                    if let logo { Image(uiImage: logo).resizable().scaledToFit().accessibilityHidden(true) }
-                }
-                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("activity.preview.title")
+            TVActivityTitle(title: item.title, logo: logo, size: 68)
             if note?.filmText != nil || !formats.isEmpty {
                 HStack(spacing: 22) {
                     if let note = note?.filmText { Text(note) }

@@ -79,7 +79,11 @@ final class TVAgenda {
     }
 
     func week(_ offset: Int) {
-        if let day = BroadcastDay.calendar.date(byAdding: .day, value: offset * 7, to: selected) { selected = day }
+        advance(by: offset * 7)
+    }
+
+    func advance(by days: Int) {
+        if let day = BroadcastDay.calendar.date(byAdding: .day, value: days, to: selected) { selected = day }
     }
 
     func apply(_ result: CalendarMonth) throws {
@@ -122,6 +126,13 @@ struct TVCalendarDays {
 
     func count(on day: Date) -> Int { days[day]?.count ?? 0 }
 
+    func adjacentPreviews(to day: Date) -> [CalendarEntry] {
+        [1, -1].compactMap { offset in
+            guard let date = BroadcastDay.calendar.date(byAdding: .day, value: offset, to: day) else { return nil }
+            return days[date]?.first
+        }
+    }
+
     func next(after day: Date) -> Date? { entries.first { $0.date > day }?.date }
 
     func rows(on day: Date) -> [CalendarEntry] {
@@ -132,19 +143,21 @@ struct TVCalendarDays {
 }
 
 struct TVCalendar: View {
+    let headerFocused: Bool
     @State private var agenda: TVAgenda
     @State private var reload = 0
     @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
 
-    init(session: CompanionSession) {
+    init(session: CompanionSession, headerFocused: Bool) {
+        self.headerFocused = headerFocused
         _agenda = State(initialValue: TVAgenda(session: session))
     }
 
     private var active: Bool { phase == .active && nav.tab == .calendar && nav.path.isEmpty }
 
     var body: some View {
-        TVCalendarWeek(agenda: agenda, days: TVCalendarDays(agenda.entries), active: active) {
+        TVCalendarWeek(agenda: agenda, days: TVCalendarDays(agenda.entries), active: active, headerFocused: headerFocused) {
             if !agenda.loading { reload += 1 }
         }
         .task(id: active ? reload : nil) {
@@ -159,6 +172,14 @@ struct TVCalendar: View {
     }
 }
 
+// Keep the seven focus targets alive when a turn crosses Sunday or a year boundary.
+private extension Date {
+    var weekColumn: Int {
+        let calendar = BroadcastDay.calendar
+        return (calendar.component(.weekday, from: self) - calendar.firstWeekday + 7) % 7
+    }
+}
+
 private struct TVCalendarWeek: View {
     private enum EmptyAction { case retry, next, reset }
     private struct ListSelection: Hashable {
@@ -170,9 +191,13 @@ private struct TVCalendarWeek: View {
     let agenda: TVAgenda
     let days: TVCalendarDays
     let active: Bool
+    let headerFocused: Bool
     let refresh: () -> Void
     @Environment(TVNavigation.self) private var nav
-    @FocusState private var dayFocus: Date?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @FocusState private var inControls: Bool
+    @FocusState private var inWeek: Bool
+    @FocusState private var dayFocus: Int?
     @FocusState private var kindFocus: String?
     @FocusState private var eventFocus: CalendarEntry.ID?
     @FocusState private var actionFocus: EmptyAction?
@@ -193,31 +218,23 @@ private struct TVCalendarWeek: View {
         let dates = BroadcastDay.days(around: agenda.selected, month: false)
         let rows = days.rows(on: agenda.selected)
         let preview = rows.first { $0.id == lastEvent } ?? rows.first
-        let source = preview.map { CoverSource(path: $0.film.art, poster: $0.film.image) }
+        let source = preview.map { TVListFilm(film: $0.film).pageCover }
         let index = rows.firstIndex { $0.id == preview?.id } ?? 0
-        let neighbours = [index + 1, index - 1, index + 2].compactMap { i -> CoverSource? in
-            guard rows.indices.contains(i) else { return nil }
-            return CoverSource(path: rows[i].film.art, poster: rows[i].film.image)
+        let nearbyDays = dayFocus == nil ? [] : days.adjacentPreviews(to: agenda.selected)
+        let nearbyEvents = [index + 1, index - 1, index + 2].compactMap { i in
+            rows.indices.contains(i) ? rows[i] : nil
         }
+        let neighbours = (nearbyDays + nearbyEvents).map { TVListFilm(film: $0.film).pageCover }
         VStack(alignment: .leading, spacing: 0) {
-            controls(dates: dates, showNote: preview != nil)
+            controls(dates: dates, showNote: preview != nil).focused($inControls)
             HStack(spacing: 17) {
                 changeWeek(-1)
-                ForEach(dates, id: \.self) { day in
+                ForEach(dates, id: \.weekColumn) { day in
                     dayButton(day)
-                        .onMoveCommand { direction in
-                            if direction == .down {
-                                if let preview { eventFocus = preview.id }
-                                else if agenda.note != nil { actionFocus = .retry }
-                                else if days.next(after: day) != nil { actionFocus = .next }
-                                else if filtered { actionFocus = .reset }
-                            }
-                            if direction == .up { kindFocus = agenda.filters.kind }
-                        }
                 }
                 changeWeek(1)
             }
-            .padding(.top, 24).focusSection()
+            .padding(.top, 24).focusSection().focused($inWeek)
             if let preview, let source {
                 let frame = cover.frame(preview, source: source)
                 HStack(alignment: .bottom, spacing: 66) {
@@ -234,15 +251,36 @@ private struct TVCalendarWeek: View {
         .padding(.horizontal, 24)
         .tvCover(cover, value: preview, source: source, neighbours: neighbours,
                  pixels: nav.coverPixels(activity: false, scale: scale), session: agenda.session, active: active)
-        .onChange(of: dayFocus) { previous, day in
-            guard active, let day else { return }
+        .tvVerticalMove { direction in
+            guard active, !nav.remoteDial.blocksMovement else { return nil }
+            if direction == .down {
+                if headerFocused || inControls { return { dayFocus = agenda.selected.weekColumn } }
+                guard inWeek else { return nil }
+                if let preview { return { eventFocus = preview.id } }
+                if agenda.note != nil { return { actionFocus = .retry } }
+                if days.next(after: agenda.selected) != nil { return { actionFocus = .next } }
+                if filtered { return { actionFocus = .reset } }
+            } else {
+                if inWeek { return { kindFocus = agenda.filters.kind } }
+                if actionFocus != nil || (eventFocus != nil && eventFocus == rows.first?.id) {
+                    return { dayFocus = agenda.selected.weekColumn }
+                }
+            }
+            return nil
+        }
+        .tvDial(active: active && dayFocus != nil && !voiceOver, steps: 7) { agenda.advance(by: $0) }
+        .onChange(of: dayFocus) { previous, column in
+            guard active, let column, dates.indices.contains(column) else { return }
             // Align entry from the header or controls with the selected day.
-            if previous == nil && day != agenda.selected { dayFocus = agenda.selected }
-            else { agenda.selected = day }
+            if previous == nil || nav.remoteDial.blocksMovement {
+                if column != agenda.selected.weekColumn { dayFocus = agenda.selected.weekColumn }
+            } else if dates[column] != agenda.selected {
+                agenda.selected = dates[column]
+            }
         }
         .onChange(of: selection) { _, selection in
             lastEvent = nil
-            if active, dayFocus != nil, dayFocus != selection.date { dayFocus = selection.date }
+            if active, dayFocus != nil, dayFocus != selection.date.weekColumn { dayFocus = selection.date.weekColumn }
         }
         .onChange(of: eventFocus) { previous, id in
             guard active, let id else { return }
@@ -261,7 +299,6 @@ private struct TVCalendarWeek: View {
             LazyVStack(spacing: 11) {
                 ForEach(rows) { entry in
                     let later = entry.date != agenda.selected
-                    let first = rows.first?.id == entry.id
                     VStack(alignment: .leading, spacing: 11) {
                         if later && rows.dropFirst().first?.id == entry.id {
                             Text("接下来").font(.system(size: 27, weight: .semibold)).foregroundStyle(Cinema.quiet)
@@ -278,9 +315,7 @@ private struct TVCalendarWeek: View {
                         .accessibilityAddTraits(preview == entry.id ? .isSelected : [])
                         .accessibilityLabel(filmLine(BroadcastDay.label(entry.date), entry.film.title, entry.label, entry.status))
                         .accessibilityIdentifier(later ? "upcoming." + entry.id : "event." + entry.film.id)
-                        .onMoveCommand { direction in
-                            if direction == .up && first { dayFocus = agenda.selected }
-                        }
+                        .tvAlignRow(when: eventFocus == entry.id)
                     }
                 }
             }.padding(.vertical, 5)
@@ -303,16 +338,15 @@ private struct TVCalendarWeek: View {
                         }.focused($actionFocus, equals: .retry).accessibilityIdentifier("calendar.retry")
                     }
                     if let later = days.next(after: agenda.selected) {
-                        Button("下一次更新") { agenda.selected = later; dayFocus = later }
+                        Button("下一次更新") { agenda.selected = later; dayFocus = later.weekColumn }
                             .focused($actionFocus, equals: .next)
                     }
                     if filtered {
-                        Button("清空筛选") { agenda.filters.reset(); dayFocus = agenda.selected }
+                        Button("清空筛选") { agenda.filters.reset(); dayFocus = agenda.selected.weekColumn }
                             .focused($actionFocus, equals: .reset)
                             .accessibilityIdentifier("calendar.reset")
                     }
                 }.buttonStyle(TVButton()).frame(maxWidth: .infinity).focusSection()
-                    .onMoveCommand { if $0 == .up { dayFocus = agenda.selected } }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -326,7 +360,7 @@ private struct TVCalendarWeek: View {
                     .joined(separator: " – "))
                     .font(Cinema.heading(39)).fixedSize().shadow(radius: 4)
             }
-            Button("今天") { agenda.selected = agenda.today; dayFocus = agenda.today }
+            Button("今天") { agenda.selected = agenda.today; dayFocus = agenda.today.weekColumn }
                 .buttonStyle(TVButton()).fixedSize().accessibilityIdentifier("calendar.today")
             Spacer(minLength: 0)
             if showNote, let note, !agenda.loading {
@@ -366,9 +400,6 @@ private struct TVCalendarWeek: View {
             }
         }
         .frame(height: 73)
-        .onMoveCommand { direction in
-            if direction == .down { dayFocus = agenda.selected }
-        }
     }
 
     private var kinds: some View {
@@ -427,7 +458,9 @@ private struct TVCalendarWeek: View {
         let count = days.count(on: day)
         let known = agenda.showsCount(count, on: day)
         let selected = day == agenda.selected
-        let focused = dayFocus == day
+        // SwiftUI completes the focus transfer after the selection change.
+        // Paint the focus fill and the underline from the same date in that frame.
+        let focused = dayFocus != nil && selected
         let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
         return Button { agenda.selected = day } label: {
             HStack(spacing: 18) {
@@ -443,15 +476,36 @@ private struct TVCalendarWeek: View {
             .foregroundStyle(focused ? Cinema.paper : .white)
             .background(focused ? Cinema.ink : .black.opacity(0.55), in: shape)
             .background(.thinMaterial, in: shape)
-            .overlay(alignment: .bottom) {
-                if selected { Capsule().fill(Cinema.accent).frame(width: 124, height: 5).offset(y: 12) }
+            .overlay {
+                if selected { TVCalendarIndicator(feedback: nav.remoteDial.feedback, column: day.weekColumn) }
             }
         }
         .buttonStyle(TVMediaButton())
-        .focused($dayFocus, equals: day)
+        .focused($dayFocus, equals: day.weekColumn)
         .accessibilityIdentifier("day." + BroadcastDay.iso(day))
         .accessibilityLabel(filmLine(BroadcastDay.label(day), title, known ? "\(count) 项日程" : "日程数未知"))
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct TVCalendarIndicator: View {
+    let feedback: TVCalendarDialFeedback
+    let column: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let touching = feedback.offset != nil
+        let offset = min(Double(6 - column), max(-Double(column), feedback.offset ?? 0))
+        GeometryReader { box in
+            RoundedRectangle(cornerRadius: 21).stroke(Cinema.accent, lineWidth: touching ? 3 : 0)
+            Capsule()
+                .fill(Cinema.accent)
+                .frame(width: 124, height: touching ? 7 : 5)
+                .position(x: box.size.width / 2 + (reduced ? 0 : offset * (box.size.width + 17) * 0.7),
+                          y: box.size.height + 9.5)
+                .animation(TVMotion.press(reduced), value: touching)
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

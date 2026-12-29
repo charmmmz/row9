@@ -1,8 +1,70 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Row9TV
 
 struct TVBrowsingTests {
+    @Test func shortRowRemembersColumnUntilTheUserMovesHorizontally() {
+        let down = TVGridStep(from: 3, direction: .down, count: 8, columns: 7, preferredColumn: nil)
+        #expect(down?.index == 7)
+        #expect(down?.column == 3)
+        let up = TVGridStep(from: 7, direction: .up, count: 8, columns: 7, preferredColumn: down?.column)
+        #expect(up?.index == 3)
+        let moved = TVGridStep(from: 2, direction: .down, count: 8, columns: 7, preferredColumn: up?.column)
+        #expect(moved?.column == 2)
+        #expect(TVGridStep(from: 7, direction: .down, count: 8, columns: 7, preferredColumn: 2) == nil)
+        #expect(TVGridStep(from: 0, direction: .up, count: 8, columns: 7, preferredColumn: 2) == nil)
+    }
+
+    @Test func focusedRowsCenterBetweenInsetsWithoutExposingEmptySpace() {
+        let insets = UIEdgeInsets(top: 12, left: 0, bottom: 28, right: 0)
+        func position(_ y: CGFloat, height: CGFloat = 120) -> CGFloat {
+            TVRowAlignment.offset(frame: CGRect(x: 0, y: y, width: 720, height: height),
+                                  content: 1800, viewport: 640, inset: insets)
+        }
+        #expect(position(0) == -12)
+        #expect(position(800) == 548)
+        #expect(position(1680) == 1188)
+        #expect(position(800, height: 760) == 788)
+    }
+
+    @Test func swipeLimitsOnlyCompletedVerticalMoves() {
+        var swipe = TVVerticalSwipe.ready
+        swipe.didMove(.right)
+        swipe.didMove([])
+        #expect(swipe.allows(.down))
+        #expect(swipe.allows(.up))
+        swipe.didMove(.up)
+        #expect(!swipe.allows(.up))
+        #expect(!swipe.allows(.down))
+        #expect(swipe.allows(.right))
+        #expect(swipe.allows(.left))
+        #expect(swipe.allows([]))
+        swipe = .ready
+        #expect(swipe.allows(.down))
+        swipe.didMove(.down)
+        #expect(!swipe.allows(.down))
+        swipe = .unrestricted
+        for _ in 0..<5 {
+            #expect(swipe.allows(.up))
+            swipe.didMove(.up)
+        }
+    }
+
+    @Test func shelfNavigationUsesVisibleCardCenters() {
+        let start = TVShelfViewport(offset: 0, width: 1712, stride: 282)
+        let end = TVShelfViewport(offset: 1078, width: 1712, stride: 282)
+        let point = end.center(9)
+        #expect(start.nearest(to: point, count: 10) == 5)
+        #expect(end.nearest(to: point, count: 10) == 9)
+        #expect(start.nearest(to: end.center(6), count: 10) == 2)
+        #expect(end.nearest(to: start.center(2), count: 10) == 6)
+        #expect(start.nearest(to: point, count: 1) == 0)
+        let resume = TVShelfViewport(offset: 0, width: 1712, stride: 422)
+        #expect(resume.nearest(to: point, count: 2) == 1)
+        #expect(start.nearest(to: resume.center(1), count: 10) == 2)
+    }
+
     @Test func layoutControlsFollowAvailableShelvesAndKeepHiddenPreferences() {
         let options = TVLayoutOptions(picks: true, shelves: [.recent, .resume], search: true, library: true)
         #expect(options.main == [.all, .custom, .search, .library])
@@ -522,5 +584,22 @@ extension TVBrowsingTests {
         film.version_count = 2
         #expect(TVListFilm(film: film, showsLibraryStatus: false).status == "2 个版本")
         #expect(TVListFilm(film: film).status == "已入库")
+    }
+
+    @Test func homeBackdropFollowsTheVisibleHeroWithoutCuttingAtHalfHeight() {
+        func opacity(_ visible: CGFloat, reduced: Bool = false) -> Double {
+            let frame = CGRect(x: 0, y: visible - 480, width: 1712, height: 480)
+            return TVHomeBackdropFade.opacity(for: frame, reduced: reduced)
+        }
+
+        #expect(opacity(-30) == 0)
+        #expect(opacity(96) == 0)
+        #expect(opacity(240) == 0.5)
+        #expect(opacity(241) > opacity(239))
+        #expect(opacity(241) - opacity(239) < 0.02)
+        #expect(opacity(384) == 1)
+        #expect(opacity(510) == 1)
+        #expect(opacity(239, reduced: true) == 0)
+        #expect(opacity(241, reduced: true) == 1)
     }
 }

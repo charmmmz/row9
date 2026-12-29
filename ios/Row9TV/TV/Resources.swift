@@ -23,6 +23,7 @@ struct TVVersions: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @FocusState private var focusedID: Int?
     @FocusState private var focusedSort: VersionStore.Sort?
+    @FocusState private var comparisonFocused: Bool
     private var active: ReleaseOption? { store.current }
 
     init(session: CompanionSession, entry: VersionEntry) {
@@ -50,6 +51,7 @@ struct TVVersions: View {
             .frame(width: 640)
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .focusSection()
+            .focused($comparisonFocused)
             VStack(alignment: .leading, spacing: 20) {
                 TVHeading(title: "选择资源", note: store.loading ? nil : note)
                 if store.loading {
@@ -79,6 +81,21 @@ struct TVVersions: View {
             }
         }
         .padding(.top, 38)
+        .tvHorizontalMove { direction in
+            guard direction == .right, comparisonFocused, let id = active?.id,
+                  rows.contains(where: { $0.id == id }) else { return nil }
+            return { focusedID = id }
+        }
+        .tvVerticalMove { direction in
+            guard store.preferenceError == nil, let first = rows.first else { return nil }
+            if direction == .up, focusedID == first.id {
+                return { focusedSort = store.order }
+            }
+            if direction == .down, focusedSort != nil {
+                return { focusedID = first.id }
+            }
+            return nil
+        }
         .onAppear {
             if let returnTo { focusedID = returnTo; self.returnTo = nil }
         }
@@ -146,9 +163,7 @@ struct TVVersions: View {
                 LazyVStack(spacing: 24) {
                     ForEach(rows) { option in
                         candidate(option)
-                            .onMoveCommand { direction in
-                                if direction == .up, option.id == rows.first?.id { focusedSort = store.order }
-                            }
+                            .tvAlignRow(when: focusedID == option.id)
                     }
                 }.padding(15)
             }

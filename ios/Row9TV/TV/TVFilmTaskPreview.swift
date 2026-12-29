@@ -115,6 +115,7 @@ struct TVFilmTaskPreview: View {
     let current: Bool
     let returns: Bool
     let episodeFocus: FocusState<String?>.Binding
+    let openFocus: FocusState<Bool>.Binding
     let open: (TVActivityEntry) -> Void
     @Environment(CompanionSession.self) private var session
 
@@ -175,6 +176,7 @@ struct TVFilmTaskPreview: View {
                 Button(returns ? "返回任务" : total > limit ? "全部 \(total) 条" : "查看任务",
                        systemImage: returns ? "chevron.left" : "arrow.up.right") { open(entry) }
                     .buttonStyle(TVButton(zoom: false)).fixedSize()
+                    .focused(openFocus)
                     .accessibilityIdentifier("task.preview.open")
             }
         }.font(.system(size: 27, weight: .medium)).lineLimit(1)
