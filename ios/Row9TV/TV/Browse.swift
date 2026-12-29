@@ -280,6 +280,7 @@ struct TVHome: View {
                 returnToResume = nil
             }
         }
+        .tvFilmMenu(item.film, shelf: row.id)
         .accessibilityIdentifier("resume." + item.id)
         .accessibilityLabel(filmLine(row.title, item.accessibilityTitle))
         .accessibilityHint("按确定查看作品详情")
@@ -489,6 +490,9 @@ struct TVHome: View {
         guard !Task.isCancelled else { return }
         let rows = shelves
         if rows.isEmpty { issue = issue ?? feed.errorMessage }
+        nav.filmTopics = TVFilmTopic.Index(rows.compactMap { row in
+            row.topic.isEmpty ? nil : TVFilmTopic(id: row.id, title: row.title, items: row.topic)
+        })
         nav.layoutSamples.home = Dictionary(uniqueKeysWithValues: rows.filter { $0.shelf != .saved }.map { row in
             (row.shelf.map(TVLayoutChoice.shelf) ?? .picks, Array(row.items.prefix(7)))
         })

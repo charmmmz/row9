@@ -117,6 +117,7 @@ struct TVRoute: Hashable {
 final class TVNavigation {
     let artwork = TVArtworkCache()
     let remoteDial = TVRemoteDial()
+    var filmTopics = TVFilmTopic.Index()
     var canvas: CGSize = .zero
     var layoutSamples = TVLayoutSamples()
     var tab: TVTab = .home

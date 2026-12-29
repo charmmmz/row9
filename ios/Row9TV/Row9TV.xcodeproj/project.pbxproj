@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		013DB78F3FA308C297E4853E /* NastoolModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 469CA8435E296A5EEA924B68 /* NastoolModels.swift */; };
 		07883D3A0817FA4B99FABB4B /* Player.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5A299F673B0EB0A2DC0E23B /* Player.swift */; };
+		08C036F7D7AB0F227C8A6F6E /* TVFilmMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = C84D764333A20D43A9B28E3C /* TVFilmMenu.swift */; };
 		09A1969005FD835099F2A8D3 /* DiscoveryCharts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37971858E090D60183229A85 /* DiscoveryCharts.swift */; };
 		13BC233CB70E1F1E2C8A8234 /* WeeklyFestival.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD35ACD4E5CF090246C77999 /* WeeklyFestival.swift */; };
 		1898DD141E73B947A7486C15 /* VersionScore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4087DA72029D3855E5F3286F /* VersionScore.swift */; };
@@ -216,6 +217,7 @@
 		B5A299F673B0EB0A2DC0E23B /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
 		BA1CC4A92AEC276C702F6363 /* CoverTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverTransition.swift; sourceTree = "<group>"; };
 		BF04A38B8C108496F1279157 /* TVRemoteDial.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRemoteDial.swift; sourceTree = "<group>"; };
+		C84D764333A20D43A9B28E3C /* TVFilmMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVFilmMenu.swift; sourceTree = "<group>"; };
 		CA74CF5BCA1887E2FFFBF7C7 /* TVLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLibrary.swift; sourceTree = "<group>"; };
 		CB5054044220FBDC9FC2CAB0 /* TVResourceComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVResourceComparison.swift; sourceTree = "<group>"; };
 		CE377B7156EC9D58B0D12DB7 /* TVActivityDialTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVActivityDialTests.swift; sourceTree = "<group>"; };
@@ -335,6 +337,7 @@
 				8769705B5A410B7A3E57FEEC /* TVDiscoveryInfo.swift */,
 				E40C14365B946313B2606290 /* TVDownloadArchive.swift */,
 				1E245F8B437498773B5023ED /* TVFileInspector.swift */,
+				C84D764333A20D43A9B28E3C /* TVFilmMenu.swift */,
 				5E52A75D9AFFA70B79EA5383 /* TVFilmOverview.swift */,
 				26A42C3C348323BEF4EDF353 /* TVFilmTaskPreview.swift */,
 				54CD979A8C6D91063876826E /* TVFilmTasks.swift */,
@@ -724,6 +727,7 @@
 				D5C427952769A4743782AD10 /* TVDiscoveryInfo.swift in Sources */,
 				82888E3E5065D77EF631D3E3 /* TVDownloadArchive.swift in Sources */,
 				DF3EE76D40ADB4E0E434A194 /* TVFileInspector.swift in Sources */,
+				08C036F7D7AB0F227C8A6F6E /* TVFilmMenu.swift in Sources */,
 				AB58F3558F5B6A38A31BD934 /* TVFilmOverview.swift in Sources */,
 				CB9DF5A1A5FC02D175C2E4A8 /* TVFilmTaskPreview.swift in Sources */,
 				9977F7E3BC52BEB7108AD4C0 /* TVFilmTasks.swift in Sources */,

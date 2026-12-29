@@ -350,6 +350,7 @@ private extension TVLibrary {
         .accessibilityIdentifier("library." + item.id)
         .accessibilityLabel(item.accessibilityTitle)
         .accessibilityHint("按确定查看作品详情")
+        .tvFilmMenu(item.film)
         .tvAlignRow(when: focus == .film(item.id))
         .onMoveCommand { direction in
             // A centred footer may have no candidate under the outermost columns.

@@ -307,6 +307,7 @@ struct TVSpotlight<Heading: View>: View {
             .buttonStyle(TVMastButton())
             .focused(navigation.focus, equals: .feature)
             .onMoveCommand { navigation.move(lead.id, $0) }
+            .tvFilmMenu(item.film, shelf: navigation.shelf)
             .accessibilityIdentifier("home.featured")
             .accessibilityLabel(filmLine(title, item.accessibilityTitle, "查看详情"))
             .padding(.top, 41)

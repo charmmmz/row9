@@ -169,6 +169,7 @@ extension View {
         if let navigation {
             self.focused(navigation.focus, equals: .item(navigation.shelf, item.id))
                 .onMoveCommand { navigation.move(item.id, $0) }
+                .tvFilmMenu(navigation.shelf == "related" ? nil : item.film, shelf: navigation.shelf)
         } else { self }
     }
 }

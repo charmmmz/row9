@@ -2075,6 +2075,29 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["episode.3"].isSelected)
     }
 
+    func testRemotePosterMenu() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_WATCH"] = "1"
+        start()
+        press(.down)
+        check("home.featured")
+        XCUIRemote.shared.press(.select, forDuration: 1.1)
+        let favorite = app.descendants(matching: .any)["收藏"].firstMatch
+        XCTAssertTrue(favorite.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["加入待播"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["查看专题"].firstMatch.exists)
+        capture("remote-menu")
+        press(.select)
+        check("home.featured")
+        XCUIRemote.shared.press(.select, forDuration: 1.1)
+        XCTAssertTrue(app.descendants(matching: .any)["取消收藏"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        press(.down, .select)
+        check("home.featured")
+        press(.select)
+        check("detail.player")
+        XCTAssertTrue(app.buttons["detail.watchLater"].wait(for: \.label, toEqual: "已待播", timeout: 4), app.debugDescription)
+    }
+
     func testRemoteLibraryYearPages() {
         dial("-10,10", divisions: 10)
         app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "dial"
@@ -2108,6 +2131,31 @@ final class RemoteTests: XCTestCase {
         checkLibraryRow("library.MOV:908")
         press(.playPause)
         checkLibraryRow("library.MOV:901")
+    }
+
+    func testRemoteMenuFromSearchAndLibrary() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_WATCH"] = "1"
+        start()
+        press(.right, .select, .down)
+        submitSearch("Spring")
+        check("result.片库.MOV:901")
+        XCUIRemote.shared.press(.select, forDuration: 1.1)
+        XCTAssertTrue(app.descendants(matching: .any)["查看专题"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        press(.down, .down, .select)
+        check("topic.film.MOV:901")
+        press(.menu)
+        check("result.片库.MOV:901")
+        press(.menu)
+        check("tab.搜索")
+        press(.right, .right, .select, .down, .down)
+        check("library.MOV:901")
+        XCUIRemote.shared.press(.select, forDuration: 1.1)
+        XCTAssertTrue(app.descendants(matching: .any)["收藏"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        press(.menu)
+        check("library.MOV:901")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/901"].waitForExistence(timeout: 4), app.debugDescription)
     }
 
     func testRemoteCardTiltsAndSettles() {

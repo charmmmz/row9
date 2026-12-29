@@ -445,6 +445,7 @@ private extension TVSearch {
         }
         .buttonStyle(TVMediaButton())
         .focused($focus, equals: .result(match.id))
+        .tvFilmMenu(match.film)
         .accessibilityIdentifier(match.identifier)
         .accessibilityLabel(match.label)
     }
