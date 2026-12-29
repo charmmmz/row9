@@ -293,14 +293,56 @@ def discover():
     return result(data, "sections", "personalized")
 
 
+def _playing_film(server, item):
+    """Build a detail seed from the bound viewer's session, never from a title search."""
+    kind = item.get("Type")
+    if kind not in ("Movie", "Episode", None, ""):
+        return None
+    episode = kind == "Episode"
+    item_id = str(item.get("SeriesId" if episode else "Id") or "")
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", item_id):
+        return None
+    server_name = server.capitalize()
+    # An episode's provider IDs identify that episode, not its parent series.
+    providers = item.get("ProviderIds")
+    mid = str(providers.get("Tmdb") or "") if kind == "Movie" and isinstance(providers, dict) else ""
+    title = item.get("SeriesName" if episode else "Name")
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+        types = LIBRARY_TYPES["series" if episode else "movie"]
+        try:
+            matches = MediaDb().film_rows(server_name, types, item_id=item_id)
+        except SQLAlchemyError:
+            matches = []
+        if not kind and not matches:
+            return None
+        mid = str(matches[0].TMDBID or "") if matches else ""
+        if matches and not title:
+            title = matches[0].TITLE or matches[0].ORGIN_TITLE
+    if not isinstance(title, str) or not title.strip():
+        return None
+    film = {
+        "key": "local:" + item_id, "type": "TV" if episode else "MOV", "title": title,
+        "item_id": item_id, "local": True, "media_server": server,
+        "image": library_poster(None, server_name, item_id),
+        "tmdbid": mid if re.fullmatch(r"[1-9][0-9]{0,15}", mid) else "",
+    }
+    if episode:
+        season, number = item.get("ParentIndexNumber"), item.get("IndexNumber")
+        if type(season) is int and 0 < season <= 999:
+            film["season"] = season
+            if type(number) is int and 0 < number <= 9999:
+                film.update(episode=f"S{season:02}E{number:02}", spec_episode=number)
+    return film
+
+
 @ui.get("/api/web/discover/playing")
 @access(DISCOVER)
 def discover_playing():
     if LIBRARY not in permissions(current_user):
         return {"msg": "没有访问权限"}, 403
     viewer = ViewingProfiles().resolve(account_key())
-    fields = ("title", "subtitle", "device", "client", "state", "position_seconds", "duration_seconds", "image")
-    items = playback_sessions(user_id=viewer.media_user)
+    fields = ("title", "subtitle", "device", "client", "state", "position_seconds", "duration_seconds", "image", "film")
+    items = playback_sessions(user_id=viewer.media_user, film_resolver=_playing_film)
     return {"items": [{k: item[k] for k in fields} for item in items]}, 200, {"Cache-Control": "private, no-store"}
 
 

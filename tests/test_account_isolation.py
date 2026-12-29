@@ -832,9 +832,11 @@ class AccountIsolation(TestCase):
         path = "/api/web/discover/playing"
         self.profiles.assign(self.b.account_key, "b")
         self.server.get_playing_sessions.return_value = [
-            {"UserId": "a", "NowPlayingItem": {"Name": "Private"}},
+            {"UserId": "a", "NowPlayingItem": {"Name": "Private", "Type": "Movie", "Id": "hidden"}},
             {"UserId": "b", "Id": "private-session", "UserName": "Bob", "Client": "TV",
-             "PlayState": {"IsPaused": True}, "NowPlayingItem": {"Name": "Mine", "Id": "abc"}},
+             "PlayState": {"IsPaused": True}, "NowPlayingItem": {
+                 "Type": "Movie", "Name": "Mine", "Id": "abc", "Path": "/private/file",
+                 "ProviderIds": {"Tmdb": "1574", "Imdb": "not-for-menu"}}},
         ]
         with patch("app.mediaserver.MediaServer", return_value=self.server):
             self.assertEqual(self.anonymous.get(path).json["items"], [])
@@ -843,11 +845,43 @@ class AccountIsolation(TestCase):
             item, = result.json["items"]
             self.assertEqual((item["state"], item["title"]), ("paused", "Mine"))
             self.assertEqual(item["image"], "/mediaserver/image?item_id=abc&image_type=Primary")
+            self.assertEqual(item["film"], {
+                "type": "MOV", "key": "local:abc", "title": "Mine", "local": True, "item_id": "abc",
+                "tmdbid": "1574", "media_server": "jellyfin", "image": item["image"],
+            })
+            self.assertNotIn("hidden", result.text)
+            self.assertNotIn("/private/file", result.text)
+            self.assertNotIn("not-for-menu", result.text)
             self.assertNotIn("private-session", result.text)
             self.assertNotIn("Bob", result.text)
             self.assertIn("no-store", result.headers["Cache-Control"])
             mobile, = self.mobile("mobile/playback/now", self.token("viewer"))["result"]
             self.assertEqual((mobile["server"], mobile["title"]), ("jellyfin", "Mine"))
+            self.assertNotIn("film", mobile)
+
+    def test_playing_details_use_the_server_item_and_series_not_episode_provider_id(self):
+        self.profiles.assign(self.b.account_key, "b")
+        self.server.get_playing_sessions.return_value = [
+            {"UserId": "a", "NowPlayingItem": {"Type": "Movie", "Id": "other", "Name": "Same title"}},
+            {"UserId": "b", "NowPlayingItem": {"Type": "Movie", "Id": "movie-1", "Name": "Same title"}},
+            {"UserId": "b", "NowPlayingItem": {
+                "Type": "Episode", "Id": "ep", "SeriesId": "show", "Name": "One", "SeriesName": "Series",
+                "ParentIndexNumber": 2, "IndexNumber": 4, "ProviderIds": {"Tmdb": "999"}}},
+            {"UserId": "b", "NowPlayingItem": {"Type": "Audio", "Name": "Song", "Id": "track"}},
+            {"UserId": "b", "NowPlayingItem": {"Type": "Movie", "Name": "Invalid", "Id": "one&x=2"}},
+        ]
+        with (patch("app.mediaserver.MediaServer", return_value=self.server),
+              patch("web.ui.MediaDb.film_rows", side_effect=[[Mock(TMDBID="123")], [Mock(TMDBID="456")]]) as rows):
+            movie, episode, song, invalid = self.viewer.get("/api/web/discover/playing").json["items"]
+        self.assertEqual([(call.args[0], call.kwargs["item_id"]) for call in rows.call_args_list],
+                         [("Jellyfin", "movie-1"), ("Jellyfin", "show")])
+        self.assertEqual(movie["film"]["tmdbid"], "123")
+        self.assertEqual(episode["title"], "One")
+        film = episode["film"]
+        self.assertEqual((film["type"], film["title"], film["tmdbid"], film["item_id"], film["episode"]),
+                         ("TV", "Series", "456", "show", "S02E04"))
+        self.assertIsNone(song["film"])
+        self.assertIsNone(invalid["film"])
 
     def test_mobile_now_playing_never_includes_other_sessions(self):
         self.config["media"]["media_server"] = "emby"
@@ -863,6 +897,20 @@ class AccountIsolation(TestCase):
                 self.assertEqual(self.mobile("mobile/playback/now", token)["result"], [])
             result = self.mobile("mobile/playback/now", self.token("viewer"))["result"]
             self.assertEqual([item["title"] for item in result], ["Mine"])
+
+    def test_emby_playing_without_provider_id_keeps_the_local_movie(self):
+        self.config["media"]["media_server"] = "emby"
+        self.server.get_type.return_value = MediaServerType.EMBY
+        ViewingProfiles().assign(self.b.account_key, "b")
+        self.server.get_playing_sessions.return_value = [
+            {"UserId": "b", "NowPlayingItem": {"Type": "Movie", "Id": 42, "Name": "Local"}},
+        ]
+        with (patch("app.mediaserver.MediaServer", return_value=self.server),
+              patch("web.ui.MediaDb.film_rows", return_value=[]) as rows):
+            item, = self.viewer.get("/api/web/discover/playing").json["items"]
+        rows.assert_called_once_with("Emby", ["Movie", "movie"], item_id="42")
+        film = item["film"]
+        self.assertEqual((film["type"], film["item_id"], film["tmdbid"]), ("MOV", "42", ""))
 
     def test_webhook_login_and_playback_messages_are_admin_only(self):
         with patch("web.action.MessageCenter") as center:

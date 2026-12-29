@@ -3,11 +3,11 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import { Heart, ListPlus, Settings } from '@lucide/vue'
-import { allowed, request, session } from './api'
+import { allowed, request, session, type Film } from './api'
 import NowPlaying, { type Playback } from './NowPlaying.vue'
 import { canUseWatchLater } from './watchLater'
 
-const emit = defineEmits<{ draw: []; open: [] }>()
+const emit = defineEmits<{ draw: []; open: []; details: [film: Film] }>()
 const route = useRoute()
 const profile = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
@@ -34,11 +34,15 @@ function close() {
   open.value = false
   trigger.value?.focus()
 }
+function details(film: Film) {
+  close()
+  emit('details', film)
+}
 function navigate(direction: number) {
   open.value = true
   nextTick(() => {
     if (!profile.value) return
-    const links = Array.from(profile.value.querySelectorAll('a'))
+    const links = Array.from(profile.value.querySelectorAll<HTMLElement>('#personal-links :is(button, a)'))
     const i = links.findIndex(link => document.activeElement === link)
     links[i < 0 && direction < 0 ? links.length - 1 : (i + direction + links.length) % links.length]?.focus()
   })
@@ -75,7 +79,7 @@ watch(open, (show, _, cleanup) => {
         <span v-if="sessions.length" class="wave" :class="{ playing }" aria-hidden="true"><i/><i/><i/></span>
       </button>
       <div v-show="open" id="personal-links" :class="{ 'with-playback': sessions.length }" @click="open = false">
-        <NowPlaying v-if="open && sessions.length" :items="sessions" @click.stop />
+        <NowPlaying v-if="open && sessions.length" :items="sessions" @details="details" @click.stop />
         <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
           :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
           <ListPlus />我的待播

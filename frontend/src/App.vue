@@ -251,7 +251,7 @@ onUnmounted(() => {
           <button class="find" @click="show('search')"><Search />搜索 <kbd>⌘ K</kbd></button>
           <span id="library-tools"></span>
           <DownloadFloat v-if="allowed('下载管理')" />
-          <DiscoverMenu v-if="discovering" @draw="openTonight" @open="queueOpen = false" />
+          <DiscoverMenu v-if="discovering" @draw="openTonight" @details="openFilm" @open="queueOpen = false" />
           <RouterLink v-else class="small" to="/settings" aria-label="设置" title="设置">
             <Settings />
           </RouterLink>

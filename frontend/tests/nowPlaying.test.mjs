@@ -59,4 +59,14 @@ test('the compact menu shows the device, elapsed time and only known progress', 
   assert.match(html, /Gravity.*1:01:12.*iPad.*<progress/s)
   assert.match(html, /The Martian.*已暂停.*客厅/s)
   assert.equal(html.match(/<progress/g)?.length, 1)
+  assert.doesNotMatch(html, /<button/)
+})
+
+test('only identified playback entries offer a detail dialog, including paused movies', async () => {
+  const film = { key: 'local:42', item_id: '42', title: paused.title, type: 'MOV', local: true }
+  const html = await renderToString(createSSRApp(NowPlaying, { items: [playing, { ...paused, film }] }))
+  assert.equal(html.match(/<button/g)?.length, 1)
+  assert.match(html, /<button[^>]+aria-haspopup="dialog"/)
+  assert.match(html, /<button[^>]+aria-label="The Martian，客厅，查看详情"/)
+  assert.match(html, /The Martian<\/button>.*已暂停/s)
 })

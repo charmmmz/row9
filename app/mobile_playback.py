@@ -60,7 +60,7 @@ def _viewer_id(server, value):
     return value
 
 
-def playback_sessions(media_server=None, *, user_id=None):
+def playback_sessions(media_server=None, *, user_id=None, film_resolver=None):
     if not user_id:
         return []
     if media_server is None:
@@ -75,12 +75,18 @@ def playback_sessions(media_server=None, *, user_id=None):
             return []
         sessions = media_server.get_playing_sessions() or []
         viewer = _viewer_id(server, user_id)
-        return [
-            normalize_emby_session(session, image_resolver=_poster, server=server)
-            for session in sessions
-            if isinstance(session, dict) and _viewer_id(server, session.get("UserId")) == viewer
-            and isinstance(session.get("NowPlayingItem"), dict) and session["NowPlayingItem"]
-        ]
+        results = []
+        for session in sessions:
+            if not isinstance(session, dict) or _viewer_id(server, session.get("UserId")) != viewer:
+                continue
+            item = session.get("NowPlayingItem")
+            if not isinstance(item, dict) or not item:
+                continue
+            row = normalize_emby_session(session, image_resolver=_poster, server=server)
+            if film_resolver:
+                row["film"] = film_resolver(server, item)
+            results.append(row)
+        return results
     except Exception:
         return []
 
