@@ -151,9 +151,9 @@ struct TVDetailRatings: View {
             if !scores.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     scoreLine(scores[...]).fixedSize()
-                    VStack(alignment: .trailing, spacing: 13) {
-                        scoreLine(scores.prefix(4))
-                        if scores.count > 4 { scoreLine(scores.dropFirst(4)) }
+                    VStack(alignment: .leading, spacing: 13) {
+                        scoreLine(scores.prefix(4), aligned: true)
+                        if scores.count > 4 { scoreLine(scores.dropFirst(4), aligned: true) }
                     }
                 }
             }
@@ -173,20 +173,26 @@ struct TVDetailRatings: View {
 
     private struct Ratings: Decodable { let ratings: [HomeMediaRating] }
 
-    private func scoreLine(_ scores: ArraySlice<TVDetailScore>) -> some View {
+    private func scoreLine(_ scores: ArraySlice<TVDetailScore>, aligned: Bool = false) -> some View {
+        // A single row uses its natural width. Wrapped rows share separate slots
+        // for the widest logo (IMDb) and a score up to 100%.
         HStack(spacing: 30) {
             ForEach(scores) { score in
-                HStack(spacing: 11) {
-                    if let asset = score.mark(server: server) {
-                        HomeRatingMark(asset: asset, size: score.id == "imdb" ? 25 : 31)
-                    } else if score.id == "library" {
-                        Image(systemName: "books.vertical.fill")
-                            .font(.system(size: 26, weight: .medium))
-                            .frame(width: 31, height: 31)
-                    } else {
-                        Text(score.label).font(.system(size: 25, weight: .medium)).foregroundStyle(Cinema.quiet)
+                HStack(spacing: aligned ? 6 : 11) {
+                    Group {
+                        if let asset = score.mark(server: server) {
+                            HomeRatingMark(asset: asset, size: score.id == "imdb" ? 25 : 31)
+                        } else if score.id == "library" {
+                            Image(systemName: "books.vertical.fill")
+                                .font(.system(size: 26, weight: .medium))
+                                .frame(width: 31, height: 31)
+                        } else {
+                            Text(score.label).font(.system(size: 25, weight: .medium)).foregroundStyle(Cinema.quiet)
+                        }
                     }
+                    .frame(width: aligned ? 48 : nil)
                     Text(score.value).font(.system(size: 31, weight: .semibold, design: .serif)).monospacedDigit()
+                        .frame(width: aligned ? 82 : nil)
                 }
                 .lineLimit(1).minimumScaleFactor(0.78)
                 .contentShape(Rectangle())

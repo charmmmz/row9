@@ -806,14 +806,14 @@ final class TVFixture: URLProtocol {
             if query["source"] == "douban" {
                 return #"{"ratings":[{"source":"douban","label":"豆瓣","value":8.4,"max":10,"display":"8.4"}]}"#
             }
-            if titleMode == "preload" {
+            if titleMode == "preload" || titleMode == "partial-ratings" {
+                let trakt = titleMode == "preload" ? #",{"source":"trakt","label":"Trakt","display":"80%"}"# : ""
                 return """
                 {"ratings":[{"source":"imdb","label":"IMDb","display":"7.9"},
                 {"source":"rotten_tomatoes","label":"Tomatometer","display":"94%"},
-                {"source":"rotten_popcorn","label":"Popcornmeter","display":"86%"},
+                {"source":"rotten_popcorn","label":"Popcornmeter","display":"100%"},
                 {"source":"metacritic","label":"Metacritic","display":"78"},
-                {"source":"letterboxd","label":"Letterboxd","display":"4.1"},
-                {"source":"trakt","label":"Trakt","display":"80%"}]}
+                {"source":"letterboxd","label":"Letterboxd","display":"4.1"}\(trakt)]}
                 """
             }
             return #"{"ratings":[{"source":"imdb","label":"IMDb","value":7.9,"max":10,"display":"7.9"}]}"#

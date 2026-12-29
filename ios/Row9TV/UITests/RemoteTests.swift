@@ -3103,7 +3103,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertLessThan(player.maxY, app.buttons["detail.tab.about"].frame.minY)
     }
 
-    private func checkMovieRatings(_ sources: [String], maxRows: Int = 1) {
+    private func checkMovieRatings(_ sources: [String], rows: Int = 1) {
         let views = app.descendants(matching: .any)
         let ratings = sources.map { views["detail.rating." + $0] }
         for rating in ratings {
@@ -3124,7 +3124,16 @@ final class RemoteTests: XCTestCase {
             frames.append(frame)
             if !centers.contains(where: { abs($0 - frame.midY) < 8 }) { centers.append(frame.midY) }
         }
-        XCTAssertLessThanOrEqual(centers.count, maxRows)
+        XCTAssertEqual(centers.count, rows)
+        if centers.count == 2 {
+            let upper = frames.filter { abs($0.midY - centers[0]) < 8 }
+            let lower = frames.filter { abs($0.midY - centers[1]) < 8 }
+            XCTAssertLessThanOrEqual(lower.count, upper.count)
+            for (top, bottom) in zip(upper, lower) {
+                XCTAssertEqual(top.midX, bottom.midX, accuracy: 1)
+                XCTAssertEqual(top.width, bottom.width, accuracy: 1)
+            }
+        }
     }
 
     func testDetailLogoAndActionFocus() {
@@ -3225,13 +3234,21 @@ final class RemoteTests: XCTestCase {
         let views = app.descendants(matching: .any)
         XCTAssertTrue(views["detail.title.logo"].waitForExistence(timeout: 4))
         checkMovieRatings(["douban", "imdb", "rotten_tomatoes", "tmdb", "rotten_popcorn",
-                           "metacritic", "letterboxd", "trakt"], maxRows: 2)
+                           "metacritic", "letterboxd", "trakt"], rows: 2)
         capture("51-ratings")
         press(.select)
         check("player.detail")
         capture("52-player")
         press(.menu)
         check("detail.player")
+    }
+
+    func testMovieRatingsKeepColumnsWhenLastRowIsShort() {
+        app.launchEnvironment["ROW9_TV_TITLE"] = "partial-ratings"
+        openFeatured()
+        checkMovieRatings(["douban", "imdb", "rotten_tomatoes", "tmdb", "rotten_popcorn",
+                           "metacritic", "letterboxd"], rows: 2)
+        capture("partial-ratings")
     }
 
     func testOnlineTitleAfterMissingLibraryImage() {
