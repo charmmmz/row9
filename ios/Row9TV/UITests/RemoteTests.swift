@@ -743,10 +743,15 @@ final class RemoteTests: XCTestCase {
         app.launchEnvironment["ROW9_TV_CHARTS"] = "1"
         app.launchEnvironment["ROW9_TV_LONG_SHELVES"] = "single"
         start()
-        press(.down, .down, .right, .right, .right)
+        press(.down)
+        check("home.featured")
+        let hero = app.buttons["home.featured"]
+        let initialY = hero.frame.midY
+        press(.down, .right, .right, .right)
         check("poster.picks.MOV:905")
         let poster = app.buttons["poster.picks.MOV:905"]
         let restingY = poster.frame.midY
+        XCTAssertEqual(hero.frame.midY, initialY, accuracy: 4)
         press(.down)
         check("resume.MOV:925")
         XCTAssertTrue(app.buttons["home.featured"].label.contains("日落公路"))
@@ -765,6 +770,12 @@ final class RemoteTests: XCTestCase {
         press(.right)
         check("poster.picks.MOV:906")
         XCTAssertEqual(app.buttons["poster.picks.MOV:906"].frame.midY, restingY, accuracy: 12)
+        press(.down, .up, .up)
+        check("home.featured")
+        let backAtTop = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(hero.frame.midY - initialY) < 4
+        }, object: nil)
+        wait(for: [backAtTop], timeout: 3)
     }
 
     func testHomeRowAlignmentAndButtonReentry() {

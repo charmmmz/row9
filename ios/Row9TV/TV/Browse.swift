@@ -29,6 +29,34 @@ private struct TVHomeScrollMarker: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { attach(view) }
 }
 
+// A second press often arrives halfway through the first scroll. A cubic with
+// a shared tangent keeps the current speed instead of easing in from rest again.
+struct TVShelfMotion {
+    let start: CGFloat
+    let end: CGFloat
+    let duration: TimeInterval
+    let velocity: CGFloat
+
+    init(from start: CGFloat, to end: CGFloat, velocity: CGFloat) {
+        self.start = start
+        self.end = end
+        let distance = end - start
+        duration = min(0.36, 0.20 + abs(distance) / 3_500)
+        // Brake on reversal. Limit the incoming slope so the curve never overshoots.
+        self.velocity = distance > 0
+            ? min(max(0, velocity), 3 * distance / duration)
+            : max(min(0, velocity), 3 * distance / duration)
+    }
+
+    func sample(at elapsed: TimeInterval) -> (y: CGFloat, velocity: CGFloat) {
+        let t = min(1, max(0, elapsed / duration))
+        let distance = end - start
+        let y = start + distance * t * t * (3 - 2 * t) + velocity * duration * t * (1 - t) * (1 - t)
+        let speed = (1 - t) * (6 * distance * t / duration + velocity * (1 - 3 * t))
+        return (y, speed)
+    }
+}
+
 struct TVHome: View {
     let headerFocused: Bool
     @Environment(CompanionSession.self) private var session
@@ -50,22 +78,63 @@ struct TVHome: View {
             return nil
         }
 
+        private var link: CADisplayLink?
+        private var motion: TVShelfMotion?
+        private var began: CFTimeInterval = 0
+        private var lastFrame: (time: CFTimeInterval, velocity: CGFloat)?
+
+        func stop() {
+            link?.invalidate()
+            link = nil
+            motion = nil
+            lastFrame = nil
+        }
+
+        func finish() {
+            guard let motion else { return }
+            stop()
+            guard let scroll = scroller else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: motion.end), animated: false)
+        }
+
         func align(_ id: String, featured: Bool, reduced: Bool) {
-            // Start after tvOS has finished placing the focused view. A quick reversal
-            // invalidates the earlier request instead of finishing both animations.
-            Task { @MainActor [weak self] in
-                await Task.yield()
-                guard let self, case .item(id, _) = last, let scroll = scroller,
-                      scroll.window != nil, let frame = shelfFrames[id] else { return }
-                let inset = scroll.adjustedContentInset
-                let height = scroll.bounds.height - inset.top - inset.bottom
-                // Preserve the spotlight above the first strip, including clearance
-                // for the enlarged card. Centre subsequent shelves in the safe area.
-                let target = featured ? frame.maxY - height + 4 : frame.midY - height / 2
-                let y = max(0, min(target, scroll.contentSize.height - height)) - inset.top
-                guard abs(scroll.contentOffset.y - y) > 0.5 else { return }
-                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: !reduced)
+            guard let scroll = scroller, scroll.window != nil, let frame = shelfFrames[id],
+                  !UIAccessibility.isVoiceOverRunning else { stop(); return }
+            let inset = scroll.adjustedContentInset
+            let height = scroll.bounds.height - inset.top - inset.bottom
+            // The hero and its cards already fit together. Exclude the decorative
+            // gap below them so moving between the two never nudges the whole page.
+            let target = featured ? 0 : frame.midY - height / 2
+            let y = max(0, min(target, scroll.contentSize.height - height)) - inset.top
+            if !reduced, motion?.end == y { return }
+            let start = scroll.contentOffset.y
+            guard !reduced, abs(start - y) > 0.5 else {
+                stop()
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+                return
             }
+            // The display link writes for the upcoming refresh. Re-sampling at
+            // wall-clock time here could move us back behind that frame.
+            motion = TVShelfMotion(from: start, to: y, velocity: lastFrame?.velocity ?? 0)
+            began = lastFrame?.time ?? CACurrentMediaTime()
+            if link == nil {
+                let display = CADisplayLink(target: self, selector: #selector(step))
+                display.add(to: .main, forMode: .common)
+                link = display
+            }
+        }
+
+        // Move the scroll view itself so the spotlight fade tracks the displayed
+        // position, even when the user changes direction before the row settles.
+        @objc private func step(_ display: CADisplayLink) {
+            guard let motion, let scroll = scroller, scroll.window != nil,
+                  !scroll.isDragging else { stop(); return }
+            let elapsed = display.targetTimestamp - began
+            let sample = motion.sample(at: elapsed)
+            lastFrame = (display.targetTimestamp, sample.velocity)
+            let point = CGPoint(x: scroll.contentOffset.x, y: sample.y)
+            scroll.setContentOffset(point, animated: false)
+            if elapsed >= motion.duration { stop() }
         }
 
         var viewports: [String: TVShelfViewport] = [:]
@@ -215,10 +284,19 @@ struct TVHome: View {
                     let previous = cursor.last
                     cursor.previous = previous
                     cursor.last = next
-                    guard case let .item(shelf, _) = next,
-                          let row = rows.first(where: { $0.id == shelf }), row.posters else { return }
-                    if case .item(shelf, _) = previous { return }
-                    cursor.align(shelf, featured: row.featured, reduced: reduced)
+                    let shelf: String?
+                    switch next {
+                    case let .item(id, _), let .topic(id): shelf = id
+                    case .feature, .charts: shelf = rows.first?.id
+                    case .allSaved: shelf = HomeShelf.saved.rawValue
+                    case .refresh: shelf = nil
+                    }
+                    guard let row = rows.first(where: { $0.id == shelf }), row.posters else {
+                        cursor.stop()
+                        return
+                    }
+                    if case .item(row.id, _) = previous, case .item = next { return }
+                    cursor.align(row.id, featured: row.featured, reduced: reduced)
                 }
             } else if !ready {
                 CinemaLoading("正在读取推荐")
@@ -235,6 +313,12 @@ struct TVHome: View {
             // must not be mistaken for a completed move to the header.
             if entered { cursor.previous = nil; cursor.last = nil }
         }
+        // A visited tab stays mounted. Leave it parked on its selected row
+        // rather than resuming a partial movement after a tab switch or sleep.
+        .onChange(of: nav.tab == .home && phase == .active) { _, visible in
+            if !visible { cursor.finish() }
+        }
+        .onDisappear { cursor.finish() }
         .onChange(of: focus) { _, next in
             if case let .item(shelf, id) = next, shelf == HomeShelf.saved.rawValue,
                let i = rows.first(where: { $0.shelf == .saved })?.visibleItems.firstIndex(where: { $0.id == id }) {

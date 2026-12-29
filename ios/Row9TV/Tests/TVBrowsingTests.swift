@@ -4,6 +4,33 @@ import UIKit
 @testable import Row9TV
 
 struct TVBrowsingTests {
+    @Test func repeatedShelfMovesPreserveVelocityAndSettleOnTheNewRow() {
+        let first = TVShelfMotion(from: 50, to: 620, velocity: 0)
+        let midway = first.sample(at: 0.20)
+        #expect(midway.velocity > 0)
+        let next = TVShelfMotion(from: midway.y, to: 1190, velocity: midway.velocity)
+        let join = next.sample(at: 0)
+        #expect(join.y == midway.y)
+        #expect(join.velocity == midway.velocity)
+        let settled = next.sample(at: next.duration)
+        #expect(settled.y == 1190)
+        #expect(settled.velocity == 0)
+    }
+
+    @Test func reversingOrReachingAShortShelfDoesNotScrollPastIt() {
+        let moves: [(CGFloat, CGFloat)] = [(510, 3400), (480, -3500), (0, 2700), (750, -1800)]
+        for (end, speed) in moves {
+            let motion = TVShelfMotion(from: 500, to: end, velocity: speed)
+            var last = motion.start
+            for frame in 0...60 {
+                let y = motion.sample(at: Double(frame) / 60).y
+                #expect(end > 500 ? last <= y && y <= end : last >= y && y >= end)
+                last = y
+            }
+            #expect(last == end)
+        }
+    }
+
     @Test func shortRowRemembersColumnUntilTheUserMovesHorizontally() {
         let down = TVGridStep(from: 3, direction: .down, count: 8, columns: 7, preferredColumn: nil)
         #expect(down?.index == 7)

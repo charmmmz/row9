@@ -237,7 +237,9 @@ struct TVSpotlight<Heading: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             feature(item)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 480)
+                // Leave the focused card inside tvOS's scroll margins even at
+                // the very top. Otherwise each horizontal move can pan vertically.
+                .frame(height: 412)
                 .focusSection()
                 .onGeometryChange(for: Double.self) { [reduced] proxy in
                     TVHomeBackdropFade.opacity(for: proxy.frame(in: .scrollView), reduced: reduced)
@@ -260,7 +262,7 @@ struct TVSpotlight<Heading: View>: View {
             .scrollClipDisabled()
             .focusSection()
         }
-        .padding(.bottom, 106)
+        .padding(.bottom, 160)
         .tvCover(cover, value: item, source: source(item), neighbours: item.neighbours(in: films),
                  pixels: nav.coverPixels(activity: false, scale: scale), session: session,
                  active: nav.tab == .home && nav.path.isEmpty && phase == .active)
