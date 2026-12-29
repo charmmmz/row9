@@ -29,7 +29,7 @@ def _minutes(ticks):
 
 
 def episode_metadata(item, series_id):
-    """Only a single, owned episode can supply an episode-specific still and title."""
+    """Only a single, owned episode can supply episode-specific metadata."""
     eid = str(item["Id"]) if type(item.get("Id")) in (str, int) else ""
     if (not re.fullmatch(r"[a-zA-Z0-9-]{1,128}", eid) or eid == series_id
             or item.get("Type", "Episode") != "Episode" or str(item.get("SeriesId", series_id)) != series_id
@@ -39,6 +39,7 @@ def episode_metadata(item, series_id):
     title = _text(item.get("Name"))
     if title and not re.search(r"^/|://|[\\\r\n]", title):
         result["title"] = title
+    result["overview"] = _text(item.get("Overview"))
     tags = item.get("ImageTags")
     if (isinstance(tags, dict) and str(item.get("PrimaryImageItemId") or eid) == eid
             and tags.get("Primary") != item.get("SeriesPrimaryImageTag")):

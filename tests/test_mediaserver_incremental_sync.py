@@ -57,7 +57,9 @@ class EmbyBatchItemsTest(TestCase):
             self.assertFalse(params["EnableImages"])
             self.assertIn("MediaSources", params["Fields"])
             client.film_episodes("show-1", 3, images=True)
+            self.assertNotIn("Overview", params["Fields"])
             self.assertEqual(request.calls[1], (url, {**params, "EnableImages": True,
+                                                      "Fields": params["Fields"] + ",Overview",
                                                       "EnableImageTypes": "Primary", "ImageTypeLimit": 1}))
             client.film_episodes("show-1", None)
             self.assertFalse(request.calls[2][1]["EnableImages"])
@@ -211,7 +213,9 @@ class JellyfinBatchItemsTest(TestCase):
             self.assertFalse(params["EnableImages"])
             self.assertIn("MediaStreams", params["Fields"])
             client.film_episodes("show-1", 2, images=True)
+            self.assertNotIn("Overview", params["Fields"])
             self.assertEqual(request.calls[1], (url, {**params, "EnableImages": True,
+                                                      "Fields": params["Fields"] + ",Overview",
                                                       "EnableImageTypes": "Primary", "ImageTypeLimit": 1}))
             client.film_episodes("show-1", None)
             self.assertFalse(request.calls[2][1]["EnableImages"])

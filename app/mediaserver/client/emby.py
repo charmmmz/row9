@@ -658,7 +658,8 @@ class Emby(_IMediaClient):
         response = RequestUtils().get_res(f"{self._host}emby/Shows/{series_id}/Episodes", params={
             "api_key": self._apikey, "IsMissing": False, "EnableImages": primary, "EnableUserData": False,
             **({"EnableImageTypes": "Primary", "ImageTypeLimit": 1} if primary else {}),
-            **({"Season": season, "Fields": "Path,MediaSources,MediaStreams"} if season is not None else {}),
+            **({"Season": season, "Fields": "Path,MediaSources,MediaStreams" + (",Overview" if primary else "")}
+               if season is not None else {}),
         })
         if response is None or response.status_code != 200:
             raise RuntimeError("Emby 剧集暂不可用")

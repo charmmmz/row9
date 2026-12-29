@@ -923,6 +923,7 @@ class WebUiTest(TestCase):
                                        "ImageTags": {"Primary": "other-version-art"}}]}
                 return {"Items": [
                     {"Id": "e3", "SeriesId": series, "Name": "山间邮局", "ParentIndexNumber": number,
+                     "Overview": "  邮差收到了寄给自己的信。 ",
                      "IndexNumber": 3, "RunTimeTicks": 67 * 600_000_000, "ImageTags": {"Primary": "v1"},
                      "UserData": {"Played": True}, "MediaSources": [
                          {"Path": "/private/A.mkv", "RunTimeTicks": 42 * 600_000_000},
@@ -930,7 +931,7 @@ class WebUiTest(TestCase):
                     {"Id": "e4", "IndexNumber": 4, "Name": "车站", "SeriesPrimaryImageTag": "series-art"},
                     {"Id": "e5", "IndexNumber": 5, "Name": "缺集", "IsMissing": True},
                     {"Id": "e6", "IndexNumber": 6, "Name": "虚拟", "LocationType": "Virtual"},
-                    {"Id": "e7", "IndexNumber": 7, "IndexNumberEnd": 8, "Name": "两集合并"}]}
+                    {"Id": "e7", "IndexNumber": 7, "IndexNumberEnd": 8, "Name": "两集合并", "Overview": "合并简介"}]}
 
             read.side_effect = season
             for provider in ("Emby", "Jellyfin"):
@@ -946,6 +947,7 @@ class WebUiTest(TestCase):
                     self.assertEqual(result["episodes"]["4"][0]["item_id"], "chosen")
                     self.assertEqual(result["episode_details"], {
                         "3": {"title": "山间邮局", "runtime_minutes": 42,
+                              "overview": "邮差收到了寄给自己的信。",
                               "still": "/mediaserver/image?item_id=e3&image_type=Primary&tag=v1"},
                         "4": {"title": "车站"}})
                     self.assertEqual(read.call_count, 2)

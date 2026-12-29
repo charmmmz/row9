@@ -577,7 +577,8 @@ class Jellyfin(_IMediaClient):
         return self.__get_sync_data(f"Shows/{series_id}/Episodes", params={
             "UserId": self._user, "IsMissing": False, "EnableImages": primary, "EnableUserData": False,
             **({"EnableImageTypes": "Primary", "ImageTypeLimit": 1} if primary else {}),
-            **({"Season": season, "Fields": "Path,MediaSources,MediaStreams"} if season is not None else {}),
+            **({"Season": season, "Fields": "Path,MediaSources,MediaStreams" + (",Overview" if primary else "")}
+               if season is not None else {}),
         })
 
     def activity_movie_parts(self, movie_id):

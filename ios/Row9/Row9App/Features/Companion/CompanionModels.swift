@@ -379,7 +379,7 @@ struct LibraryVersionTarget: Hashable, Identifiable {
 
 struct FilmHoldings: Decodable {
     struct EpisodeDetail: Decodable {
-        let title, still: String?
+        let title, still, overview: String?
         let runtime_minutes: Int?
     }
 
