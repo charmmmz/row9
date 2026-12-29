@@ -140,6 +140,9 @@ struct TVLibrary: View {
         }
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tvQuickPlay(current.flatMap { item in
+            focus == .film(item.id) && !item.film.isTV && (item.film.version_count ?? 0) > 1 ? item.film : nil
+        })
         .tvDial(active: canDial, steps: byYear ? 10 : 7, interrupt: cancelDial) { turn($0) }
         .task(id: dial) {
             guard let dial else { return }

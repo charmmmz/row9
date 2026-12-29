@@ -162,3 +162,87 @@ struct TVPlayer: View {
         }
     }
 }
+
+extension TVPlayerTarget {
+    // The full holdings lookup is made on Play, never inferred from the card's version count.
+    static func shortcut(_ film: CompanionFilm, library: FilmHoldings) -> URL? {
+        if film.isTV && (film.specSeason == nil || film.spec_episode == nil) { return nil }
+        guard let target = TVPlayerTarget(film: film, season: film.seasonNumber, episode: film.spec_episode, library: library) else { return nil }
+        let sameEdition = film.item_id?.filmText.map { id in target.singleFile?.item == id } ?? true
+        return target.link(play: sameEdition && target.singleFile != nil)
+    }
+}
+
+private struct TVQuickPlay: ViewModifier {
+    let film: CompanionFilm?
+    @Environment(CompanionSession.self) private var session
+    @Environment(TVNavigation.self) private var nav
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.tvFocusPage) private var page
+    @State private var ticket: UUID?
+    @State private var message: String?
+
+    private var active: Bool {
+        film != nil && nav.focusPage == page && phase == .active && session.can("我的媒体库")
+    }
+
+    func body(content: Content) -> some View {
+        var play: (() -> Void)? = active ? { start() } : nil
+        #if DEBUG && targetEnvironment(simulator)
+        if TVFixture.dialRemote != nil { play = nil }
+        #endif
+        return content
+            .onPlayPauseCommand(perform: play)
+            .onChange(of: active ? film?.id : nil) { ticket = nil }
+            .task(id: ticket) { await launch() }
+            .overlay(alignment: .bottom) {
+                if ticket != nil {
+                    CinemaLoading("正在核对片库").fixedSize().padding(16)
+                        .background(.black.opacity(0.8), in: Capsule()).allowsHitTesting(false)
+                }
+            }
+            .alert("Infuse", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(message ?? "") }
+    }
+
+    private func launch() async {
+        guard let token = ticket, let film, active else { return }
+        defer { if ticket == token { ticket = nil } }
+        do {
+            let library = try await session.api.holdings(film, season: film.seasonNumber)
+            guard !Task.isCancelled, ticket == token, active else { return }
+            guard let url = TVPlayerTarget.shortcut(film, library: library) else {
+                nav.push(.detail(film))
+                return
+            }
+            #if DEBUG && targetEnvironment(simulator)
+            if TVFixture.enabled {
+                message = url.absoluteString
+                return
+            }
+            #endif
+            guard UIApplication.shared.canOpenURL(url) else {
+                message = "无法打开 Infuse，请确认已安装支持媒体库跳转的版本。"
+                return
+            }
+            let accepted = await UIApplication.shared.open(url)
+            if !accepted && active { message = "系统未能打开 Infuse，请重试。" }
+        } catch {
+            if ticket == token && active && !error.isRequestCancellation { message = error.displayMessage }
+        }
+    }
+
+    private func start() {
+        guard let film, active, ticket == nil else { return }
+        guard film.mediaID != nil, !film.isTV || (film.specSeason != nil && film.spec_episode != nil) else {
+            nav.push(.detail(film))
+            return
+        }
+        ticket = UUID()
+    }
+}
+
+extension View {
+    func tvQuickPlay(_ film: CompanionFilm?) -> some View { modifier(TVQuickPlay(film: film)) }
+}

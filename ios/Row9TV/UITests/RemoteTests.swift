@@ -2041,6 +2041,40 @@ final class RemoteTests: XCTestCase {
         check("library.MOV:901")
     }
 
+    func testRemoteResumePlayback() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_RESUME"] = "two"
+        start()
+        press(.down)
+        check("resume.MOV:901")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/901"].waitForExistence(timeout: 4), app.debugDescription)
+        press(.select)
+        check("resume.MOV:901")
+        press(.right, .playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/903?play"].waitForExistence(timeout: 4), app.debugDescription)
+        press(.select)
+        check("resume.MOV:903")
+        press(.select)
+        check("detail.player")
+    }
+
+    func testRemoteResumeEpisode() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_RESUME"] = "episode"
+        app.launchEnvironment["ROW9_TV_EPISODE_DETAILS"] = "stills"
+        start()
+        press(.down, .right)
+        check("resume.TV:902")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://series/902-2-3?play"].waitForExistence(timeout: 4), app.debugDescription)
+        press(.select)
+        check("resume.TV:902")
+        press(.select)
+        check("detail.player")
+        XCTAssertTrue(app.buttons["episode.3"].isSelected)
+    }
+
     func testRemoteLibraryYearPages() {
         dial("-10,10", divisions: 10)
         app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "dial"

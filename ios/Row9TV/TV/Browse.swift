@@ -175,6 +175,11 @@ struct TVHome: View {
         return sections
     }
 
+    private func resumeFilm(_ rows: [Shelf]) -> CompanionFilm? {
+        guard case let .item(shelf, id) = focus, shelf == HomeShelf.resume.rawValue else { return nil }
+        return rows.first(where: { $0.shelf == .resume })?.items.first(where: { $0.id == id })?.film
+    }
+
     var body: some View {
         let rows = shelves
         Group {
@@ -224,6 +229,7 @@ struct TVHome: View {
                 }
             }
         }
+        .tvQuickPlay(resumeFilm(rows))
         .onChange(of: headerFocused) { _, entered in
             // The header has its own focus binding. A transient nil inside a lazy row
             // must not be mistaken for a completed move to the header.

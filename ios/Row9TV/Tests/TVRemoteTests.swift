@@ -56,4 +56,26 @@ struct TVRemoteTests {
         #expect(right.position == nil)
         dial.highlight(right, active: false)
     }
+
+    @Test func playOnlyVerifiedIdentity() throws {
+        func read<T: Decodable>(_ json: String) throws -> T {
+            try JSONDecoder().decode(T.self, from: Data(json.utf8))
+        }
+        let movie: CompanionFilm = try read(#"{"type":"MOV","key":"MOV:11","tmdbid":11,"item_id":"m","title":"Movie"}"#)
+        let episode: CompanionFilm = try read(#"{"type":"TV","key":"TV:21","tmdbid":21,"season":2,"spec_episode":5,"item_id":"m","title":"Series"}"#)
+        let series: CompanionFilm = try read(#"{"type":"TV","key":"TV:21","tmdbid":21,"title":"Series"}"#)
+        func link(_ f: CompanionFilm, complete: Bool = true, count: Int = 1, owner: String = "m") throws -> String? {
+            let file = #"{"item_id":"\#(owner)","file_key":"\#(String(repeating:"a",count:64))","file":"movie.mkv"}"#
+            let files = Array(repeating: file, count: count).joined(separator: ",")
+            let lib: FilmHoldings = try read(#"{"local":true,"complete":\#(complete),"versions":[\#(files)],"episodes":{"5":[\#(files)]}}"#)
+            return TVPlayerTarget.shortcut(f, library: lib)?.absoluteString
+        }
+        #expect(try link(movie) == "infuse://movie/11?play")
+        #expect(try link(movie, count: 2) == "infuse://movie/11")
+        #expect(try link(movie, complete: false) == "infuse://movie/11")
+        #expect(try link(movie, owner: "other") == "infuse://movie/11")
+        #expect(try link(episode) == "infuse://series/21-2-5?play")
+        #expect(try link(series) == nil)
+        #expect(try link(episode, count: 0) == nil)
+    }
 }
