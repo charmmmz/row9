@@ -65,6 +65,7 @@ struct TVShelfMotion {
 
 struct TVHome: View {
     let headerFocused: Bool
+    let focusHomeTab: TVMoveAction
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
     @State private var expandedFavorites = false
@@ -75,8 +76,9 @@ struct TVHome: View {
     @Environment(\.scenePhase) private var phase
     @State private var freshness = TVFreshness()
 
-    init(session: CompanionSession, headerFocused: Bool) {
+    init(session: CompanionSession, headerFocused: Bool, focusHomeTab: @escaping TVMoveAction) {
         self.headerFocused = headerFocused
+        self.focusHomeTab = focusHomeTab
         _feed = State(initialValue: ForYouStore(api: session.api))
     }
 
@@ -160,8 +162,9 @@ struct TVHome: View {
     // Focus changes only invalidate the rows below. Preparing the entire library
     // feed again on every remote event stalls scrolling on a full home page.
     var body: some View {
-        TVHomeRows(rows: shelves, headerFocused: headerFocused, canShowCharts: canShowCharts,
-                   ready: ready, issue: issue, expandedFavorites: $expandedFavorites, load: load)
+        TVHomeRows(rows: shelves, headerFocused: headerFocused, focusHomeTab: focusHomeTab,
+                   canShowCharts: canShowCharts, ready: ready, issue: issue,
+                   expandedFavorites: $expandedFavorites, load: load)
             .task(id: nav.tab == .home && phase == .active && nav.path.isEmpty) {
                 if nav.tab == .home, phase == .active, nav.path.isEmpty, freshness.isStale() { await load() }
             }
@@ -214,6 +217,7 @@ private struct TVHomeRows: View {
     typealias Shelf = TVHome.Shelf
     let rows: [Shelf]
     let headerFocused: Bool
+    let focusHomeTab: TVMoveAction
     let canShowCharts: Bool
     let ready: Bool
     let issue: String?
@@ -528,6 +532,12 @@ private struct TVHomeRows: View {
         case nil:
             guard headerFocused, down else { return nil }
             destination = first.featured ? .feature : target(in: first, fromAbove: true)
+        case .feature where direction == .up:
+            // The leading detail button may have no tab directly above it.
+            return {
+                guard cursor.last == .feature else { return }
+                focusHomeTab()
+            }
         case .feature, .charts:
             if down { destination = target(in: first, fromAbove: true) }
             else if origin == .charts && first.featured { destination = .feature }

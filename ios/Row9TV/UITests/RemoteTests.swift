@@ -658,6 +658,13 @@ final class RemoteTests: XCTestCase {
         check("home.featured")
         preview("春日环线")
         openDetail("春日环线")
+        check("detail.player")
+        press(.menu)
+        check("home.featured")
+        press(.up)
+        check("tab.发现")
+        press(.down)
+        check("home.featured")
     }
 
     func testHomeColumns() {

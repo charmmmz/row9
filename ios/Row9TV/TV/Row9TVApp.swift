@@ -280,7 +280,8 @@ struct TVWorkspace: View {
                             ForEach(tabs.filter { $0 == nav.tab || opened.contains($0) }) { tab in
                                 Group {
                                     switch tab {
-                                    case .home: TVHome(session: session, headerFocused: headerFocused)
+                                    case .home:
+                                        TVHome(session: session, headerFocused: headerFocused) { focused = .home }
                                     case .search:
                                         TVSearch(session: session, username: account.credentials?.username ?? "",
                                                  headerFocused: headerFocused)
