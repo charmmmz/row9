@@ -724,6 +724,196 @@ final class RemoteTests: XCTestCase {
         check("poster.recent.MOV:907")
     }
 
+    private func openFestivalShelves(swipe: Bool = false, list: String? = nil) {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_CHARTS"] = "1"
+        app.launchEnvironment["ROW9_TV_LONG_SHELVES"] = "festival"
+        if swipe { app.launchEnvironment["ROW9_TV_SWIPE"] = "1" }
+        start()
+        if let list {
+            switchLayout(list, from: "发现", to: "列表")
+            if list == "home.all" { return }
+        }
+        press(.down)
+        check("home.featured")
+        press(.down)
+        check("poster.picks.TV:902")
+    }
+
+    private func checkFestivalStop(_ id: String, at y: CGFloat? = nil) {
+        check(id)
+        let card = app.buttons[id]
+        let viewport = app.scrollViews["films.scroll"].frame.intersection(app.frame)
+        let list = id.hasPrefix("home.")
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard card.exists, card.hasFocus else { return false }
+            let frame = card.frame
+            guard !frame.isEmpty, viewport.insetBy(dx: -1, dy: -1).contains(frame) else { return false }
+            return list ? frame.height >= 245 : abs(frame.midY - (y ?? viewport.midY)) < 12
+        }, object: nil)
+        wait(for: [settled], timeout: 3)
+        if list { checkExpanded(id) }
+    }
+
+    func testHomeFestivalRightEdgeRoundTrip() {
+        openFestivalShelves()
+        let picks = "poster.picks.MOV:910"
+        for _ in 0..<8 { press(.right) }
+        check(picks)
+        let firstY = app.buttons[picks].frame.midY
+        press(.down)
+        checkFestivalStop("resume.MOV:927")
+        press(.down)
+        let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster.festival.'"))
+        XCTAssertTrue(cards.element(boundBy: 2).waitForExistence(timeout: 3))
+        let festival = cards.element(boundBy: 2).identifier
+        checkFestivalStop(festival)
+        press(.down)
+        checkFestivalStop("poster.recent.MOV:906")
+        for id in [festival, "resume.MOV:927", picks] {
+            press(.up)
+            checkFestivalStop(id, at: id == picks ? firstY : nil)
+        }
+    }
+
+    func testHomeFestivalStopsOnRepeatedSwipeProposals() {
+        openFestivalShelves(swipe: true)
+        let resume = "resume.MOV:925"
+        press(.down)
+        checkFestivalStop(resume)
+        // A single simulated contact keeps producing candidates after the
+        // first landing. Check the intermediate stop before any other input.
+        XCUIRemote.shared.press(.down, forDuration: 1.3)
+        let festival = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster.festival.'")).firstMatch
+        checkFestivalStop(festival.identifier)
+        press(.down)
+        checkFestivalStop("poster.recent.MOV:901")
+        XCUIRemote.shared.press(.up, forDuration: 1.3)
+        checkFestivalStop(festival.identifier)
+        press(.up)
+        checkFestivalStop(resume)
+    }
+
+    // The festival rotates weekly. Read each numbered list entry as it comes
+    // into view and check that the exact same films are reached in reverse.
+    private func walkList(_ shelf: String, count: Int) -> [String] {
+        (1...count).map { index in
+            press(.down)
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
+                                                       "home." + shelf + ".", "\(index) · ")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 3), app.debugDescription)
+            let id = row.identifier
+            checkFestivalStop(id)
+            return id
+        }
+    }
+
+    private func walkFestivalAndBack(to recent: String, through previous: [String]) {
+        let festival = walkList("festival", count: 3)
+        XCTAssertEqual(Set(festival).count, 3)
+        press(.down)
+        checkFestivalStop(recent)
+        for id in (previous + festival).reversed() {
+            press(.up)
+            checkFestivalStop(id)
+        }
+    }
+
+    func testHomeFestivalAllListsRoundTrip() {
+        openFestivalShelves(list: "home.all")
+        XCTAssertFalse(app.buttons["home.featured"].exists)
+        let picks = walkList("picks", count: 10)
+        let resume = walkList("continue", count: 3)
+        walkFestivalAndBack(to: "home.recent.MOV:901", through: picks + resume)
+    }
+
+    func testHomeFestivalMixedRoundTrip() {
+        openFestivalShelves(list: "home.festival")
+        let picks = "poster.picks.TV:902"
+        let firstY = app.buttons[picks].frame.midY
+        press(.down)
+        checkFestivalStop("resume.MOV:925")
+        for _ in 0..<2 {
+            walkFestivalAndBack(to: "poster.recent.MOV:901", through: ["resume.MOV:925"])
+        }
+        press(.up)
+        checkFestivalStop(picks, at: firstY)
+    }
+
+    func testHomeStraightDownThroughResumeAndFestival() {
+        openFestivalShelves()
+        let picks = app.buttons["poster.picks.TV:902"]
+        let start = picks.frame.midY
+        let resume = app.buttons["resume.MOV:925"]
+        let festival = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster.festival.'")).firstMatch
+        let recent = app.buttons["poster.recent.MOV:901"]
+        let center = app.scrollViews["films.scroll"].frame.midY
+        func settle(_ button: XCUIElement, at y: CGFloat) {
+            check(button.identifier)
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(button.frame.midY - y) < 12
+            }, object: nil)
+            wait(for: [settled], timeout: 3)
+        }
+        press(.down)
+        settle(resume, at: center)
+        let resumeY = resume.frame.midY
+        press(.down)
+        settle(festival, at: center)
+        let festivalY = festival.frame.midY
+        press(.down)
+        settle(recent, at: center)
+        press(.up)
+        settle(festival, at: festivalY)
+        press(.up)
+        settle(resume, at: resumeY)
+        press(.up)
+        settle(picks, at: start)
+    }
+
+    func testHomeConsecutiveSwipesThroughShortShelves() {
+        openFestivalShelves(swipe: true)
+        press(.down, .down, .down)
+        check("poster.recent.MOV:901")
+        press(.up, .up, .up)
+        check("poster.picks.TV:902")
+        press(.right, .right, .right, .right)
+        check("poster.picks.MOV:906")
+        press(.down)
+        check("resume.MOV:927")
+        press(.down)
+        let festival = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster.festival.'"))
+        check(festival.element(boundBy: 2).identifier)
+        press(.down)
+        check("poster.recent.MOV:906")
+        press(.up, .up, .up)
+        check("poster.picks.MOV:906")
+    }
+
+    func testHomeUpFromEachResumeCardWithoutMovingSidewaysFirst() {
+        openFestivalShelves()
+        for (index, id) in ["TV:902", "MOV:903", "MOV:904", "MOV:905", "MOV:906"].enumerated() {
+            if index > 0 { press(.right) }
+            let poster = "poster.picks." + id
+            check(poster)
+            let expected = app.buttons[poster].frame
+            press(.down)
+            let resume = "resume.MOV:" + ["925", "926", "927", "927", "927"][index]
+            check(resume)
+            let card = app.buttons[resume]
+            let center = app.scrollViews["films.scroll"].frame.midY
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(card.frame.midY - center) < 12
+            }, object: nil)], timeout: 3)
+            press(.up)
+            check(poster)
+            let returned = app.buttons[poster]
+            wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(returned.frame.midY - expected.midY) < 4
+            }, object: nil)], timeout: 3)
+        }
+    }
+
     func testHomeReturnThroughShortResumeRow() {
         openLongShelves(resume: true)
         for _ in 0..<6 { press(.right) }
@@ -874,6 +1064,41 @@ final class RemoteTests: XCTestCase {
         check("layout.library")
         press(.down)
         check("account.back")
+    }
+
+    func testHomeRefreshBelowSingleShelfAndBack() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_EXTRA_SHELF"] = "refresh"
+        start()
+        press(.down, .down, .right)
+        let id = "poster.recent.MOV:903"
+        check(id)
+        let poster = app.buttons[id]
+        let startY = poster.frame.midY
+        let viewport = app.scrollViews["films.scroll"].frame
+        press(.down)
+        check("home.refresh")
+        let refresh = app.buttons["home.refresh"]
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            refresh.frame.maxY <= viewport.maxY + 1 && poster.frame.midY < startY
+        }, object: nil)], timeout: 3)
+        press(.up)
+        check(id)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(poster.frame.midY - startY) < 2
+        }, object: nil)], timeout: 3)
+
+        // A refresh can add another shelf without moving focus off the button.
+        press(.down)
+        check("home.refresh")
+        press(.select)
+        let added = app.buttons["poster.saved.MOV:924"]
+        XCTAssertTrue(added.waitForExistence(timeout: 4))
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            refresh.hasFocus && refresh.frame.maxY <= viewport.maxY + 1
+        }, object: nil)], timeout: 3)
+        press(.up)
+        check("poster.saved.MOV:924")
     }
 
     func testHomeShortShelf() {

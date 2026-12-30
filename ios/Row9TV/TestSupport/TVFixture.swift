@@ -76,6 +76,7 @@ final class TVFixture: URLProtocol {
         var subtitleRefreshes = 0
         var retriedSync = false
         var favorite = false
+        var loadedFavorites = false
         var removedFromCollection = false
         var submitted = false
         var submissions = 0
@@ -637,7 +638,9 @@ final class TVFixture: URLProtocol {
             if ProcessInfo.processInfo.environment["ROW9_TV_EXTRA_SHELF"] == "full" {
                 return #"{"revision":"test","saved":[\#(films)]}"#
             }
-            if ProcessInfo.processInfo.environment["ROW9_TV_EXTRA_SHELF"] == "1" {
+            let extraShelf = ProcessInfo.processInfo.environment["ROW9_TV_EXTRA_SHELF"]
+            defer { Self.state.loadedFavorites = true }
+            if extraShelf == "1" || (extraShelf == "refresh" && Self.state.loadedFavorites) {
                 return #"{"revision":"test","saved":[{"key":"MOV:924","type":"MOV","tmdbid":"924","title":"破晓","original_title":"First Light","year":2024,"local":false}]}"#
             }
             return #"{"revision":"test","saved":[]}"#
@@ -648,9 +651,23 @@ final class TVFixture: URLProtocol {
                 }.joined(separator: ",")
                 if let mode = ProcessInfo.processInfo.environment["ROW9_TV_LONG_SHELVES"] {
                     var sections = ["top_picks", "recent", "trending", "high_rated"].map { id in
-                        #"{"id":"\#(id)","title":"\#(id)","items":[\#(films),\#(extra)]}"#
+                        let title = id == "top_picks" ? "片库精选" : id
+                        return #"{"id":"\#(id)","title":"\#(title)","items":[\#(films),\#(extra)]}"#
                     }
-                    if mode == "single" {
+                    if mode == "festival" {
+                        // Together with 903 these two films make a three-card festival.
+                        sections.append(#"""
+                        {"id":"because_watched","title":"同类影片","items":[
+                          {"key":"MOV:928","type":"MOV","tmdbid":"928","title":"潮汐","local":true,"item_id":"928","genres":["科幻"],"backdrop":"/stills/904"},
+                          {"key":"MOV:929","type":"MOV","tmdbid":"929","title":"追光","local":true,"item_id":"929","genres":["科幻"],"backdrop":"/stills/905"}]}
+                        """#)
+                        sections.insert(#"""
+                        {"id":"continue","title":"继续观看","items":[
+                          {"key":"local:925","type":"MOV","tmdbid":"925","title":"海边来信","local":true,"item_id":"925","backdrop":"/stills/902","progress_percent":39},
+                          {"key":"local:926","type":"MOV","tmdbid":"926","title":"最后的航程","local":true,"item_id":"926","backdrop":"/stills/904"},
+                          {"key":"local:927","type":"MOV","tmdbid":"927","title":"沿途风景","local":true,"item_id":"927","backdrop":"/stills/901","progress_percent":15}]}
+                        """#, at: 1)
+                    } else if mode == "single" {
                         sections.insert(#"""
                         {"id":"continue","title":"继续观看","items":[
                           {"key":"MOV:925","type":"MOV","tmdbid":"925","title":"海上 925","progress_percent":15}]}

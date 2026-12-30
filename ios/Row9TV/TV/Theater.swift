@@ -507,36 +507,63 @@ struct TVFilmStrip: View {
     @FocusState private var focused: String?
     @State private var returnTo: String?
 
-    var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: TVShelfViewport.spacing) {
-                ForEach(items) { item in
-                    if resume {
-                        Button {
-                            returnTo = item.id
-                            nav.push(.detail(item.film))
-                        } label: {
-                            TVFilmCard(film: item.film, caption: filmLine(item.season, item.status),
-                                       progress: item.program?.progressPercent).frame(width: 392)
-                        }.buttonStyle(TVButton(tile: true))
-                        .tvCardTilt(focused: focused == item.id, radius: 24)
-                        .focused($focused, equals: item.id)
-                        .tvShelfItem(item, in: navigation)
-                        .accessibilityLabel(item.accessibilityTitle)
-                        .accessibilityIdentifier("resume." + item.id)
-                    } else {
-                        TVPoster(item: item) { nav.push(.detail($0)) }
-                            .tvShelfItem(item, in: navigation)
-                            .containerRelativeFrame(.horizontal) { width, _ in
-                                fillFive ? (width - 4 * TVShelfViewport.spacing) / 5 : 252
-                            }
-                            .accessibilityIdentifier("poster." + identifier + "." + item.id)
+    private var cards: some View {
+        ForEach(items) { item in
+            if resume {
+                Button {
+                    returnTo = item.id
+                    nav.push(.detail(item.film))
+                } label: {
+                    TVFilmCard(film: item.film, caption: filmLine(item.season, item.status),
+                               progress: item.program?.progressPercent).frame(width: 392)
+                }.buttonStyle(TVButton(tile: true))
+                .tvCardTilt(focused: focused == item.id, radius: 24)
+                .focused($focused, equals: item.id)
+                .tvShelfItem(item, in: navigation)
+                .accessibilityLabel(item.accessibilityTitle)
+                .accessibilityIdentifier("resume." + item.id)
+            } else {
+                TVPoster(item: item) { nav.push(.detail($0)) }
+                    .tvShelfItem(item, in: navigation)
+                    .containerRelativeFrame(.horizontal) { width, _ in
+                        fillFive ? (width - 4 * TVShelfViewport.spacing) / 5 : 252
                     }
-                }
+                    .accessibilityIdentifier("poster." + identifier + "." + item.id)
             }
-            .tvShelfViewport(items.count, in: navigation)
-            .padding(.vertical, 10)
-        }.scrollClipDisabled().focusSection()
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let viewport = navigation?.viewport, !items.isEmpty,
+               resume ? items.count <= 4 : !fillFive && items.count <= 5 {
+                // These cards fit on screen. Keep all the targets of a short home
+                // shelf mounted, including when the previous shelf is wider.
+                HStack(alignment: .top, spacing: TVShelfViewport.spacing) { cards }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        guard width > 0 else { return }
+                        viewport(TVShelfViewport(offset: 0, width: width,
+                                                 stride: (width + TVShelfViewport.spacing) / CGFloat(items.count)))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+            } else {
+                ScrollView(.horizontal) {
+                    Group {
+                        // A festival can have up to six films. Keep both ends
+                        // available as focus targets even in the five-wide layout.
+                        if navigation?.viewport != nil, items.count <= 6 {
+                            HStack(alignment: .top, spacing: TVShelfViewport.spacing) { cards }
+                        } else {
+                            LazyHStack(alignment: .top, spacing: TVShelfViewport.spacing) { cards }
+                        }
+                    }
+                    .tvShelfViewport(items.count, in: navigation)
+                    .padding(.vertical, 10)
+                }.scrollClipDisabled()
+            }
+        }
+        .focusSection()
         .onAppear {
             guard let returnTo else { return }
             self.returnTo = nil

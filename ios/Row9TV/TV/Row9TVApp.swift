@@ -168,7 +168,7 @@ private struct TVWorkspaceHost: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: Controller, context: Context) {}
 
     final class Controller: UIHostingController<TVRoot>, UIGestureRecognizerDelegate {
-        private var swipe = TVVerticalSwipe.unrestricted
+        private weak var homeArrow: UIPress?
 
         override func viewDidLoad() {
             super.viewDidLoad()
@@ -191,21 +191,22 @@ private struct TVWorkspaceHost: UIViewControllerRepresentable {
             presentedViewController == nil && !UIAccessibility.isVoiceOverRunning
         }
 
-        private func beginSwipe() {
-            swipe = handlesRemote ? .ready : .unrestricted
-        }
-
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            beginSwipe()
+            homeArrow = nil
+            rootView.nav.focusRoutes.beginInput(touch: true, enabled: handlesRemote)
             return false
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive press: UIPress) -> Bool {
-            swipe = .unrestricted
             rootView.nav.remoteDial.press(interrupt: true)
             #if DEBUG && targetEnvironment(simulator)
-            if TVFixture.simulateSwipe { beginSwipe() }
+            let touch = TVFixture.simulateSwipe
+            #else
+            let touch = false
             #endif
+            let isArrow = press.type == .upArrow || press.type == .downArrow
+            homeArrow = isArrow && rootView.nav.focusPage == .tab(.home) ? press : nil
+            rootView.nav.focusRoutes.beginInput(touch: touch, enabled: handlesRemote, homeArrow: homeArrow != nil)
             return false
         }
 
@@ -216,17 +217,14 @@ private struct TVWorkspaceHost: UIViewControllerRepresentable {
             let nav = rootView.nav
             if nav.remoteDial.blocksMovement,
                !heading.isDisjoint(with: [.up, .down, .left, .right]) { return false }
-            guard swipe.allows(heading) else { return false }
-            if nav.focusRoutes.handle(heading, on: nav.focusPage) {
-                swipe.didMove(heading)
-                return false
-            }
-            return true
+            let repeating = homeArrow?.phase == .stationary || homeArrow?.phase == .changed
+            guard nav.focusRoutes.allows(heading, repeating: repeating) else { return false }
+            return !nav.focusRoutes.handle(heading, on: nav.focusPage)
         }
 
         override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
             super.didUpdateFocus(in: context, with: coordinator)
-            swipe.didMove(context.focusHeading)
+            rootView.nav.focusRoutes.didMove(context.focusHeading)
         }
     }
 }

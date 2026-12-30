@@ -176,6 +176,15 @@ extension View {
 
 /// Each shelf owns its preview. Leaving it for the toolbar or a detail page keeps the last still.
 struct TVFilmRows: View {
+    static let inlineLimit = 10
+    static let spacing: CGFloat = 8
+
+    // In the settled layout exactly one film is expanded. Count back from the
+    // bottom so the shelf heading and the expansion in flight don't affect it.
+    static func selectedCenter(bottom: CGFloat, following: Int) -> CGFloat {
+        bottom - TVFilmBand.expandedHeight / 2 - CGFloat(following) * (TVFilmBand.collapsedHeight + spacing)
+    }
+
     let items: [TVListFilm]
     let identifier: String
     var navigation: TVShelfNavigation? = nil
@@ -185,29 +194,39 @@ struct TVFilmRows: View {
     @State private var returnTo: String?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    var body: some View {
+    private var entries: some View {
         let active = items.contains(where: { $0.id == selected }) ? selected : items.first?.id
-        LazyVStack(spacing: 8) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                let expanded = active == item.id
-                Button {
-                    returnTo = item.id
-                    open(item.film)
-                } label: {
-                    TVFilmBand(item: item, index: index + 1, expanded: expanded)
+        return ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            let expanded = active == item.id
+            Button {
+                returnTo = item.id
+                open(item.film)
+            } label: {
+                TVFilmBand(item: item, index: index + 1, expanded: expanded)
+            }
+            .buttonStyle(TVButton(tile: true, zoom: false))
+            .overlay(alignment: .bottom) {
+                if !expanded {
+                    Rectangle().fill(Cinema.line).frame(height: 1)
+                        .padding(.horizontal, 24).allowsHitTesting(false)
                 }
-                .buttonStyle(TVButton(tile: true, zoom: false))
-                .overlay(alignment: .bottom) {
-                    if !expanded {
-                        Rectangle().fill(Cinema.line).frame(height: 1)
-                            .padding(.horizontal, 24).allowsHitTesting(false)
-                    }
-                }
-                .focused($focused, equals: item.id)
-                .tvShelfItem(item, in: navigation)
-                .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
-                .accessibilityHint("按确定查看作品详情")
-                .accessibilityIdentifier(identifier + "." + item.id)
+            }
+            .focused($focused, equals: item.id)
+            .tvShelfItem(item, in: navigation)
+            .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
+            .accessibilityHint("按确定查看作品详情")
+            .accessibilityIdentifier(identifier + "." + item.id)
+        }
+    }
+
+    var body: some View {
+        // Short home lists need their first and last focus targets even when
+        // arriving from a poster strip after a previous trip through the list.
+        Group {
+            if navigation != nil, items.count <= Self.inlineLimit {
+                VStack(spacing: Self.spacing) { entries }
+            } else {
+                LazyVStack(spacing: Self.spacing) { entries }
             }
         }
         .focusSection()
@@ -228,7 +247,8 @@ struct TVFilmBand: View {
     let index: Int
     let expanded: Bool
     @State private var hasBackdrop = false
-    private let height: CGFloat = 248
+    static let expandedHeight: CGFloat = 248
+    static let collapsedHeight: CGFloat = 115
     private var film: CompanionFilm { item.film }
 
     var body: some View {
@@ -270,7 +290,7 @@ struct TVFilmBand: View {
         .foregroundStyle(Cinema.ink)
         .padding(.horizontal, 36)
         .frame(maxWidth: .infinity)
-        .frame(height: height)
+        .frame(height: Self.expandedHeight)
         .background {
             if expanded {
                 TVListBackdrop(source: item.pageCover, visible: $hasBackdrop)
@@ -284,7 +304,7 @@ struct TVFilmBand: View {
             }
         }
         .animation(nil, value: expanded)
-        .frame(height: expanded ? height : 115)
+        .frame(height: expanded ? Self.expandedHeight : Self.collapsedHeight)
     }
 
     @ViewBuilder private var information: some View {

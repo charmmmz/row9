@@ -31,6 +31,49 @@ typealias TVMoveRoute = @MainActor (MoveCommandDirection) -> TVMoveAction?
 final class TVFocusRoutes {
     fileprivate let anchors = NSHashTable<TVRouteAnchor>.weakObjects()
     private var pending = false
+    private var input = 0
+    private var pendingCommand: Int?
+    private var homeArrow = false
+    private(set) var swipe = TVVerticalSwipe.unrestricted
+    private(set) var awaitingVerticalMove = false
+
+    func beginInput(touch: Bool, enabled: Bool, homeArrow: Bool = false) {
+        input &+= 1
+        swipe = touch && enabled ? .ready : .unrestricted
+        self.homeArrow = homeArrow && enabled
+        awaitingVerticalMove = enabled
+    }
+
+    // One press may generate several candidates and a late move command.
+    // After the first step, only an arrow still held down can repeat.
+    func allows(_ heading: UIFocusHeading, repeating: Bool) -> Bool {
+        guard swipe.allows(heading) else { return false }
+        return !homeArrow || awaitingVerticalMove || repeating || heading.isDisjoint(with: [.up, .down])
+    }
+
+    func didMove(_ heading: UIFocusHeading) {
+        swipe.didMove(heading)
+        if !heading.isDisjoint(with: [.up, .down]) { awaitingVerticalMove = false }
+    }
+
+    // tvOS can deliver a move command without proposing a focus candidate.
+    // A late command for an already routed swipe or held button must do nothing.
+    func completeVerticalMove(_ direction: MoveCommandDirection, fallback: @escaping @MainActor () -> TVMoveAction?) {
+        guard awaitingVerticalMove, pendingCommand != input, !pending,
+              direction == .up || direction == .down else { return }
+        // The command may arrive before UIKit commits its candidate. Give the
+        // native move priority and never apply a command from an older contact.
+        let ticket = input
+        pendingCommand = ticket
+        Task { @MainActor [weak self] in
+            guard let self, pendingCommand == ticket else { return }
+            pendingCommand = nil
+            guard input == ticket, awaitingVerticalMove, !pending,
+                  let action = fallback() else { return }
+            didMove(direction == .up ? .up : .down)
+            action()
+        }
+    }
 
     // Resolve from the current focus before the system commits a nearby candidate.
     // Return nil from a route to leave movement inside ordinary controls to tvOS.
@@ -47,6 +90,7 @@ final class TVFocusRoutes {
         for anchor in anchors.allObjects where anchor.page == page && anchor.axis == axis && anchor.window != nil {
             guard let action = anchor.route?(direction) else { continue }
             if !pending {
+                didMove(heading)
                 pending = true
                 // Changing focus from inside shouldUpdateFocus would re-enter UIKit.
                 Task { @MainActor [weak self, weak anchor] in

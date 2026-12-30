@@ -4,6 +4,71 @@ import UIKit
 @testable import Row9TV
 
 struct TVBrowsingTests {
+    @Test func shelfMotionNeverCatchesUpSeveralRefreshesInOneJump() {
+        for rate in [24.0, 50.0, 60.0] {
+            let interval = 1 / rate
+            #expect(TVShelfMotion.frameStep(interval, interval: interval) == interval)
+            #expect(TVShelfMotion.frameStep(-interval, interval: interval) == 0)
+            let late = TVShelfMotion.frameStep(3 * interval, interval: interval)
+            #expect(late >= interval && late <= 1.25 * interval)
+        }
+    }
+
+    @MainActor @Test func nativeReturnWinsOverLateOrRepeatedMoveCommands() async {
+        let routes = TVFocusRoutes()
+        var moves: [Int] = []
+        func command(_ number: Int) {
+            routes.completeVerticalMove(.up) { { moves.append(number) } }
+        }
+        routes.beginInput(touch: true, enabled: true)
+        command(1)
+        routes.didMove(.up)
+        await Task.yield()
+        #expect(moves.isEmpty)
+
+        routes.beginInput(touch: false, enabled: true)
+        command(2)
+        // A new contact invalidates the queued move from the previous button.
+        routes.beginInput(touch: true, enabled: true)
+        command(3)
+        command(4)
+        await Task.yield()
+        #expect(moves == [3])
+        #expect(!routes.swipe.allows(.up))
+    }
+
+    @MainActor @Test func commandsOnlyCompleteAnUnclaimedVerticalInput() {
+        let routes = TVFocusRoutes()
+        routes.beginInput(touch: true, enabled: true)
+        routes.didMove(.down)
+        #expect(!routes.awaitingVerticalMove)
+        #expect(!routes.swipe.allows(.down))
+        routes.beginInput(touch: true, enabled: true)
+        #expect(routes.awaitingVerticalMove)
+        #expect(routes.swipe.allows(.down))
+        routes.beginInput(touch: false, enabled: true)
+        routes.didMove(.down)
+        #expect(!routes.awaitingVerticalMove)
+        #expect(routes.swipe.allows(.down))
+        routes.beginInput(touch: false, enabled: false)
+        #expect(!routes.awaitingVerticalMove)
+    }
+
+    @MainActor @Test func oneHomeArrowCannotAdvancePastTheNextShelfOnRelease() {
+        let routes = TVFocusRoutes()
+        routes.beginInput(touch: false, enabled: true, homeArrow: true)
+        #expect(routes.allows(.down, repeating: false))
+        routes.didMove(.down)
+        #expect(!routes.allows(.down, repeating: false))
+        #expect(routes.allows(.right, repeating: false))
+        #expect(routes.allows(.down, repeating: true))
+        routes.beginInput(touch: false, enabled: true, homeArrow: true)
+        #expect(routes.allows(.down, repeating: false))
+        routes.beginInput(touch: true, enabled: true)
+        routes.didMove(.down)
+        #expect(!routes.allows(.down, repeating: true))
+    }
+
     @Test func repeatedShelfMovesPreserveVelocityAndSettleOnTheNewRow() {
         let first = TVShelfMotion(from: 50, to: 620, velocity: 0)
         let midway = first.sample(at: 0.20)
