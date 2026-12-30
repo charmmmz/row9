@@ -1,7 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest import TestCase
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
-from app.downloader.client.qbittorrent import Qbittorrent
+from app.downloader.client.qbittorrent import Qbittorrent, qbittorrentapi
 
 
 class FakeQbittorrentApiClient:
@@ -15,6 +17,56 @@ class FakeQbittorrentApiClient:
 
 
 class QbittorrentClientTest(TestCase):
+    @patch("app.downloader.client.qbittorrent.time")
+    @patch.object(qbittorrentapi, "Client")
+    def test_readers_share_reconnect_and_back_off_after_repeated_outages(self, factory, clock):
+        api = factory.return_value
+        clock.monotonic.return_value = 0
+        api.auth_log_in.side_effect = [qbittorrentapi.APIConnectionError(), TimeoutError(), None]
+        client = Qbittorrent({"qbhost": "qbittorrent", "qbport": 8080})
+        clock.monotonic.return_value = 10
+        self.assertEqual(client.get_torrents(), ([], True))
+        clock.monotonic.return_value = 19
+        self.assertFalse(client.get_status())
+        self.assertEqual(api.auth_log_in.call_count, 2)
+        api.torrents_info.assert_not_called()
+
+        started, release = Event(), Event()
+
+        def version():
+            started.set()
+            self.assertTrue(release.wait(5))
+            return "v5.3.2"
+
+        api.app_version.side_effect = version
+        api.torrents_info.return_value = [{"hash": "a" * 40}]
+        clock.monotonic.return_value = 20
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            downloading = pool.submit(client.get_downloading_torrents)
+            self.assertTrue(started.wait(5))
+            completed = pool.submit(client.get_completed_torrents)
+            release.set()
+            self.assertEqual(downloading.result(), api.torrents_info.return_value)
+            self.assertEqual(completed.result(), api.torrents_info.return_value)
+        self.assertEqual(api.auth_log_in.call_count, 3)
+        self.assertEqual(client.ver, "v5.3.2")
+
+    @patch("app.downloader.client.qbittorrent.time")
+    @patch.object(qbittorrentapi, "Client")
+    def test_rejected_logins_are_not_retried_by_polling(self, factory, clock):
+        for error in (qbittorrentapi.LoginFailed(), qbittorrentapi.HTTP403Error()):
+            with self.subTest(error=type(error).__name__):
+                api = factory.return_value
+                api.reset_mock()
+                api.auth_log_in.side_effect = error
+                clock.monotonic.return_value = 0
+                client = Qbittorrent({"qbhost": "qbittorrent", "qbport": 8080})
+                clock.monotonic.return_value = 3600
+                self.assertEqual(client.get_torrents(), ([], True))
+                self.assertFalse(client.get_status())
+                api.auth_log_in.assert_called_once()
+                api.torrents_info.assert_not_called()
+
     def test_add_uses_downloaders_initial_state_field(self):
         for version, field, values in (("v5.3.1", "stopped", ("true", "false")),
                                        ("v4.6.7", "is_paused", (True, False))):

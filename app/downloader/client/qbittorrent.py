@@ -3,6 +3,7 @@ import os
 import re
 import time
 from datetime import datetime
+from threading import Lock
 from urllib import parse
 
 from pkg_resources import parse_version as v
@@ -36,6 +37,8 @@ class Qbittorrent(_IDownloadClient):
     _progress_fields = frozenset({"name", "state", "tags", "progress", "dlspeed", "upspeed", "eta", "priority"})
 
     def __init__(self, config=None):
+        self._connect_lock = Lock()
+        self._retry_at = None
         self._download_rid = 0
         self._download_torrents = {}
         if config:
@@ -62,9 +65,18 @@ class Qbittorrent(_IDownloadClient):
 
     def connect(self):
         if self.host and self.port:
-            self.qbc = self.__login_qbittorrent()
+            self._retry_at = None
             self._download_rid = 0
             self._download_torrents.clear()
+            self.qbc = self.__login_qbittorrent()
+
+    def _ensure_connected(self):
+        # The queue and activity monitors share this client even if its first login failed.
+        if self.qbc is None:
+            with self._connect_lock:
+                if self._retry_at is not None and time.monotonic() >= self._retry_at:
+                    self.connect()
+        return self.qbc is not None
 
     def __login_qbittorrent(self):
         """
@@ -79,19 +91,22 @@ class Qbittorrent(_IDownloadClient):
                                         password=self.password,
                                         VERIFY_WEBUI_CERTIFICATE=False,
                                         REQUESTS_ARGS={'timeout': (10, 30)})
-            try:
-                qbt.auth_log_in()
-                self.ver = qbt.app_version()
-            except qbittorrentapi.LoginFailed as e:
-                print(str(e))
+            qbt.auth_log_in()
+            self.ver = qbt.app_version()
             return qbt
+        except (qbittorrentapi.LoginFailed, qbittorrentapi.HTTP4XXError) as err:
+            # Repeated login attempts with rejected credentials can trigger an IP ban.
+            log.error(f"【{self.client_type}】qBittorrent 拒绝连接：{type(err).__name__}")
+        except (qbittorrentapi.APIConnectionError, OSError) as err:
+            self._retry_at = time.monotonic() + 10
+            log.warn(f"【{self.client_type}】qBittorrent 暂时无法连接，稍后自动重试：{type(err).__name__}")
         except Exception as err:
             ExceptionUtils.exception_traceback(err)
             log.error(f"【{self.client_type}】qBittorrent连接出错：{str(err)}")
             return None
 
     def get_status(self):
-        if not self.qbc:
+        if not self._ensure_connected():
             return False
         try:
             return True if self.qbc.transfer_info() else False
@@ -104,7 +119,7 @@ class Qbittorrent(_IDownloadClient):
         获取种子列表
         return: 种子列表, 是否发生异常
         """
-        if not self.qbc:
+        if not self._ensure_connected():
             return [], True
         try:
             torrents = self.qbc.torrents_info(torrent_hashes=ids, status_filter=status, tag=tag)
@@ -120,8 +135,6 @@ class Qbittorrent(_IDownloadClient):
         获取已完成的种子
         return: 种子列表, 是否发生异常
         """
-        if not self.qbc:
-            return []
         torrents, _ = self.get_torrents(status=["completed"], tag=tag)
         return torrents
 
@@ -130,8 +143,6 @@ class Qbittorrent(_IDownloadClient):
         获取正在下载的种子
         return: 种子列表, 是否发生异常
         """
-        if not self.qbc:
-            return []
         torrents, _ = self.get_torrents(status=["downloading"], tag=tag)
         return torrents
 
@@ -456,7 +467,7 @@ class Qbittorrent(_IDownloadClient):
         pass
 
     def get_download_dirs(self):
-        if not self.qbc:
+        if not self._ensure_connected():
             return []
         ret_dirs = []
         try:

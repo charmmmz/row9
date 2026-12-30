@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.activity import Task
 from app.db.models import RSSTVEPISODES, RSSTVS
+from app.downloader.client.qbittorrent import Qbittorrent, qbittorrentapi
 from app.utils.types import DownloaderType
 from tests.test_activity_review import ReviewFixture
 from web.backend.download_manager import QB, TR, normalize
@@ -53,6 +54,30 @@ class QueueTest(ReviewFixture):
         t = r.json["items"][0]
         self.assertEqual(t["progress"], 35)
         return {k: t[k] for k in ("id", "identity", "client")}
+
+    def test_web_queue_recovers_activity_link_after_qb_startup_failure(self):
+        activity = self.store.create(self.user.account_key, {"title": "Movie", "subscription": True})
+        self.store.bind(activity, QB.value, self.row["hash"])
+        self.store.submitted(activity, True)
+        self.row.update(state="queuedDL", progress=0, size=0)
+        clock = self.mock("app.downloader.client.qbittorrent.time")
+        clock.monotonic.return_value = 0
+        api = self.mock("app.downloader.client.qbittorrent.qbittorrentapi.Client").return_value
+        api.auth_log_in.side_effect = [qbittorrentapi.APIConnectionError("DNS unavailable"), None]
+        api.app_version.return_value = "v5.3.2"
+        api.torrents_info.return_value = [dict(self.row, hash="b" * 40), self.row]
+        self.downloader.activity_client.return_value = Qbittorrent({"qbhost": "qbittorrent", "qbport": 8080})
+
+        self.assertEqual(self.client.get(self.path).status_code, 503)
+        api.auth_log_in.assert_called_once()
+        clock.monotonic.return_value = 30
+        response = self.client.get(self.path)
+        self.assertEqual(response.status_code, 200, response.text)
+        other, job = response.json["items"]
+        self.assertNotIn("activity", other)
+        self.assertEqual((job["activity"], job["id"], job["client"], job["added"], job["state"]),
+                         (activity, self.row["hash"], QB.value, self.row["added_on"], "Queued"))
+        self.assertEqual(api.auth_log_in.call_count, 2)
 
     def test_mobile_queue_preserves_files_and_binds_remove_to_personal_session(self):
         url = "/api/v1/mobile/companion/downloads/manager"
