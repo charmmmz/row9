@@ -76,7 +76,7 @@ class WebhookEvent:
                 eventItem['item_path'] = message.get('Item', {}).get('Path')
                 eventItem['item_id'] = message.get('Item', {}).get('Id')
                 eventItem['tmdb_id'] = message.get('Item', {}).get('ProviderIds', {}).get('Tmdb')
-                if len(message.get('Item', {}).get('Overview')) > 100:
+                if len(message.get('Item', {}).get('Overview') or '') > 100:
                     eventItem['overview'] = str(message.get('Item', {}).get('Overview'))[:100] + "..."
                 else:
                     eventItem['overview'] = message.get('Item', {}).get('Overview')
@@ -111,6 +111,9 @@ class WebhookEvent:
             if event == "ItemAdded" and message.get("ItemType") in (None, "Movie", "Episode"):
                 subtitle_automation.added("jellyfin", message.get("ItemId"))
         elif event in ("PlaybackStart", "PlaybackStop"):
+            if event == "PlaybackStop":
+                from app.watched_movies import playback_stopped
+                playback_stopped("jellyfin", message)
             self.send_webhook_message(event_info, 'jellyfin')
 
     def emby_action(self, message):
@@ -128,6 +131,9 @@ class WebhookEvent:
             if event == "library.new" and isinstance(item, dict) and item.get("Type") in ("Movie", "Episode"):
                 subtitle_automation.added("emby", item.get("Id"))
             return
+        if event == "playback.stop":
+            from app.watched_movies import playback_stopped
+            playback_stopped("emby", message)
         event_info = self.__parse_emby_msg(message)
         if event_info.get("event") == "system.webhooktest":
             return

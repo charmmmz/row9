@@ -75,6 +75,7 @@ const tools = computed(() => route.path === '/downloads')
 function routeFilter(): Tab {
   if (route.path === '/activity/issues') return 'issues'
   const tab = route.query.tab
+  if (tab === 'watched' && session.watchedActivity) return tab
   return tab === 'watchable' || tab === 'active' || tab === 'unread' ? tab : 'all'
 }
 const filter = ref<Tab>(routeFilter())
@@ -111,6 +112,7 @@ const results = useInfiniteQuery({
   queryFn: ({ signal, pageParam, queryKey }) => {
     const params = new URLSearchParams({ tab: queryKey[1], q: queryKey[2] })
     if (session.releaseAlerts) params.set('alerts', '1')
+    if (session.watchedActivity) params.set('watched', '1')
     if (queryKey[1] === 'issues' && queryKey[2] && downloads && allowed('资源搜索') && allowed('我的媒体库'))
       params.set('queue', '1')
     if (pageParam) params.set('before', String(pageParam))
@@ -235,13 +237,14 @@ watch([() => route.path, () => route.query.tab], () => {
   finished.value = false
   last.value = undefined
 })
+const itemPath = (id: number) => 'activity?item=' + id + (session.watchedActivity ? '&watched=1' : '')
 watch(
   () => route.query.task,
   async (id) => {
     if (!id) return
     const target = Number(id)
     if (selected.value?.id === target) return
-    const data = await request<Inbox>('activity?item=' + target).catch(() => null)
+    const data = await request<Inbox>(itemPath(target)).catch(() => null)
     if (Number(route.query.task) !== target) return
     if (data?.items[0]) selected.value = data.items[0]
     else back()
@@ -287,6 +290,7 @@ async function mark(operation: string, item?: Activity, release?: string) {
       id: item?.id,
       revision: item?.revision ?? summary.value?.revision,
       batch: undo.value,
+      watched: session.watchedActivity,
       releases: release ? [release] : operation === 'all' ? summary.value?.releaseUnread : undefined,
     })
     undo.value = result.batch || ''
@@ -301,7 +305,7 @@ async function mark(operation: string, item?: Activity, release?: string) {
   }
 }
 async function acted(item: Activity) {
-  const response = await request<Inbox>('activity?item=' + item.id)
+  const response = await request<Inbox>(itemPath(item.id))
   if (response.items[0] && current.value?.id === item.id) selected.value = response.items[0]
   await refresh()
 }
@@ -327,7 +331,7 @@ async function openRecord(id: number) {
   filter.value = 'all'
   query.value = search.value = ''
   try {
-    const record = (await request<Inbox>('activity?item=' + id)).items[0]
+    const record = (await request<Inbox>(itemPath(id))).items[0]
     if (!record) throw new Error('没有找到这条动态')
     selected.value = record
     await router.replace({ path: '/activity', query: mobile.value ? { task: id } : {} })
@@ -426,11 +430,11 @@ const reviewed = computed(() =>
         'list-only': (issueTab || releases.length) && !current && !finished && !wrapping }"
       @keydown.esc="!$event.isComposing && (phoneDetail ? back() : finding && toggleSearch())"
     >
-      <section class="entries" aria-label="我的动态">
+      <section class="entries" :class="{ extended: session.watchedActivity }" aria-label="我的动态">
         <div class="heading">
           <h1>动态</h1>
-          <RouterLink v-if="session.releaseAlerts" class="tool" to="/settings?section=notifications"
-            aria-label="热门上线提醒设置" title="热门上线提醒设置"><Bell /></RouterLink>
+          <RouterLink v-if="session.releaseAlerts || session.watchedActivity" class="tool" to="/settings?section=notifications"
+            aria-label="动态通知设置" title="动态通知设置"><Bell /></RouterLink>
           <button
             v-if="filter !== 'issues'"
             class="mark-all"
@@ -452,6 +456,7 @@ const reviewed = computed(() =>
         <div class="filters r9-section-tabs r9-list-tabs" role="group" aria-label="动态筛选">
           <button
             v-for="(label, key) in tabs"
+            v-show="key !== 'watched' || session.watchedActivity"
             :key="key"
             :aria-pressed="filter === key"
             @click="changeFilter(key)"
@@ -507,12 +512,17 @@ const reviewed = computed(() =>
                   ? '没有未读动态'
                   : filter === 'active'
                     ? '没有进行中的任务'
-                    : filter === 'watchable'
-                      ? '暂无可观看的影片或剧集'
-                      : '没有待处理事项'
+                    : filter === 'watched'
+                      ? '暂无已看完的电影'
+                      : filter === 'watchable'
+                        ? '暂无可观看的影片或剧集'
+                        : '没有待处理事项'
           }}
           <button v-if="search || filter !== 'all'" class="link" @click="resetFilters">查看全部动态</button>
-          <RouterLink v-else-if="canManage" :to="toolsLink" class="link"
+          <RouterLink v-if="!search && filter === 'watched'" to="/settings?section=notifications" class="link">
+            观影动态设置<ChevronRight />
+          </RouterLink>
+          <RouterLink v-else-if="canManage && !search && filter === 'all'" :to="toolsLink" class="link"
             >{{allowed('下载管理')?'下载管理':'整理记录'}} <ChevronRight
           /></RouterLink>
         </div>
@@ -754,6 +764,19 @@ const reviewed = computed(() =>
 .filters {
   flex-wrap: wrap;
   row-gap: 0;
+}
+.entries.extended {
+  container: activity-list / inline-size;
+  position: relative;
+}
+.extended .filters {
+  column-gap: clamp(6px, (100cqi - 318px) / 6, 24px);
+}
+@container activity-list (max-width: 340px) {
+  .heading { padding-right: 44px; }
+  .filters .r9-tab-tools { position: absolute; top: 0; right: 0; }
+  .extended .filters { justify-content: space-between; }
+  .filters > button { gap: 2px; }
 }
 @media (max-width: 365px), (min-width: 801px) and (max-width: 875px) {
   .filters {

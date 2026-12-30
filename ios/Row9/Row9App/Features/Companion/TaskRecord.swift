@@ -36,12 +36,13 @@ struct TaskRecord: View {
             }
         }
         .sheet(item: $presentedFilm) { film in
-            MovieSheet(session: session, film: film, originTaskID: initial.id)
+            MovieSheet(session: session, film: film, originTaskID: initial.state == "watched" ? nil : initial.id)
         }
         .task(id: opened) {
             if opened && item.unread { await mark(false) }
         }
         .task(id: phase) {
+            guard item.state != "watched" else { return }
             // A late stream analysis changes the formats, not the task revision.
             var checks = [35, 120, 300].makeIterator()
             while phase == .active && !Task.isCancelled {
@@ -100,7 +101,9 @@ struct TaskRecord: View {
                 Text(message).font(.footnote).foregroundStyle(Cinema.accent).padding(.bottom, 8)
             }
             Divider()
-            if files { fileDetails } else { ActivityTimeline(item: item) }
+            if item.state == "watched" {
+                WatchedRatings(session: session, id: item.id).id(item.id)
+            } else if files { fileDetails } else { ActivityTimeline(item: item) }
         }
     }
 
@@ -156,10 +159,20 @@ struct TaskRecord: View {
                     Text(item.statusTitle).font(.headline)
                 }
                 if let formats = item.listFormats { FilmListFormats(formats: formats) }
-                if !item.summary.isEmpty { Text(item.summary).font(.caption).foregroundStyle(Cinema.quiet) }
+                if item.state != "watched", !item.summary.isEmpty {
+                    Text(item.summary).font(.caption).foregroundStyle(Cinema.quiet)
+                }
                 if item.shared == true { Text("共享订阅").font(.caption).foregroundStyle(Cinema.quiet) }
             }
             Spacer(minLength: 0)
+            if item.state == "watched" {
+                let date = item.date
+                let day = Calendar.current.isDateInToday(date) ? "今天" : Calendar.current.isDateInYesterday(date)
+                    ? "昨天" : date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
+                let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                Text(filmLine(day + " " + time, item.summary))
+                    .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+            }
             Group {
                 if let action = item.action, session.can(action.permission),
                    !(action.code == "keep" && session.activityTools && item.review == "conflict") {
@@ -270,6 +283,49 @@ struct TaskRecord: View {
         } catch {
             await refresh()
             message = error.localizedDescription
+        }
+    }
+}
+
+private struct WatchedRatings: View {
+    let session: CompanionSession
+    let id: Int
+    private struct Response: Decodable { let ratings: [HomeMediaRating] }
+    @State private var badges: [HomeDetailRatingBadge]?
+    @State private var width: CGFloat = 0
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("去评分").font(.headline).accessibilityAddTraits(.isHeader)
+            if let failure {
+                ServerNotice(message: failure) { await load() }
+            } else if let badges {
+                if badges.isEmpty {
+                    Button("暂无匹配的评分页面，重新查找") { Task { await load() } }
+                        .font(.subheadline).foregroundStyle(Cinema.accent).frame(minHeight: 44)
+                } else if width > 0 {
+                    DetailRatings(badges: badges, width: width)
+                }
+            } else {
+                CinemaLoading("正在读取平台评分")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .padding(.vertical, 18)
+        .task { await load() }
+    }
+
+    private func load() async {
+        failure = nil
+        badges = nil
+        do {
+            let response: Response = try await session.api.companion("activity/watched/\(id)/ratings")
+            guard !Task.isCancelled else { return }
+            badges = HomeDetailRating.linkedBadges(response.ratings)
+        } catch {
+            if !Task.isCancelled { failure = error.displayMessage }
         }
     }
 }

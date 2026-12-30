@@ -80,7 +80,10 @@ class IOSHomeViewSourceTest(TestCase):
         self.assertIn('Image("Row9Portrait")', menu)
         self.assertRegex(menu, r'if companion\.canWatchLater \{\s*Button\("我的待播"')
         self.assertRegex(menu, r'if companion\.canFavorite \{\s*Button\("我的收藏"')
-        self.assertRegex(menu, r'Button\("设置", systemImage: "slider.horizontal.3"\) \{\s*profileTab = nil\s*settings = true')
+        self.assertRegex(menu, r'Button\("设置", systemImage: "slider.horizontal.3"\) \{'
+                               r'\s*settingsAfterProfile = true\s*profileTab = nil')
+        self.assertRegex(menu, r'\.onDisappear \{\s*(?://[^\n]*\s*)?if settingsAfterProfile \{'
+                               r'\s*settingsAfterProfile = false\s*settings = true')
         self.assertIn("PlaybackBadge(playing: companion.playback.isPlaying)", menu)
         self.assertIn("PlaybackMenu(sessions: companion.playback.sessions", menu)
         self.assertIn(".presentationCompactAdaptation(.popover)", menu)
@@ -129,9 +132,14 @@ class IOSHomeViewSourceTest(TestCase):
             "struct HomeRatingFlowLayout", 1
         )[0]
         score = detail.split("struct DetailScore: View", 1)[1].split("struct DetailSection", 1)[0]
-        for view, content in ((badge, "content"), (score, "score")):
-            with self.subTest(content=content):
-                self.assertIn("RatingLink(badge: badge) { " + content + " }", view)
+        face = home.split("struct DetailRatingFace: View", 1)[1].split("enum HomeRatingLogo", 1)[0]
+        record = (HOME_DIR.parent / "Companion/TaskRecord.swift").read_text(encoding="utf-8")
+        self.assertIn("RatingLink(badge: badge) { content }", badge)
+        self.assertRegex(score, r"RatingLink\(badge: badge\) \{\s*DetailRatingFace\(value: badge.displayText, "
+                                r"label: badge.label, asset: badge.logoAssetName\)")
+        self.assertIn("DetailRatings(badges: badges, width: width)", record)
+        for view, name in ((badge, "badge"), (face, "score")):
+            with self.subTest(content=name):
                 self.assertIn(".contentShape(Rectangle())", view)
                 self.assertIn(".accessibilityLabel(", view)
         link, facts = presentation.split("struct RatingLink<", 1)[1].split("struct FilmScoreFacts", 1)

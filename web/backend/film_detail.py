@@ -8,6 +8,8 @@ from pathlib import PurePosixPath
 import log
 from app.db.media_db import MediaDb
 from app.media import DouBan, Media
+from app.media.douban_ratings import douban_ratings
+from app.media.ratings import RATING_LABELS, fetch_external_ratings, parse_rating_value
 from app.media.jellyfin_metadata import episode_metadata, film_metadata
 from app.mediaserver import MediaServer
 from app.movie_cut import movie_cut
@@ -20,6 +22,55 @@ from app.version_specs import library_comparison
 from web.backend.clearlogo import FILM_EXTRAS, tmdb_logo_path
 
 _FILE_SERVERS = ("Emby", "Jellyfin", "CloudDrive")
+
+
+def watched_ratings(movie):
+    """Resolve only the selected movie. A known destination remains useful without a score."""
+    mid = str(movie.get("tmdbid") or "")
+    imdb = str(movie.get("imdb_id") or "")
+    subject = str(movie.get("douban_id") or "")
+    vote = imdb_vote = douban_vote = None
+    if re.fullmatch("[1-9][0-9]{0,15}", mid):
+        try:
+            info = catalog("MOV", mid, ratings_only=True) or {}
+            vote = info.get("vote")
+            other = info.get("imdb_id")
+            if imdb and other and imdb != other:
+                # Conflicting cross-references must not lead to rating a different film.
+                imdb = subject = ""
+            else:
+                imdb = imdb or other or ""
+        except Exception as error:
+            log.warn(f"【观影动态】TMDB 评分暂不可用：{type(error).__name__}")
+    if re.fullmatch("tt[0-9]{7,12}", imdb):
+        try:
+            resolved, score = douban_ratings().get(imdb, "movie")
+            if resolved:
+                if subject and subject != resolved:
+                    subject = ""
+                else:
+                    subject, douban_vote = resolved, score
+        except Exception as error:
+            log.warn(f"【观影动态】豆瓣评分暂不可用：{type(error).__name__}")
+        try:
+            imdb_vote = next((r.get("value") for r in fetch_external_ratings(imdb, "MOV")
+                              if r.get("source") == "imdb"), None)
+        except Exception as error:
+            log.warn(f"【观影动态】IMDb 评分暂不可用：{type(error).__name__}")
+    ratings = []
+    for source, key, score, prefix in (
+        ("douban", subject, douban_vote, "https://movie.douban.com/subject/"),
+        ("imdb", imdb, imdb_vote, "https://www.imdb.com/title/"),
+        ("tmdb", mid, vote, "https://www.themoviedb.org/movie/"),
+    ):
+        pattern = "tt[0-9]{7,12}" if source == "imdb" else "[1-9][0-9]{0,15}"
+        if not re.fullmatch(pattern, key):
+            continue
+        value = parse_rating_value(score)
+        ratings.append({"source": source, "label": RATING_LABELS[source],
+                        "display": f"{value:.1f}" if value and 0 < value <= 10 else "—",
+                        "url": prefix + key + ("" if source == "tmdb" else "/")})
+    return ratings
 
 
 def _names(values, limit):
@@ -83,7 +134,7 @@ def _credit(person, role, portraits):
     return entry
 
 
-def catalog(kind, mid, *, portraits=False, logo_only=False):
+def catalog(kind, mid, *, portraits=False, logo_only=False, ratings_only=False):
     media_type = MediaType.MOVIE if kind == "MOV" else MediaType.TV
     if mid.startswith("DB:"):
         if logo_only:
@@ -102,10 +153,13 @@ def catalog(kind, mid, *, portraits=False, logo_only=False):
     info = media.get_tmdb_info(mtype=media_type, tmdbid=mid, append_to_response=FILM_EXTRAS)
     if not info or str(info.get("id")) != mid:
         return None
+    imdb_id = (info.get("external_ids") or {}).get("imdb_id") or info.get("imdb_id")
+    imdb_id = str(imdb_id) if re.fullmatch(r"tt[0-9]{7,12}", str(imdb_id)) else None
+    if ratings_only:
+        return {"vote": info.get("vote_average"), "imdb_id": imdb_id}
     logo = tmdb_logo_path(kind, mid, info.get("original_language"), media.tmdb.language)
     if logo_only:
         return {"logo": logo}
-    imdb_id = (info.get("external_ids") or {}).get("imdb_id") or info.get("imdb_id")
     credits = info.get("credits") or {}
     creators = info.get("created_by") or [r for r in credits.get("crew") or [] if r.get("job") == "Director"]
     people = [_credit(person, role, portraits)
@@ -127,7 +181,7 @@ def catalog(kind, mid, *, portraits=False, logo_only=False):
         "premiere": info.get("release_date") or info.get("first_air_date"),
         "countries": _names(info.get("production_countries"), 6),
         "languages": _names(info.get("spoken_languages"), 6),
-        "imdb_id": imdb_id if re.fullmatch(r"tt[0-9]{7,12}", str(imdb_id)) else None,
+        "imdb_id": imdb_id,
         "vote": info.get("vote_average"), "directors": _names(creators, 3),
         "cast": _names(credits.get("cast"), 5), "seasons": seasons, "people": people,
         "last_aired": {"season": last.get("season_number"), "episode": last.get("episode_number")} if last else None,

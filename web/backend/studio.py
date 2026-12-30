@@ -19,6 +19,7 @@ from app.db.main_db import _Engine, _Session
 from app.db.models import (
     CONFIGUSERS,
     DiscoveryOption,
+    MovieWatchSetting,
     ResourceScorePreference,
     ResourceTitlePreference,
     ViewingProfile,
@@ -582,6 +583,7 @@ def edit_account(db, card, body):
         for model in (
             WebHome,
             ViewingProfile,
+            MovieWatchSetting,
             ResourceTitlePreference,
             ResourceScorePreference,
             DiscoveryOption,
@@ -596,6 +598,8 @@ def edit_account(db, card, body):
     if required.issubset((user.PRIS or "").split(",")) and not required.issubset(patch["rights"]):
         from app.watch_later import retire_binding
         retire_binding(db, key)
+    if "我的媒体库" not in patch["rights"] or not {"下载管理", "媒体整理", "订阅管理"}.intersection(patch["rights"]):
+        db.query(MovieWatchSetting).filter_by(ACCOUNT=key).delete()
     user.PRIS = ",".join(patch["rights"])
     return "权限已更新"
 

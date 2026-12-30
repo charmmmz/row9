@@ -639,6 +639,15 @@ class Emby(_IMediaClient):
             raise RuntimeError("Emby 影音规格暂不可用")
         return response.json()
 
+    def viewer_movie(self, user_id, item_id):
+        if not all(re.fullmatch(r"[a-zA-Z0-9-]{1,128}", value) for value in (user_id, item_id)):
+            raise ValueError("无效的观看账号或影片编号")
+        response = RequestUtils(timeout=5).get_res(f"{self._host}emby/Users/{user_id}/Items/{item_id}",
+                                                  params={"api_key": self._apikey})
+        if response is None or response.status_code != 200:
+            raise RuntimeError("无法读取 Emby 观影记录")
+        return response.json()
+
     def resume_episodes(self, user_id):
         if not self.__valid_emby_id(user_id):
             raise ValueError("无效的 Emby 用户")
@@ -806,22 +815,29 @@ class Emby(_IMediaClient):
             "play_count": user_data.get("PlayCount") or 0
         }
 
-    def get_playing_sessions(self):
+    def get_playing_sessions(self, *, strict=False):
         """
         获取正在播放的会话
         """
         if not self._host or not self._apikey:
+            if strict:
+                raise ConnectionError("未配置 Emby")
             return []
         playing_sessions = []
         req_url = "%semby/Sessions?api_key=%s" % (self._host, self._apikey)
         try:
             res = RequestUtils().get_res(req_url)
-            if res and res.status_code == 200:
-                sessions = res.json()
-                for session in sessions:
-                    if session.get("NowPlayingItem"):
-                        playing_sessions.append(session)
+            sessions = res.json() if res and res.status_code == 200 else None
+            if not isinstance(sessions, list):
+                if strict:
+                    raise ConnectionError("无法读取 Emby 播放会话")
+                return []
+            for session in sessions:
+                if isinstance(session, dict) and session.get("NowPlayingItem"):
+                    playing_sessions.append(session)
             return playing_sessions
         except Exception as e:
+            if strict:
+                raise ConnectionError("无法读取 Emby 播放会话") from None
             ExceptionUtils.exception_traceback(e)
             return []

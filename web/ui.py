@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import log
-from app import activity_titles, library_search
+from app import activity_titles, library_search, watched_movies
 from app import row9_discovery
 from app.activity import ActivityLog, Task
 from app.activity_monitor import control_download, handle_missing, keep_both
@@ -71,6 +71,11 @@ PAGE_SIZE = 30
 
 def permissions(user):
     return set((user.pris or "").split(","))
+
+
+def _watched_access(rights):
+    return (LIBRARY in rights and bool(rights & {FOLLOW, DOWNLOAD, ORGANIZE})
+            and ViewingProfiles().kind in ("jellyfin", "emby"))
 
 
 def ui_assets():
@@ -151,6 +156,7 @@ def index(resource_id=None):
             "movieReleases": True,
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
+            "watchedActivity": _watched_access(allowed),
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
     )
@@ -674,6 +680,7 @@ def companion_capabilities():
             "movieReleases": True,
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
+            "watchedActivity": _watched_access(allowed),
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 
@@ -1327,6 +1334,39 @@ def release_preferences():
     return release_alerts.preferences(ActivityLog().engine, owner, changes)
 
 
+@ui.route("/api/web/activity/watched", methods=["GET", "POST"])
+@access(LIBRARY, mobile="activity/watched", mobile_methods=("GET", "POST"))
+def watched_preferences():
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    enabled = None
+    if request.method == "POST":
+        if set(request.json) != {"enabled"} or type(request.json["enabled"]) is not bool:
+            return {"msg": "无效的观影动态设置"}, 400
+        enabled = request.json["enabled"]
+    try:
+        return watched_movies.preferences(ActivityLog(), account_key(), enabled)
+    except ValueError as error:
+        return {"msg": str(error)}, 409
+
+
+@ui.get("/api/web/activity/watched/<int:task_id>/ratings")
+@access(LIBRARY, mobile="activity/watched/<int:task_id>/ratings")
+@localized
+def watched_ratings(task_id):
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    if not _activity_number(task_id):
+        return {"msg": "无效的动态编号"}, 400
+    with Session(ActivityLog().engine) as db:
+        owner = watched_movies.inbox_owner(db, account_key())
+        row = db.query(Task.media).filter_by(id=task_id, owner=owner, state="watched").scalar() if owner else None
+    if not row:
+        return {"msg": "没有找到这条观影动态"}, 404
+    from web.backend.film_detail import watched_ratings as ratings
+    return {"ratings": ratings(json.loads(row))}
+
+
 @ui.get("/api/web/activity")
 @access(DOWNLOAD, ORGANIZE, FOLLOW, mobile="activity")
 def activity():
@@ -1338,11 +1378,15 @@ def activity():
         return {"msg": "无效的影片编号"}, 400
     if item is not None and not re.fullmatch("[1-9][0-9]{0,17}", item):
         return {"msg": "无效的动态编号"}, 400
-    if tab not in ("all", "active", "watchable", "issues", "unread", "completed") or (
+    if tab not in ("all", "active", "watchable", "watched", "issues", "unread", "completed") or (
         before is not None and not re.fullmatch("[1-9][0-9]{0,17}", before)
     ):
         return {"msg": "无效的动态筛选条件"}, 400
     rights = permissions(request_user())
+    # Older clients don't know this stage. Never send it to their timelines or badges.
+    watched = (request.args.get("watched") == "1" or tab == "watched") and _watched_access(rights)
+    if tab == "watched" and not watched:
+        return {"msg": "没有观影动态权限"}, 403
     if tab == "completed" and DOWNLOAD not in rights:
         return {"msg": "没有下载管理权限"}, 403
     count_only = request.args.get("count") == "1"
@@ -1357,7 +1401,7 @@ def activity():
         query=query, film_keys=library_keys + pending, queue=queue, count_only=count_only,
         files=ORGANIZE in rights, item_id=int(item) if item else None, downloads=DOWNLOAD in rights,
         plans=DOWNLOAD in rights and bool(film or item), library=LIBRARY in rights,
-        film=film.split(":") if film else None,
+        film=film.split(":") if film else None, watched=watched,
         history=bool(film and request.args.get("history") == "1" and tab == "all"
                      and not (before or item or query or count_only)),
     )
@@ -1407,7 +1451,8 @@ def activity_read():
         visible = {r["id"] for r in release_alerts.inbox(store.engine, account_key(), LIBRARY in rights)}
         keys = visible.intersection(keys)
     saved = store.mark(account_key(), is_admin(), op, revision, rid, batch,
-                       directory=ORGANIZE in rights, downloads=DOWNLOAD in rights, releases=keys)
+                       directory=ORGANIZE in rights, downloads=DOWNLOAD in rights, releases=keys,
+                       watched=request.json.get("watched") is True and _watched_access(rights))
     return saved if saved else ({"msg": "动态已更新，请重新查看"}, 409)
 
 

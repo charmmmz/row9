@@ -21,7 +21,8 @@ import {
 } from '@lucide/vue'
 import { allowed, imageUrl, request, progress, type Film } from './api'
 import { activityFilm } from './filmCommands'
-import { activityLabel, status, task, day, labels, volume, toolsLink, type Activity } from './activity'
+import { activityLabel, status, task, day, time, labels, volume, toolsLink, type Activity } from './activity'
+import WatchedRatings from './WatchedRatings.vue'
 import ActivityTimeline from './ActivityTimeline.vue'
 import ActivityQueueLink from './ActivityQueueLink.vue'
 import TaskHeading from './TaskHeading.vue'
@@ -81,7 +82,8 @@ const cover = computed(() => ({
   film: film.value, title: props.item.title, original: props.item.original_title, image: props.item.image,
   unread: props.item.unread, markLabel: markLabel.value,
   picture: failed.value === picture.value ? '' : picture.value,
-  spec: [props.item.episode || props.item.year, props.item.size].filter(Boolean).join(' · '),
+  spec: [props.item.episode || props.item.year, props.item.size,
+    props.item.runtime_minutes ? props.item.runtime_minutes + ' 分钟' : ''].filter(Boolean).join(' · '),
 }))
 let selection = 0
 watch(() => props.item.id, () => {
@@ -135,7 +137,7 @@ async function send(operation: string) {
 }
 </script>
 <template>
-  <aside class="detail" aria-label="任务详情">
+  <aside class="detail" :aria-label="stage === 'watched' ? '观影详情' : '任务详情'">
     <div class="phone">
       <button @click="$emit('back')"><ChevronLeft />动态</button>
       <button
@@ -195,9 +197,12 @@ async function send(operation: string) {
           }}<span v-if="stage === 'running' && item.live">{{ progress(item.live.progress) }}%</span>
         </div>
         <ActivityFormats :item="item" />
-        <small>{{ info }}</small>
+        <small v-if="stage !== 'watched'">{{ info }}</small>
       </div>
-      <button class="pill secondary" v-if="pane !== 'log'" @click="pane = 'log'">
+      <small v-if="stage === 'watched'">
+        {{ day(item.events[0].time) }} {{ time(item.events[0].time) }} · {{ item.events[0].detail }}
+      </small>
+      <button class="pill secondary" v-else-if="pane !== 'log'" @click="pane = 'log'">
         <ArrowLeft />任务记录
       </button>
       <button class="pill" v-else-if="action" :disabled="pending" @click="send(action)">
@@ -249,7 +254,11 @@ async function send(operation: string) {
     </form>
     <p class="error" role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
-    <section v-if="pane === 'log'" :key="item.id">
+    <section v-if="stage === 'watched'">
+      <div class="subhead"><h3>去评分</h3></div>
+      <WatchedRatings :key="item.id" :id="item.id" />
+    </section>
+    <section v-else-if="pane === 'log'" :key="item.id">
       <div class="subhead">
         <h3>任务记录</h3>
         <small>{{ origin }} · {{ day(item.events[0].time) }}</small>

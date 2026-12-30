@@ -132,7 +132,7 @@ struct ActivityInbox: View {
         .sheet(isPresented: $showReleaseSettings) {
             NavigationStack {
                 ScrollView {
-                    ReleaseAlertSettings(session: session).padding(20)
+                    ActivitySettings(session: session).padding(20)
                 }
                 .background(Cinema.paper)
                 .toolbar {
@@ -217,7 +217,7 @@ struct ActivityInbox: View {
             case .file: nil
             }
         })
-        .task(id: query + [String(session.activityTools), String(session.releaseAlerts)]) {
+        .task(id: query + [String(session.activityTools), String(session.releaseAlerts), String(session.watchedActivity)]) {
             page = nil
             releases = []
             items = []
@@ -301,10 +301,10 @@ struct ActivityInbox: View {
     private var header: some View {
         VStack(spacing: 0) {
             CompanionHeader(title: "动态") {
-                if section == .recent && session.releaseAlerts {
+                if section == .recent && (session.releaseAlerts || session.watchedActivity) {
                     Button { showReleaseSettings = true } label: {
                         Image(systemName: "bell").frame(width: 44, height: 44)
-                    }.accessibilityLabel("热门上线提醒设置")
+                    }.accessibilityLabel("动态通知设置")
                 }
                 if section == .downloads && session.sharedDownloads && !queue.readOnly {
                     Button { adding = true } label: {
@@ -376,7 +376,9 @@ struct ActivityInbox: View {
             Spacer()
             Menu {
                 Picker("筛选动态", selection: $filter) {
-                    ForEach(RecentFilter.allCases.filter { $0 != .watchable || session.watchableActivity }, id: \.self) {
+                    ForEach(RecentFilter.allCases.filter {
+                        ($0 != .watchable || session.watchableActivity) && ($0 != .watched || session.watchedActivity)
+                    }, id: \.self) {
                         Text($0.title).tag($0)
                     }
                 }
@@ -390,6 +392,9 @@ struct ActivityInbox: View {
             .onChange(of: filter) { selected = nil }
             .onChange(of: session.watchableActivity) {
                 if !session.watchableActivity && filter == .watchable { filter = .all }
+            }
+            .onChange(of: session.watchedActivity) {
+                if !session.watchedActivity && filter == .watched { filter = .all }
             }
     }
 
@@ -529,9 +534,14 @@ struct ActivityInbox: View {
                     .frame(maxWidth: .infinity).padding()
             } else if loading == nil {
                 let empty = section == .issues ? "没有待处理事项" : section == .downloads ? "暂无下载任务"
-                    : filter == .watchable ? "暂无可观看的影片或剧集" : "暂无相关动态"
+                    : filter == .watchable ? "暂无可观看的影片或剧集"
+                    : filter == .watched ? "暂无已看完的电影" : "暂无相关动态"
                 let filtered = !searchTerm.isEmpty || (section == .downloads && !queueFilter.state.isEmpty)
                 ContentUnavailableView(filtered ? "没有匹配的结果" : empty, systemImage: "tray")
+                if section == .recent && filter == .watched && !filtered {
+                    Button("观影动态设置") { showReleaseSettings = true }
+                        .foregroundStyle(Cinema.accent).frame(maxWidth: .infinity, minHeight: 44)
+                }
             }
         }
     }

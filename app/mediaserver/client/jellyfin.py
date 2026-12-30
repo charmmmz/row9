@@ -559,6 +559,11 @@ class Jellyfin(_IMediaClient):
     def library_tracks(self, params):
         return self.__get_sync_data(f"Users/{self._user}/Items", params=params)
 
+    def viewer_movie(self, user_id, item_id):
+        if not all(re.fullmatch(r"[a-zA-Z0-9-]{1,128}", value) for value in (user_id, item_id)):
+            raise ValueError("无效的观看账号或影片编号")
+        return self.__get_sync_data(f"Users/{user_id}/Items/{item_id}")
+
     def resume_episodes(self, user_id):
         if not user_id or not re.fullmatch(r"[A-Za-z0-9-]+", str(user_id)):
             raise ValueError("无效的 Jellyfin 用户")
@@ -750,15 +755,19 @@ class Jellyfin(_IMediaClient):
             "play_count": user_data.get("PlayCount") or 0
         }
 
-    def get_playing_sessions(self):
+    def get_playing_sessions(self, *, strict=False):
         if not self._host or not self._apikey:
+            if strict:
+                raise ConnectionError("未配置 Jellyfin")
             return []
         try:
             response = requests.get(self._host + "Sessions", headers=self.auth_headers(self._apikey),
                                     timeout=(2, 3), allow_redirects=False)
-            sessions = response.json() if response.status_code == 200 else []
+            sessions = response.json() if response.status_code == 200 else None
         except (requests.RequestException, ValueError):
-            return []
+            sessions = None
         if not isinstance(sessions, list):
+            if strict:
+                raise ConnectionError("无法读取 Jellyfin 播放会话")
             return []
         return [s for s in sessions if isinstance(s, dict) and s.get("NowPlayingItem")]

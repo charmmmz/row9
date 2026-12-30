@@ -551,6 +551,8 @@ struct InboxItem: Decodable, Identifiable {
     let title, state: String
     let canHandleMissing: Bool?
     let watchable: Bool?
+    let media_server, item_id: String?
+    let runtime_minutes: Int?
     let delivery, watchUrl: String?
     var watchLink: URL? {
         guard state == "ready", watchable == true, let watchUrl, let url = URL(string: watchUrl),
@@ -573,7 +575,7 @@ struct InboxItem: Decodable, Identifiable {
     let live: Live?
     let conflict: Conflict?
     var date: Date { Date(timeIntervalSince1970: events.first?.time ?? 0) }
-    var subtitle: String { filmLine(episode?.filmText ?? year, size) }
+    var subtitle: String { filmLine(episode?.filmText ?? year, size, runtime_minutes.map { "\($0) 分钟" }) }
     var progress: Double? { live.map { min(max(0, $0.progress), 100) } }
     var timeline: [Event] {
         let acknowledged = events.contains { ["running", "awaiting", "paused", "queued"].contains($0.kind) }
@@ -594,6 +596,7 @@ struct InboxItem: Decodable, Identifiable {
         case "skipped": "已跳过"
         case "removed": "已移除"
         case "ready", "indexed": "已入库"
+        case "watched": "已看完"
         case "missing": "未找到任务"
         case "unlinked": "下载待核对"
         case "download_error": "下载失败"
@@ -620,18 +623,19 @@ struct InboxItem: Decodable, Identifiable {
 
 extension CompanionFilm {
     init?(task: InboxItem) {
-        guard let kind = task.type, kind == "MOV" || kind == "TV",
-              let id = task.tmdbid, !task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard let kind = task.type, kind == "MOV" || kind == "TV", task.title.filmText != nil
         else { return nil }
+        let localID = task.state == "watched" && kind == "MOV" ? task.item_id?.filmText : nil
+        let key = localID.map { "local:" + $0 } ?? "\(kind):\(task.tmdbid?.value ?? "")"
         let season = kind == "TV" ? task.episode?.uppercased().firstMatch(of: /^S([0-9]{1,3})(?:\s*E|$)/) : nil
         self.init(
-            key: "\(kind):\(id.value)", title: task.title, type: kind, role: nil,
+            key: key, title: task.title, type: kind, role: nil,
             original_title: task.original_title, image: task.image, backdrop: task.backdrop,
-            media_server_url: nil, item_id: nil, media_server: nil, resolution: nil, effect: nil,
+            media_server_url: nil, item_id: localID, media_server: task.media_server, resolution: nil, effect: nil,
             sound: nil, carrier: nil, default_audio: nil, best_audio: nil, enhanced: nil, spec_episode: nil,
-            year: task.year.map(FilmString.init), tmdbid: id, season: season.map { FilmString(String($0.1)) },
-            local: nil, subscriptions: nil, task: nil, pending: nil)
-        guard catalogID != nil else { return nil }
+            year: task.year.map(FilmString.init), tmdbid: task.tmdbid, season: season.map { FilmString(String($0.1)) },
+            local: localID == nil ? nil : true, subscriptions: nil, task: nil, pending: nil)
+        guard catalogID != nil || localID != nil else { return nil }
     }
 }
 
@@ -853,6 +857,7 @@ final class CompanionSession {
     private(set) var activityTools = false
     private(set) var sharedDownloads = false
     private(set) var watchableActivity = false
+    private(set) var watchedActivity = false
     private(set) var libraryMetadata = false
     private(set) var logoPreload = false
     private(set) var charts: [DiscoveryChart] = []
@@ -901,6 +906,7 @@ final class CompanionSession {
             let activityTools: Bool?
             let sharedDownloads: Bool?
             let watchableActivity: Bool?
+            let watchedActivity: Bool?
             let libraryMetadata: Bool?
             let logoPreload: Bool?
             let charts: [DiscoveryChart]?
@@ -915,6 +921,9 @@ final class CompanionSession {
             activityTools = access.activityTools == true
             sharedDownloads = activityTools && can("下载管理") && access.sharedDownloads == true
             watchableActivity = access.watchableActivity == true
+            #if os(iOS)
+            watchedActivity = access.watchedActivity == true && can("我的媒体库") && hasInbox
+            #endif
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
             charts = can("探索") ? DiscoveryChart.available(access.charts ?? []) : []
@@ -944,6 +953,7 @@ final class CompanionSession {
             activityTools = false
             sharedDownloads = false
             watchableActivity = false
+            watchedActivity = false
             libraryMetadata = false
             logoPreload = false
             charts = []
@@ -969,6 +979,7 @@ final class CompanionSession {
             connectionFailure = nil
         } catch {
             guard !Task.isCancelled, !error.isRequestCancellation else { return }
+            watchedActivity = false
             canWatchLater = false
             subtitleManagement = false
             subtitleCenter = false
@@ -994,6 +1005,7 @@ final class CompanionSession {
     func activityQuery(_ fields: [String: String]) -> [String: String] {
         var query = fields
         if releaseAlerts { query["alerts"] = "1" }
+        if watchedActivity { query["watched"] = "1" }
         return query
     }
 
@@ -1018,6 +1030,7 @@ final class CompanionSession {
         body["revision"] = item?.revision ?? at
         body["batch"] = batch
         body["releases"] = releases
+        if watchedActivity { body["watched"] = true }
         let result: CompanionReply = try await api.companion("activity/read", body: body)
         revision += 1
         await syncBadge()

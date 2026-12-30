@@ -10,6 +10,7 @@ import {
   Files,
   Copy,
   Clock3,
+  Eye,
   FolderCheck,
   Pause,
   Plus,
@@ -32,6 +33,7 @@ export const status = {
   sorted: ['整理完成', FolderCheck, ''],
   indexed: ['已入库', FolderCheck, ''],
   ready: ['已入库', CircleCheck, 'green'],
+  watched: ['已看完', Eye, 'green'],
   download_error: ['下载失败', CircleAlert, 'issue'],
   missing: ['未找到任务', CircleHelp, 'issue'],
   unlinked: ['下载待核对', CircleHelp, 'issue'],
@@ -61,6 +63,9 @@ export type Activity = {
   delivery?: 'link' | 'save'
   watchable?: boolean
   watchUrl?: string
+  item_id?: string
+  media_server?: string
+  runtime_minutes?: number
   tmdbid?: string
   id: number
   revision: number
@@ -119,7 +124,7 @@ export function filmRecords(pages: Inbox[] = []) {
   }
   return { tasks: [...tasks.values()], history: pages[0]?.history ?? [] }
 }
-export const tabs = { all: '全部', unread: '未读', active: '进行中', watchable: '可观看', issues: '待处理' }
+export const tabs = { all: '全部', unread: '未读', active: '进行中', watchable: '可观看', watched: '已看完', issues: '待处理' }
 export type Tab = keyof typeof tabs
 export function activityLabel(item: Pick<Activity, 'state' | 'delivery' | 'watchable'>) {
   if (item.state === 'ready' && item.watchable) return '可以观看'

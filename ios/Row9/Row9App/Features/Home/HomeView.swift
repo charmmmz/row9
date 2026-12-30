@@ -1154,6 +1154,11 @@ enum HomePosterRating {
 }
 
 enum HomeDetailRating {
+    static func linkedBadges(_ ratings: [HomeMediaRating]) -> [HomeDetailRatingBadge] {
+        badges(ratings: ratings, voteText: nil, limit: nil, fallbackURL: { _ in nil })
+            .filter { $0.url?.scheme == "https" }
+    }
+
     static func fallbackVote(_ vote: String?, ratings: [HomeMediaRating]) -> String? {
         guard let vote = vote?.trimmingCharacters(in: .whitespacesAndNewlines),
               !vote.isEmpty, vote.wholeMatch(of: /0(?:\.0+)?%?/) == nil else { return nil }

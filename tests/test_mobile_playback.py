@@ -35,6 +35,30 @@ class MobilePlaybackTest(TestCase):
             self.assertFalse(build_mobile_playback(server, user_id="abcdef")["result"])
             get.return_value.status_code = 503
             self.assertEqual(client.get_playing_sessions(), [])
+            with self.assertRaises(ConnectionError):
+                client.get_playing_sessions(strict=True)
+
+    def test_completion_check_reads_the_viewers_copy_and_rejects_invalid_ids(self):
+        from app.mediaserver.client.jellyfin import Jellyfin
+        from app.mediaserver.client.emby import Emby
+        for client_type, prefix in [(Jellyfin, ""), (Emby, "emby/")]:
+            with self.subTest(server=client_type.__name__), patch(client_type.__module__ + ".RequestUtils") as requests:
+                client = object.__new__(client_type)
+                client._host, client._apikey, client._user = "https://server/", "token", "admin"
+                get = requests.return_value.get_res
+                get.return_value.status_code = 200
+                get.return_value.json.return_value = {"Type": "Movie"}
+                self.assertEqual(client.viewer_movie("viewer", "movie1"), {"Type": "Movie"})
+                self.assertEqual(get.call_args.args[0], client._host + prefix + "Users/viewer/Items/movie1")
+                for ids in [("viewer", "../other"), ("invalid/user", "movie1")]:
+                    with self.assertRaises(ValueError):
+                        client.viewer_movie(*ids)
+                self.assertEqual(get.call_count, 1)
+                if client_type is Emby:
+                    get.return_value.status_code = 503
+                    self.assertEqual(client.get_playing_sessions(), [])
+                    with self.assertRaises(ConnectionError):
+                        client.get_playing_sessions(strict=True)
 
     def test_emby_session_normalizes_progress_percent_and_title(self):
         session = {

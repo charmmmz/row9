@@ -153,7 +153,7 @@ struct StageMark: View {
     var progress: Double?
     var color: Color {
         switch state {
-        case "ready": .green
+        case "ready", "watched": .green
         case "running", "complete", "submitted": .blue
         case "conflict", "transfer_error", "download_error", "missing": .red
         case "match", "awaiting": Cinema.accent
@@ -163,6 +163,7 @@ struct StageMark: View {
     private var symbol: String {
         switch state {
         case "ready": "checkmark.circle"
+        case "watched": "eye"
         case "match": "bookmark"
         case "queued", "awaiting": "clock"
         case "paused": "pause.circle"

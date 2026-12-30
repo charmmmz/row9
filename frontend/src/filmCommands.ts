@@ -9,7 +9,14 @@ export function validFilmId(id: unknown) {
 export function activityFilm(item: Activity | Job): Film | undefined {
   if (item.type !== 'MOV' && item.type !== 'TV') return
   const { id, type, title, tmdbid, year, image, backdrop } = item
-  if (!validFilmId(tmdbid) || !title?.trim()) return
+  if (!title?.trim()) return
+  if (item.state === 'watched' && 'item_id' in item && item.item_id && type === 'MOV') {
+    return {
+      key: 'local:' + item.item_id, item_id: item.item_id, media_server: item.media_server, local: true,
+      type, title, tmdbid, year, original_title: item.original_title, image, backdrop, initialTab: '概览',
+    }
+  }
+  if (!validFilmId(tmdbid)) return
   const original_title = 'original_title' in item ? item.original_title : undefined
   const originTaskId = typeof id === 'number' ? id : 'activity' in item ? item.activity : undefined
   const episode = type === 'TV' ? item.episode : undefined

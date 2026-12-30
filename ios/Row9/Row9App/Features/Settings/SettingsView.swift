@@ -420,8 +420,8 @@ struct SettingsView: View {
                     }
                 case .account: accountSection
                 default:
-                    if page == .notifications, let companion, companion.releaseAlerts {
-                        ReleaseAlertSettings(session: companion).id(sessionStore.workspaceID)
+                    if page == .notifications, let companion, companion.releaseAlerts || companion.watchedActivity {
+                        ActivitySettings(session: companion).id(sessionStore.workspaceID)
                     }
                     if let store {
                         if let error = store.errorMessage {
@@ -689,6 +689,60 @@ struct SettingsView: View {
         }
     }
 
+}
+
+struct ActivitySettings: View {
+    let session: CompanionSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if session.watchedActivity { WatchedSettings(session: session) }
+            if session.releaseAlerts { ReleaseAlertSettings(session: session) }
+        }
+    }
+}
+
+private struct WatchedSettings: View {
+    let session: CompanionSession
+    private struct Preferences: Decodable { let enabled, bound: Bool }
+    @State private var current: Preferences?
+    @State private var pending: Bool?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        DetailSection("观影动态") {
+            if let current {
+                Toggle("电影看完后记录动态", isOn: Binding(
+                    get: { pending ?? current.enabled },
+                    set: { enabled in
+                        guard pending == nil else { return }
+                        pending = enabled
+                        Task { await load(change: enabled) }
+                    }
+                ))
+                .disabled(!current.bound || pending != nil)
+                .settingsRow()
+                Text(current.bound ? "仅记录开启后看完的电影。关闭后保留已有动态。" : "请先绑定并启用观看账号。")
+                    .font(.footnote).foregroundStyle(Cinema.quiet)
+            } else if errorMessage == nil {
+                CinemaLoading("正在读取观影设置")
+            }
+            if let errorMessage {
+                ServerNotice(message: errorMessage) { await load() }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load(change: Bool? = nil) async {
+        errorMessage = nil
+        defer { pending = nil }
+        do {
+            current = try await session.api.companion("activity/watched", body: change.map { ["enabled": $0] })
+        } catch {
+            if !Task.isCancelled { errorMessage = error.displayMessage }
+        }
+    }
 }
 
 struct ReleaseAlertSettings: View {

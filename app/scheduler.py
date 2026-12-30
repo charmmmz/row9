@@ -10,6 +10,7 @@ import log
 from app import subtitle_automation
 from app.db import MediaDb
 from app.activity_monitor import monitor_activity
+from app.watched_movies import monitor_watched
 from app.activity_titles import refresh_titles
 from app.torrent_metadata import scan_download_metadata
 from app.doubansync import DoubanSync
@@ -201,6 +202,7 @@ class Scheduler:
         # 定时把队列中的监控文件转移走
         self.SCHEDULER.add_job(Sync().transfer_mon_files, 'interval', seconds=SYNC_TRANSFER_INTERVAL)
         self.SCHEDULER.add_job(monitor_activity, 'interval', seconds=12, max_instances=1, coalesce=True)
+        self.SCHEDULER.add_job(monitor_watched, 'interval', seconds=15, max_instances=1, coalesce=True)
         self.SCHEDULER.add_job(subtitle_automation.tick, 'interval', seconds=30, max_instances=1, coalesce=True)
         # Recover durable events once at startup. Further work is event-driven.
         from app import subtitle_index

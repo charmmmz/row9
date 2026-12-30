@@ -44,6 +44,7 @@ import SubtitlePreferences from './SubtitlePreferences.vue'
 import { tmdbSummary } from './tmdbPreferences'
 import TMDBSettings from './TMDBSettings.vue'
 import ReleasePreferences from './ReleasePreferences.vue'
+import WatchedPreferences from './WatchedPreferences.vue'
 const AppearancePreview = defineAsyncComponent(() => import('./AppearancePreview.vue'))
 const preview = ref(false)
 const undoAppearance = ref<() => void>()
@@ -146,7 +147,7 @@ const sections = [
   { id: 'appearance', label: '外观与交互', icon: Sun },
   { id: 'viewing', label: '观看与推荐', icon: Clapperboard },
   { id: 'tmdb', label: 'TMDB', icon: Film, hidden: !session.tmdbPreferences },
-  { id: 'notifications', label: '通知', icon: Bell, hidden: !session.releaseAlerts },
+  { id: 'notifications', label: '通知', icon: Bell, hidden: !session.releaseAlerts && !session.watchedActivity },
   { id: 'subtitles', label: '字幕偏好', icon: Captions, hidden: !allowed('我的媒体库') },
   {
     id: 'downloads',
@@ -352,7 +353,16 @@ const {
         <button class="r9-entry accent" @click="logout = true"><LogOut />退出登录</button>
       </template>
       <TMDBSettings v-else-if="current.id === 'tmdb'" />
-      <ReleasePreferences v-else-if="current.id === 'notifications'" />
+      <template v-else-if="current.id === 'notifications'">
+        <template v-if="session.watchedActivity">
+          <h3>观影动态</h3>
+          <WatchedPreferences />
+        </template>
+        <template v-if="session.releaseAlerts">
+          <h3>热门上线提醒</h3>
+          <ReleasePreferences />
+        </template>
+      </template>
       <template v-else-if="current.id === 'subtitles'">
         <h3>手动字幕搜索</h3>
         <SubtitlePreferences profile />

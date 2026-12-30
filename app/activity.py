@@ -27,7 +27,7 @@ DIRECTORY = "directory-review"
 ACTIVE = ("submitted", "running", "queued", "paused", "awaiting")
 WORKING = ACTIVE + ("complete", "sorted", "copying")
 ISSUES = ("awaiting", "download_error", "missing", "unlinked", "transfer_error", "conflict", "identify")
-ALERTS = ("match", "ready") + ISSUES
+ALERTS = ("match", "ready", "watched") + ISSUES
 
 
 def can_handle_missing(task):
@@ -373,8 +373,12 @@ class ActivityLog:
             return True
 
     @staticmethod
-    def scope(db, owner, admin, directory=False, *, downloads=True):
+    def scope(db, owner, admin, directory=False, *, downloads=True, watched=False):
         owners = [owner] if owner and owner not in (SHARED, DIRECTORY) else []
+        if watched and owners:
+            from app.watched_movies import inbox_owner
+            if viewer := inbox_owner(db, owner):
+                owners.append(viewer)
         if admin and owner:
             owners.append(SHARED)
             if directory:
@@ -385,13 +389,16 @@ class ActivityLog:
         return tasks
 
     def inbox(self, owner, admin, *, count_only=False, tab="all", query="", film_keys=(), queue=False, limit=50, before=None,
-              files=False, item_id=None, film=None, plans=False, library=False, downloads=False, history=False):
+              files=False, item_id=None, film=None, plans=False, library=False, downloads=False, history=False,
+              watched=False):
         from app.activity_specs import declared_formats, library_formats
 
         with Session(self.engine) as db:
             # SQLite otherwise starts the read transaction only after the first write.
             db.execute(text("BEGIN"))
-            tasks = self.scope(db, owner, admin, directory=files, downloads=downloads)
+            scope = self.scope(db, owner, admin, directory=files, downloads=downloads,
+                               watched=watched and library and not film)
+            tasks = scope
             result = {"unread": tasks.filter(Task.unread == 1).count()}
             if count_only:
                 return result
@@ -421,6 +428,8 @@ class ActivityLog:
             saved_only = func.coalesce(func.json_extract(Task.media, "$.delivery"), "") == "save"
             if tab == "unread":
                 tasks = tasks.filter(Task.unread == 1)
+            elif tab == "watched":
+                tasks = tasks.filter(Task.state == "watched")
             elif tab == "active":
                 tasks = tasks.filter(Task.state.in_(WORKING), ~((Task.state == "complete") & saved_only))
             elif tab == "watchable":
@@ -438,7 +447,7 @@ class ActivityLog:
             # public cursor and revision, even if the task has since advanced.
             tasks = tasks.join(Event, Event.id == Task.latest)
             if before:
-                stamp = (self.scope(db, owner, admin, directory=files, downloads=downloads)
+                stamp = (scope
                          .join(Event, Event.task == Task.id).filter(Event.id == before)
                          .with_entities(Event.time).scalar())
                 if stamp is None:
@@ -501,9 +510,9 @@ class ActivityLog:
         return {**result, "items": items}
 
     def mark(self, owner, admin, operation, revision=None, task_id=None, batch=None, *, directory=False,
-             downloads=False, releases=()):
+             downloads=False, releases=(), watched=False):
         with self.writer() as db:
-            tasks = self.scope(db, owner, admin, directory=directory, downloads=downloads)
+            tasks = self.scope(db, owner, admin, directory=directory, downloads=downloads, watched=watched)
             token = uuid4().hex if operation == "all" else None
             if releases:
                 # Undo only the unread notices consumed by this exact batch.

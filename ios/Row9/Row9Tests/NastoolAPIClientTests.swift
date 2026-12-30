@@ -563,6 +563,74 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testWatchedActivityUsesPersonalSettingsRatingsAndReadState() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal", fallbackToken: "shared")
+        let companion = CompanionSession(api: api)
+        let settings = expectation(description: "Read movie preferences")
+        let ratings = expectation(description: "Only get ratings when opening this record")
+        let root = "/api/v1/mobile/companion/"
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "personal")
+            switch url.path {
+            case root + "capabilities":
+                return try authReply(request, 200, #"{"permissions":["订阅管理","我的媒体库"],"watchedActivity":true}"#)
+            case root + "activity/watched":
+                XCTAssertEqual(request.httpMethod, "GET")
+                settings.fulfill()
+                return try authReply(request, 200, #"{"enabled":true,"bound":true}"#)
+            case root + "activity":
+                XCTAssertTrue(url.query?.contains("watched=1") == true)
+                if url.query?.contains("count=1") == true { return try authReply(request, 200, #"{"unread":0}"#) }
+                XCTAssertTrue(url.query?.contains("tab=watched") == true)
+                return try authReply(request, 200, """
+                    {"items":[{"id":7,"revision":9,"unread":true,"title":"Movie","state":"watched",
+                      "events":[{"kind":"watched","time":1,"detail":"Jellyfin"}]}],
+                     "revision":9,"issues":0,"more":false,"unread":1}
+                    """)
+            case root + "activity/watched/7/ratings":
+                XCTAssertEqual(request.httpMethod, "GET")
+                ratings.fulfill()
+                return try authReply(request, 200, #"{"ratings":[]}"#)
+            case root + "activity/read":
+                let body = try JSONSerialization.jsonObject(with: requestBodyData(from: request)) as? [String: Any]
+                XCTAssertEqual(body?["watched"] as? Bool, true)
+                XCTAssertEqual(body?["id"] as? Int, 7)
+                return try authReply(request, 200, "{}")
+            default:
+                XCTFail("Unexpected request \(url.path)")
+                return try authReply(request, 404, "{}")
+            }
+        }
+        XCTAssertNil(companion.activityQuery([:])["watched"])
+        await companion.connect()
+        XCTAssertTrue(companion.watchedActivity)
+        let page: InboxPage = try await api.companion("activity", query: companion.activityQuery(["tab": "watched"]))
+        companion.observe(page)
+        XCTAssertEqual(companion.unread, 1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.rootViewController = UIHostingController(rootView: ActivitySettings(session: companion))
+        window.isHidden = false
+        await fulfillment(of: [settings], timeout: 4)
+        let item = try XCTUnwrap(page.items.first)
+        _ = try await companion.mark("read", item: item)
+        XCTAssertEqual(companion.unread, 0)
+        window.rootViewController = UIHostingController(rootView:
+            TaskRecord(session: companion, initial: item, backTitle: nil, opened: false) {})
+        await fulfillment(of: [ratings], timeout: 4)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"permissions":["订阅管理","我的媒体库"]}"#) }
+        await companion.connect()
+        XCTAssertNil(companion.activityQuery([:])["watched"])
+    }
+
+    @MainActor
     func testReleaseAlertsArePersonalAndKeepThePremiereSeason() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]

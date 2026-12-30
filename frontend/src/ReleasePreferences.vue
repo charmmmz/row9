@@ -35,7 +35,6 @@ async function toggle(kind: Kind) {
 </script>
 
 <template>
-  <h3>热门上线提醒</h3>
   <LoadingStatus v-if="isPending" label="正在读取提醒设置" />
   <template v-else-if="data">
     <button v-for="(label, kind) in labels" :key="kind" class="r9-entry" role="switch"

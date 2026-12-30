@@ -5,6 +5,31 @@ import Testing
 @testable import Row9
 
 struct CompanionTests {
+    @Test func watchedMovieUsesLocalFilmAndDetailRatings() throws {
+        let row = try JSONDecoder().decode(InboxItem.self, from: Data("""
+            {"id":22,"state":"watched","revision":44,"unread":true,"title":"Forrest Gump",
+             "media_server":"jellyfin","item_id":"movie-1","year":"1994","runtime_minutes":142,
+             "type":"MOV","tmdbid":"13","events":[{"kind":"watched","time":1234567,"detail":"Jellyfin"}]}
+            """.utf8))
+        #expect(row.statusTitle == "已看完")
+        #expect(row.subtitle == "1994 · 142 分钟")
+        #expect(row.watchLink == nil && row.action == nil && row.listFormats == nil)
+        #expect(RecentFilter.watched.title == row.statusTitle)
+        let film = try #require(CompanionFilm(task: row))
+        #expect(film.item_id == "movie-1" && film.catalogID == "13" && film.local == true)
+        let ratings = try JSONDecoder().decode([HomeMediaRating].self, from: Data("""
+            [{"source":"douban","display":"9.5","url":"https://movie.douban.com/subject/1292720/"},
+             {"source":"imdb","display":"—","url":"https://www.imdb.com/title/tt0109830/"},
+             {"source":"tmdb","display":"8.5","url":"https://www.themoviedb.org/movie/13"},
+             {"source":"library","display":"8.9"}]
+            """.utf8))
+        let badges = HomeDetailRating.linkedBadges(ratings)
+        try #require(badges.map(\.source) == ["douban", "imdb", "tmdb"])
+        #expect(badges.compactMap { RatingDestination($0)?.webURL } == ratings.compactMap(\.url))
+        #expect(badges[1].displayText == "—")
+        #expect(RatingDestination(badges[0])?.appURL?.path == "/doubanapp/dispatch/movie/1292720")
+    }
+
     @Test func activityMotionFollowsReducedMotion() {
         let regular = CinemaMotion(reduced: false)
         #expect(regular.press != nil)

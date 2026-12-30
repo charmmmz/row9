@@ -120,6 +120,16 @@ class ViewingProfile(Base):
     REVISION = Column(Text, nullable=False, default=lambda: uuid4().hex)
 
 
+class MovieWatchSetting(Base):
+    """A new viewing profile needs its own opt-in, even on the same server."""
+    __tablename__ = "MOVIE_WATCH_SETTING"
+
+    ACCOUNT = Column(Text, primary_key=True)
+    SERVER = Column(Text, primary_key=True)
+    REVISION = Column(Text, nullable=False)
+    SINCE = Column(Float)
+
+
 class WebHome(Base):
     __tablename__ = 'WEB_HOME'
 

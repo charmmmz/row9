@@ -11,6 +11,9 @@ enum InboxSection: String, CaseIterable {
 
 enum RecentFilter: String, CaseIterable {
     case all, unread, active, watchable
+    #if os(iOS)
+    case watched
+    #endif
 
     var title: String {
         switch self {
@@ -18,6 +21,9 @@ enum RecentFilter: String, CaseIterable {
         case .unread: "仅看未读"
         case .active: "进行中"
         case .watchable: "可观看"
+        #if os(iOS)
+        case .watched: "已看完"
+        #endif
         }
     }
 }

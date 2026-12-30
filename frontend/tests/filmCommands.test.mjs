@@ -3,6 +3,17 @@ import assert from 'node:assert/strict'
 import { activityFilm, filmTarget } from '../src/filmCommands.ts'
 import { reviewSelection, reviewQuery } from '../src/reviewSelection.ts'
 
+test('a finished movie opens the local overview without a download task', () => {
+  const seen = { id: 202, state: 'watched', type: 'MOV', title: 'Film', item_id: 'movie-3', media_server: 'jellyfin' }
+  const film = activityFilm(seen)
+  assert.equal(film.local, true)
+  assert.equal(film.item_id, 'movie-3')
+  assert.equal(film.initialTab, '概览')
+  assert.equal(film.originTaskId, undefined)
+  assert.equal(filmTarget(film), undefined)
+  assert.equal(filmTarget(activityFilm({ ...seen, tmdbid: '13' })).id, '13')
+})
+
 test('a task cover opens the identified film, keeping artwork and the return path', () => {
   const item = { id: 8, type: 'MOV', title: 'Example', year: '2024', tmdbid: 42,
     backdrop: '/tmdb/image?url=art', episode: 'S02E01', files: ['private.mkv'] }

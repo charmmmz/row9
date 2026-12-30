@@ -6,6 +6,12 @@ const at = new Date(2020, 11, 15, 12, 4, 11).getTime() / 1000
 const event = (kind, time = at) => ({ kind, time, detail: kind === 'manual' ? '' : 'Qbittorrent' })
 const job = { id: '1', name: 'Movie', state: 'Downloading', progress: 1 }
 
+test('watching a film is independent of completing a download', () => {
+  assert.equal(tabs.watched, '已看完')
+  assert.equal(activityLabel({ state: 'watched' }), '已看完')
+  assert.equal(timelineSteps([event('watched', at)])[0].title, '已看完')
+})
+
 test('film history keeps ready tasks, reads shared milestones once and supports older servers', () => {
   const ready = { id: 3, state: 'ready', revision: 12 }
   const history = [event('indexed'), event('sorted', at - 100), event('submitted', at - 86400)]

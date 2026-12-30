@@ -1285,6 +1285,7 @@ class DbHelper:
         for user in users:
             if user.ACCOUNT_KEY:
                 self._db.query(ViewingProfile).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
+                self._db.query(MovieWatchSetting).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ResourceTitlePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ResourceScorePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ReleaseAlertPreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
