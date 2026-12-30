@@ -844,6 +844,8 @@ final class RemoteTests: XCTestCase {
         openFestivalShelves()
         let picks = app.buttons["poster.picks.TV:902"]
         let start = picks.frame.midY
+        let margin = (app.frame.maxY - picks.frame.maxY) / app.frame.height
+        XCTAssertTrue((0.035...0.075).contains(margin), "First strip leaves \(margin) of the screen below it")
         let resume = app.buttons["resume.MOV:925"]
         let festival = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'poster.festival.'")).firstMatch
         let recent = app.buttons["poster.recent.MOV:901"]
