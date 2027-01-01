@@ -186,9 +186,8 @@ final class VersionStore {
         case .small: return rows.sorted { ($0.bytes ?? .infinity) < ($1.bytes ?? .infinity) }
         case .seeds: return rows.sorted { ($0.seeds ?? -1) > ($1.seeds ?? -1) }
         case .score:
-            return rows.map { ($0, score($0).total) }.sorted {
-                $0.1 == $1.1 ? ($0.0.seeds ?? -1) > ($1.0.seeds ?? -1) : $0.1 > $1.1
-            }.map(\.0)
+            return rows.map { ($0, $0.recommendationOrder(weight: preferences.weight)) }
+                .sorted { $0.1 > $1.1 }.map(\.0)
         }
     }
 

@@ -177,3 +177,19 @@ test('server projection wins over stale file and candidate names, including expl
   assert.equal(librarySpecs({ ...file, specs: undefined }, 'Jellyfin').res, unknown)
   assert.equal(score({ specs: undefined, torrent_name: 'Wrong.4K.DV.mkv' }).specs.hdr, unknown)
 })
+
+test('4K Atmos precedes the DD+ 5.1 fallback and preferred groups only break recommendation ties', () => {
+  const choice = (id, tier, group, seeders) => score({
+    id, preference: { tier, group }, seeders, audio_tags: ['DD+'], respix: '2160p', restype: 'WEB-DL',
+  })
+  const fallback = choice(1, 1, 0, 800)
+  const preferred = choice(2, 1, 1, 50)
+  const atmos = choice(3, 2, 0, 5)
+  const unrelated = choice(4, 0, 1, 1200)
+  const weaker = choice(5, 1, 2, 20)
+  const rows = [unrelated, fallback, preferred, atmos, weaker]
+  assert.equal(fallback.total, preferred.total)
+  assert.deepEqual(sortCandidates([...rows], 'rank').map(r => r.id), [3, 2, 1, 5, 4])
+  assert.deepEqual(sortCandidates([...rows], 'seeds').map(r => r.id), [4, 1, 2, 5, 3])
+  assert.deepEqual(sortCandidates(rows, 'original').map(r => r.id), [4, 1, 2, 3, 5])
+})

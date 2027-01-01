@@ -35,6 +35,7 @@ struct SubscriptionSettings: Decodable {
     struct Options: Decodable {
         let quality, source, audio, rss, search: [String]
         var selection: SubscriptionSelection.Options?
+        var fourKAtmos: Bool?
     }
     struct Season: Decodable {
         let number, total: Int
@@ -46,6 +47,7 @@ struct SubscriptionSettings: Decodable {
         let revision: String
         let busy, upgrade: Bool
         let rules: SubscriptionConditions?
+        var fourKAtmos: Bool?
     }
     let options: Options
     let entries: [Entry]
@@ -153,6 +155,9 @@ struct SubscriptionDraft {
         entry = current
         rules = current?.rules ?? SubscriptionConditions()
         if current == nil { rules.selection = settings.options.selection?.choice(.score) }
+        if current == nil && settings.options.fourKAtmos == true && settings.options.quality.contains("4k") {
+            rules.quality = "4k"
+        }
         movieUpgrade = current?.upgrade ?? (settings.movieOwned == true)
         future = !settings.future.isEmpty
         let subscribed = Set(settings.entries.map(\.number))

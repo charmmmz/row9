@@ -186,7 +186,7 @@ def _search_medias_for_web(content, ident_flag, filters, tmdbid, media_type, sea
         # 插入数据库
         media_list = sorted(media_list, key=lambda x: "%s%s%s" % (str(x.res_order).rjust(3, '0'),
                                                                   str(x.site_order).rjust(3, '0'),
-                                                                  str(x.seeders).rjust(10, '0')), reverse=True)
+                                                                  str(x.seeders or 0).rjust(10, '0')), reverse=True)
         dbhepler.insert_search_results(owner=owner, media_items=media_list,
                                        ident_flag=ident_flag or by_release,
                                        title=content,

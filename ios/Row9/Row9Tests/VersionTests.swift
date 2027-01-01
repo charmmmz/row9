@@ -4,6 +4,34 @@ import Testing
 @testable import Row9
 
 struct VersionTests {
+    @Test func sourcePreferenceOrdersTiesWithoutChangingTheScore() throws {
+        func row(_ id: Int, tier: Int, group: Int, seeds: Int) throws -> ReleaseOption {
+            let payload: [String: Any] = [
+                "id": id, "respix": "2160p", "seeders": seeds, "audio_tags": ["DD+"],
+                "preference": ["tier": tier, "group": group]
+            ]
+            return try JSONDecoder().decode(ReleaseOption.self, from: JSONSerialization.data(withJSONObject: payload))
+        }
+        let preferred = try row(1, tier: 1, group: 1, seeds: 55)
+        let popular = try row(2, tier: 1, group: 0, seeds: 500)
+        let primary = try row(3, tier: 2, group: 0, seeds: 5)
+        let rejected = try row(4, tier: 0, group: 1, seeds: 1000)
+        #expect(RecommendationScore(preferred, weight: 15).total == RecommendationScore(popular, weight: 15).total)
+        let ordered = [popular, rejected, primary, preferred].sorted {
+            $0.recommendationOrder(weight: 15) > $1.recommendationOrder(weight: 15)
+        }
+        #expect(ordered.map(\.id) == [3, 1, 2, 4])
+        #expect(try option(5).preference == nil)
+    }
+
+    @Test func newSubscriptionsTakeTheSavedFourKDefault() throws {
+        let data = Data(#"{"options":{"quality":["4k","1080p"],"source":[],"audio":[],"search":[],"rss":[],"fourKAtmos":true},"entries":[],"seasons":[],"future":""}"#.utf8)
+        let settings = try JSONDecoder().decode(SubscriptionSettings.self, from: data)
+        let draft = SubscriptionDraft(settings, isTV: false, season: 0)
+        #expect(draft.rules.quality == "4k")
+        #expect(draft.rules.team.isEmpty)
+    }
+
     @Test func reportedDiskUsageRespectsReservedSpaceAndOldServers() throws {
         func read(_ fields: String) throws -> DownloadPreview.Disk {
             try JSONDecoder().decode(DownloadPreview.Disk.self, from: Data(

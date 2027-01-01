@@ -9,6 +9,7 @@ from app.version_specs import release_specs
 
 WEIGHTS = (5, 10, 15, 20)
 DEFAULT_WEIGHT = 15
+MIN_SUBSCRIPTION_SEEDS = 5
 SPLIT_SEASON = re.compile(r"\b(?:part|pt|vol(?:ume)?)[ ._-]*(?:\d+|[ivx]+)\b|[上下]半季", re.I)
 
 
@@ -108,13 +109,27 @@ def priority_number(value):
         return -1
 
 
+def reported_seeds(site, seeds):
+    # Jackett's Magnet Cat definition supplies a constant, not a swarm count.
+    if re.sub(r"[\s_-]", "", str(site or "")).casefold() == "magnetcat":
+        return None
+    count = priority_number(seeds)
+    return count if count >= 0 else None
+
+
+def subscription_candidate(item):
+    """Apply a floor before ranking, including when there is just one match."""
+    count = reported_seeds(getattr(item, "site", None), getattr(item, "seeders", None))
+    return count is not None and count >= MIN_SUBSCRIPTION_SEEDS
+
+
 def score_release(item, weight=DEFAULT_WEIGHT):
     """Use release claims only. Unknown fields earn no points and tracks never stack."""
     tags = get_search_audio_tags(item.org_string, item.get_audio_encode_string())
     specs = release_specs(dict(torrent_name=item.org_string, respix=item.resource_pix,
                                restype=item.resource_type, reseffect=item.resource_effect, audio_tags=tags))
     hdr = specs["hdr"]
-    n = max(priority_number(item.seeders), 0)
+    n = reported_seeds(getattr(item, "site", None), item.seeders) or 0
     seeds = 5 if n >= 50 else 4 if n >= 20 else 2 if n >= 5 else 1 if n else 0
     return (_points(max((_AUDIO.get(tag, 0) for tag in tags), default=0), 40, 35)
             + _points(_RES.get(specs["res"], 0), 24, 25)

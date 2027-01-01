@@ -27,6 +27,7 @@ from app.filetransfer import FileTransfer, MoviePreviewError
 from app.helper import DbHelper, ProgressHelper, ThreadHelper
 from app.helper.assrt import AssrtError
 from app.library_specs import video_specs
+from app.release_preferences import ReleasePreference
 from app.version_specs import release_specs
 from app.mediaserver import MediaServer
 from app.subscribe import Subscribe
@@ -157,6 +158,7 @@ def index(resource_id=None):
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "watchedActivity": _watched_access(allowed),
+            "releasePreferences": SEARCH in allowed,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
     )
@@ -405,7 +407,14 @@ def resource_preferences():
     db = DbHelper()
     if request.method == "POST":
         changes = request.json
-        if set(changes) == {"weight"}:
+        if not isinstance(changes, dict):
+            return {"msg": "无效的推荐分设置"}, 400
+        if set(changes) == {"release"}:
+            try:
+                ReleasePreference.parse(changes["release"])
+            except ValueError as exc:
+                return {"msg": str(exc)}, 400
+        elif set(changes) == {"weight"}:
             weight = changes["weight"]
             if type(weight) is not int or weight not in (5, 10, 15, 20):
                 return {"msg": "无效的做种权重"}, 400
@@ -549,6 +558,7 @@ def search_results(search_id):
     if state.get("retcode") == -2:
         return {"running": False, "stopped": True, "items": [], "keyword": state.get("keyword")}
     results = action.get_search_result(params, check_library=False)["result"]
+    preference = DbHelper().release_preference(account_key())
     # Keep download URLs, tracker credentials and search parameters on the server.
     fields = ("id", "site", "torrent_name", "spec_title", "respix", "size", "seeders",
               "video_encode", "reseffect", "audio_tags", "downloadvalue",
@@ -562,6 +572,8 @@ def search_results(search_id):
                         row = {key: torrent[key] for key in fields}
                         row["available"] = bool(torrent.get("enclosure"))
                         row["specs"] = release_specs(row)
+                        if preference:
+                            row["preference"] = preference.search_priority(row)
                         row["media"] = title if len(results) > 1 else ""
                         row["episode"] = episode if episode not in ("MOV", "TV") else ""
                         rows.append(row)
@@ -681,6 +693,7 @@ def companion_capabilities():
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "watchedActivity": _watched_access(allowed),
+            "releasePreferences": SEARCH in allowed,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
 

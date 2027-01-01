@@ -17,6 +17,7 @@ export type Resource = {
   respix: string
   size: string | number | null
   seeders: number | null
+  preference?: { tier?: number; group: number }
   video_encode: string
   reseffect: string
   audio_tags: string[]
@@ -25,7 +26,8 @@ export type Resource = {
 export const weights = [5, 10, 15, 20] as const
 export const capabilities = { dv: '4K 杜比视界', truehd: 'Dolby TrueHD', dtsx: 'DTS:X' }
 export type Profile = Record<keyof typeof capabilities, boolean> & { device: string; player: string }
-export type Preferences = { weight: (typeof weights)[number]; profile: Profile | null }
+export type ReleasePreference = { fourKAtmos: boolean; groups: string[] }
+export type Preferences = { weight: (typeof weights)[number]; profile: Profile | null; release?: ReleasePreference }
 export const defaults: Preferences = { weight: 15, profile: null }
 export const unknown = '未知'
 export const labels = {
@@ -269,7 +271,10 @@ export function upgradeCandidates(
 }
 
 export function rank(a: Candidate, b: Candidate) {
-  return b.total - a.total || (b.seeds ?? -1) - (a.seeds ?? -1)
+  return (b.row.preference?.tier ?? 0) - (a.row.preference?.tier ?? 0)
+    || b.total - a.total
+    || (b.row.preference?.group ?? 0) - (a.row.preference?.group ?? 0)
+    || (b.seeds ?? -1) - (a.seeds ?? -1)
 }
 export function sortCandidates(items: Candidate[], sort: string) {
   if (sort === 'original') return items

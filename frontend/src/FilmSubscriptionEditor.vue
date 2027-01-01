@@ -117,7 +117,8 @@ async function submit() {
               </div>
               <p v-if="!rows.length" class="muted">暂无可选季，可在更多条件中自动订阅新季。</p>
             </template>
-            <FollowConditions :key="entry?.id || 'add'" v-model="draft.rules" :data="data.options" detailed :busy="saving">
+            <FollowConditions :key="entry?.id || 'add'" v-model="draft.rules" :data="data.options" detailed
+              :four-k-atmos="entry?.fourKAtmos ?? data.options.fourKAtmos" :busy="saving">
               <label v-if="!draft.tv && (data.movieOwned || entry?.upgrade)" class="switch rule-field">
                 <span>洗版<small>继续寻找画质更好的版本</small></span>
                 <input type="checkbox" role="switch" v-model="draft.movieUpgrade" :disabled="saving" />

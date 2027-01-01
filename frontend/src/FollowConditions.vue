@@ -5,7 +5,9 @@ import { labels, selection, strategies, type Strategy } from './following'
 import type { ConditionOptions, SubscriptionConditions } from './subscriptionDraft'
 import InlineReveal from './InlineReveal.vue'
 
-const { data, detailed } = defineProps<{ data: ConditionOptions; busy: boolean; detailed?: boolean }>()
+const { data, detailed, fourKAtmos } = defineProps<{
+  data: ConditionOptions; busy: boolean; detailed?: boolean; fourKAtmos?: boolean
+}>()
 const rules = defineModel<SubscriptionConditions>({ required: true })
 const more = ref(false)
 const fields = {
@@ -28,6 +30,8 @@ const qualities = computed(() => {
 const optionLabel = (field: Field, value: string) => (field === 'source' ? labels[value] || value : field === 'audio' && value === 'Atmos' ? 'Dolby Atmos' : value)
 function summary(field: Field) {
   const values = rules.value[field]
+  if (field === 'audio' && fourKAtmos && ['', '4k'].includes(rules.value.quality)
+    && (!values.length || (values.length === 1 && values[0] === 'Atmos'))) return 'Atmos 优先，备选 DD+ 5.1'
   return values.length > 2
     ? values.length + ' 项'
     : values.map((v) => optionLabel(field, v)).join('、') || '不限'
@@ -142,7 +146,7 @@ function escape(event: KeyboardEvent) {
         </InlineReveal>
       </div>
       <label v-if="detailed" class="rule-line rule-keyword">
-        <span>发布组</span>
+        <span>限定发布组</span>
         <input v-model="rules.team" placeholder="可选" maxlength="40" :disabled="busy"
           autocomplete="off" @focus="focusKeyword" @blur="typing = false" />
         <Pencil />

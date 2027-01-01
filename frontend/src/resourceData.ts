@@ -24,7 +24,10 @@ export function usePreferences(enabled = true) {
       await client.cancelQueries({ queryKey: key })
       const data = await request<Preferences>(key[0], undefined, change)
       client.setQueryData(key, data)
-      if (change.weight !== undefined) {
+      if (change.release !== undefined) {
+        void client.invalidateQueries({ queryKey: ['resources'] })
+      }
+      if (change.weight !== undefined || change.release !== undefined) {
         // The next subscription form should start with the new search weight.
         for (const name of ['following-options', 'subscriptions']) {
           client.removeQueries({ queryKey: [name], type: 'inactive' })

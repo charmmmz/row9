@@ -153,7 +153,7 @@ class Searcher:
                 media_list = sorted(media_list, key=lambda x: "%s%s%s%s" % (str(x.title).ljust(100, ' '),
                                                                             str(x.res_order).rjust(3, '0'),
                                                                             str(x.site_order).rjust(3, '0'),
-                                                                            str(x.seeders).rjust(10, '0')),
+                                                                            str(x.seeders or 0).rjust(10, '0')),
                                     reverse=True)
                 # 插入数据库
                 self.dbhelper.insert_search_results(media_list)
@@ -164,7 +164,7 @@ class Searcher:
                 history_media_list = sorted(media_list, key=lambda x: "%s%s%s%s" % (str(x.title).ljust(100, ' '),
                                                                                     str(x.res_order).rjust(3, '0'),
                                                                                     str(x.site_order).rjust(3, '0'),
-                                                                                    str(x.seeders).rjust(10, '0')),
+                                                                                    str(x.seeders or 0).rjust(10, '0')),
                                             reverse=True)
                 self.__record_query_history(media_list=history_media_list,
                                             media_info=media_info,

@@ -2,11 +2,13 @@ import { selection, type Rules, type SelectionOptions } from './following.ts'
 
 export type SubscriptionConditions = Rules & { audio: string[]; team: string }
 export type ConditionOptions = Record<'quality' | 'source' | 'rss' | 'search', string[]> & {
+  fourKAtmos?: boolean
   selection?: SelectionOptions
   audio?: string[]
 }
 type Season = { number: number; total: number; owned: number[] | null }
 type Entry = {
+  fourKAtmos?: boolean
   number: number
   id: number
   revision: string
@@ -54,6 +56,7 @@ export function subscriptionDraft(settings: SubscriptionSettings, season: number
     ? JSON.parse(JSON.stringify(entry.rules))
     : { quality: '', source: [], rss: [], search: [], word: '', team: '', audio: [] }
   if (!entry && settings.options.selection) rules.selection = selection('score', settings.options.selection)
+  if (!entry && settings.options.fourKAtmos && settings.options.quality.includes('4k')) rules.quality = '4k'
   const rows = settings.seasons.map((item): SeasonChoice => {
     const editing = entry?.number === item.number
     const total = editing ? entry.limit ?? item.total : item.total

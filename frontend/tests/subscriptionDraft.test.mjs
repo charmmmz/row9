@@ -75,3 +75,11 @@ test('a busy subscription cannot change and a custom rule can only be cancelled'
     assert.equal(!!subscriptionPayload(draft, true), !busy)
   }
 })
+
+test('4K preference seeds new drafts without adding a hard team filter', () => {
+  const data = { ...empty, options: { ...options, fourKAtmos: true, quality: ['4k', '1080p'] } }
+  const draft = subscriptionDraft(data, 0)
+  assert.equal(draft.rules.quality, '4k')
+  assert.equal(draft.rules.team, '')
+  assert.equal(subscriptionDraft(empty, 0).rules.quality, '')
+})

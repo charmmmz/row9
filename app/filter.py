@@ -3,6 +3,7 @@ import re
 from app.conf import ModuleConf
 from app.helper import DbHelper
 from app.media.meta import ReleaseGroupsMatcher
+from app.release_preferences import ReleasePreference
 from app.subscription_filters import filter_values_label, matches_filter_values
 from app.utils import StringUtils
 from app.utils.commons import singleton
@@ -250,7 +251,10 @@ class Filter:
                                          ModuleConf.TORRENT_SEARCH_PARAMS["restype"]):
                 return False, 0, f"{meta_info.org_string} 不符合视频质量 {filter_values_label(filter_args.get('restype'))} 要求"
         # 过滤音频质量
-        if filter_args.get("audio"):
+        if filter_args.get("prefer_atmos"):
+            if not ReleasePreference(four_k_atmos=True).item_tier(meta_info):
+                return False, 0, f"{meta_info.org_string} 未标注 4K 和 Atmos 或 DD+ 5.1"
+        elif filter_args.get("audio"):
             audio_encode = meta_info.get_audio_encode_string() if hasattr(meta_info, "get_audio_encode_string") \
                 else meta_info.audio_encode
             if not audio_encode:

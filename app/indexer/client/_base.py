@@ -9,6 +9,7 @@ from app.helper import ProgressHelper
 from app.indexer_search_config import is_probable_same_media_name, resolve_torznab_limit, resolve_torznab_timeout
 from app.media import Media
 from app.media.meta import MetaInfo
+from app.subscription_selection import reported_seeds
 from app.utils import DomUtils, RequestUtils, StringUtils, ExceptionUtils
 from app.utils.types import MediaType, SearchType
 from config import Config
@@ -148,7 +149,8 @@ class _IIndexClient(metaclass=ABCMeta):
                     page_url = DomUtils.tag_value(item, "comments", default="")
 
                     # 做种数
-                    seeders = 0
+                    seeders = None
+                    info_hash = None
                     # 下载数
                     peers = 0
                     # 是否免费
@@ -166,6 +168,8 @@ class _IIndexClient(metaclass=ABCMeta):
                         value = torznab_attr.getAttribute('value')
                         if name == "seeders":
                             seeders = value
+                        if name == "infohash":
+                            info_hash = value
                         if name == "peers":
                             peers = value
                         if name == "downloadvolumefactor":
@@ -184,6 +188,7 @@ class _IIndexClient(metaclass=ABCMeta):
                                 'description': description,
                                 'size': size,
                                 'seeders': seeders,
+                                'info_hash': info_hash,
                                 'peers': peers,
                                 'freeleech': freeleech,
                                 'downloadvolumefactor': downloadvolumefactor,
@@ -240,7 +245,7 @@ class _IIndexClient(metaclass=ABCMeta):
                 continue
             enclosure = item.get('enclosure')
             size = item.get('size')
-            seeders = item.get('seeders')
+            seeders = reported_seeds(item.get("indexer") or indexer.name, item.get('seeders'))
             peers = item.get('peers')
             page_url = item.get('page_url')
             uploadvolumefactor = round(float(item.get('uploadvolumefactor')), 1) if item.get(
@@ -249,7 +254,7 @@ class _IIndexClient(metaclass=ABCMeta):
                 'downloadvolumefactor') is not None else 1.0
             imdbid = item.get("imdbid")
             # 全匹配模式下，非公开站点，过滤掉做种数为0的
-            if filter_args.get("seeders") and not indexer.public and str(seeders) == "0":
+            if filter_args.get("seeders") and not indexer.public and not seeders:
                 log.info(f"【{self.index_type}】{torrent_name} 做种数为0")
                 index_rule_fail += 1
                 continue
@@ -378,6 +383,9 @@ class _IIndexClient(metaclass=ABCMeta):
                                         page_url=page_url,
                                         upload_volume_factor=uploadvolumefactor,
                                         download_volume_factor=downloadvolumefactor)
+            # set_torrent_info ignores falsy values. Keep unknown separate from zero.
+            media_info.seeders = seeders
+            media_info._indexer_hash = item.get("info_hash")
             if media_info not in ret_array:
                 index_sucess += 1
                 ret_array.append(media_info)

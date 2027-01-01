@@ -9,6 +9,7 @@ import log
 from app.db.main_db import _Engine
 from app.db.models import RSSHISTORY, RSSTVEPISODES, SeriesFollow
 from app.helper.db_helper import PAUSED, record_subscription
+from app.release_preferences import preference_for
 from app.subscribe import Subscribe
 from app.subscription_filters import normalize_filter_values, serialize_filter_values, subscription_revision
 from app.utils.types import MediaType
@@ -96,12 +97,17 @@ def settings(kind, mid, library_types):
     options = _options()
     entries = []
     with Session(_Engine) as db:
+        owner = following.account_key()
+        preference = preference_for(db, owner)
+        if preference and preference.four_k_atmos:
+            options["fourKAtmos"] = True
         for row in db.query(following.MODELS[kind]).filter_by(TMDBID=mid):
             number = _number(kind, row)
             if kind == "TV" and not number:
                 continue
             rules = _stored(kind, row, options)
             entries.append(dict(number=number, id=row.ID, revision=subscription_revision(row),
+                                **({"fourKAtmos": row.ACTIVITY_OWNER == owner} if options.get("fourKAtmos") else {}),
                                 start=getattr(row, "CURRENT_EP", None) or 1,
                                 limit=getattr(row, "TOTAL_EP", None), upgrade=bool(row.OVER_EDITION),
                                 rules=rules, busy=row.STATE not in ("D", "R", *PAUSED)))

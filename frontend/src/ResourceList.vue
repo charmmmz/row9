@@ -167,7 +167,7 @@ const best = computed(() => {
     (best, item) => (!best || rank(item, best) < 0 ? item : best),
     undefined,
   )
-  if (first && !first.missing && first.seeds) return first.id
+  if (first && first.row.preference?.tier !== 0 && !first.missing && first.seeds) return first.id
 })
 function clearFilters() {
   keyword.value = ''

@@ -36,7 +36,8 @@ import { session, allowed, request } from './api'
 import { canManage, destinations, homeKey, pages } from './pages'
 import { appearance, motion, setTheme, preset, density, families, resetAppearance } from './appearance'
 import { usePreferences } from './resourceData'
-import { weights, type Profile } from './resourceScore'
+import { weights, type Profile, type ReleasePreference } from './resourceScore'
+import SourcePreferenceEditor from './SourcePreferenceEditor.vue'
 import Viewing from './Viewing.vue'
 import ResourceProfile from './ResourceProfile.vue'
 import ResourceModal from './ResourceModal.vue'
@@ -84,6 +85,18 @@ async function saveHome() {
 const themes = { auto: '跟随系统', light: '浅色', dark: '深色' } as const
 const { preferences, save, saving, message, ready, failed, retry } = usePreferences(allowed('资源搜索'))
 const { mobile, expanded } = useSettingsRows()
+const editingSources = ref(false)
+const sourceSummary = computed(() => {
+  const value = preferences.value.release
+  return [value?.fourKAtmos && '4K · Atmos 优先', value?.groups.join('、')].filter(Boolean).join(' · ') || '未设置'
+})
+function closeSources() {
+  expanded.value = ''
+  editingSources.value = false
+}
+async function saveSources(release: ReleasePreference) {
+  if (await save({ release })) closeSources()
+}
 const device = computed(() => {
   const p = preferences.value.profile
   return p ? [p.device, p.player].join(' · ') : '尚未设置'
@@ -397,6 +410,14 @@ const {
           </button>
           <button class="link" v-if="failed" @click="retry()">重新读取设备设置</button>
           <template v-if="current.id === 'downloads'">
+            <SettingRow v-if="ready && session.releasePreferences" label="选源偏好" name="sources"
+              :summary="sourceSummary" :icon="SlidersHorizontal" :disabled="saving">
+              <SourcePreferenceEditor v-if="mobile && expanded === 'sources'" :value="preferences.release"
+                :busy="saving" :error="message" @close="closeSources" @save="saveSources" />
+              <button v-else-if="!mobile" class="r9-entry" :disabled="saving" @click="editingSources = true">
+                选源偏好<small>{{ sourceSummary }}</small><ChevronRight />
+              </button>
+            </SettingRow>
             <SettingRow
               v-if="ready"
               label="做种权重"
@@ -502,6 +523,10 @@ const {
       @close="edit = false"
       @save="profile"
     />
+    <ResourceModal v-if="editingSources" title="选源偏好" :busy="saving" @close="closeSources">
+      <SourcePreferenceEditor :value="preferences.release" :busy="saving" :error="message"
+        @close="closeSources" @save="saveSources" />
+    </ResourceModal>
     <ResourceModal v-if="logout" title="退出登录？" @close="logout = false">
       <p>结束当前账号的浏览器会话，保留个人设置和下载任务。</p>
       <p v-if="failure" role="alert">{{ failure }}</p>

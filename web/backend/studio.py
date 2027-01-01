@@ -27,6 +27,7 @@ from app.db.models import (
     ViewingProfile,
     WebHome,
 )
+from app.release_preferences import preference_rows
 from config import Config
 from web.backend.management import ManagementError, _settings_lock
 from web.security import is_admin
@@ -593,6 +594,7 @@ def edit_account(db, card, body):
             DiscoveryOption,
         ):
             db.query(model).filter_by(ACCOUNT=key).delete()
+        preference_rows(db, key).delete()
         db.delete(user)
         return "已移除账号，媒体文件已保留。"
     patch = changes(card["fields"], body)

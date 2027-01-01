@@ -68,6 +68,7 @@ export const session: {
   movieReleases?: boolean
   releaseAlerts?: boolean
   watchedActivity?: boolean
+  releasePreferences?: boolean
   subtitleCenter?: boolean
   permissions: string[]
   csrf: string

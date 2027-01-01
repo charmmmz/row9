@@ -297,7 +297,7 @@ struct SubscriptionFields: View {
             multi("音轨", options.audio, $draft.rules.audio)
             multi("订阅站点", options.rss, $draft.rules.rss)
             multi("搜索站点", options.search, $draft.rules.search)
-            field("发布组", $draft.rules.team)
+            field("限定发布组", $draft.rules.team)
             field("关键词", $draft.rules.word)
         }.font(.subheadline)
     }
@@ -306,6 +306,9 @@ struct SubscriptionFields: View {
         let names = ["WEB": "WEB-DL / WEBRip", "BLURAY": "Blu-ray", "REMUX": "Remux", "Atmos": "Dolby Atmos"]
         let all = title.hasSuffix("站点") ? "全部站点" : "不限"
         let current = selection.wrappedValue
+        let preferAtmos = title == "音轨" && (draft.entry?.fourKAtmos ?? options.fourKAtmos) == true
+            && ["", "4k"].contains(draft.rules.quality) && (current.isEmpty || current == ["Atmos"])
+        let summary = current.isEmpty ? all : current.map { names[$0] ?? $0 }.joined(separator: "、")
         return VStack(spacing: 0) {
             Divider()
             Menu {
@@ -323,7 +326,7 @@ struct SubscriptionFields: View {
                 HStack {
                     Text(title).foregroundStyle(Cinema.ink)
                     Spacer()
-                    Text(current.isEmpty ? all : current.map { names[$0] ?? $0 }.joined(separator: "、"))
+                    Text(preferAtmos ? "Atmos 优先，备选 DD+ 5.1" : summary)
                         .multilineTextAlignment(.trailing).foregroundStyle(Cinema.quiet)
                     Image(systemName: "chevron.up.chevron.down").font(.caption2)
                 }.frame(minHeight: 46).contentShape(Rectangle())

@@ -71,6 +71,7 @@ from config import RMT_MEDIAEXT, TMDB_IMAGE_W500_URL, RMT_SUBEXT, Config
 from app.download_media_identity import build_download_identity_index, download_lookup_id, find_download_identity_for_torrent, \
     merge_download_identity, tmdb_key
 from app.search_audio import SEARCH_AUDIO_FILTER_ORDER, get_search_audio_tags
+from app.subscription_selection import reported_seeds
 from app.search_result_scope import build_search_history, finish_search_task, get_search_task, is_search_history_marker, new_search_id, \
     normalize_media_type, start_search_task
 from web.backend.download_feed import DownloadFeed
@@ -3889,7 +3890,7 @@ class WebAction:
             torrent_item = {
                 "id": item.ID,
                 "search_id": item.SEARCH_ID,
-                "seeders": item.SEEDERS,
+                "seeders": reported_seeds(item.SITE, item.SEEDERS),
                 "enclosure": item.ENCLOSURE,
                 "site": item.SITE or "",
                 "torrent_name": item.TORRENT_NAME or "",

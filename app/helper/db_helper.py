@@ -11,6 +11,7 @@ from app.activity import request_account
 from app.digital_release import server_day, server_now
 from app.db.models import *
 from app.download_media_identity import info_hash, tmdb_key
+from app.release_preferences import ReleasePreference, preference_for, preference_rows, save_preference
 from app.search_result_scope import normalize_media_type
 from app.subscription_filters import serialize_filter_values, subscription_revision
 from app.utils import StringUtils
@@ -1288,6 +1289,7 @@ class DbHelper:
                 self._db.query(MovieWatchSetting).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ResourceTitlePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ResourceScorePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
+                preference_rows(self._db.session, user.ACCOUNT_KEY).delete()
                 self._db.query(ReleaseAlertPreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(PersonalCalendar).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(CalendarReminder).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
@@ -1309,13 +1311,21 @@ class DbHelper:
             index_elements=[table.ACCOUNT, table.LAYOUT], set_={"MODE": mode}
         ))
 
+    def release_preference(self, account):
+        return preference_for(self._db.session, account)
+
     def resource_preferences(self, account):
         row = self._db.query(ResourceScorePreference).filter_by(ACCOUNT=account).first()
+        release = self.release_preference(account)
         return {"weight": row.SEED_WEIGHT if row else 15,
+                **({"release": release.as_dict()} if release else {}),
                 "profile": json.loads(row.PROFILE) if row and row.PROFILE else None}
 
     @DbPersist(_db)
     def set_resource_preferences(self, account, changes):
+        if "release" in changes:
+            save_preference(self._db.session, account, ReleasePreference.parse(changes["release"]))
+            return
         # Updating the weight must not overwrite a profile changed on another device.
         table = ResourceScorePreference
         values = ({"SEED_WEIGHT": changes["weight"]} if "weight" in changes else

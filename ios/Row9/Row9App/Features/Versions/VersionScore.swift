@@ -86,6 +86,12 @@ struct VersionSpecs {
 }
 
 struct ReleaseOption: Decodable, Identifiable {
+    struct Preference: Decodable {
+        let tier: Int?
+        let group: Int
+    }
+
+    let preference: Preference?
     let id: Int
     let available: Bool?
     let name, group, media: String
@@ -113,13 +119,14 @@ struct ReleaseOption: Decodable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, site, releasegroup, torrent_name, respix, reseffect, restype, video_encode, audio_tags
-        case size, seeders, kind, tmdbid, episode, media, downloadvalue, specs, available
+        case size, seeders, kind, tmdbid, episode, media, downloadvalue, specs, available, preference
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func text(_ k: CodingKeys) -> String { (try? c.decodeFlexibleString(forKey: k)) ?? "" }
         id = try c.decode(Int.self, forKey: .id)
+        preference = try c.decodeIfPresent(Preference.self, forKey: .preference)
         available = try? c.decode(Bool.self, forKey: .available)
         media = text(.media)
         target = ReleaseTarget(kind: text(.kind), mediaID: text(.tmdbid), episode: text(.episode), media: media)
@@ -138,6 +145,11 @@ struct ReleaseOption: Decodable, Identifiable {
             resolution: text(.respix), range: text(.reseffect), source: text(.restype),
             codec: text(.video_encode), audio: audio.joined(separator: " / "), subtitle: nil,
             size: size, site: text(.site), seeds: seeds)
+    }
+
+    func recommendationOrder(weight: Int) -> (Int, Int, Int, Int) {
+        (preference?.tier ?? 0, RecommendationScore(self, weight: weight).total,
+         preference?.group ?? 0, seeds ?? -1)
     }
 
     func unsupported(by profile: PlaybackProfile?) -> [String] {

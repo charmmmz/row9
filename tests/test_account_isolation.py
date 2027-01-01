@@ -587,6 +587,38 @@ class AccountIsolation(TestCase):
         self.add_user("viewer")
         self.assertEqual(self.client(User().get_user("viewer")).get(path).json, defaults)
 
+    def test_release_preference_is_personal_and_does_not_replace_weight_or_device(self):
+        path = "resource-preferences"
+        self.assertEqual(self.post(self.viewer, path, weight=10).status_code, 200)
+        config = {"fourKAtmos": True, "groups": [" BTM ", "btm", "My.Group+1"]}
+        expected = {"fourKAtmos": True, "groups": ["BTM", "My.Group+1"]}
+        self.assertEqual(self.post(self.viewer, path, release=config).json,
+                         dict(weight=10, profile=None, release=expected))
+        self.assertNotIn("release", self.admin.get("/api/web/" + path).json)
+        self.assertEqual(self.post(self.viewer, path, weight=15).json["release"], expected)
+        for invalid in (None, dict(config, owner="someone"), dict(config, fourKAtmos=1),
+                        dict(config, groups="BTM"), dict(config, groups=[".*"]), dict(config, groups=["x"] * 11)):
+            self.assertEqual(self.post(self.viewer, path, release=invalid).status_code, 400)
+        self.assertEqual(self.db.resource_preferences(self.b.account_key)["release"], expected)
+        self.assertTrue(self.db.delete_user("viewer"))
+        self.assertIsNone(self.db.release_preference(self.b.account_key))
+
+    def test_search_priority_is_personal_without_hidden_results_or_group_list(self):
+        name = "Example.2026.2160p.WEB-DL.DDP5.1.H265-BTM"
+        for owner in (self.b.account_key, self.a.account_key):
+            for title in (name, name.replace("2160p", "1080p"), name.replace("DDP5.1", "DDPA.5.1")):
+                self.sessions.add(SEARCHRESULTINFO(OWNER_KEY=owner, SEARCH_ID="policy", TITLE="Example",
+                                  TYPE="MOV", TMDBID="42", TORRENT_NAME=title, SITE="A", ENCLOSURE="hidden",
+                                  SIZE="5 GB", SEEDERS=100, RES_TYPE="{}"))
+        self.sessions.commit()
+        self.post(self.viewer, "resource-preferences", release=dict(fourKAtmos=True, groups=["BTM","Another"]))
+        path = "/api/web/searches/policy"
+        results = self.viewer.get(path)
+        self.assertNotIn("Another", results.text)
+        self.assertEqual(sorted((x["preference"]["tier"],x["preference"]["group"])
+                                for x in results.json["items"]), [(0,2),(1,2),(2,2)])
+        self.assertTrue(all("preference" not in x for x in self.admin.get(path).json["items"]))
+
     def test_resource_preferences_check_csrf_and_values(self):
         path = "/api/web/resource-preferences"
         self.assertEqual(App.test_client().get(path).status_code, 401)
