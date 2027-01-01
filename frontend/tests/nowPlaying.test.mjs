@@ -17,24 +17,45 @@ const server = await createServer({
 })
 after(() => server.close())
 
-const profile = { scope: 'me', permissions: ['探索', '我的媒体库'] }
-globalThis.document = { getElementById: () => ({ dataset: { session: JSON.stringify(profile) } }) }
+const profile = { scope: 'me', permissions: ['探索', '我的媒体库', '下载管理'] }
+globalThis.document = {
+  getElementById: () => ({ dataset: { session: JSON.stringify(profile) } }),
+  documentElement: { dataset: {}, classList: { toggle() {} } },
+}
+globalThis.matchMedia = () => ({ matches: false })
+globalThis.ResizeObserver = class {}
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } })
 const { session } = await server.ssrLoadModule('/src/api.ts')
-delete globalThis.document
-const { default: Menu } = await server.ssrLoadModule('/src/DiscoverMenu.vue')
+const { default: App } = await server.ssrLoadModule('/src/App.vue')
 const { default: NowPlaying } = await server.ssrLoadModule('/src/NowPlaying.vue')
 
-async function avatar(items, permissions = profile.permissions) {
+async function avatar(items, permissions = profile.permissions, path = '/discover') {
   session.permissions = permissions
   const queryClient = new QueryClient()
   queryClient.setQueryData(['now-playing', 'me'], { items })
   queryClient.setQueryData(['now-playing', 'other'], { items: [playing] })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)', component: {} }] })
-  return renderToString(createSSRApp(Menu).use(router).use(VueQueryPlugin, { queryClient }))
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:rest(.*)', component: { render: () => null } }] })
+  await router.push(path)
+  return renderToString(createSSRApp(App).use(router).use(VueQueryPlugin, { queryClient }))
 }
 
 const playing = { title: 'Gravity', state: 'playing', device: 'iPad', position_seconds: 3672, duration_seconds: 5460 }
 const paused = { ...playing, title: 'The Martian', state: 'paused', device: '客厅', duration_seconds: 0 }
+
+test('every page keeps the lettering before navigation and the personal menu after it', async () => {
+  for (const path of ['/discover', '/following', '/library', '/activity', '/downloads', '/settings']) {
+    const html = await avatar([], profile.permissions, path)
+    assert.match(html, /aria-label="Row 9 首页"[^>]*><span class="lettering".*?<nav.*?<\/nav>.*?aria-label="99 个人菜单"/s, path)
+    assert.equal(html.includes('aria-label="今晚放映"'), path === '/discover', path)
+    assert.match(html, /我的待播.*我的收藏.*设置/s, path)
+  }
+})
+
+test('accounts without Discover still reach settings without links to inaccessible lists', async () => {
+  const html = await avatar([playing], ['我的媒体库'], '/library')
+  assert.match(html, /aria-label="99 个人菜单".*href="\/settings"/s)
+  assert.doesNotMatch(html, /我的待播|我的收藏|今晚放映|\bwave\b/)
+})
 
 test('the avatar moves for any active device and stays still when all sessions are paused', async () => {
   const mixed = await avatar([paused, playing])

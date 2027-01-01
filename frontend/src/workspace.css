@@ -7,10 +7,6 @@
   transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
-.discovery-brand {
-  justify-self: start;
-  --lettering-height: clamp(34px, 4vw, 46px);
-}
 .r9-state {
   margin: 7rem auto;
   display: grid;
@@ -314,8 +310,5 @@
   }
   .mast-inner .tools.lib-tools {
     gap: 0;
-  }
-  .mast-inner:has(.lib-tools) .brand {
-    width: 81px;
   }
 }

@@ -12,7 +12,8 @@ const route = useRoute()
 const profile = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const open = ref(false)
-const canViewPlayback = allowed('探索') && allowed('我的媒体库')
+const canDiscover = allowed('探索')
+const canViewPlayback = canDiscover && allowed('我的媒体库')
 const { data, isError, isStale, refetch } = useQuery({
   queryKey: ['now-playing', session.scope],
   queryFn: ({ signal }) => request<{ items: Playback[] }>('discover/playing', signal),
@@ -36,7 +37,7 @@ function close() {
 }
 function details(film: Film) {
   close()
-  emit('details', film)
+  emit('details', { ...film, initialTab: film.initialTab ?? '概览' })
 }
 function navigate(direction: number) {
   open.value = true
@@ -63,7 +64,7 @@ watch(open, (show, _, cleanup) => {
 
 <template>
   <div class="discovery-actions" role="group" aria-label="快捷操作">
-    <button class="draw" aria-label="今晚放映" title="今晚放映" aria-haspopup="dialog"
+    <button v-if="canDiscover && route.path === '/discover'" class="draw" aria-label="今晚放映" title="今晚放映" aria-haspopup="dialog"
       @click="emit('draw')">
       <svg width="21" height="14" viewBox="0 0 21 14" fill="none" stroke="currentColor"
         stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -80,13 +81,15 @@ watch(open, (show, _, cleanup) => {
       </button>
       <div v-show="open" id="personal-links" :class="{ 'with-playback': sessions.length }" @click="open = false">
         <NowPlaying v-if="open && sessions.length" :items="sessions" @details="details" @click.stop />
-        <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
-          :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
-          <ListPlus />我的待播
-        </RouterLink>
-        <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
-          <Heart />我的收藏
-        </RouterLink>
+        <template v-if="canDiscover">
+          <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
+            :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
+            <ListPlus />我的待播
+          </RouterLink>
+          <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
+            <Heart />我的收藏
+          </RouterLink>
+        </template>
         <RouterLink to="/settings"><Settings />设置</RouterLink>
       </div>
     </div>
@@ -162,6 +165,6 @@ a {
   font-size: 14px;
 }
 a:is(:hover, :focus-visible) { background: var(--wash); outline-offset: -2px }
-a:last-child { position: relative; margin-top: 9px }
-a:last-child::before { content: ''; position: absolute; inset: -5px 9px auto; height: 1px; background: var(--line) }
+a + a:last-child { position: relative; margin-top: 9px }
+a + a:last-child::before { content: ''; position: absolute; inset: -5px 9px auto; height: 1px; background: var(--line) }
 </style>

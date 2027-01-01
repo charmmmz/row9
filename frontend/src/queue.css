@@ -546,9 +546,6 @@
   }
 }
 @media (max-width: 940px) {
-  .mast-inner .brand {
-    width: 100px;
-  }
   .mast-inner .tools {
     gap: 0;
   }

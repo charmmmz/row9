@@ -156,12 +156,7 @@ img {
 .brand {
   justify-self: start;
   min-height: 44px;
-  width: clamp(126px, 10.5vw, 158px);
-}
-.brand img {
-  width: 100%;
-  height: auto;
-  object-fit: contain;
+  --lettering-height: clamp(34px, 4vw, 46px);
 }
 nav,
 .tools,
@@ -831,9 +826,6 @@ button.hint.active > svg:last-child {
   }
   nav :is(button, a) svg.lucide {
     display: none;
-  }
-  .brand {
-    width: 114px;
   }
   .find kbd {
     display: none;

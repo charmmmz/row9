@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, onErrorCaptured } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Search, Settings, RotateCcw, CloudOff, LockKeyhole } from '@lucide/vue'
+import { Search, RotateCcw, CloudOff, LockKeyhole } from '@lucide/vue'
 import { allowed, session, validFilmId, type Film } from './api'
 import { pages } from './pages'
 import { useActivityCount } from './data'
@@ -83,7 +83,6 @@ const origin = ref('')
 const context = ref<Film>()
 const active = computed(() => route.path === '/library/subtitles' ? '/library' : route.path)
 const inActivity = computed(() => ['/activity', '/activity/issues', '/downloads'].includes(active.value))
-const discovering = computed(() => active.value === '/discover' && allowed('探索'))
 const observer = new ResizeObserver(positionPill)
 function positionPill() {
   const el = nav.value
@@ -220,9 +219,8 @@ onUnmounted(() => {
   <template v-else>
     <header class="mast">
       <div class="frame mast-inner">
-        <RouterLink :class="discovering ? 'discovery-brand' : 'brand'" :to="pages[0].path" aria-label="Row 9 首页">
-          <Row9Lettering v-if="discovering" :theme="mode" />
-          <img v-else :src="`/static/img/row9/wordmark-${mode}.webp`" width="672" height="204" alt="Row 9" />
+        <RouterLink class="brand" :to="pages[0].path" aria-label="Row 9 首页">
+          <Row9Lettering :theme="mode" />
         </RouterLink>
         <nav ref="nav" aria-label="主导航">
           <template v-for="(page, n) in pages" :key="page.path">
@@ -251,10 +249,7 @@ onUnmounted(() => {
           <button class="find" @click="show('search')"><Search />搜索 <kbd>⌘ K</kbd></button>
           <span id="library-tools"></span>
           <DownloadFloat v-if="allowed('下载管理')" />
-          <DiscoverMenu v-if="discovering" @draw="openTonight" @details="openFilm" @open="queueOpen = false" />
-          <RouterLink v-else class="small" to="/settings" aria-label="设置" title="设置">
-            <Settings />
-          </RouterLink>
+          <DiscoverMenu @draw="openTonight" @details="openFilm" @open="queueOpen = false" />
         </div>
       </div>
     </header>
