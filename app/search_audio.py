@@ -1,6 +1,12 @@
 import re
 
 
+def expand_atmos_label(title):
+    """DDPA followed by a channel layout is a release claim. Plain DDP is not."""
+    return re.sub(r"(?i)(?<![a-z0-9])DDPA(?=[ ._-]*(?:5|7)[ ._-]1(?![a-z0-9]))",
+                  "DDP Atmos", title)
+
+
 _FORMATS = {
     "truehd": (r"TRUE[ ._-]?HD", "TrueHD"),
     "ddplus": (r"DD\+|DDP(?:LUS)?|E[ ._-]?AC[ ._-]?3|EC[ ._-]?3|DOLBY[ ._-]+DIGITAL[ ._-]+PLUS", "DD+"),
@@ -28,7 +34,7 @@ SEARCH_AUDIO_FILTER_ORDER = (*_ATMOS_CARRIER.values(), "DTS:X",
 
 def get_search_audio_tags(torrent_name, parsed_audio=None):
     """Label the audio advertised by the release, including older search results."""
-    for value in (torrent_name, parsed_audio):
+    for value in (expand_atmos_label(torrent_name or ""), parsed_audio):
         tokens = list(_AUDIO_TOKEN.finditer(value or ""))
         if not tokens:
             continue

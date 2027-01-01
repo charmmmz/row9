@@ -3,6 +3,7 @@ import re
 
 from config import RMT_MEDIAEXT
 from app.media.meta._base import MetaBase
+from app.search_audio import expand_atmos_label
 from app.utils import StringUtils
 from app.utils.tokens import Tokens
 from app.utils.types import MediaType
@@ -77,7 +78,7 @@ class MetaVideo(MetaBase):
         # 把年月日去掉
         title = re.sub(r'\d{4}[\s._-]\d{1,2}[\s._-]\d{1,2}', "", title)
         # 拆分tokens
-        tokens = Tokens(title)
+        tokens = Tokens(expand_atmos_label(title))
         self.tokens = tokens
         # 解析名称、年份、季、集、资源类型、分辨率等
         token = tokens.get_next()
