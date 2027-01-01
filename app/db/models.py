@@ -433,6 +433,20 @@ class ReleaseAlertRead(Base):
     BATCH = Column(Text)
 
 
+class SubscriptionAttempt(Base):
+    """A specific automatic magnet submission, separate from manual downloads."""
+    __tablename__ = "SUBSCRIPTION_ATTEMPT"
+    task_id = Column(Integer, primary_key=True)
+    scope = Column(Text, nullable=False, index=True)
+    rss_id = Column(Integer, nullable=False)
+    movie = Column(Integer, nullable=False)
+    status = Column(Text, nullable=False, default="waiting")
+    added = Column(Integer)
+    sampled = Column(Integer)
+    seconds = Column(Integer, nullable=False, default=0)
+    priority = Column(Integer)
+
+
 class DigitalReleaseSearch(Base):
     """One durable dispatch per film and digital release day, shared across workers."""
     __tablename__ = 'DIGITAL_RELEASE_SEARCHES'

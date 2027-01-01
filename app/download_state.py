@@ -2,6 +2,13 @@
 from dataclasses import dataclass
 
 
+def torrent_fields(row):
+    """The bundled Transmission client wraps each raw RPC field in a Field."""
+    if callable(getattr(row, "get", None)):
+        return row
+    return {key: field.value for key, field in row._fields.items()}
+
+
 @dataclass(frozen=True)
 class DownloadState:
     # Keep the unrounded fraction for completion checks. The mobile feed uses percent.

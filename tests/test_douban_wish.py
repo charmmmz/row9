@@ -227,7 +227,8 @@ class WishFlow(ReviewFixture):
         rss.media.get_cache_info.return_value = {}
         rss.media.get_media_info.side_effect = lambda title: release(title)
         rss.filter.check_torrent_filter.return_value = True, 0, ""
-        rss.parse_rssxml = Mock(return_value=[dict(title="Coast." + q, enclosure=q) for q in ("1080p", "2160p")])
+        rss.parse_rssxml = Mock(return_value=[dict(title="Coast." + q, enclosure=q, seeders=10)
+                                             for q in ("1080p", "2160p")])
         rss.downloader.batch_download.return_value = [], {}
         rss.rssdownload()
         rss.downloader.batch_download.assert_called_once()

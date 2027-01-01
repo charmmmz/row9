@@ -13,11 +13,11 @@ from app.activity import ACTIVE, ActivityLog, Event, Task, can_handle_missing, h
 from app.activity_episodes import is_pack, split_episodes
 from app.db.models import DownloadFileIdentity, DownloadOrder, TRANSFERHISTORY
 from app.download_media_identity import info_hash, tmdb_key
-from app.download_state import torrent_state
+from app.download_state import torrent_fields, torrent_state
 from app.utils.types import DownloaderType
 
 
-def _snapshot(client, kind, ids):
+def _snapshot(client, kind, ids, *, observations=None):
     if not client or not ids:
         return {}
     qt = kind == DownloaderType.QB.value
@@ -33,7 +33,10 @@ def _snapshot(client, kind, ids):
         digest = (row.get("hash", "") if qt else row.hashString).lower()
         if digest not in ids:
             continue
-        status = torrent_state(row, qb=qt)
+        fields = torrent_fields(row)
+        if observations is not None:
+            observations[digest] = fields
+        status = torrent_state(fields, qb=qt)
         if status.activity is None:
             result[digest] = None
             continue
@@ -43,8 +46,8 @@ def _snapshot(client, kind, ids):
                 path = os.path.join(row["save_path"], row["name"])
         else:
             path = os.path.join(row.download_dir, row.name)
-        added = row.get("added_on" if qt else "addedDate")
-        speed = row.get("dlspeed" if qt else "rateDownload")
+        added = fields.get("added_on" if qt else "addedDate")
+        speed = fields.get("dlspeed" if qt else "rateDownload")
         live = {"progress": status.percent, "speed": int(speed or 0), "at": int(time.time())}
         result[digest] = (status.activity, added, client.get_replace_path(path) if path else None, live)
     return result
@@ -204,7 +207,9 @@ def _matches_order(store, task, path):
 
 
 def monitor_client(store, client, kind, tasks):
-    snapshot = _snapshot(client, kind, [t.digest for t in tasks])
+    from app.subscription_attempts import monitor_attempts
+    observations = {}
+    snapshot = _snapshot(client, kind, [t.digest for t in tasks], observations=observations)
     for task in tasks:
         info = snapshot.get(task.digest)
         if not info:
@@ -228,6 +233,8 @@ def monitor_client(store, client, kind, tasks):
                     current = db.get(Task, task.id)
                 if current and current.state == state and current.source == os.path.normpath(source):
                     optional(_history)(store, current, client)
+
+    optional(monitor_attempts)(store, client, kind, tasks, observations)
 
 
 @optional

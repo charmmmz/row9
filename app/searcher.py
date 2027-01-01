@@ -6,6 +6,7 @@ from app.message import Message
 from app.downloader import Downloader
 from app.douban_wish import match_release
 from app.subscription_selection import SeasonPack
+from app.subscription_attempts import apply_preference, eligible
 from app.media import Media
 from app.helper import ProgressHelper
 from app.utils.types import SearchType
@@ -111,6 +112,9 @@ class Searcher:
         rule = filter_args.pop("wish_rule", None)
         floor = filter_args.pop("wish_floor", 0)
         selection = filter_args.pop("selection", None)
+        plan = getattr(media_info, "_subscription_plan", None)
+        if in_from == SearchType.RSS:
+            apply_preference(filter_args, plan)
 
         def candidates(name):
             items = self.search_medias(key_word=name, filter_args=filter_args,
@@ -139,7 +143,8 @@ class Searcher:
                 media_list.append(item)
             # A single episode or lower-resolution fallback must not suppress
             # the remaining title searches for a qualifying season pack.
-            if any((not rule or item._wish_rank[0]) and (not pack or pack.matches(item)) for item in found):
+            if any((not rule or item._wish_rank[0]) and (not pack or pack.matches(item))
+                   and (in_from != SearchType.RSS or eligible(item, plan, primary_only=True)) for item in found):
                 break
         if len(media_list) == 0:
             log.info("【Searcher】%s 未搜索到任何资源" % (second_search_name or first_search_name))
@@ -175,6 +180,7 @@ class Searcher:
             if in_from == SearchType.RSS:
                 for item in media_list:
                     item._activity_subscription = getattr(media_info, "_activity_subscription", None)
+                    item._subscription_plan = plan
                     item._subscription_selection = selection
                     item._check_subscription_queue = (hasattr(media_info, "_activity_subscription")
                                                       and not media_info.over_edition and not floor)

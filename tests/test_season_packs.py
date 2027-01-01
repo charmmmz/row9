@@ -101,7 +101,7 @@ class SeasonPackTest(TestCase):
         self.dl.download.assert_called_once()
 
     def test_wrong_file_numbers_and_failed_pack_fall_through_to_another_pack(self):
-        bad, failed, valid = release("S01E01-E04", 90), release("S01", 70), release("S01.Complete", 1)
+        bad, failed, valid = release("S01E01-E04", 90), release("S01", 70), release("S01.Complete", 5)
         self.dl.get_torrent_episodes.side_effect = [([1, 2, 3, 5], "bad"), ([1, 2, 3, 4], "first"),
                                                     ([1, 2, 3, 4], "second")]
         self.dl.download.side_effect = [(False, "unavailable"), (True, None)]
@@ -123,7 +123,7 @@ class SeasonPackTest(TestCase):
         self.dl.download.assert_not_called()
 
     def test_partial_packs_then_singles_only_fill_uncovered_episodes(self):
-        multi, last = release("S01E01-E02", 1), release("S01E04", 40)
+        multi, last = release("S01E01-E02", 5), release("S01E04", 40)
         options = [release("S01.Part.1", 150), release("S01E01", 100), release("S01E02", 90), multi, last]
         chosen, left = self.dl.batch_download(SearchType.RSS, options, self.need)
         self.assertEqual(chosen, [multi, last])

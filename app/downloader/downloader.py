@@ -15,6 +15,7 @@ from app.message import Message
 from app.sites import Sites
 from app.subscription_selection import SeasonPack, priority_number, score_release, valid_selection
 from app.subscription_queue import exclude_pending
+from app.subscription_attempts import Plan, eligible, reserve
 from app.subtitle import Subtitle
 from app.conf import SystemConfig
 from app.utils import Torrent, StringUtils, SystemUtils, ExceptionUtils, PathUtils
@@ -253,8 +254,6 @@ class Downloader:
         if confirmation is not None:
             dl_type = confirmation.kind
             search_result = confirmation.row
-        else:
-            digest = bind_download(activity_id, dl_type, content)
         # 下载器客户端
         downloader = self.__get_client(dl_type)
         if confirmation is not None:
@@ -262,6 +261,12 @@ class Downloader:
 
         # 开始添加下载
         try:
+            if confirmation is None:
+                if not reserve(media_info, activity_id, downloader, dl_type, content):
+                    return None, "订阅或下载任务已变化，跳过本次提交"
+                digest = bind_download(activity_id, dl_type, content)
+                if getattr(media_info, "_awaiting_magnet", False) is True and not digest:
+                    return None, "无法安全关联订阅磁链，跳过本次提交"
             # 分类
             category = download_attr.get("category")
             # 合并TAG
@@ -582,6 +587,10 @@ class Downloader:
             need_tvs, _ = exclude_pending(need_tvs)
             if not need_tvs:
                 return [], {}
+        if in_from == SearchType.RSS:
+            media_list = [item for item in media_list if eligible(item, getattr(item, "_subscription_plan", None))]
+            if not media_list:
+                return [], need_tvs
         pack = SeasonPack.from_needs(need_tvs) if in_from == SearchType.RSS else None
         download_list = self.get_download_list(media_list, pack=pack)
         # Resolve target-quality episodes before considering a fallback season pack.
@@ -1041,9 +1050,16 @@ class Downloader:
             score = score_release(item, selection["weight"]) if mode == "score" else 0
             site = priority_number(item.site_order)
             seeds = priority_number(item.seeders)
-            priority = (seeds, site) if mode in ("score", "seeder") else (site, seeds)
+            plan = getattr(item, "_subscription_plan", None)
+            tier = group = 0
+            if isinstance(plan, Plan):
+                tier = plan.preference.item_tier(item)
+                group = plan.preference.group_priority(item.org_string, getattr(item, "resource_team", None))
+            # A preferred group breaks ties in the chosen strategy. It adds no points.
+            priority = ((group, seeds, site) if mode == "score" else
+                        (seeds, group, site) if mode == "seeder" else (site, group, seeds))
             return (getattr(item, "_wish_rank", (0, 0)), str(item.title),
-                    priority_number(item.res_order), score, *priority,
+                    tier, priority_number(item.res_order), score, *priority,
                     len(item.get_season_list()), len(item.get_episode_list()))
 
         media_list = sorted(media_list, key=sort_key, reverse=True)

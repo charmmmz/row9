@@ -143,7 +143,7 @@ class SubscriptionQueueTest(TestCase):
         rss.dbhelper.is_torrent_rssd.return_value = False
         rss.media.get_cache_info.return_value = {}
         rss.media.get_media_info.side_effect = lambda title: release("S04E10")
-        rss.parse_rssxml = Mock(return_value=[dict(title="Hacks.S04E10", enclosure="test")])
+        rss.parse_rssxml = Mock(return_value=[dict(title="Hacks.S04E10", enclosure="test", seeders=10)])
         rss.check_torrent_rss = Mock(return_value=(True, [], self.sub.get_subscribe_tvs(with_owner=True)["4"]))
         rss.rssdownload()
         rss.dbhelper.insert_rss_torrents.assert_not_called()

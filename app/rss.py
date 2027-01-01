@@ -12,6 +12,8 @@ from app.media.meta import MetaInfo
 from app.sites import Sites
 from app.subscribe import Subscribe
 from app.subscription_queue import pending_episodes
+from app.subscription_attempts import apply_preference, eligible
+from app.subscription_selection import reported_seeds
 from app.utils import DomUtils, RequestUtils, StringUtils, ExceptionUtils, RssTitleUtils
 from app.utils.types import MediaType, SearchType
 
@@ -255,8 +257,8 @@ class Rss:
                         media_info._activity_subscription = match_info.get("_owner")
                         media_info._rss_revision = match_info.get("_revision")
                         media_info._subscription_selection = match_info.get("selection")
-                        if media_info._subscription_selection and article.get("seeders") is not None:
-                            media_info.seeders = article["seeders"]
+                        media_info.seeders = reported_seeds(site_name, article.get("seeders"))
+                        media_info._subscription_plan = match_info.get("_plan")
                         media_info.set_torrent_info(res_order=match_info.get("res_order"),
                                                     filter_rule=match_info.get("filter_rule"),
                                                     over_edition=match_info.get("over_edition"),
@@ -266,7 +268,9 @@ class Rss:
                         # 设置下载参数
                         media_info.set_download_info(download_setting=match_info.get("download_setting"),
                                                      save_path=match_info.get("save_path"))
-                        # 插入数据库历史记录
+                        # A later feed refresh may report enough seeds for the same enclosure.
+                        if not eligible(media_info, media_info._subscription_plan):
+                            continue
                         self.dbhelper.insert_rss_torrents(media_info)
                         # 加入下载列表
                         if media_info not in rss_download_torrents:
@@ -531,6 +535,7 @@ class Rss:
                 "exclude": match_rss_info.get("filter_exclude") or "",
                 "rule": filter_rule
             }
+            apply_preference(filter_dict, match_rss_info.get("_plan"))
             match_filter_flag, res_order, match_filter_msg = self.filter.check_torrent_filter(meta_info=media_info,
                                                                                               filter_args=filter_dict)
             if not match_filter_flag:
@@ -621,6 +626,9 @@ class Rss:
         if download_items:
             for item in download_items:
                 if not item.rssid:
+                    continue
+                if (getattr(item, "_awaiting_magnet", False) is True
+                        and (item.type == MediaType.MOVIE or item.over_edition)):
                     continue
                 if item.over_edition:
                     if left_medias and left_medias.get(item.tmdb_id):

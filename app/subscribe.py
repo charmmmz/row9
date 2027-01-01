@@ -16,6 +16,7 @@ from app.searcher import Searcher
 from app.sites import Sites
 from app.indexer import Indexer
 from app.subscription_selection import season_finished, stored_selection
+from app.subscription_attempts import plan_for
 from app.subscription_queue import exclude_pending, pending_episodes
 from app.subscription_filters import normalize_filter_values, subscription_revision
 from app.utils.types import MediaType, SearchType
@@ -391,6 +392,7 @@ class Subscribe:
             search_sites = [site for site in search_sites if site in search_sites_valid]
             ret_dict[str(rss_movie.ID)] = {
                 **({"_owner": rss_movie.ACTIVITY_OWNER,
+                    "_plan": plan_for(rss_movie),
                     "_revision": subscription_revision(rss_movie),
                     "selection": stored_selection(rss_movie.SELECTION),
                     "wish_rule": stored_rule(rss_movie.WISH_RULE)} if with_owner else {}),
@@ -471,6 +473,7 @@ class Subscribe:
             search_sites = [site for site in search_sites if site in search_sites_valid]
             ret_dict[str(rss_tv.ID)] = {
                 **({"_owner": rss_tv.ACTIVITY_OWNER,
+                    "_plan": plan_for(rss_tv),
                     "_revision": subscription_revision(rss_tv),
                     "selection": stored_selection(rss_tv.SELECTION),
                     "wish_rule": stored_rule(rss_tv.WISH_RULE)} if with_owner else {}),
@@ -689,9 +692,14 @@ class Subscribe:
             # 跳过模糊匹配的
             if rss_info.get("fuzzy_match"):
                 continue
+            plan = rss_info.get("_plan")
+            if plan and plan.pending:
+                continue
             mid = str(rss_info.get("tmdbid") or "")
             release_day = None
-            if not rssid and re.fullmatch(r"[1-9][0-9]{0,15}", mid):
+            # A retry or confirmation is not a second digital-release dispatch.
+            follow_up = plan and (plan.started is not None or (plan.failed and state == "D"))
+            if not follow_up and not rssid and re.fullmatch(r"[1-9][0-9]{0,15}", mid):
                 today = server_day()
                 if self.dbhelper.release_dispatched(mid, today):
                     # A re-added subscription still needs to leave the pending queue.
@@ -716,6 +724,18 @@ class Subscribe:
                 self.dbhelper.update_rss_movie_state(rssid=rid, state="R")
                 log.error(f"【Subscribe】电影订阅 {rid} 搜索失败：{type(exc).__name__}")
 
+    def _finish_started(self, rss_info, media):
+        plan = rss_info.get("_plan")
+        if not plan or plan.started is None:
+            return False
+        if rss_info.get("over_edition"):
+            media.filter_rule = rss_info.get("filter_rule")
+            media.res_order = max(0, plan.started)
+            self.update_subscribe_over_edition(rtype=media.type, rssid=plan.rss_id, media=media)
+        else:
+            self.finish_rss_subscribe(rssid=plan.rss_id, media=media)
+        return True
+
     def _search_movie(self, rss_info, release_day):
         rssid = rss_info["id"]
         name = rss_info.get("name")
@@ -728,6 +748,8 @@ class Subscribe:
         # 未识别到媒体信息
         if not media_info or not media_info.tmdb_info:
             self.dbhelper.update_rss_movie_state(rssid=rssid, state='R')
+            return
+        if self._finish_started(rss_info, media_info):
             return
         media_info.set_download_info(download_setting=rss_info.get("download_setting"),
                                      save_path=rss_info.get("save_path"))
@@ -769,6 +791,7 @@ class Subscribe:
             "site": rss_info.get("search_sites")
         }
         media_info._activity_subscription = rss_info.get("_owner")
+        media_info._subscription_plan = rss_info.get("_plan")
         if release_day and not self.dbhelper.start_release_search(rssid, tmdbid, release_day):
             self.dbhelper.update_rss_movie_state(rssid=rssid, state="R")
             return
@@ -785,7 +808,9 @@ class Subscribe:
             raise
         if release_day:
             self.dbhelper.finish_release_search(tmdbid, release_day, "matched" if search_result else "unmatched")
-        if search_result:
+        if getattr(search_result, "_awaiting_magnet", False) is True:
+            self.dbhelper.update_rss_movie_state(rssid=rssid, state="R")
+        elif search_result:
             # 洗版
             if over_edition:
                 self.update_subscribe_over_edition(rtype=search_result.type,
@@ -836,6 +861,9 @@ class Subscribe:
         if rss_tvs:
             log.info("【Subscribe】共有 %s 个电视剧订阅需要检索" % len(rss_tvs))
         for rid, rss_info in rss_tvs.items():
+            plan = rss_info.get("_plan")
+            if plan and plan.pending:
+                continue
             # 跳过模糊匹配的
             if rss_info.get("fuzzy_match"):
                 continue
@@ -865,6 +893,9 @@ class Subscribe:
             media_info.begin_season = season
             # 订阅ID
             media_info.rssid = rssid
+            media_info._subscription_plan = plan
+            if self._finish_started(rss_info, media_info):
+                continue
             # 自定义集数
             total_ep = rss_info.get("total")
             current_ep = rss_info.get("current_ep")
@@ -930,7 +961,9 @@ class Subscribe:
                 no_exists=rss_no_exists,
                 sites=rss_info.get("search_sites"),
                 filters=filter_dict)
-            if search_result \
+            if getattr(search_result, "_awaiting_magnet", False) is True and over_edition:
+                self.dbhelper.update_rss_tv_state(rssid=rssid, state="R")
+            elif search_result \
                     or not no_exists \
                     or not no_exists.get(media_info.tmdb_id):
                 # 洗版

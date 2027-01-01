@@ -7,7 +7,7 @@ from sqlalchemy import Text, func, or_
 from sqlalchemy.orm import Session
 
 from app.activity import ACTIVE, ActivityLog, Event, Task
-from app.db.models import DOWNLOADMEDIAIDENTITY, RSSTVEPISODES, RSSTVS
+from app.db.models import DOWNLOADMEDIAIDENTITY, RSSTVEPISODES, RSSTVS, SubscriptionAttempt
 from app.download_media_identity import info_hash, tmdb_key
 from app.subscription_selection import SPLIT_SEASON
 
@@ -47,6 +47,7 @@ def _pending(db, mid, season, total):
     ).filter(
         func.json_extract(Task.media, "$.type") == "TV",
         func.json_extract(Task.media, "$.tmdbid").cast(Text) == str(mid),
+        ~Task.id.in_(db.query(SubscriptionAttempt.task_id).filter_by(status="failed")),
         or_(tracked, imported),
     ).all()
     covered = set()
@@ -84,12 +85,14 @@ def exclude_pending(needs):
     return needs, bool(covered)
 
 
-def restore_removed(db, media):
+def restore_removed(db, media, *, rss_id=None):
     """Reopen just the removed episodes in the existing subscription transaction."""
     key = tmdb_key(media.get("type"), media.get("tmdbid"))
     if not key or key[0] != "TV":
         return
     for row in db.query(RSSTVS).filter_by(TMDBID=key[1]):
+        if rss_id is not None and row.ID != rss_id:
+            continue
         match = re.fullmatch(r"S(\d+)", row.SEASON or "", re.I)
         if not match or not row.TOTAL or row.OVER_EDITION or row.FUZZY_MATCH:
             continue
