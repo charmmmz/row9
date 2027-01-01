@@ -90,18 +90,27 @@ def _movie(item, kind, item_id):
 
 
 @optional
+def _viewer_movie(media, kind, binding, item_id):
+    if not _identifier(item_id, r"[A-Za-z0-9-]{1,128}"):
+        return None
+    item = media.server.viewer_movie(binding.user, item_id)
+    if item and item.get("Type") == "Movie" and _viewer_id(kind, item.get("Id")) == item_id:
+        return item
+
+
+@optional
 def _confirm(store, profiles, binding, item_id, finished):
-    if finished <= binding.since or not _identifier(item_id, r"[A-Za-z0-9-]{1,128}"):
+    if finished <= binding.since:
         return False
     media = MediaServer()
     if media.get_type().value.lower() != profiles.kind:
         return False
-    item = media.server.viewer_movie(binding.user, item_id)
-    if not item or item.get("Type") != "Movie" or _viewer_id(profiles.kind, item.get("Id")) != item_id:
+    item = _viewer_movie(media, profiles.kind, binding, item_id)
+    if not item:
         return False
     user = item.get("UserData") or {}
     played = media_timestamp(user.get("LastPlayedDate"))
-    if (user.get("Played") is not True or user.get("PlaybackPositionTicks") != 0
+    if (user.get("Played") is not True or (profiles.kind == "emby" and user.get("PlaybackPositionTicks") != 0)
             or not played or played <= binding.since or played > min(finished, time.time()) + 60):
         return False
     # The webhook and the session monitor can both see the same stop. The server's
@@ -153,6 +162,12 @@ def playback_stopped(kind, message):
         _confirm(store, profiles, binding, _viewer_id(kind, str(item)), finished)
 
 
+@dataclass
+class Observation:
+    last_seen: float
+    already_played: bool = False
+
+
 # Only retain in-flight candidates, keyed by consent interval as well as viewer.
 _pending = {}
 
@@ -178,18 +193,33 @@ def monitor_watched():
             continue
         key = binding, _viewer_id(profiles.kind, str(movie["Id"]))
         playing.add(key)
+        if profiles.kind == "jellyfin":
+            candidates.add(key)
+            continue
         duration = movie.get("RunTimeTicks")
         position = (session.get("PlayState") or {}).get("PositionTicks")
-        # A previously watched movie can still say Played when reopened briefly.
-        # A near-end observation only nominates a candidate, never proves completion.
+        # Keep Emby's existing near-end candidate filter.
         if type(duration) is int and type(position) is int and 0 < duration * .8 <= position <= duration:
             candidates.add(key)
-    _pending.update(dict.fromkeys(candidates, now))
+    for key in candidates:
+        if key in _pending:
+            _pending[key].last_seen = now
+            continue
+        observation = Observation(now)
+        if profiles.kind == "jellyfin":
+            # Only a change from unplayed to played proves a new completion
+            # when polling. A rewatch needs Jellyfin's PlayedToCompletion event.
+            item = _viewer_movie(media, profiles.kind, *key)
+            played = ((item or {}).get("UserData") or {}).get("Played")
+            if type(played) is not bool:
+                continue
+            observation.already_played = played
+        _pending[key] = observation
     for key in playing - candidates:
         _pending.pop(key, None)
-    for key, last_seen in list(_pending.items()):
+    for key, observation in list(_pending.items()):
         binding, item_id = key
-        if binding not in bindings.values() or now - last_seen > 120:
+        if binding not in bindings.values() or now - observation.last_seen > 120:
             del _pending[key]
-        elif key not in playing and _confirm(store, profiles, binding, item_id, now):
+        elif key not in playing and (observation.already_played or _confirm(store, profiles, binding, item_id, now)):
             del _pending[key]

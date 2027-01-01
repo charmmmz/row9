@@ -95,7 +95,7 @@ class WatchedMoviesTest(unittest.TestCase):
             watched.playback_stopped("jellyfin", dict(self.stop, **changes))
         self.media.server.viewer_movie.assert_not_called()
         data = self.movie["UserData"]
-        for changes in (dict(Played=False), dict(PlaybackPositionTicks=10), dict(LastPlayedDate=None),
+        for changes in (dict(Played=False), dict(LastPlayedDate=None),
                         dict(LastPlayedDate="2027-01-15T08:04:00Z"),
                         dict(LastPlayedDate="2027-01-15T07:59:59+01:00")):
             self.movie["UserData"] = dict(data, **changes)
@@ -177,26 +177,39 @@ class WatchedMoviesTest(unittest.TestCase):
     def test_polling_needs_live_movie_then_verified_completion_and_is_deduplicated(self):
         self.enable()
         sessions = self.media.server.get_playing_sessions
-        active = dict(UserId=self.viewer, NowPlayingItem=self.movie, PlayState={"PositionTicks": 10})
+        active = dict(UserId=self.viewer, NowPlayingItem={"Type": "Movie", "Id": "film-1"})
+        self.movie["UserData"]["Played"] = False
         sessions.return_value = [active]
         watched.monitor_watched()
-        sessions.return_value = []
-        watched.monitor_watched()
-        self.assertEqual(self.feed()["items"], [])
-        active["PlayState"]["PositionTicks"] = self.movie["RunTimeTicks"] - 1
         sessions.return_value = [active, dict(active, PlayState={"PositionTicks": 10})]
         watched.monitor_watched()
+        self.media.server.viewer_movie.assert_called_once_with(self.viewer, "film-1")
         self.assertEqual(self.feed()["items"], [])
         sessions.side_effect = ConnectionError
         watched.monitor_watched()
         self.assertEqual(self.feed()["items"], [])
         sessions.side_effect = None
         sessions.return_value = []
-        self.movie["UserData"]["Played"] = False
         watched.monitor_watched()
         self.assertEqual(self.feed()["items"], [])
-        self.movie["UserData"]["Played"] = True
+        self.movie["UserData"].update(Played=True, PlaybackPositionTicks=10)
         watched.monitor_watched()
+        self.assertEqual(len(self.feed()["items"]), 1)
+        watched.playback_stopped("jellyfin", self.stop)
+        self.assertEqual(len(self.feed()["items"]), 1)
+
+    def test_jellyfin_rewatch_needs_completion_notice_when_already_played(self):
+        self.enable()
+        sessions = self.media.server.get_playing_sessions
+        sessions.return_value = [dict(UserId=self.viewer, NowPlayingItem=self.movie,
+                                      PlayState={"PositionTicks": self.movie["RunTimeTicks"] - 1})]
+        watched.monitor_watched()
+        sessions.return_value = []
+        self.movie["UserData"]["LastPlayedDate"] = "2027-01-15T07:59:59Z"
+        watched.monitor_watched()
+        self.assertFalse(watched._pending)
+        self.assertEqual(self.feed()["items"], [])
+        self.movie["UserData"].pop("PlaybackPositionTicks")
         watched.playback_stopped("jellyfin", self.stop)
         self.assertEqual(len(self.feed()["items"]), 1)
 
@@ -207,6 +220,7 @@ class WatchedMoviesTest(unittest.TestCase):
                                       PlayState={"PositionTicks": self.movie["RunTimeTicks"] - 1})]
         watched.monitor_watched()
         self.assertTrue(watched._pending)
+        self.media.server.viewer_movie.reset_mock()
         sessions.return_value = []
         self.client.post(self.mobile + "/watched", json={"enabled": False})
         self.enable()
