@@ -57,6 +57,22 @@ class SmartFramingTest(TestCase):
         lead = [150, 70, 220, 145]
         self.assertEqual(region([lead, small], [.76, .86]), region([lead], [.76]))
 
+    def test_distant_group_needs_two_similar_faces_and_one_strong_detection(self):
+        # Wild Horse Nine, from the detector's 780 x 439 preview.
+        left, right = [243, 278, 260, 302], [357, 293, 373, 314]
+
+        def group(a, b, scores=(.8164, .7241)):
+            return face_region({"imageWidth": 780, "imageHeight": 439,
+                                "facial-recognition": {"boxes": [a, b], "scores": scores}})
+
+        self.assertEqual(group(left, right), [.26154, .53326, .52821, .79526])
+        self.assertEqual(group(right, left, (.7241, .8164)), group(left, right))
+        self.assertIsNone(group(left, right, (.79, .77)))
+        self.assertIsNone(group(left, right, (.83, .69)))
+        self.assertIsNone(group(left, [357, 80, 373, 101]))
+        self.assertIsNone(group(left, [357, 293, 370, 314]))
+        self.assertIsNone(group(left, [357, 260, 373, 310]))
+
     def test_portrait_prefers_one_face_and_leaves_chin_and_hair_in_the_circle(self):
         result = {"imageWidth": 200, "imageHeight": 300, "facial-recognition": {
             "boxes": [[58, 130, 142, 230], [0, 40, 47, 97], [4, 20, 190, 205]],
@@ -276,19 +292,33 @@ class SmartFramingTest(TestCase):
             self.assertEqual(detect_faces.call_count, 2)
             focus.assert_called_once()
 
-    def seed_legacy_miss(self, cache, data):
+    def seed_legacy_faces(self, cache, data, group=None):
         key = "hybrid-v1:True:" + hashlib.sha256(data).hexdigest()
         scene = [.15383, .27506, .90494, .79794]
         expiry = int(time.time()) + 80 * 86400
         with closing(cache._open()) as db, db:
             db.executemany("INSERT INTO framing VALUES (?,?,?)", [
-                (key, json.dumps(scene), expiry), ("faces:" + key, "null", expiry)])
+                (key, json.dumps(scene), expiry), ("faces:" + key, json.dumps(group), expiry)])
         return scene
+
+    def test_pre_group_cache_only_rechecks_an_empty_face_list(self):
+        cache = self.hybrid_cache()
+        data, known = image_bytes(), image_bytes(color="black")
+        group = [.26154, .53326, .52821, .79526]
+        previous = self.seed_legacy_faces(cache, data, [])
+        other = self.seed_legacy_faces(cache, known, group)
+        with patch("app.media.framing.detect", return_value=group) as detect_faces, \
+                patch("app.media.framing.semantic_region", return_value=group):
+            self.assertEqual(cache.lookup(known, with_faces=True), CachedFrame(other, group))
+            self.assertEqual(cache.lookup(data, with_faces=True), CachedFrame(previous, faces_pending=True))
+            cache._worker.submit(lambda: None).result(timeout=3)
+            self.assertEqual(self.hybrid_cache().lookup(data, with_faces=True), CachedFrame(group, group))
+            detect_faces.assert_called_once()
 
     def test_legacy_negative_rechecked_once_and_recovered_crop_survives_reopening(self):
         cache = self.hybrid_cache()
         data = image_bytes()
-        old = self.seed_legacy_miss(cache, data)
+        old = self.seed_legacy_faces(cache, data)
         faces = [.61538, .26902, .75, .53558]
         release = threading.Event()
 
@@ -317,7 +347,7 @@ class SmartFramingTest(TestCase):
     def test_failed_recheck_retries_and_confirmed_negative_keeps_scene_without_repeating(self):
         cache = self.hybrid_cache()
         data = image_bytes()
-        scene = self.seed_legacy_miss(cache, data)
+        scene = self.seed_legacy_faces(cache, data)
         pending = CachedFrame(scene, faces_pending=True)
         with patch("app.media.framing.detect", side_effect=[TimeoutError(), None]) as check, \
                 patch("app.media.framing.semantic_region") as focus:

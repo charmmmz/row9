@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
-import { readRegion, stillLayout, type Region, type StillMode } from './framing'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { detailShade, readRegion, stillLayout, type DetailShade, type Region, type StillMode } from './framing'
 import { useBackdropSize } from './useBackdropSize'
 import LineupStill from './LineupStill.vue'
 
 const props = defineProps<{ src: string; mode: StillMode; priority?: 'high' | 'low'; continuous?: boolean }>()
-const emit = defineEmits<{ error: [url: string]; load: [] }>()
+const emit = defineEmits<{ error: [url: string]; load: []; shade: [value?: DetailShade] }>()
 const { host, size, request } = useBackdropSize(() => props.src, () => props.mode)
-const scene = ref<{ url: string; ratio: number; bounds?: Region }>()
+const scene = ref<{ url: string; ratio: number; bounds?: Region; faces?: Region }>()
+const shade = computed(() => props.mode === 'detail' && scene.value
+  ? detailShade(size.value.w, size.value.h, scene.value.ratio, scene.value.faces)
+  : undefined)
+watch(shade, value => emit('shade', value))
 function release() {
   if (scene.value) URL.revokeObjectURL(scene.value.url)
   scene.value = undefined
 }
-onUnmounted(release)
+onBeforeUnmount(() => {
+  if (shade.value) emit('shade')
+  release()
+})
 
 watch(request, async (next, previous, cleanup) => {
   if (next?.src !== previous?.src) release()
@@ -40,7 +47,8 @@ watch(request, async (next, previous, cleanup) => {
       if (!portrait && image.naturalWidth <= image.naturalHeight) throw new Error()
       release()
       scene.value = { url: blob, ratio: image.naturalWidth / image.naturalHeight,
-        bounds: readRegion(response.headers.get('X-Row9-Frame')) }
+        bounds: readRegion(response.headers.get('X-Row9-Frame')),
+        faces: props.mode === 'detail' ? readRegion(response.headers.get('X-Row9-Faces')) : undefined }
       blob = ''
       emit('load')
       return

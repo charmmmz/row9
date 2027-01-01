@@ -539,6 +539,38 @@ struct CompanionTests {
         #expect(shot.fade.leading == 0)
     }
 
+    @Test func detailShadeFollowsThePhotoAndOnlyFadesAnIntersectingDivider() throws {
+        // The same two distant faces and drawer dimensions as the Web test.
+        let faces = StillResponse(Data(), facesHeader: "[0.26154,0.53326,0.52821,0.79526]").faces
+        let drawer = try #require(DetailShade(size: CGSize(width: 660, height: 327), ratio: 16/9, faces: faces))
+        #expect(abs(drawer.box.minX - 259.74) < 0.05 && abs(drawer.box.maxX - 356.64) < 0.05)
+        #expect(abs(drawer.box.minY - 207.10) < 0.05 && abs(drawer.box.maxY - 233.91) < 0.05)
+        #expect(drawer.crossesDivider)
+        #expect(drawer.logoOffset(in: CGRect(x: 30, y: 77, width: 298, height: 86), ratio: 7.5) == 0)
+        let phone = try #require(DetailShade(size: CGSize(width: 402, height: 310), ratio: 16/9, faces: faces))
+        #expect(abs(phone.box.minX - 402 * 243 / 780) < 0.01)
+        #expect(!phone.crossesDivider)
+        let pad = try #require(DetailShade(size: CGSize(width: 334, height: 314), ratio: 16/9, faces: faces))
+        let slot = CGRect(x: 18, y: 75, width: 166, height: 78)
+        let offset = pad.logoOffset(in: slot, ratio: 7.5)
+        #expect(offset < 0 && offset >= -(slot.height - slot.width / 7.5) / 2)
+        #expect(pad.logoOffset(in: slot, ratio: 1.5) == 0)
+        #expect(pad.logoOffset(in: slot.offsetBy(dx: 180, dy: 0), ratio: 7.5) == 0)
+        #expect(pad.logoOffset(in: slot.offsetBy(dx: 0, dy: 75), ratio: 7.5) == 0)
+    }
+
+    @Test func detailShadeRequiresUsableFacesAboveTheActions() {
+        let size = CGSize(width: 660, height: 327)
+        for header in [nil, "[]", "bogus", "[0.4,0.5,0.45,0.58]", "[0.4,0.76,0.64,1]"] {
+            let response = StillResponse(Data(), header: "[0,0,1,1]", facesHeader: header)
+            #expect(DetailShade(size: size, ratio: 16/9, faces: response.faces) == nil)
+        }
+        let faces = CGRect(x: 0, y: 0, width: 1, height: 1)
+        #expect(DetailShade(size: .zero, ratio: 16/9, faces: faces) == nil)
+        #expect(DetailShade(size: size, ratio: 16/9, faces: faces)?.box ==
+                StillLayout(size: size, ratio: 16/9, mode: .detail, region: nil).frame)
+    }
+
     @Test func listKeepsDynamicRangeAndIMAXAlongsideTheAudioTrack() {
         let dolby = FilmFormats(resolution: "2160p", effect: "vision", enhanced: true, sound: "atmos", carrier: "thd")
         #expect(dolby.marks == [.uhd, .vision, .imax, .thdatmos])

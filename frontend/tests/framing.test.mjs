@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lineupLayout, readRegion, stillLayout } from '../src/framing.ts'
+import { detailLogoOffset, detailShade, lineupLayout, readRegion, stillLayout } from '../src/framing.ts'
 
 test('invalid optional crop metadata does not displace the original image', () => {
   for (const raw of ['', null, '{}', 'null', '[0,0,1]', '[0,1,0,0]', '[1,-1,2,0]', '["0",0,1,1]']) {
@@ -96,4 +96,41 @@ test('a phone keeps both edges of Forrest Gump and the full top of A Beautiful M
   const shot = stillLayout(402,310,16/9,'detail',[.15383,.27506,.90494,.79794])
   assert.deepEqual(shot, { width:402, height:226.125, x:0, y:0, left:0, top:0, right:0, bottom:.21 })
   assert.equal(stillLayout(402,310,1600/899,'detail',[.54103,0,.90769,.79233]).y, 0)
+})
+
+// Padded face group for the two people in Wild Horse Nine (780 x 439 preview).
+const distant = [.26154, .53326, .52821, .79526]
+
+test('detail shading projects the faces into the photo and only breaks a nearby divider', () => {
+  const drawer = detailShade(660, 327, 16 / 9, distant)
+  const { left, top, right, bottom } = drawer.box
+  assert.ok(Math.abs(left - 259.74) < .05 && Math.abs(right - 356.64) < .05)
+  assert.ok(Math.abs(top - 207.1) < .05 && Math.abs(bottom - 233.91) < .05)
+  assert.match(drawer.style['--fd-shade'], /linear-gradient\(180deg/)
+  assert.match(drawer.style['--fd-divider'], /var\(--gutter\)/)
+  const phone = detailShade(402, 310, 16 / 9, distant)
+  assert.ok(Math.abs(phone.box.left - 402 * 243 / 780) < .01)
+  assert.ok(phone.style['--fd-shade'])
+  assert.equal(phone.style['--fd-divider'], undefined)
+})
+
+test('only a wide overlapping title mark with spare room moves inside its existing slot', () => {
+  const { box } = detailShade(334, 314, 16 / 9, distant)
+  const slot = { x: 18, y: 75, width: 166, height: 78 }
+  const offset = detailLogoOffset(box, slot, 7.5)
+  assert.ok(offset < 0 && offset >= -(slot.height - slot.width / 7.5) / 2)
+  assert.equal(detailLogoOffset(box, slot, 1.5), 0)
+  assert.equal(detailLogoOffset(box, { ...slot, width: 70 }, 7.5), 0)
+  assert.equal(detailLogoOffset(box, { ...slot, y: 150 }, 7.5), 0)
+  assert.equal(detailLogoOffset(detailShade(660, 327, 16 / 9, distant).box,
+    { x: 30, y: 77, width: 298, height: 86 }, 7.5), 0)
+})
+
+test('no mask without usable faces, with the whole group below the controls, or before layout', () => {
+  for (const raw of [null, '[]', 'bogus', '[0.4,0.5,0.45,0.58]', '[0.4,0.76,0.64,1]']) {
+    assert.equal(detailShade(660, 327, 16 / 9, readRegion(raw)), undefined)
+  }
+  assert.equal(detailShade(0, 0, 16 / 9, distant), undefined)
+  const full = detailShade(402,310,16 / 9,[0,0,1,1])
+  assert.deepEqual(full.box, { left: 0, top: 0, right: 402, bottom: 226.125 })
 })

@@ -1529,6 +1529,7 @@ struct HomeAuthenticatedRemoteImage: View {
     @Environment(\.displayScale) private var scale
     @State private var displayed: StillRequest?
     @State private var region: CGRect?
+    @State private var faces: CGRect?
     @State private var image: UIImage?
     @State private var isLoading = false
     @State private var didFail = false
@@ -1541,8 +1542,10 @@ struct HomeAuthenticatedRemoteImage: View {
             Group {
                 if displayed?.source == request.source, let image {
                     if let framing, framing == .portrait || image.size.width > image.size.height {
-                        FramedStill(image: Image(uiImage: image), ratio: image.size.width / image.size.height,
-                                    region: region, mode: framing)
+                        let ratio = image.size.width / image.size.height
+                        FramedStill(image: Image(uiImage: image), ratio: ratio, region: region, mode: framing)
+                            .preference(key: DetailShadeKey.self, value: framing == .detail
+                                ? DetailShade(size: proxy.size, ratio: ratio, faces: faces) : nil)
                     } else {
                         Image(uiImage: image).resizable().scaledToFill()
                     }
@@ -1601,6 +1604,7 @@ struct HomeAuthenticatedRemoteImage: View {
             if let loaded {
                 guard !Task.isCancelled else { return }
                 region = response.region
+                faces = response.faces
                 image = loaded
                 displayed = request
                 return
@@ -1612,6 +1616,7 @@ struct HomeAuthenticatedRemoteImage: View {
            fallback != primary, let data = try? await api.fetchAuthenticatedImage(from: fallback),
            let poster = UIImage(data: data), !Task.isCancelled {
             region = nil
+            faces = nil
             image = poster
             displayed = request
         } else if !Task.isCancelled { didFail = true }

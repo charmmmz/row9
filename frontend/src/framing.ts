@@ -53,6 +53,72 @@ export function stillLayout(w: number, h: number, ratio: number, mode: StillMode
   return { width, height, x, y, left, right, top, bottom }
 }
 
+// X-Row9-Faces includes the crop's headroom. Remove it before projecting onto
+// the actual right-aligned photo, retaining any edge clipped by the source.
+function detailFaces(shot: ReturnType<typeof stillLayout>, faces: Region) {
+  const [l, t, r, b] = faces
+  const left = shot.x + (l === 0 ? 0 : l + .05) * shot.width
+  const right = shot.x + (r === 1 ? 1 : r - .05) * shot.width
+  const top = shot.y + (t === 0 ? 0 : t + .10) * shot.height
+  const bottom = shot.y + (b === 1 ? 1 : b - .08) * shot.height
+  if (right > left && bottom > top) return { left, right, top, bottom }
+}
+
+export type DetailShade = {
+  box: NonNullable<ReturnType<typeof detailFaces>>
+  style: { '--fd-shade': string; '--fd-divider'?: string }
+}
+
+// Only use spare space inside the fixed heading when it can clear the faces.
+export function detailLogoOffset(box: DetailShade['box'], slot: Pick<DOMRect, 'x' | 'y' | 'width' | 'height'>, ratio: number) {
+  const height = slot.width / ratio
+  const room = (slot.height - height) / 2
+  if (room <= 0 || box.left >= slot.x + slot.width || box.right <= slot.x
+    || box.bottom <= slot.y + room || box.top < slot.y + height) return 0
+  return Math.max(-room, Math.min(0, box.top - 6 - (slot.y + room + height)))
+}
+
+// Keep these soft edges in sync with DetailShade on iOS. The horizontal
+// and vertical masks add, so only the area near the faces becomes lighter.
+export function detailShade(w: number, h: number, ratio: number, faces?: Region): DetailShade | undefined {
+  if (!faces || !w || !h) return
+  const shot = stillLayout(w, h, ratio, 'detail')
+  const box = detailFaces(shot, faces)
+  const bar = h - 96 // .fd-cover --bar
+  if (!box || box.top >= bar + 3) return
+  const { left, right, top } = box
+  const scale = Math.min(1, shot.width / 580, shot.height / 326)
+  // Restore the dark background before the action icons.
+  const bottom = Math.min(box.bottom, bar + 3)
+  const clearTop = Math.min(top + 6 * scale, bottom)
+  const gradient = (angle: number, stops: [number, number][], inset = false) =>
+    'linear-gradient(' + angle + 'deg,' + stops.map(([x, a]) =>
+      `#000${a.toString(16)} ${inset ? 'calc(' + x + 'px - var(--gutter))' : x + 'px'}`).join(',') + ')'
+  const masks = [
+    gradient(90, [
+      [left - 146 * scale, 15], [left - 113 * scale, 14], [left - 66 * scale, 7],
+      [left - 18 * scale, 1], [left + 4 * scale, 0], [right + 14 * scale, 0],
+      [right + 56 * scale, 1], [right + 118 * scale, 5], [right + 212 * scale, 12], [right + 308 * scale, 15],
+    ]),
+    gradient(180, [
+      [top - 97 * scale, 15], [top - 62 * scale, 14], [top - 40 * scale, 11], [top - 12 * scale, 6],
+      [clearTop, 3], [Math.max(clearTop, bottom - 5 * scale), 3], [bottom, 4],
+      [bottom + 17 * scale, 11], [bottom + 29 * scale, 14], [bottom + 43 * scale, 15],
+    ]),
+  ]
+  // Preserve contrast under the title when it overlaps a face on narrow covers.
+  const title = Math.min(.55 * w, 328)
+  const ink = Math.min(8, Math.round((bar - top - 26) / 6))
+  if (ink > 0) masks.push(gradient(90, [[title * .8, ink], [title + 50, 0]]))
+  const style: DetailShade['style'] = { '--fd-shade': masks.join(',') }
+  if (box.bottom >= bar - 12 * scale) {
+    style['--fd-divider'] = gradient(90, [
+      [left - 76 * scale, 15], [left - 4 * scale, 0], [right + 24 * scale, 0], [right + 102 * scale, 15],
+    ], true)
+  }
+  return { box, style }
+}
+
 // Keep the gradient in row coordinates. The photo and its reflected edge
 // must move together when smart framing makes a group shot narrower.
 export function lineupLayout(w: number, h: number, ratio: number, region?: Region) {

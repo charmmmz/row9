@@ -51,6 +51,7 @@ import {
 } from './filmDetail'
 import { taskLabel } from './filmStatus'
 import Art from './Art.vue'
+import { detailLogoOffset, type DetailShade } from './framing'
 import FilmHeading from './FilmHeading.vue'
 import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
@@ -86,6 +87,8 @@ const emit = defineEmits<{
   target:[film:Film]
 }>()
 const split = computed(() => props.expanded && !props.mobile)
+const cover = ref<HTMLElement>()
+const shade = ref<DetailShade>()
 const tv = props.seed.type === 'TV'
 const tag = props.seed.episode?.match(/^S(\d{1,3})(?:\s*E(\d{1,4}))?$/i)
 const season = ref(seasonNumber(tag?.[1] || props.seed.season) || 1)
@@ -93,6 +96,18 @@ const selected = ref(Number(tag?.[2]) || 0)
 const onlyMissing = ref(false)
 const { key, id, numeric, valid, film, info, catalog, metadata, logo, library, subs, canLoad, canFollow, subscriptions, currentSub } =
   useFilmDetail(props.seed, season)
+const logoOffset = ref(0)
+watch([shade, logo], ([mask, mark]) => {
+  const slot = cover.value?.querySelector('.film-heading')
+  if (!cover.value || !slot || !mask || !mark) {
+    logoOffset.value = 0
+    return
+  }
+  const origin = cover.value.getBoundingClientRect()
+  const { x, y, width, height } = slot.getBoundingClientRect()
+  logoOffset.value = detailLogoOffset(mask.box, { x: x - origin.x, y: y - origin.y, width, height },
+    mark.naturalWidth / mark.naturalHeight)
+}, { flush: 'post' })
 const { data: releaseData, error: releaseError, refetch: retryReleases, isFetching: loadingDates } =
   useMovieReleases(tv ? '' : id)
 const schedule = computed(() => {
@@ -403,15 +418,16 @@ function finishSwipe(e: TouchEvent) {
       @touchend.passive="finishSwipe"
       @touchcancel.passive="touch = undefined"
     >
-      <div class="fd-cover">
+      <div ref="cover" class="fd-cover" :style="shade?.style">
         <Art detail :item="seed" :library="metadata" :fallback="info.data.value"
+          @shade="shade = $event"
           :checking="syncing && (seed.media_server === 'jellyfin' || !!metadata)" />
         <div class="fd-title">
           <div class="fd-kicker">
             <strong>{{ tv ? '剧集' : '电影' }}</strong>
             <span v-if="film.year">{{ film.year }}</span>
           </div>
-          <FilmHeading :film="film" :logo="logo" />
+          <FilmHeading :film="film" :logo="logo" :style="{ '--fd-logo-offset': logoOffset + 'px' }" />
           <div class="fd-metadata">
             <em v-if="genres" :title="genres">{{ genres }}</em>
             <span v-if="runtime">{{ runtime }}</span>

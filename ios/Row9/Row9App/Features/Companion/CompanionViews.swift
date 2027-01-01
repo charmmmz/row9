@@ -377,6 +377,80 @@ struct DetailCard<Cover: View, Content: View>: View {
     }
 }
 
+// A preference keeps the mask tied to the currently displayed pixels, including
+// on resize, image failure and replacement. Poster fallbacks have no preference.
+struct DetailShadeKey: PreferenceKey {
+    static let defaultValue: DetailShade? = nil
+    static func reduce(value: inout DetailShade?, nextValue: () -> DetailShade?) {
+        value = value ?? nextValue()
+    }
+}
+
+// Match detailShade in framing.ts. X-Row9-Faces includes padding for crops.
+struct DetailShade: Equatable {
+    let size: CGSize
+    let box: CGRect
+    let scale: CGFloat
+    private var bar: CGFloat { size.height - StillLayout.detailBarHeight }
+    var crossesDivider: Bool { box.maxY >= bar - 12 * scale }
+
+    init?(size: CGSize, ratio: CGFloat, faces: CGRect?) {
+        guard let faces else { return nil }
+        let shot = StillLayout(size: size, ratio: ratio, mode: .detail, region: nil).frame
+        let left = shot.minX + (faces.minX == 0 ? 0 : faces.minX + 0.05) * shot.width
+        let right = shot.minX + (faces.maxX == 1 ? 1 : faces.maxX - 0.05) * shot.width
+        let top = (faces.minY == 0 ? 0 : faces.minY + 0.10) * shot.height
+        let bottom = (faces.maxY == 1 ? 1 : faces.maxY - 0.08) * shot.height
+        guard right > left, bottom > top, top < size.height - StillLayout.detailBarHeight + 3 else { return nil }
+        self.size = size
+        box = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        scale = min(1, shot.width / 580, shot.height / 326)
+    }
+
+    // Keep the slot fixed. Move a wide logo only when it fits above the faces.
+    func logoOffset(in slot: CGRect, ratio: CGFloat) -> CGFloat {
+        let height = slot.width / ratio
+        let room = (slot.height - height) / 2
+        guard room > 0, box.minX < slot.maxX, box.maxX > slot.minX,
+              box.maxY > slot.minY + room, box.minY >= slot.minY + height else { return 0 }
+        return max(-room, min(0, box.minY - 6 - (slot.minY + room + height)))
+    }
+
+    var mask: some View {
+        let l = box.minX, r = box.maxX, t = box.minY, b = min(box.maxY, bar + 3)
+        let s = scale
+        let clearTop = min(t + 6*s, b)
+        let title = StillLayout.detailTitleEdge(size.width)
+        let ink = min(8, ((bar - t - 26) / 6).rounded())
+        return ZStack {
+            fade([(l - 146*s, 15), (l - 113*s, 14), (l - 66*s, 7), (l - 18*s, 1), (l + 4*s, 0),
+                  (r + 14*s, 0), (r + 56*s, 1), (r + 118*s, 5), (r + 212*s, 12), (r + 308*s, 15)])
+            fade([(t - 97*s, 15), (t - 62*s, 14), (t - 40*s, 11), (t - 12*s, 6),
+                  (clearTop, 3), (max(clearTop, b - 5*s), 3), (b, 4),
+                  (b + 17*s, 11), (b + 29*s, 14), (b + 43*s, 15)], vertical: true)
+            if ink > 0 { fade([(title * 0.8, ink), (title + 50, 0)]) }
+        }
+    }
+
+    @MainActor var dividerMask: LinearGradient {
+        let l = box.minX, r = box.maxX, s = scale
+        return fade([(l - 76*s, 15), (l - 4*s, 0), (r + 24*s, 0), (r + 102*s, 15)], inset: FilmBanner.inset)
+    }
+
+    // Map the full ramp, including offscreen stops, onto the visible rectangle.
+    private func fade(_ stops: [(CGFloat, CGFloat)], vertical: Bool = false, inset: CGFloat = 0) -> LinearGradient {
+        let length = max(1, (vertical ? size.height : size.width) - 2 * inset)
+        let start = stops[0].0, end = stops[stops.count - 1].0
+        func point(_ offset: CGFloat) -> UnitPoint {
+            let position = (offset - inset) / length
+            return vertical ? UnitPoint(x: 0.5, y: position) : UnitPoint(x: position, y: 0.5)
+        }
+        return LinearGradient(stops: stops.map {
+            .init(color: .black.opacity(Double($1) / 15), location: ($0 - start) / (end - start))
+        }, startPoint: point(start), endPoint: point(end))
+    }
+}
+
 /// The title, metadata and playback controls share fixed space with StillLayout.detail.
 /// Keep the poster and text fallback independent of the async artwork's dimensions.
 struct FilmDetailCover: View {
@@ -396,12 +470,46 @@ struct FilmDetailCover: View {
     @ScaledMetric(relativeTo: .body) private var textHeight: CGFloat = 156
 
     var body: some View {
+        HomeAuthenticatedRemoteImage(
+            path: backdrop ?? image, baseURL: api.baseURL, api: api,
+            fallbackPath: backdrop == nil ? fallbackPoster : image,
+            onPrimaryFailure: backdrop == nil ? nil : onBackdropFailure,
+            framing: backdrop == nil ? nil : .detail
+        )
+        .blur(radius: backdrop == nil ? 18 : 0)
+        .accessibilityHidden(true)
+        .frame(idealHeight: typeSize.isAccessibilitySize ? textHeight + 128 : 310)
+        .overlayPreferenceValue(DetailShadeKey.self) { shade in
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.79), location: 0),
+                    .init(color: .black.opacity(0.58), location: 0.25),
+                    .init(color: .clear, location: 0.64)
+                ], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.3),
+                    .init(color: .black.opacity(0.18), location: 0.52),
+                    .init(color: .black.opacity(0.88), location: 0.8),
+                    .init(color: .black.opacity(0.97), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+            .mask {
+                if let shade { shade.mask } else { Color.black }
+            }
+            heading(shade)
+        }
+        .coordinateSpace(.named("detailCover"))
+        .background(.black).clipped()
+    }
+
+    private func heading(_ shade: DetailShade?) -> some View {
         GeometryReader { proxy in
             let size = proxy.size
             let inset = FilmBanner.inset
             let edge = backdrop == nil && image == nil ? size.width - inset : StillLayout.detailTitleEdge(size.width)
             let column = max(0, edge - inset)
             let height = max(0, size.height - StillLayout.detailBarHeight)
+            let logoRatio = titleLogo.map { $0.size.width / max(1, $0.size.height) }
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: size.width > 500 ? 14 : 10) {
                     HStack(spacing: 11) {
@@ -426,6 +534,11 @@ struct FilmDetailCover: View {
                     .accessibilityLabel(Text(title))
                     .accessibilityAddTraits(.isHeader)
                     .frame(width: column, height: min(height * 0.4, textHeight * 0.5), alignment: .leading)
+                    .visualEffect { content, geometry in
+                        let slot = geometry.frame(in: .named("detailCover"))
+                        let offset = logoRatio.flatMap { shade?.logoOffset(in: slot, ratio: $0) }
+                        return content.offset(y: offset ?? 0)
+                    }
                     byline
                 }
                 .frame(width: column, alignment: .leading)
@@ -443,31 +556,6 @@ struct FilmDetailCover: View {
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
         }
-        .frame(idealHeight: typeSize.isAccessibilitySize ? textHeight + 128 : 310)
-        .background {
-            HomeAuthenticatedRemoteImage(
-                path: backdrop ?? image, baseURL: api.baseURL, api: api,
-                fallbackPath: backdrop == nil ? fallbackPoster : image,
-                onPrimaryFailure: backdrop == nil ? nil : onBackdropFailure,
-                framing: backdrop == nil ? nil : .detail
-            )
-            .blur(radius: backdrop == nil ? 18 : 0)
-            .overlay {
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.79), location: 0),
-                    .init(color: .black.opacity(0.58), location: 0.25),
-                    .init(color: .clear, location: 0.64)
-                ], startPoint: .leading, endPoint: .trailing)
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0.3),
-                    .init(color: .black.opacity(0.18), location: 0.52),
-                    .init(color: .black.opacity(0.88), location: 0.8),
-                    .init(color: .black.opacity(0.97), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }
-            .accessibilityHidden(true)
-        }
-        .background(.black).clipped()
     }
 
     private var byline: some View {

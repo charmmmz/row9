@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 
 log = logging.getLogger(__name__)
 _VERSION = "v1"
+_FACE_PREFIX = "faces:v2:"
 _MAX_IMAGE = 8 * 1024 * 1024
 
 
@@ -34,7 +35,7 @@ def face_region(result):
     if w <= 0 or h <= 0:
         return None
     faces = result["facial-recognition"]
-    boxes = []
+    boxes, distant = [], []
     single = len(faces["boxes"]) == 1
     for rect, score in zip(faces["boxes"], faces["scores"], strict=True):
         x, y, u, v = rect
@@ -44,11 +45,21 @@ def face_region(result):
         width, height = box[2] - box[0], box[3] - box[1]
         # A close-up cut off by the original frame can score lower than a distant face.
         threshold = .55 if width >= .25 and height >= .45 else .65
-        # A lone, high-confidence face can be small in a wide establishing shot.
-        # Keep the original size floor for groups, including background bystanders.
+        # Keep tiny background faces out of the crop when a lead is present.
         if (score >= threshold and width >= .035 and height >= .065) or (
                 single and score >= .80 and width >= .025 and height >= .05):
             boxes.append(box)
+        elif not single and score >= .70 and width >= .02 and height >= .045:
+            distant.append((score, box))
+    if not boxes and len(distant) >= 2:
+        # In a wide shot look for peers at the same depth and eye level.
+        confidence, lead = max(distant)
+        height = lead[3] - lead[1]
+        peers = [b for _, b in distant
+                 if .6 * height <= b[3] - b[1] <= height / .6
+                 and abs((b[1] + b[3]) - (lead[1] + lead[3])) <= 3 * height]
+        if confidence >= .80 and len(peers) >= 2:
+            boxes = peers
     if not boxes:
         return None
     tallest = max(b[3] - b[1] for b in boxes)
@@ -217,15 +228,19 @@ class FrameCache:
                             return region
                         if not self.endpoint:
                             return CachedFrame(region) if with_faces else region
-                        face_key = "faces:" + key
+                        face_key = _FACE_PREFIX + key
                         group = db.execute("SELECT region FROM framing WHERE digest=? AND expires=?",
                                            (face_key, hit[1])).fetchone()
-                        # Older detectors stored a miss as JSON null. An empty array
-                        # marks a confirmed miss under the small-face rule.
-                        if group and group[0] != "null":
+                        if group:
                             return CachedFrame(region, json.loads(group[0]) or None) if with_faces else region
+                        # Reuse positive results. Both legacy miss formats (null and [])
+                        # predate distant groups and need a single on-demand recheck.
+                        legacy = db.execute("SELECT region FROM framing WHERE digest=? AND expires=?",
+                                            ("faces:" + key, hit[1])).fetchone()
+                        if legacy and (faces := json.loads(legacy[0])):
+                            return CachedFrame(region, faces) if with_faces else region
                         if time.monotonic() >= self._retry_after:
-                            self._schedule(face_key, data, faces_until=hit[1], recheck=bool(group))
+                            self._schedule(face_key, data, faces_until=hit[1], recheck=bool(legacy))
                         return CachedFrame(region, faces_pending=True) if with_faces else region
                 job = self._schedule(key, data)
                 if job is None:
@@ -296,7 +311,7 @@ class FrameCache:
                         degraded = True
                         log.warning("Row 9: 语义取景不可用，暂用人脸或对比度取景 (%s)", type(exc).__name__)
             ttl = 300 if degraded else 90 * 86400
-            scene_key = key.removeprefix("faces:")
+            scene_key = key.removeprefix(_FACE_PREFIX)
             with closing(self._open()) as db, db:
                 db.execute("DELETE FROM framing WHERE expires<=?", (now,))
                 if recheck and not db.execute("SELECT 1 FROM framing WHERE digest=? AND expires=?",
@@ -307,7 +322,7 @@ class FrameCache:
                 # Store negative results too, so they don't trigger a backfill.
                 if self.endpoint and not self.portrait:
                     db.execute("INSERT OR REPLACE INTO framing VALUES (?,?,?)",
-                               ("faces:" + scene_key, json.dumps(faces or []), now + ttl))
+                               (_FACE_PREFIX + scene_key, json.dumps(faces or []), now + ttl))
             return region
         except Exception as error:
             log.debug("Row 9: 跳过图片取景 (%s)", type(error).__name__)

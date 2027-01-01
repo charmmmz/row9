@@ -73,6 +73,7 @@ dialog.drawer:has(.detail-wide) {
   inset: 0;
   z-index: -1;
   pointer-events: none;
+  mask-image: var(--fd-shade, none);
   background:
     linear-gradient(90deg, #070a0dd0, #080c119c 25%, transparent 62%),
     linear-gradient(180deg, #060a101a, transparent 29%, #070b101d 49%, #0a0e128f 65%, #0a0d10ef 80%, #0b0e10);
@@ -158,6 +159,9 @@ dialog.drawer:has(.detail-wide) {
   height: clamp(72px, 13cqw, 86px);
   flex: none;
 }
+.fd-title .fd-logo {
+  transform: translateY(var(--fd-logo-offset, 0));
+}
 .fd-title .film-heading em {
   font: italic 16px/1.2 var(--latin);
   opacity: .9;
@@ -210,6 +214,7 @@ dialog.drawer:has(.detail-wide) {
   position: absolute;
   inset: 0 0 auto;
   height: 1px;
+  mask-image: var(--fd-divider, none);
   background: linear-gradient(90deg, #fff8ee4d, #fff8ee1c);
 }
 .film-detail .fd-pill {

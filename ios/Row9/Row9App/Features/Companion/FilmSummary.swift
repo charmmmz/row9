@@ -587,7 +587,7 @@ struct FilmSummary: View {
                         Label(note, systemImage: "calendar")
                             .font(.subheadline).foregroundStyle(Cinema.quiet).padding(.vertical, 10)
                     }
-                    if typeSize.isAccessibilitySize { actions }
+                    if typeSize.isAccessibilitySize { actions() }
                     if film.isTV, seasons.count > 1 {
                         Picker("季度", selection: Binding(get: { number }, set: { next in
                             guard next != number else { return }
@@ -642,12 +642,13 @@ struct FilmSummary: View {
             titleLogo: displayedLogo,
             waitingForLogo: !session.legacy && displayedLogo == nil && (logo?.key != logoKey || logo?.ready != true),
             fallbackPoster: online?.image, onBackdropFailure: { if let art { failedBackdrops.insert(art) } })
-            .overlay(alignment: .bottom) {
+            .overlayPreferenceValue(DetailShadeKey.self) { shade in
                 if !typeSize.isAccessibilitySize {
-                    actions
+                    actions(shade)
                         .padding(.horizontal, FilmBanner.inset)
                         .padding(.bottom, 6)
                         .frame(height: StillLayout.detailBarHeight)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
                 }
             }
     }
@@ -922,7 +923,7 @@ struct FilmSummary: View {
         }
     }
 
-    private var actions: some View {
+    private func actions(_ shade: DetailShade? = nil) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
         return layout {
             if let playback {
@@ -949,6 +950,9 @@ struct FilmSummary: View {
             if !typeSize.isAccessibilitySize {
                 LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.11)],
                                startPoint: .leading, endPoint: .trailing).frame(height: 1)
+                    .mask {
+                        if let shade, shade.crossesDivider { shade.dividerMask } else { Color.black }
+                    }
             }
         }
     }

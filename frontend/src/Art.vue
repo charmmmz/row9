@@ -2,11 +2,12 @@
 import FramedStill from './FramedStill.vue'
 import { computed, ref } from 'vue'
 import type { Film } from './api'
+import type { DetailShade } from './framing'
 import { backdrop, cachedLibraryBackdrop } from './artwork'
 import Poster from './Poster.vue'
 
 const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film; checking?: boolean; detail?: boolean; standby?: boolean }>()
-const emit = defineEmits<{ settled: [] }>()
+const emit = defineEmits<{ settled: []; shade: [value?: DetailShade] }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
 // A refresh can finish before image.decode(). Only the opening revision skips the fade.
@@ -37,6 +38,7 @@ function onError() {
       :class="{ ready, cached: source === cached }"
       :src="source"
       :mode="detail ? 'detail' : 'cover'"
+      @shade="emit('shade', $event)"
       @load="ready = true; emit('settled')"
       @error="onError"
     />
