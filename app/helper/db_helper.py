@@ -1289,6 +1289,8 @@ class DbHelper:
                 self._db.query(ResourceTitlePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ResourceScorePreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ReleaseAlertPreference).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
+                self._db.query(PersonalCalendar).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
+                self._db.query(CalendarReminder).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(ReleaseAlertRead).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(DiscoveryOption).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()
                 self._db.query(WebHome).filter_by(ACCOUNT=user.ACCOUNT_KEY).delete()

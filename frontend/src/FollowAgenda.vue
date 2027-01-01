@@ -3,10 +3,14 @@ import { region } from './tmdbPreferences'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  ArrowUpRight, Bell, CalendarCheck, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight,
+  ArrowUpRight, Bell, CalendarSync as SyncIcon, ChevronDown, ChevronLeft, ChevronRight,
   CircleCheck, Clock, Info, SlidersHorizontal,
 } from '@lucide/vue'
 import CalendarMovieSearch from './CalendarMovieSearch.vue'
+import CalendarReminder from './CalendarReminder.vue'
+import CalendarSync from './CalendarSync.vue'
+import LoadingStatus from './LoadingStatus.vue'
+import { useCalendarSync } from './useCalendarSync'
 import type { createCalendarPreferences } from './calendarPreferences'
 import { allowed, session, type Film } from './api'
 import { calendarEvent } from './discoverModel'
@@ -41,6 +45,10 @@ const expanded = ref(false)
 const modal = ref<'filters' | 'update' | 'reminder'>()
 const reminder = ref<CalendarEvent>()
 const downloaded = ref(new Set<string>())
+const supportsSync = computed(() => props.catalog?.calendarSync === true)
+const sync = useCalendarSync(supportsSync, computed(() => props.catalog?.updated))
+const controls = computed(() => supportsSync.value ? sync : undefined)
+const { showing, busy: saving, problem } = sync
 watch([() => route.query.view, () => route.query.days], ([view, range]) => {
   props.filters.openView(view, range)
   if (view === 'upcoming') emit('select', props.today)
@@ -110,8 +118,12 @@ function open(e: CalendarEvent) {
   })
 }
 function remind(e: CalendarEvent) {
+  problem.value = ''
   reminder.value = e
   modal.value = 'reminder'
+}
+async function toggleSeason(e: CalendarEvent) {
+  if (await sync.toggle(e, true)) modal.value = undefined
 }
 function download(e: CalendarEvent) {
   const event = calendarEvent({ ...e.work, event_id: e.id, event_date: e.ep.date, event_type_name: label(e) })
@@ -180,6 +192,13 @@ function download(e: CalendarEvent) {
         <button class="cal-info" :class="{ stale }" aria-label="查看排期更新" @click="modal = 'update'">
           <Clock v-if="stale" /><Info v-else />
         </button>
+        <button v-if="supportsSync" class="cal-link cal-share" aria-label="同步到日历" title="同步到日历" @click="sync.open">
+          <SyncIcon /><template v-if="!narrow">同步到日历</template>
+        </button>
+      </div>
+      <LoadingStatus v-if="saving && !showing && !modal" label="正在保存提醒" />
+      <div v-else-if="supportsSync && !showing && !modal && (problem || sync.error.value)" class="cal-error" role="alert">
+        {{ problem || '个人提醒读取失败' }}<button class="cal-link" @click="sync.open">查看个人日历</button>
       </div>
       <CoverSwap v-if="featured" class="cal-features" :identity="featured.id + ':' + featured.work.backdrop"
         :card="featured" wait-image :wait-title="false" v-slot="{ card, stalled, imageReady }">
@@ -195,9 +214,8 @@ function download(e: CalendarEvent) {
             </span>
           </span>
         </button>
-        <button v-if="card.ep.date > today" class="hero-reminder" :aria-label="'提醒我 · ' + card.work.title" @click="remind(card)">
-          <CalendarCheck v-if="downloaded.has(card.id)" /><CalendarPlus v-else />
-        </button>
+        <CalendarReminder v-if="card.ep.date > today" :event="card" hero :sync="controls"
+          :exported="downloaded.has(card.id)" @more="remind" />
       </CoverSwap>
       <Notice v-if="!rows.length && !featured && (busy || failed)" :busy="busy" loading-label="正在读取日程"
         empty="读取日程失败" @retry="emit('retry')" />
@@ -223,10 +241,8 @@ function download(e: CalendarEvent) {
               </span>
               <span v-if="status(e) && (!narrow || e.ep.date <= today)" class="cal-state">{{ status(e) }}</span>
             </button>
-            <button v-if="e.ep.date > today" class="cal-link" :aria-label="'提醒我 · ' + e.work.title" @click="remind(e)">
-              <CalendarCheck v-if="downloaded.has(e.id)" /><CalendarPlus v-else />
-              <template v-if="!narrow">{{ downloaded.has(e.id) ? '已导出' : '提醒我' }}</template>
-            </button>
+            <CalendarReminder v-if="e.ep.date > today" :event="e" :compact="narrow" :sync="controls"
+              :exported="downloaded.has(e.id)" @more="remind" />
           </div>
         </InlineReveal>
       </template>
@@ -238,10 +254,21 @@ function download(e: CalendarEvent) {
     <p v-if="stale" role="status">{{ catalog?.partial ? '部分排期未更新' : '排期尚未更新' }}</p>
     <button class="f-primary" @click="modal = undefined">知道了</button>
   </ResourceModal>
-  <ResourceModal v-if="modal === 'reminder' && reminder" title="提醒我" class="cal-fields" @close="modal = undefined">
+  <CalendarSync v-if="showing" :sync="sync" />
+  <ResourceModal v-if="modal === 'reminder' && reminder" :title="supportsSync ? '提醒选项' : '提醒我'"
+    :busy="saving" class="cal-fields" @close="modal = undefined">
     <strong>{{ reminder.work.title }}</strong>
     <p>{{ reminder.ep.date }} · {{ label(reminder) }}</p>
-    <p>导入系统日历后，将于前一天 18:00 提醒。不会添加订阅。</p>
-    <button class="f-primary" @click="download(reminder)">导出日历提醒</button>
+    <template v-if="supportsSync">
+      <button v-if="reminder.work.type === 'TV'" class="f-primary" :disabled="!sync.data.value || saving"
+        @click="toggleSeason(reminder)">{{ sync.hasSeason(reminder) ? '取消整季提醒' : '提醒我整季' }}</button>
+      <button class="cal-link" :disabled="saving" @click="modal = undefined; sync.open()"><SyncIcon />同步到日历</button>
+      <LoadingStatus v-if="saving" label="正在保存提醒" />
+      <p v-else-if="problem" role="alert">{{ problem }}</p>
+    </template>
+    <p>单条导出包含前一天 18:00 的提醒，导入后不会随改档更新。</p>
+    <button :class="supportsSync ? 'f-soft' : 'f-primary'" :disabled="saving" @click="download(reminder)">
+      {{ supportsSync ? '导出单条 ICS' : '导出日历提醒' }}
+    </button>
   </ResourceModal>
 </template>

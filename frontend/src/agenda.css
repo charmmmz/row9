@@ -332,3 +332,43 @@
     }
   }
 }
+
+.follow-page .follow-body {
+  .hero-reminder.cal-more { right: 60px; }
+  .hero-reminder[aria-pressed='true'] { color: #ffb18d; }
+  .cal-share, .cal-more { min-width: 40px; min-height: 44px; }
+  .cal-error, .cal-actions, .cal-personal .cal-setting {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .cal-error { font-size: 14px; color: var(--signal); }
+  .cal-personal {
+    width: min(440px, calc(100% - 16px));
+    overflow-wrap: anywhere;
+  }
+  .cal-personal .cal-actions { flex-wrap: wrap; margin-bottom: 12px; }
+  .cal-personal .cal-actions button { flex: auto; min-height: 44px; margin: 0; }
+  .cal-personal h3 { margin: 24px 0 8px; font-size: 15px; }
+  .cal-personal .cal-setting {
+    width: 100%;
+    min-height: 48px;
+    padding: 5px 0;
+    justify-content: space-between;
+    font-size: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .cal-setting i {
+    display: grid;
+    place-content: center;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    width: 23px;
+    height: 23px;
+  }
+  .cal-setting[aria-checked='true'] i { color: var(--paper); background: var(--ink); }
+  .cal-setting button { min-width: 40px; }
+  .cal-personal .cal-danger { margin-top: 12px; color: var(--signal); }
+  .cal-personal input { width: 100%; background: var(--wash); padding: 9px; }
+  .cal-personal [role='status'], .cal-personal [role='alert'] { margin: 12px 0 0; color: var(--signal); }
+}

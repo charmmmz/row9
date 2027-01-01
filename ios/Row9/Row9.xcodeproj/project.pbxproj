@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		046EDF4991BB40927741B0E9 /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A225068ADA9C47AF211EC57 /* Notice.swift */; };
 		0889E699E4336871B9D1C035 /* VersionConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55105299A910843B822E41FA /* VersionConfirmation.swift */; };
+		08F30BA2935A31E218CA1359 /* CalendarSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEE7E0D2E88753EE32E5686 /* CalendarSync.swift */; };
 		09D72D8CCED1C24FDE2DD17D /* FilmBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E78766CDA10CB43EA15424 /* FilmBrowser.swift */; };
 		0A4B8FDB0BE1208F4A558327 /* SearchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9511E774DBD59AD92699D2D /* SearchStore.swift */; };
 		0A7C754BA0B37751456CDE74 /* SubtitleCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 848B68125B1EB810D41C067F /* SubtitleCenter.swift */; };
@@ -302,6 +303,7 @@
 		A9C224D3721DD0CC10ABE598 /* DoubanWishView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubanWishView.swift; sourceTree = "<group>"; };
 		AB5FD8A1BE859B888F916AFB /* SubtitleManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleManager.swift; sourceTree = "<group>"; };
 		AB693811DBE54D58D1A02FE6 /* FilmEditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmEditions.swift; sourceTree = "<group>"; };
+		ABEE7E0D2E88753EE32E5686 /* CalendarSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSync.swift; sourceTree = "<group>"; };
 		AD0F6FF076370C7256C2E6D7 /* FileStreams.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileStreams.swift; sourceTree = "<group>"; };
 		AD43ABD97F1985D2BFFE14DF /* SubscriptionsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubscriptionsStore.swift; sourceTree = "<group>"; };
 		AE9FE51B657D772E3AF83E0B /* TaskRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskRecord.swift; sourceTree = "<group>"; };
@@ -683,6 +685,7 @@
 		EA4A781C2D7E33E815242F7D /* Subscriptions */ = {
 			isa = PBXGroup;
 			children = (
+				ABEE7E0D2E88753EE32E5686 /* CalendarSync.swift */,
 				A857EDC9F4B9F4B896E4C296 /* SubscriptionCalendar.swift */,
 				B08252A991874FD3EE761452 /* SubscriptionSchedule.swift */,
 				F5B0A0FFADFBE1CC852B01B7 /* SubscriptionsPreview.swift */,
@@ -976,6 +979,7 @@
 				C4EF02A56A5AC433417AB85D /* ActivityInbox.swift in Sources */,
 				A31971C3FBEBD20645640A34 /* ActivityQueue.swift in Sources */,
 				3EA1E6ED9231FAC83530F52E /* AppRootView.swift in Sources */,
+				08F30BA2935A31E218CA1359 /* CalendarSync.swift in Sources */,
 				DC0D0ACA080B06ADF7D38F2F /* Cinema.swift in Sources */,
 				3A6E0540B20D956ABD045806 /* CinemaLineup.swift in Sources */,
 				3DCAA5FE2CB2DBFE86522EB5 /* CinemaTicket.swift in Sources */,

@@ -21,6 +21,7 @@ struct SubscriptionCalendar: View {
     @State private var showMore = false
     @State private var showUpdate = false
     @State private var reminder: CalendarEntry?
+    @State private var sync = CalendarSync()
     @State private var cover = CoverStage<CalendarEntry>()
     @State private var pixels = 0
     @Environment(\.displayScale) private var scale
@@ -32,6 +33,7 @@ struct SubscriptionCalendar: View {
 
     private var incomplete: Bool { failed || (canFollow && store.scheduleFailures > 0) }
     private var outdated: Bool { feed?.partial == true || feed?.stale == true }
+    private var canSync: Bool { session != nil && feed?.calendarSync == true }
     var body: some View {
         GeometryReader { space in
             let wide = space.size.width >= 760 && !typeSize.isAccessibilitySize
@@ -68,6 +70,12 @@ struct SubscriptionCalendar: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh(); updateToday() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { updateToday() } }
+        .task(id: "\(canSync)-\(feed?.updated ?? "")-\(session?.tmdbRegion ?? "")-\(scenePhase == .active)") {
+            if canSync, let session, scenePhase == .active { await sync.load(session.api) }
+        }
+        .sheet(isPresented: $sync.presented) {
+            if let session { CalendarSyncSheet(sync: sync, session: session) }
+        }
         .onChange(of: serverDay) { if serverDay != nil { updateToday() } }
         .onAppear { updateToday() }
         .onChange(of: span) { showMore = false }
@@ -254,9 +262,24 @@ struct SubscriptionCalendar: View {
                         .foregroundStyle(outdated ? Cinema.accent : Cinema.quiet).frame(width: 44, height: 44)
                 }.accessibilityLabel("查看排期更新")
             }
+            if canSync {
+                Button { sync.open() } label: {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(Cinema.accent).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("同步到日历")
+                .accessibilityIdentifier("following.sync")
+            }
         }
         .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
         .padding(.bottom, 6)
+        if canSync && !sync.presented {
+            if sync.saving {
+                CinemaLoading("正在保存提醒").padding(.bottom, 8)
+            } else if let error = sync.error, let session {
+                ServerNotice(message: error) { await sync.load(session.api) }
+            }
+        }
         if !current.isEmpty {
             if showFuture {
                 ForEach(current.prefix(6)) { row in entry(row, dated: true) }
@@ -297,14 +320,44 @@ struct SubscriptionCalendar: View {
         return only ? "暂无已订阅的日程" : "暂无符合条件的日程"
     }
 
-    private func remind(_ row: CalendarEntry) -> some View {
-        Button { reminder = row } label: {
-            Image(systemName: saved.contains(row.id) ? "calendar.badge.checkmark" : "calendar.badge.plus")
-                .foregroundStyle(saved.contains(row.id) ? Cinema.accent : Cinema.ink)
-                .frame(width: 44, height: 44)
+    @ViewBuilder private func remind(_ row: CalendarEntry) -> some View {
+        if canSync, let session, let id = row.reminderID() {
+            let checked = sync.settings?.included.contains(id) == true
+            HStack(spacing: 0) {
+                Button {
+                    Task { await sync.change(session.api, action: "set", id: id, enabled: !checked) }
+                } label: {
+                    reminderIcon(checked)
+                }
+                .accessibilityLabel((checked ? "取消提醒" : "提醒我") + " · " + row.film.title)
+                .disabled(sync.saving || sync.settings == nil)
+                Menu {
+                    if row.film.isTV, let season = row.reminderID(season: true) {
+                        let tracked = sync.settings?.items.contains { $0.id == season } == true
+                        Button(tracked ? "取消整季提醒" : "提醒我整季") {
+                            Task { await sync.change(session.api, action: "set", id: season, enabled: !tracked) }
+                        }.disabled(sync.settings == nil || sync.saving)
+                    }
+                    Button("同步到日历") { sync.open() }
+                    Button(saved.contains(row.id) ? "已单独保存" : "单独保存到系统日历") {
+                        reminder = row
+                    }.disabled(saved.contains(row.id))
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44).foregroundStyle(Cinema.ink)
+                }
+                .accessibilityLabel("更多提醒选项 · " + row.film.title)
+            }
+        } else {
+            Button { reminder = row } label: { reminderIcon(saved.contains(row.id)) }
+                .accessibilityLabel((saved.contains(row.id) ? "已设提醒" : "提醒我") + " · " + row.film.title)
+                .disabled(saved.contains(row.id))
         }
-        .accessibilityLabel((saved.contains(row.id) ? "已设提醒" : "提醒我") + " · " + row.film.title)
-        .disabled(saved.contains(row.id))
+    }
+
+    private func reminderIcon(_ checked: Bool) -> some View {
+        Image(systemName: checked ? "calendar.badge.checkmark" : "calendar.badge.plus")
+            .foregroundStyle(checked ? Cinema.accent : Cinema.ink)
+            .frame(width: 44, height: 44)
     }
 
     private func featuredCard(_ row: CalendarEntry, session: CompanionSession) -> some View {
@@ -352,7 +405,7 @@ struct SubscriptionCalendar: View {
         }
         .overlay(alignment: .topTrailing) {
             if feature && snapshot && row.date > today {
-                remind(row).background(Cinema.paper.opacity(0.9), in: Circle()).padding(8)
+                remind(row).background(Cinema.paper.opacity(0.9), in: Capsule()).padding(8)
             }
         }
     }

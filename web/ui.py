@@ -38,7 +38,7 @@ from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
 from web.backend.account_options import LANGUAGES, TMDB_OPTIONS, localized, tmdb_preferences, tmdb_settings
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
-from web.backend import calendar_feed, release_alerts, subscription_settings
+from web.backend import calendar_feed, personal_calendar, release_alerts, subscription_settings
 from web.backend.library import library_poster, search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
 from web.backend.film_detail import catalog, holdings, inspect_streams, search_release_movies
@@ -1207,6 +1207,7 @@ def following_agenda():
     data = follow.agenda(discover=DISCOVER in rights, follow=FOLLOW in rights,
                          history=request.args.get("history") == "1")
     data["canRefresh"] = is_admin()
+    data["calendarSync"] = bool(account_key() and request_user().password_hash)
     if LIBRARY in rights:
         ids = {e["tmdbid"] for e in data["events"] if e["type"] == "MOV"}
         server = MediaServer().get_type() if ids else None
@@ -1227,6 +1228,40 @@ def following_agenda():
             log.warn(f"【日历】暂时无法读取收藏：{type(exc).__name__}")
     follow.rank_features(data["events"], saved)
     return data
+
+
+@ui.route("/api/web/following/reminders", methods=["GET", "POST"])
+@access(FOLLOW, DISCOVER, mobile="following/reminders", mobile_methods=("GET", "POST"))
+@localized
+def calendar_reminders():
+    user = request_user()
+    if not account_key() or not user.password_hash:
+        return {"msg": "请使用个人账号登录"}, 403
+    try:
+        return personal_calendar.settings(ViewingProfiles().engine, user, g.tmdb_region,
+                                          request.json if request.method == "POST" else None)
+    except PermissionError:
+        return {"msg": "没有此排期的访问权限"}, 403
+    except ValueError:
+        return {"msg": "日程已变更，请刷新日历后重试"}, 400
+    except SQLAlchemyError:
+        return {"msg": "暂时无法更新个人日历，请稍后重试"}, 503
+
+
+@ui.get("/calendar/<token>.ics")
+def release_icalendar(token):
+    try:
+        payload = personal_calendar.read(ViewingProfiles().engine, token)
+    except (LookupError, SQLAlchemyError, ValueError):
+        return "", 503
+    if payload is None:
+        return "", 404
+    response = current_app.response_class(payload, content_type="text/calendar; charset=utf-8")
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.add_etag()
+    return response.make_conditional(request)
 
 
 @ui.get("/api/web/following/calendar")

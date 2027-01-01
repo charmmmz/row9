@@ -38,22 +38,27 @@ def tmdb_preferences():
 def tmdb_settings(changes=None):
     """Use independent keys so two devices can safely edit different fields."""
     owner = account_key()
+    with Session(ViewingProfiles().engine) as db, db.begin():
+        if owner:
+            for key, value in (changes or {}).items():
+                put_option(db, owner, "account", "tmdb." + key, value)
+        return read_tmdb_settings(db, owner)
+
+
+def read_tmdb_settings(db, owner):
     result = dict(region=UP_NEXT_DEFAULT_REGION, language="inherit", serverLanguage=server_language())
     if not owner:
         return result
-    with Session(ViewingProfiles().engine) as db, db.begin():
-        for key, value in (changes or {}).items():
-            put_option(db, owner, "account", "tmdb." + key, value)
-        rows = db.query(DiscoveryOption.ITEM, DiscoveryOption.VALUE).filter_by(
-            ACCOUNT=owner, SCOPE="account").filter(DiscoveryOption.ITEM.in_(("tmdb.language", "tmdb.region")))
-        for item, raw in rows:
-            key = item.split(".")[1]
-            try:
-                value = json.loads(raw)
-            except ValueError:
-                continue
-            if value in TMDB_OPTIONS[key]:
-                result[key] = value
+    rows = db.query(DiscoveryOption.ITEM, DiscoveryOption.VALUE).filter_by(
+        ACCOUNT=owner, SCOPE="account").filter(DiscoveryOption.ITEM.in_(("tmdb.language", "tmdb.region")))
+    for item, raw in rows:
+        key = item.split(".")[1]
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            continue
+        if value in TMDB_OPTIONS[key]:
+            result[key] = value
     return result
 
 

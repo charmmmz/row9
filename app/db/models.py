@@ -397,6 +397,26 @@ class CalendarSnapshot(Base):
     SCHEDULES = Column(Text)
 
 
+class PersonalCalendar(Base):
+    """A URL can be disabled independently of the owner's reminder choices."""
+    __tablename__ = 'PERSONAL_CALENDARS'
+    ACCOUNT = Column(Text, primary_key=True)
+    HANDLE = Column(Text, unique=True)
+    MOV = Column(Integer, nullable=False, default=0)
+    TV = Column(Integer, nullable=False, default=0)
+    PUBLIC = Column(Integer, nullable=False, default=0)
+    UPDATED = Column(Integer, nullable=False)
+
+
+class CalendarReminder(Base):
+    __tablename__ = 'CALENDAR_REMINDERS'
+    ACCOUNT = Column(Text, primary_key=True)
+    ITEM = Column(Text, primary_key=True)
+    TITLE = Column(Text, nullable=False)
+    SOURCE = Column(Text, nullable=False)
+    EXCLUDED = Column(Integer, nullable=False, default=0)
+
+
 class ReleaseAlertPreference(Base):
     """Each opt-in starts on a server-local calendar day. Null means muted."""
     __tablename__ = 'RELEASE_ALERT_PREFERENCES'

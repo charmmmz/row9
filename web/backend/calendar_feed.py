@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 import log
 from app.db.main_db import _Engine
-from app.db.models import CalendarSnapshot, RSSMOVIES, RSSTVS
+from app.db.models import CalendarReminder, CalendarSnapshot, RSSMOVIES, RSSTVS
 from app.digital_release import calendar_day, first_digital_release, server_now
 from app.media import Media
 from app.media.tmdb_cache import image_url
@@ -199,6 +199,18 @@ def _schedule(media, key):
     return [result[n] for n in sorted(result)]
 
 
+def _reminder_keys(db):
+    """Keep selected titles up to date when they leave the popular list.
+
+    Only the scheduler uses this union. Never expose personal choices as RSS subscriptions.
+    """
+    keys = set()
+    for item, in db.query(CalendarReminder.ITEM).filter_by(EXCLUDED=0).distinct():
+        kind, mid, part, _ = item.split(":")
+        keys.add(f"{kind}:{mid}:{part if kind == 'TV' else 0}")
+    return keys
+
+
 def refreshing():
     """Poll the shared claim without loading the calendar or calling providers."""
     with Session(_Engine) as db:
@@ -236,7 +248,7 @@ def refresh_calendar(*, manual=False, background=False):
         daily = manual or not row or row.DAY != day.isoformat()
         retry_at = row.RETRY_AT if not daily else 0
         retry = 0 < retry_at <= epoch
-        keys = subscription_keys(db)
+        keys = subscription_keys(db) | _reminder_keys(db)
         old = json.loads(row.SCHEDULES) if row and row.SCHEDULES else {}
         failed = set(json.loads(row.FAILED)) & keys if row and row.FAILED else set()
         needed = keys if daily else (keys - old.keys() - failed) | (failed if retry else set())

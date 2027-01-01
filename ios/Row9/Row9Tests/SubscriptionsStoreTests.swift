@@ -116,6 +116,31 @@ final class SubscriptionDraftTests: XCTestCase {
 
 @MainActor
 final class SubscriptionsStoreTests: XCTestCase {
+    func testSubscriptionLinksPreferExternalHTTPSAndPreservePortAndPath() throws {
+        let base = try XCTUnwrap(URL(string: "https://local.example.com"))
+        func preferences(_ domain: String) throws -> CalendarPreferences {
+            try JSONDecoder().decode(CalendarPreferences.self, from: Data("""
+            {"domain":"\(domain)","active":true,"movies":false,"shows":false,"public":false,"items":[],"included":[]}
+            """.utf8))
+        }
+        let path = "/calendar/" + String(repeating: "a", count: 32) + "." + String(repeating: "b", count: 64) + ".ics"
+        var choice = try preferences("https://row9.example.com:8443/media/")
+        XCTAssertNil(choice.address(base: base, webcal: true))
+        choice.path = path
+        XCTAssertEqual(choice.address(base: base, webcal: true)?.absoluteString, "webcal://row9.example.com:8443/media" + path)
+        XCTAssertEqual(choice.address(base: base, webcal: false)?.absoluteString, "https://row9.example.com:8443/media" + path)
+        for invalid in ["http://test.example", "https://bad@host.example", "https://host.example?a=b"] {
+            var setting = try preferences(invalid)
+            setting.path = path
+            XCTAssertNil(setting.address(base: base, webcal: true))
+        }
+        var fallback = try preferences("")
+        fallback.path = path
+        XCTAssertEqual(fallback.address(base: base, webcal: false)?.absoluteString, base.absoluteString + path)
+        fallback.path = "//host.example"
+        XCTAssertNil(fallback.address(base: base, webcal: false))
+    }
+
     func testSavedScheduleCanArriveBeforeOrAfterSubscriptionsWithoutFetchingEachTitle() async throws {
         let api = SubscriptionsAPISpy()
         api.tvShows = ["1": try makeSubscription(id: "1", name: "Show", season: "S02", mediaID: "42")]
@@ -449,6 +474,7 @@ final class ReleaseCalendarTests: XCTestCase {
         }
         let featured = try XCTUnwrap(CalendarEntry.featured(rows("")))
         XCTAssertEqual(featured.film.title, "C")
+        XCTAssertEqual(featured.reminderID(), "MOV:3:US:数字发行")
         XCTAssertEqual(CalendarEntry.featured(rows("影院上映"))?.film.title, "B")
         XCTAssertNil(featured.film.calendarNote)
         let releases = try XCTUnwrap(featured.film.releaseSchedule)
@@ -584,6 +610,8 @@ final class ReleaseCalendarTests: XCTestCase {
         XCTAssertEqual(rows.count, 3)
         XCTAssertTrue(rows.allSatisfy { $0.date == day })
         XCTAssertEqual(rows.first?.film.spec_episode, 7)
+        XCTAssertEqual(rows.first?.reminderID(), "TV:11:2:7")
+        XCTAssertEqual(rows.first?.reminderID(season: true), "TV:11:2:0")
         XCTAssertEqual(rows.first?.film.specSeason, 2)
         XCTAssertEqual(rows.first?.status, "已订阅")
         let movie = try XCTUnwrap(rows.first { !$0.film.isTV })

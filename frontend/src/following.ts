@@ -172,6 +172,7 @@ export type SearchStatus = 'searching' | 'matched' | 'unmatched' | 'failed'
 export type CalendarFeed = {
   today: string
   canRefresh?: boolean
+  calendarSync?: boolean
   start?: string
   end?: string
   updated?: string

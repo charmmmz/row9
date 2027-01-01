@@ -189,6 +189,7 @@ struct CalendarMonth: Decodable {
     let today: String
     let start, end, updated, nextUpdate: String?
     let canRefresh: Bool?
+    let calendarSync: Bool?
     let stale: Bool?
     let schedules: [String: [Air]]?
     let releases: [String: MovieReleaseSchedule.Dates]?
@@ -337,6 +338,16 @@ struct CalendarEntry: Identifiable {
     let subscribed: Bool
     let searched: Bool
     var featureRank: Int?
+    var market = "GLOBAL"
+
+    func reminderID(season: Bool = false) -> String? {
+        guard let mid = film.catalogID else { return nil }
+        if film.isTV {
+            guard let episode = film.spec_episode else { return nil }
+            return "TV:\(mid):\(film.seasonNumber):\(season ? 0 : episode)"
+        }
+        return "MOV:\(mid):\(market):\(label)"
+    }
 
     static func featured(_ rows: [Self]) -> Self? {
         rows.lazy.filter { $0.film.art != nil }.min { ($0.featureRank ?? .max) < ($1.featureRank ?? .max) }
@@ -384,7 +395,7 @@ struct CalendarEntry: Identifiable {
             }
             merged[id] = Self(id: id, date: date, film: detail, label: label, status: status,
                               subscribed: sub != nil, searched: search?.status == "matched" || search?.status == "unmatched",
-                              featureRank: listing?.featureRank ?? merged[id]?.featureRank)
+                              featureRank: listing?.featureRank ?? merged[id]?.featureRank, market: market)
         }
         for entry in month?.events ?? [] {
             if let date = BroadcastDay.parse(entry.date) {

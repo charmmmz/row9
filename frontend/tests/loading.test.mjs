@@ -117,8 +117,8 @@ test('calendar keeps saved days during refresh and separates first load, errors 
   await router.push('/following')
   const today = '2026-12-25'
   const renderAgenda = props => renderToString(createSSRApp(Agenda, {
-    day: today, today, narrow: false, filters, scheduled: [], items: [], ...props,
-  }).use(router))
+    day: today, today, narrow: false, filters, scheduled: [], items: [], loading: false, failed: false, ...props,
+  }).use(router).use(VueQueryPlugin, { queryClient: new QueryClient() }))
   const first = await renderAgenda({ loading: true })
   assert.match(first, /正在读取日程/)
   assert.doesNotMatch(first, /暂无符合|读取日程失败/)
@@ -129,6 +129,13 @@ test('calendar keeps saved days during refresh and separates first load, errors 
   assert.match(saved, /使用上次保存的排期/)
   assert.match(saved, /日程刷新失败，重试/)
   assert.match(saved, /Cinema/)
+  assert.doesNotMatch(saved, /同步到日历/)
+  const syncing = await renderAgenda({ catalog: {
+    calendarSync: true, searches: [],
+    events: [{ type: 'TV', title: 'Season', tmdbid: '2', season: 1, n: 4, date: '2026-12-26' }],
+  } })
+  assert.match(syncing, /同步到日历/)
+  assert.match(syncing, /更多提醒选项 · Season/)
   assert.doesNotMatch(saved, /正在读取日程|暂无符合/)
   filters.setKind('TV')
   const empty = await renderAgenda({ narrow: true })
