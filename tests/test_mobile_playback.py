@@ -41,15 +41,23 @@ class MobilePlaybackTest(TestCase):
     def test_completion_check_reads_the_viewers_copy_and_rejects_invalid_ids(self):
         from app.mediaserver.client.jellyfin import Jellyfin
         from app.mediaserver.client.emby import Emby
-        for client_type, prefix in [(Jellyfin, ""), (Emby, "emby/")]:
+        for client_type in (Jellyfin, Emby):
             with self.subTest(server=client_type.__name__), patch(client_type.__module__ + ".RequestUtils") as requests:
                 client = object.__new__(client_type)
                 client._host, client._apikey, client._user = "https://server/", "token", "admin"
                 get = requests.return_value.get_res
                 get.return_value.status_code = 200
-                get.return_value.json.return_value = {"Type": "Movie"}
-                self.assertEqual(client.viewer_movie("viewer", "movie1"), {"Type": "Movie"})
-                self.assertEqual(get.call_args.args[0], client._host + prefix + "Users/viewer/Items/movie1")
+                movie = {"Type": "Movie", "Id": "movie1"}
+                get.return_value.json.return_value = {"Items": [movie]} if client_type is Jellyfin else movie
+                self.assertEqual(client.viewer_movie("viewer", "movie1"), movie)
+                if client_type is Jellyfin:
+                    self.assertEqual(get.call_args.args[0], client._host + "Users/viewer/Items")
+                    params = get.call_args.kwargs["params"]
+                    self.assertEqual(params["Ids"], "movie1")
+                    self.assertTrue(params["EnableUserData"])
+                    self.assertIn("ProviderIds", params["Fields"].split(","))
+                else:
+                    self.assertEqual(get.call_args.args[0], client._host + "emby/Users/viewer/Items/movie1")
                 for ids in [("viewer", "../other"), ("invalid/user", "movie1")]:
                     with self.assertRaises(ValueError):
                         client.viewer_movie(*ids)

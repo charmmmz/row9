@@ -562,7 +562,17 @@ class Jellyfin(_IMediaClient):
     def viewer_movie(self, user_id, item_id):
         if not all(re.fullmatch(r"[a-zA-Z0-9-]{1,128}", value) for value in (user_id, item_id)):
             raise ValueError("无效的观看账号或影片编号")
-        return self.__get_sync_data(f"Users/{user_id}/Items/{item_id}")
+        # The single-item endpoint can retain the viewer's start-of-play state
+        # after the user-scoped list already reports the completed play.
+        data = self.__get_sync_data(f"Users/{user_id}/Items", params={
+            "Ids": item_id, "Recursive": True, "IncludeItemTypes": "Movie",
+            "Fields": "ProviderIds,OriginalTitle", "EnableUserData": True,
+            "EnableImages": False, "EnableTotalRecordCount": False,
+        })
+        items = data.get("Items")
+        if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+            return None
+        return items[0]
 
     def resume_episodes(self, user_id):
         if not user_id or not re.fullmatch(r"[A-Za-z0-9-]+", str(user_id)):

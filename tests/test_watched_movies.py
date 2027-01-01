@@ -117,6 +117,33 @@ class WatchedMoviesTest(unittest.TestCase):
         watched.playback_stopped("jellyfin", self.stop)
         self.assertEqual(len(self.feed()["items"]), 1)
 
+    def test_jellyfin_completion_uses_current_viewer_list_when_movie_detail_is_stale(self):
+        from app.mediaserver.client.jellyfin import Jellyfin
+
+        self.enable()
+        client = object.__new__(Jellyfin)
+        self.media.server = client
+        stale = dict(self.movie, UserData=dict(self.movie["UserData"], Played=False))
+        listing = {"Items": []}
+
+        def query(path, params=None):
+            if path == f"Users/{self.viewer}/Items/film-1":
+                return stale
+            self.assertEqual(path, f"Users/{self.viewer}/Items")
+            self.assertEqual(params["Ids"], "film-1")
+            return listing
+
+        with patch.object(client, "_Jellyfin__get_sync_data", side_effect=query):
+            for rows in ([], [dict(self.movie, Id="wrong")], [stale], [self.movie, stale]):
+                listing["Items"] = rows
+                watched.playback_stopped("jellyfin", self.stop)
+                self.assertEqual(self.feed()["items"], [])
+            listing["Items"] = [self.movie]
+            watched.playback_stopped("jellyfin", self.stop)
+            watched.playback_stopped("jellyfin", self.stop)
+        job, = self.feed("&tab=watched")["items"]
+        self.assertEqual((job["title"], job["tmdbid"]), ("Forrest Gump", "13"))
+
     def test_watched_and_download_are_independent_and_read_state_is_shared(self):
         self.enable()
         normal = self.store.create("viewer", {"title": "Forrest Gump", "subscription": False, "type": "MOV", "tmdbid": "13"})
