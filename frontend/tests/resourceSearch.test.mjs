@@ -13,7 +13,7 @@ const server = await createServer({
 })
 after(() => server.close())
 globalThis.document = { getElementById: () => ({ dataset: { session: '{"permissions":["资源搜索"]}' } }) }
-const { searchTarget, useResourceSearch } = await server.ssrLoadModule('/src/resourceSearch.ts')
+const { searchTarget, useResourceSearch, updateSearchResult } = await server.ssrLoadModule('/src/resourceSearch.ts')
 delete globalThis.document
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } })
 
@@ -22,8 +22,45 @@ function setup() {
   const queryClient = new QueryClient()
   const app = createSSRApp({}).use(VueQueryPlugin, { queryClient })
   queryClient.setQueryData(['search-tasks'], [])
-  return { queryClient, ...app.runWithContext(useResourceSearch) }
+  return { queryClient, other: () => app.runWithContext(useResourceSearch), ...app.runWithContext(useResourceSearch) }
 }
+
+test('library, command search and detail share only the same session and episode', async t => {
+  const library = setup()
+  const detail = library.other()
+  const otherAccount = setup()
+  const target = searchTarget(series, 3, 7)
+  const pending = []
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => pending.push(resolve)))
+  const start = library.find(target)
+  assert.deepEqual(detail.state(target), { busy: true })
+  assert.deepEqual(otherAccount.state(target), {})
+  assert.deepEqual(detail.state(searchTarget(series, 3)), {})
+  await detail.find(target)
+  assert.equal(pending.length, 1)
+  pending[0](Response.json({ search_id: 'same' }))
+  await start
+  const palette = library.other()
+  assert.equal(palette.state(target).id, 'same')
+  await palette.find(target)
+  assert.equal(pending.length, 1)
+  updateSearchResult(otherAccount.queryClient, 'same')
+  assert.equal(detail.state(target).id, 'same')
+  updateSearchResult(library.queryClient, 'same', 'again')
+  updateSearchResult(library.queryClient, 'same')
+  assert.equal(library.state(target).id, 'again')
+  updateSearchResult(library.queryClient, 'again')
+  assert.deepEqual(palette.state(target), {})
+  const retry = palette.find(target)
+  pending[1](Response.json({ msg: '提交失败' }, { status: 422 }))
+  await retry
+  assert.deepEqual(palette.state(target), { error: '提交失败' })
+  assert.deepEqual(detail.state(target), {})
+  const again = detail.find(target)
+  pending[2](Response.json({ search_id: 'new' }))
+  await again
+  assert.equal(palette.state(target).id, 'new')
+})
 
 test('season and episode results remain on their own buttons when requests finish out of order', async (t) => {
   const { queryClient, state, find } = setup()

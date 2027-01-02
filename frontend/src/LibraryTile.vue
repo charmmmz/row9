@@ -27,7 +27,7 @@ const secondary = computed(() => {
     props.film.year,
     season ? '第 ' + season + ' 季' : resolution || (props.film.type === 'TV' ? '剧集' : ''),
   ]
-  if (props.list && season && props.film.seasons[season]) parts.push(props.film.seasons[season] + ' 集')
+  if (props.list && season && props.film.seasons?.[season]) parts.push(props.film.seasons[season] + ' 集')
   if ((!props.list || formats.value) && props.choice?.episode) parts.push('E' + String(props.choice.episode).padStart(2, '0'))
   if (props.list && multi.value) parts.push(props.choice!.count + ' 个版本')
   return parts.filter(Boolean).join(' · ')

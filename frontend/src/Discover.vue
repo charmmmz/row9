@@ -2,7 +2,7 @@
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { ChevronLeft, ChevronRight, Play, SlidersHorizontal } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, CircleMinus, MonitorPlay, Play, SlidersHorizontal } from '@lucide/vue'
 import {
   allowed,
   badge,
@@ -19,7 +19,7 @@ import DiscoverSectionLink from './DiscoverSectionLink.vue'
 import { useDiscoveryLogos } from './discoveryLogos'
 import { useDiscoverySettings } from './discoverySettings'
 import { canUseWatchLater, useWatchLater } from './watchLater'
-import { asFilm, modes, type WatchEntry } from './watchLaterModel'
+import { asFilm, removeRequest, type WatchEntry } from './watchLaterModel'
 import WatchLaterDialog from './WatchLaterDialog.vue'
 import DiscoveryCustomize from './DiscoveryCustomize.vue'
 import DiscoverBrowse from './DiscoverBrowse.vue'
@@ -50,6 +50,7 @@ const mode = computed(() => {
   if (Object.hasOwn(shelfNames, id)) return id as ShelfId
 })
 const watchList = computed(() => mode.value === 'watch-later')
+const savedList = computed(() => mode.value === 'saved')
 const libraryList = useFilmLayout('personal')
 // Use the old shared choice only as a starting point, including for hidden shelves.
 const previousList = useFilmLayout('top-picks', false).value
@@ -89,7 +90,7 @@ watch(mode, () => { if (mode.value === 'saved') retry({ cancelRefetch: false }) 
 const { data, isPending, error, refetch, isFetching } = useQuery({
   queryKey: ['discover'],
   queryFn: ({ signal }) => request<Discovery>('discover', signal),
-  enabled: computed(() => (home.value && !watchList.value) || custom.value),
+  enabled: computed(() => (home.value && !watchList.value && !savedList.value) || custom.value),
 })
 const wantsContinue = computed(
   () => !!settings.value?.revision &&
@@ -103,31 +104,36 @@ const {
   busy: changingWatch,
   loading: readingWatch,
   readError: watchError,
+  error: queueError,
+  submit: submitWatch,
   refresh: retryWatch,
 } = useWatchLater(wantsContinue)
-const managing = ref<{ entry: WatchEntry; film: Film; revision: string }>()
+type QueueRecord = { entry: WatchEntry; film: Film; revision: string }
+const moving = ref<QueueRecord>()
 const queue = computed(() => {
   const prefs = settings.value
   const state = watchState.value
   if (!prefs || !state?.enabled || state.revision !== prefs.revision) return []
   const local = new Map(prefs.queue?.map((film) => [film.item_id, film]))
-  return state.items.map((entry) => ({
-    entry,
-    film: asFilm(entry, local.get(entry.series_id || entry.item_id)),
-    revision: state.revision,
-  }))
+  return state.items.map(entry => {
+    const film = asFilm(entry, local.get(entry.series_id || entry.item_id))
+    return { ...film, watchRecord: { film, entry, revision: state.revision } }
+  })
 })
-const queueItems = computed(() => queue.value.map(record => record.film))
 const resumeSummary = (film: Film) => [film.year, remaining(film)].filter(Boolean).join(' · ')
 const listSummary = (film: Film) => [film.year, mode.value === 'continue' ? remaining(film) : subtitle(film),
   film.pending ? '待入库同步' : ''].filter(Boolean).join(' · ')
-const destinations = computed(() => new Map(queue.value.map(({ film, entry }) => [film, modes[entry.mode]])))
-const presentation = computed(() => settings.value && {
-  ...settings.value,
-  queue: queue.value.map(({ film }) => film),
-})
+function canRemove(record: QueueRecord) {
+  return !changingWatch.value && (record.entry.mode === 'local' || watchState.value?.available)
+}
+async function removeWatch(record: QueueRecord) {
+  if (!canRemove(record)) return
+  await submitWatch(removeRequest(record.entry), record.revision)
+}
+const presentation = computed(() => settings.value && { ...settings.value, queue: queue.value })
 watch([mode, () => settings.value?.revision], () => {
-  managing.value = undefined
+  moving.value = undefined
+  queueError.value = ''
 })
 const episodes = useQuery({
   enabled: wantsEpisodes,
@@ -160,6 +166,35 @@ const listItems = computed(() =>
     ? progressItems(sections.value.find((s) => s.id === 'continue')?.items || [], settings.value)
     : activeList.value?.items || [],
 )
+const watchUnavailable = computed(() => {
+  const state = watchState.value
+  return state?.enabled && state.mode === 'plugin' && !state.available
+    ? state.reason || '跨端待播暂不可用' : ''
+})
+const listError = computed(() => {
+  if (!personal.value) return error.value
+  if (prefError.value) return prefError.value
+  if (savedList.value) return settings.value?.favorites_error
+  if (watchList.value) return watchError.value || watchUnavailable.value
+  return error.value || watchError.value || (wantsEpisodes.value && episodes.error.value) || null
+})
+const listBusy = computed(() => {
+  if (!personal.value) return isFetching.value
+  if (savedList.value) return refreshing.value
+  if (refreshing.value || readingWatch.value) return true
+  return !watchList.value && (isFetching.value || (wantsEpisodes.value && episodes.isFetching.value))
+})
+const listEmpty = computed(() => {
+  if (savedList.value) return '暂无收藏'
+  if (watchList.value) return watchState.value && !watchState.value.enabled ? watchState.value.reason : '暂无待播'
+  return mode.value === 'continue' ? '暂无播放记录' : '暂无内容'
+})
+function retryList() {
+  if (personal.value && (prefError.value || (savedList.value && settings.value?.favorites_error))) void retry()
+  if (!watchList.value && !savedList.value && error.value) void refetch()
+  if ((watchList.value || mode.value === 'continue') && (watchError.value || watchUnavailable.value)) void retryWatch()
+  if (wantsEpisodes.value && episodes.error.value) void episodes.refetch()
+}
 const resumeHidden = computed(() => Object.keys(settings.value?.removed || {}).length > 0)
 const fullSelection = ref<string>()
 watch(mode, (id) => {
@@ -171,6 +206,11 @@ const lineup = computed(() => lineupView(
   fullLineup.value,
 ))
 const current = computed(() => lineup.value.current)
+const homeError = computed(() => error.value || (prefError.value ? '未能读取首页设置' : settings.value?.favorites_error))
+function retryHome() {
+  if (error.value) void refetch()
+  if (prefError.value || settings.value?.favorites_error) void retry()
+}
 useDiscoveryLogos(() => {
   if (!home.value || props.preview || watchList.value) return []
   if (mode.value && !fullLineup.value) return listItems.value.slice(0, 12)
@@ -188,16 +228,16 @@ function selectPick(film: Film) {
   if (fullLineup.value) fullSelection.value = film.key
   else selections.value.top_picks = film.key
 }
-const detailFor = (f: Film, id: string) =>
-  emit('details', f, ['saved', 'browse', 'continue'].includes(id) ? '' : id)
+const detailFor = (f: Film & { watchRecord?: QueueRecord }, id: string) =>
+  emit('details', f.watchRecord?.film ?? f, ['saved', 'browse', 'continue'].includes(id) ? '' : id)
 function closeList() {
   // Use the original history entry so the router can restore the shelf's scroll position.
   if (mode.value && router.options.history.state.back === '/discover') router.back()
   else router.replace({ path: '/discover' })
 }
-function remaining(film: Film) {
-  const destination = destinations.value.get(film)
-  if (destination) return [film.episode, destination].filter(Boolean).join(' · ')
+function remaining(film: Film & { watchRecord?: QueueRecord }) {
+  const record = film.watchRecord
+  if (record) return [film.episode, record.entry.mode === 'local' ? 'Row 9' : 'Jellyfin'].filter(Boolean).join(' · ')
   if (film.episode) return film.episode
   const minutes =
     film.runtime_minutes && film.progress_percent
@@ -245,79 +285,53 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           :disabled="busy"
           @click="change('restore')"
         >
-          恢复已移除的记录
+          恢复隐藏的记录
         </button>
       </div>
       <p v-if="!personal && activeList?.subtitle" class="db-note">{{ activeList.subtitle }}</p>
       <template v-if="watchList || mode === 'continue'">
-        <Notice
-          v-if="watchList && !queue.length"
-          :busy="refreshing || readingWatch"
-          loading-label="正在读取待播"
-          :error="prefError || watchError"
-          :empty="watchState && !watchState.enabled ? watchState.reason : '暂无待播'"
-          @retry="prefError ? retry() : retryWatch()"
-        />
-        <p v-else-if="prefError" class="error" role="alert">
-          {{ prefError.message }} <button class="link" @click="retry()">重试</button>
-        </p>
-        <p v-else-if="watchError" class="error" role="alert">
-          {{ watchError.message }} <button class="link" @click="retryWatch">重试</button>
-        </p>
-        <p v-else-if="watchState?.enabled && watchState.mode === 'plugin' && !watchState.available" class="db-note">
-          {{ watchState.reason || '跨端待播暂不可用。' }} <button class="link" @click="retryWatch">重试</button>
+        <p v-if="queueError" class="error" role="alert">{{ queueError }}</p>
+        <p v-else-if="!watchList && !listError && watchUnavailable" class="db-note">
+          {{ watchUnavailable }} <button class="link" @click="retryWatch">重试</button>
         </p>
         <template v-if="queue.length">
           <h2 v-if="!watchList">待播</h2>
-          <FilmCollection :items="queueItems" :list="libraryList" :summary="resumeSummary"
+          <FilmCollection direct class="personal-queue" :items="queue" :list="libraryList"
+            :identify="f => f.watchRecord.entry.mode + ':' + f.watchRecord.entry.entry_id" :summary="resumeSummary"
             @details="detailFor($event, 'continue')">
             <template #actions="{ film }">
-              <button class="link" :disabled="changingWatch" aria-haspopup="dialog"
-                @click="managing = queue.find(record => record.film === film)">管理待播</button>
+              <button v-if="film.watchRecord.entry.mode === 'local' && watchState?.available"
+                class="queue-action" :disabled="changingWatch" aria-haspopup="dialog"
+                :aria-label="'转入跨端待播 · ' + title(film)" title="转入跨端待播" @click="moving = film.watchRecord">
+                <MonitorPlay aria-hidden="true" />
+              </button>
+              <button class="queue-action" :disabled="!canRemove(film.watchRecord)" title="移出待播"
+                :aria-label="'移出待播 · ' + title(film) + ' · ' + remaining(film)" @click="removeWatch(film.watchRecord)">
+                <CircleMinus aria-hidden="true" />
+              </button>
             </template>
           </FilmCollection>
           <h2 v-if="!watchList">播放记录</h2>
         </template>
-        <WatchLaterDialog v-if="managing" v-bind="managing" start="manage"
-          @close="managing = undefined" />
-        <p v-if="!watchList" class="db-note">仅显示绑定账号的续播记录。移除后保留播放进度，下次进度变化时重新显示。</p>
-        <p
-          v-if="!watchList && queue.length && !listItems.length && !isFetching && !episodes.isFetching.value"
-          class="db-note"
-        >
-          暂无播放记录
-        </p>
+        <WatchLaterDialog v-if="moving" v-bind="moving" start="move" @close="moving = undefined" />
       </template>
-      <p v-if="mode === 'continue' && episodes.error.value" class="error" role="alert">
-        {{ episodes.error.value.message }} <button class="link" @click="episodes.refetch()">重试</button>
-      </p>
-      <p v-if="mode === 'saved' && settings?.favorites_error" role="alert" class="error">
-        {{ settings.favorites_error }} <button class="link" @click="retry()">重试</button>
-      </p>
       <p v-if="message" role="alert" class="error">{{ message }}</p>
       <FilmCollection v-if="mode && listItems.length" :key="mode" v-model:selected="fullSelection"
-        :items="listItems" :list="personal ? libraryList : collectionList"
+        :items="listItems" :direct="personal" :list="personal ? libraryList : collectionList"
         :summary="listSummary" :ranked="!personal" @details="detailFor($event, mode)">
         <template v-if="mode === 'continue' || mode === 'saved'" #actions="{ film }">
           <button v-if="mode === 'continue'" class="link" :disabled="busy"
-            @click="change('remove', { key: film.key, progress: film.progress_percent || 0 })">移除</button>
-          <button v-else class="link" :disabled="busy || refreshing || !!settings?.favorites_error"
+            title="进度更新后会再显示" aria-description="进度更新后会再显示"
+            @click="change('remove', { key: film.key, progress: film.progress_percent || 0 })">隐藏续播记录</button>
+          <button v-else class="link" :disabled="busy || refreshing || !!settings?.favorites_error || !!prefError"
             @click="toggle(film)">取消收藏</button>
         </template>
       </FilmCollection>
       <Notice
-        :loading-label="mode === 'saved' ? '正在加载收藏' : mode === 'continue' ? '正在加载继续观看' : '正在获取片单'"
-        v-if="!watchList && !activeList && !(mode === 'saved' && settings?.favorites_error)"
-        :busy="isFetching || (mode === 'saved' && refreshing) || (mode === 'continue' && (episodes.isFetching.value || readingWatch))"
-        :error="mode === 'saved' ? prefError : error"
-        :empty="mode === 'saved' ? '暂无收藏' : '暂无内容'"
-        @retry="
-          () => {
-            refetch()
-            retry()
-            if (wantsEpisodes) episodes.refetch()
-          }
-        "
+        v-if="listError || (watchList ? !queue.length && !queueError : !listItems.length)"
+        :class="{ compact: listItems.length || queue.length }"
+        :loading-label="watchList ? '正在读取待播' : savedList ? '正在加载收藏' : mode === 'continue' ? '正在加载继续观看' : '正在获取片单'"
+        :busy="listBusy" :error="listError" :empty="listEmpty" @retry="retryList"
       />
     </template>
     <template v-else>
@@ -329,7 +343,7 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           <SlidersHorizontal aria-hidden="true" />
         </RouterLink>
       </div>
-      <div v-if="!fullLineup" class="db-tabs" aria-label="发现栏目">
+      <div v-if="!fullLineup" class="db-tabs r9-section-tabs" aria-label="发现栏目">
         <RouterLink
           v-for="(label, k) of tabs"
           :key="k"
@@ -344,12 +358,6 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
         @details="detailFor($event, 'browse')"
       />
       <template v-else>
-        <p v-if="prefError" class="error" role="alert">
-          未能读取首页设置 <button class="link" @click="retry()">重试</button>
-        </p>
-        <p v-if="settings?.favorites_error" class="error" role="alert">
-          {{ settings.favorites_error }} <button class="link" @click="retry()">重试</button>
-        </p>
         <p v-if="message" class="error" role="alert">{{ message }}</p>
         <DiscoverLineup
           v-if="main && current"
@@ -360,18 +368,10 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
           :full="fullLineup"
           :preview="preview"
           :saved="saved"
-          :busy="!settings || busy || refreshing || !!settings.favorites_error"
+          :busy="!settings || busy || refreshing || !!settings.favorites_error || !!prefError"
           @select="selectPick"
           @details="detailFor($event, main.id)"
           @save="toggle(current)"
-        />
-        <Notice
-          loading-label="正在加载推荐"
-          v-if="!current && (!shelves.length || error)"
-          :busy="isPending || isFetching"
-          :error="error"
-          :empty="fullLineup ? '暂无推荐影片' : '暂无可展示的推荐，请查看榜单或调整首页栏目。'"
-          @retry="refetch()"
         />
         <template v-for="row of shelves" :key="row.id">
           <section class="recents resume-shelf" v-if="row.id === 'continue'" :aria-label="row.title">
@@ -414,6 +414,15 @@ onUnmounted(() => document.removeEventListener('keydown', keys))
             /></RouterLink>
           </PosterShelf>
         </template>
+        <Notice
+          loading-label="正在加载推荐"
+          v-if="homeError || (!current && !shelves.length)"
+          :class="{ compact: current || shelves.length }"
+          :busy="isPending || isFetching || (!error && (refreshing || (!fullLineup && (readingWatch || episodes.isFetching.value))))"
+          :error="homeError"
+          empty="暂无推荐"
+          @retry="retryHome"
+        />
       </template>
     </template>
   </div>

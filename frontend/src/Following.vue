@@ -6,9 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowLeft,
   BookmarkCheck,
-  CalendarDays,
   ChevronRight,
-  CircleCheck,
   Pause,
   Plus,
   History,
@@ -71,6 +69,7 @@ async function refreshAgenda() {
   const { signal } = refreshController
   refreshing.value = true
   refreshNote.value = ''
+  notice.value = ''
   try {
     let status = await request<{ refreshing: boolean }>(path, signal, {})
     while (status.refreshing) {
@@ -80,7 +79,10 @@ async function refreshAgenda() {
     }
     await cache.invalidateQueries({ queryKey: ['movie-releases'] })
     const result = await reloadCalendar()
-    if (!result.error && result.data) refreshNote.value = calendarRefreshMessage(result.data, previous)
+    if (!result.error && result.data) {
+      refreshNote.value = calendarRefreshMessage(result.data, previous)
+      if (!refreshNote.value) notice.value = '日历已刷新'
+    }
   } catch (error) {
     if (!signal.aborted) refreshNote.value = (error as Error).message
   } finally {
@@ -102,6 +104,15 @@ const {
 })
 const board = computed<Board | undefined>(() => subscriptions.value || (calendar.value
   ? { items: [], history: [], today: calendar.value.today } : undefined))
+// Either source can provide usable events. Only declare the day empty when both have settled.
+const agendaWaiting = computed(() => !!(
+  (fetchingCalendar.value && (!calendar.value || calendarError.value)) ||
+  (isFetching.value && (!subscriptions.value || error.value))
+))
+function retryAgenda() {
+  if (calendarError.value) void reloadCalendar()
+  if (error.value) void refetch()
+}
 const tabs = ['日程', '缺集', '订阅']
 const calendarFilters = createCalendarPreferences(session.scope, canFollow && allowed('探索'))
 const { subKind } = calendarFilters
@@ -273,17 +284,23 @@ function focusPane() {
     else el.focus({ preventScroll: true })
   })
 }
-function enter() {
-  if (phone.value && !route.query.detail) router.push({ query: { detail: '1' } })
+let returnButton: HTMLElement | undefined
+async function enter(button?: HTMLElement) {
+  if (phone.value && !route.query.detail) {
+    returnButton = button
+    // The router must save the list offset before the detail pane scrolls to the top.
+    await router.push({ query: { ...route.query, detail: '1' } })
+    if (!route.query.detail) return
+  }
   focusPane()
 }
-function choose(r: Part, keyboard = false) {
+function choose(r: Part, keyboard = false, button?: HTMLElement) {
   if (busy.value) return
   reset()
   picked.value = r.work
   ep.value = origin.value = r.ep?.n
   if (tab.value === 3) pane.value = 'log'
-  if (!keyboard) enter()
+  if (!keyboard) void enter(button)
 }
 function open(name: string) {
   if (busy.value) return
@@ -375,8 +392,13 @@ watch(
 )
 watch(
   () => route.query.detail,
-  (value, old) => {
-    if (!value && old) reset()
+  async (value, old) => {
+    if (!value && old) {
+      reset()
+      await nextTick()
+      returnButton?.focus({ preventScroll: true })
+      returnButton = undefined
+    }
   },
 )
 function subscriptionSaved(operation: string) {
@@ -477,9 +499,7 @@ onUnmounted(() => {
       :backdrop="work?.backdrop"
       @back="back"
     />
-    <Notice loading-label="正在读取日程" v-if="!board" :busy="fetchingCalendar || isFetching"
-      :error="calendarError || error" @retry="reloadCalendar(); if (canFollow) refetch()" />
-    <div v-else v-show="!reviewing" class="follow-body" :class="{ focused }">
+    <div v-show="!reviewing" class="follow-body" :class="{ focused }">
       <div class="f-page">
         <div class="f-mast">
           <h1>日历</h1>
@@ -487,10 +507,10 @@ onUnmounted(() => {
           <button v-if="tab === 0 && calendar?.canRefresh" class="f-soft f-refresh"
             type="button" :disabled="refreshing" :aria-busy="refreshing" @click="refreshAgenda"
             :aria-label="refreshing ? '正在刷新排期' : '立即刷新'" title="立即刷新日历排期">
-            <LoadingStatus v-if="refreshing" label="正在刷新排期" />
+            <LoadingStatus v-if="refreshing" in-button label="正在刷新排期" />
             <template v-else><RefreshCw /><span>立即刷新</span></template>
           </button>
-          <button class="f-primary" v-if="canFollow && allowed('资源搜索')" :disabled="busy" @click="open('pick')">
+          <button class="f-primary" v-if="canFollow && allowed('资源搜索')" :disabled="busy || !board" @click="open('pick')">
             <Plus />添加订阅
           </button>
           <div v-if="canFollow" class="sections r9-section-tabs" role="group" aria-label="日历栏目">
@@ -509,11 +529,7 @@ onUnmounted(() => {
           {{ refreshNote }}
           <button class="ico" aria-label="关闭刷新提示" @click="refreshNote = ''"><X /></button>
         </div>
-        <div class="f-line alert ok" role="status" v-if="notice">
-          <CircleCheck />{{ notice
-          }}<button class="ico" aria-label="关闭提示" @click="notice = ''"><X /></button>
-        </div>
-        <button class="list-link" v-if="error" @click="refetch()"><RefreshCw />订阅刷新失败，重试</button>
+        <div class="sr-only" role="status">{{ notice }}</div>
         <div v-if="tab >= 2 && (!phone || !focused)" class="calendar-tools">
           <div class="calendar-types" v-if="tab === 2">
             <button v-for="k in (['all','MOV','TV'] as const)" :key="k" :aria-pressed="subKind === k"
@@ -523,13 +539,16 @@ onUnmounted(() => {
             <History />{{ tab === 3 ? '返回订阅' : '执行历史' }}
           </button>
         </div>
-        <FollowAgenda v-if="tab === 0 && !focused" :filters="calendarFilters"
+        <Notice v-if="!board" :loading-label="tab === 0 ? '正在读取日程' : '正在读取订阅'"
+          :busy="agendaWaiting" :error="calendarError || error" @retry="retryAgenda" />
+        <FollowAgenda v-else-if="tab === 0 && !focused" :filters="calendarFilters"
           :day="day" :today="today" :narrow="phone" :scheduled="events" :items="items"
-          :catalog="calendar" :loading="!calendar && fetchingCalendar" :failed="!!calendarError"
-          @retry="reloadCalendar()" @select="chooseDate" @details="emit('details',$event)" />
+          :catalog="calendar" :loading="agendaWaiting" :failed="!!calendarError" :subscription-failed="!!error"
+          @retry="retryAgenda" @select="chooseDate" @details="emit('details',$event)" />
         <div v-else class="cols">
           <section v-if="tab !== 0" class="agenda" aria-label="订阅列表">
-            <template v-for="group in groups" :key="group.name">
+            <LoadingStatus v-if="!subscriptions && isFetching" label="正在读取订阅" />
+            <template v-for="group in subscriptions ? groups : []" :key="group.name">
               <div class="f-line f-group" :class="{ start: tab !== 0 && group === groups[0] }">
                 <h3>{{ group.name }}</h3>
                 <span class="grow"></span><span class="sub">{{ group.sub }}</span>
@@ -540,7 +559,7 @@ onUnmounted(() => {
                 class="f-row"
                 :aria-pressed="selected(r)"
                 :disabled="busy"
-                @click="choose(r)"
+                @click="choose(r, false, $event.currentTarget as HTMLElement)"
               >
                 <Poster class="f-art" :src="r.work.image" />
                 <span class="grow"
@@ -559,12 +578,15 @@ onUnmounted(() => {
                 <span v-else-if="count(r.work)" class="later">{{ count(r.work) }}</span>
                 <BookmarkCheck v-else class="muted" />
               </button>
-              <p class="blank" v-if="!group.rows.length && group.empty">
+              <p class="blank" v-if="!error && !group.rows.length && group.empty && (tab !== 1 || !failed)">
                 <LoadingStatus v-if="loading && tab < 2" :label="tab === 0 ? '正在读取日程' : '正在核对缺集'" />
                 <template v-else>{{ group.empty }}</template>
               </p>
             </template>
-            <p class="blank" v-if="!groups.length">暂无订阅</p>
+            <Notice v-if="error" class="compact" error="订阅读取失败" :busy="isFetching" loading-label="正在读取订阅" @retry="refetch()" />
+            <p class="blank" v-else-if="subscriptions && !groups.length">
+              {{ subKind === 'MOV' ? '暂无电影订阅' : subKind === 'TV' ? '暂无剧集订阅' : '暂无订阅' }}
+            </p>
             <template v-if="tab < 2">
               <button class="list-link" v-if="failed" @click="seasonData.retry">
                 <RefreshCw />部分数据读取失败，重试
@@ -574,9 +596,10 @@ onUnmounted(() => {
               </p>
             </template>
           </section>
-          <section class="f-sheet" :style="tab === 0 ? { gridColumn: '1 / -1' } : undefined" aria-label="订阅详情" ref="sheet" tabindex="-1">
+          <section v-if="pane === 'pick' || work || warning" class="f-sheet"
+            :style="tab === 0 ? { gridColumn: '1 / -1' } : undefined" aria-label="订阅详情" ref="sheet" tabindex="-1">
             <p v-if="warning" class="note" role="alert">{{ warning }}</p>
-            <div v-if="pane === 'pick'" class="subpage rise">
+            <div v-if="pane === 'pick'" class="subpage">
               <div class="backbar">
                 <button class="ico" aria-label="返回" @click="home"><ArrowLeft /></button>
                 <h3>新增订阅</h3>
@@ -606,14 +629,6 @@ onUnmounted(() => {
               @review="review"
               @details="$emit('details', $event)"
             />
-            <div v-else-if="!loading || tab >= 2" class="f-line empty">
-              <CalendarDays />
-              <h3>{{ tab === 1 ? '没有待补集数' : tab === 3 ? '暂无执行记录' : '还没有订阅' }}</h3>
-              <button v-if="items.length" class="f-soft" @click="switchTab(2)">全部订阅</button>
-              <button v-else-if="allowed('资源搜索')" class="f-primary" @click="open('pick')">
-                <Plus />新增订阅
-              </button>
-            </div>
           </section>
         </div>
       </div>

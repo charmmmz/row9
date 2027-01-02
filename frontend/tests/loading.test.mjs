@@ -21,7 +21,7 @@ const server = await createServer({
       enforce: 'pre',
       load(id) {
         if (id.endsWith('/src/api.ts')) return `
-          export const session = { admin: true, charts: [
+          export const session = { admin: true, movieReleases: true, charts: [
             { id: 'week', title: '本周趋势', provider: 'TMDB', kinds: ['all', 'MOV', 'TV'] },
             { id: 'streaming', title: '流媒体热门', provider: 'TMDB', regional: true, kinds: ['MOV', 'TV'] },
             { id: 'top250', title: '电影 Top 250', provider: '豆瓣', kinds: ['MOV'] },
@@ -95,7 +95,30 @@ test('errors, retry and empty results replace the previous status', async () => 
   assert.doesNotMatch(retry, /连接失败|刷新|暂无推荐/)
   const empty = await render({ data: { items: [] } })
   assert.match(empty, /暂无推荐/)
-  assert.doesNotMatch(empty, /正在/)
+  assert.doesNotMatch(empty, /正在|授权|刷新/)
+})
+
+test('a normal empty state has no refresh action, an incomplete lookup can opt in', async () => {
+  const { default: Notice } = await server.ssrLoadModule('/src/Notice.vue')
+  const renderNotice = props => renderToString(createSSRApp(Notice, { empty: '暂无文件', ...props }))
+  assert.doesNotMatch(await renderNotice({}), /<button/)
+  assert.match(await renderNotice({ retryEmpty: true }), /刷新/)
+  const failed = await renderNotice({ error: '读取失败' })
+  assert.match(failed, /读取失败.*刷新/s)
+  assert.doesNotMatch(failed, /暂无文件/)
+  const busy = await renderNotice({ error: '读取失败', busy: true, loadingLabel: '正在读取文件' })
+  assert.equal(busy.match(/role="status"/g)?.length, 1)
+  assert.doesNotMatch(busy, /暂无文件|读取失败|刷新/)
+})
+
+test('a loading button keeps its text without a second status role', async () => {
+  const { default: Loading } = await server.ssrLoadModule('/src/LoadingStatus.vue')
+  for (const options of [{ inButton: true }, { iconOnly: true }]) {
+    const html = await renderToString(createSSRApp(Loading, { label: '正在重试', ...options }))
+    assert.match(html, /正在重试…/)
+    assert.doesNotMatch(html, /role="status"/)
+    assert.equal(html.includes('sr-only'), !!options.iconOnly)
+  }
 })
 
 test('refresh leaves the list and its real title visible', async () => {
@@ -122,26 +145,69 @@ test('calendar keeps saved days during refresh and separates first load, errors 
   const first = await renderAgenda({ loading: true })
   assert.match(first, /正在读取日程/)
   assert.doesNotMatch(first, /暂无符合|读取日程失败/)
+  const catalog = { searches: [], events: [] }
+  const partial = await renderAgenda({ catalog, loading: true })
+  assert.equal(partial.match(/正在读取日程/g)?.length, 1)
+  assert.doesNotMatch(partial, /暂无符合条件|暂无日程<|接下来|重置筛选/)
+  const missing = await renderAgenda({ catalog, subscriptionFailed: true })
+  assert.match(missing, /订阅读取失败.*刷新/s)
+  assert.doesNotMatch(missing, /暂无符合条件|暂无日程<|接下来|正在读取日程/)
   const saved = await renderAgenda({ catalog: {
     updated: today + 'T03:00', stale: true, searches: [],
     events: [{ type: 'MOV', title: 'Cinema', tmdbid: '1', n: 0, season: 0, date: today, name: '影院上映', region: 'US' }],
   }, failed: true })
   assert.match(saved, /使用上次保存的排期/)
+  assert.equal(saved.match(/\bcal-(?:info|sync)\b/g)?.length, 1)
   assert.match(saved, /日程刷新失败，重试/)
   assert.match(saved, /Cinema/)
   assert.doesNotMatch(saved, /同步到日历/)
-  const syncing = await renderAgenda({ catalog: {
+  const syncing = await renderAgenda({ narrow: true, catalog: {
     calendarSync: true, searches: [],
     events: [{ type: 'TV', title: 'Season', tmdbid: '2', season: 1, n: 4, date: '2026-12-26' }],
   } })
   assert.match(syncing, /同步到日历/)
   assert.match(syncing, /更多提醒选项 · Season/)
+  assert.match(syncing, /<select[^>]*aria-label="电影发行类型".*数字发行/s)
+  assert.equal(syncing.match(/aria-label="只看已订阅"/g)?.length, 1)
+  assert.match(syncing, /aria-label="查看排期更新"/)
+  assert.doesNotMatch(syncing, /筛选日程/)
   assert.doesNotMatch(saved, /正在读取日程|暂无符合/)
   filters.setKind('TV')
   const empty = await renderAgenda({ narrow: true })
   assert.match(empty, /暂无符合条件的日程.*重置筛选/s)
   assert.match(empty, /展开月历/)
+  assert.match(empty, /只看已订阅/)
+  assert.doesNotMatch(empty, /电影发行类型/)
   assert.doesNotMatch(empty, /正在读取日程|读取日程失败/)
+})
+
+test('release dates share one loading state and one retry while available titles stay visible', async () => {
+  const { default: Search } = await server.ssrLoadModule('/src/CalendarMovieSearch.vue')
+  const items = ['1', '2', '3'].map(id => ({ key: 'MOV:' + id, tmdbid: id, title: '影片' + id }))
+  async function results(loading) {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false, refetchOnMount: false } } })
+    client.setQueryData(['calendar-movies', '影片'], { pages: [{ items, more: false }], pageParams: [1] })
+    client.setQueryData(['movie-releases', '1'], { dates: { US: { 数字发行: '2027-01-03' } }, today: '2027-01-02' })
+    for (const id of ['2', '3']) {
+      client.getQueryCache().build(client, { queryKey: ['movie-releases', id] }).setState({
+        error: loading ? null : new Error('暂时不可用'),
+        status: loading ? 'pending' : 'error',
+        fetchStatus: loading ? 'fetching' : 'idle',
+      })
+    }
+    try {
+      return await renderToString(createSSRApp(Search, { modelValue: '影片' }).use(VueQueryPlugin, { queryClient: client }))
+    } finally {
+      client.clear()
+    }
+  }
+  const waiting = await results(true)
+  assert.equal(waiting.match(/正在查询发行日/g)?.length, 1, waiting)
+  assert.match(waiting, /影片1.*数字发行 1月3日.*影片2.*影片3/s)
+  const partial = await results(false)
+  assert.equal(partial.match(/重试/g)?.length, 1, partial)
+  assert.match(partial, /影片1.*数字发行 1月3日.*影片2.*影片3/s)
+  assert.doesNotMatch(partial, /正在|未找到电影|日期待定/)
 })
 
 test('film search switches from one submit button to a link for the submitted task', async () => {

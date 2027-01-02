@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Check, ChevronDown } from '@lucide/vue'
 import { request } from './api'
 import MovieReleaseHint from './MovieReleaseHint.vue'
+import { movieReleaseQuery } from './filmDetail'
 import FollowConditions from './FollowConditions.vue'
 import InlineReveal from './InlineReveal.vue'
 import LegacySubscription from './LegacySubscription.vue'
@@ -45,6 +46,9 @@ async function reload() {
   else failure.value = result.error?.message || '无法读取订阅设置'
 }
 const entry = computed(() => draft.value?.entry)
+const release = useQuery(() => movieReleaseQuery(
+  draft.value && !draft.value.tv && !entry.value && !cancelling.value ? props.mid : '',
+))
 const readOnly = computed(() => entry.value?.busy || entry.value?.rules === null)
 const rows = computed(() => draft.value?.rows.filter(row => !entry.value || row.number === entry.value.number) || [])
 const payload = computed(() => draft.value && subscriptionPayload(draft.value, cancelling.value))
@@ -77,7 +81,11 @@ async function submit() {
       <template v-else-if="data && draft">
         <p v-if="cancelling" class="question">{{ draft.tv ? '取消第 ' + season + ' 季的订阅？' : '取消这部电影的订阅？' }}</p>
         <template v-else>
-          <MovieReleaseHint v-if="!draft.tv && !entry" :mid="mid" />
+          <template v-if="!draft.tv && !entry">
+            <MovieReleaseHint v-if="release.data.value" :data="release.data.value" />
+            <LoadingStatus v-else-if="release.isLoading.value" label="正在查询发行日" />
+            <button v-else-if="release.error.value" class="f-soft" @click="release.refetch()">发行日查询失败，重试</button>
+          </template>
           <button v-if="draft.tv && draft.rows.length > 1 && data.entries.some(e => e.number === season)"
             class="hot" :disabled="saving" @click="reset(!!entry)">
             {{ entry ? '订阅其他季' : '返回第 ' + season + ' 季订阅' }}
@@ -120,7 +128,7 @@ async function submit() {
             <FollowConditions :key="entry?.id || 'add'" v-model="draft.rules" :data="data.options" detailed
               :four-k-atmos="entry?.fourKAtmos ?? data.options.fourKAtmos" :busy="saving">
               <label v-if="!draft.tv && (data.movieOwned || entry?.upgrade)" class="switch rule-field">
-                <span>洗版<small>继续寻找画质更好的版本</small></span>
+                <span>寻找更高画质版本</span>
                 <input type="checkbox" role="switch" v-model="draft.movieUpgrade" :disabled="saving" />
               </label>
               <template #advanced>
@@ -135,7 +143,7 @@ async function submit() {
         <p v-else-if="failure" role="alert" class="danger">{{ failure }}</p>
         <button v-if="conflict && !isFetching" class="f-soft" @click="reload">重新读取订阅设置</button>
         <template v-if="!entry?.busy">
-          <p class="footnote rule-notice">订阅对所有用户生效，{{ entry ? '已有文件和下载任务不受影响。' : '匹配后按下载规则处理。' }}</p>
+          <p class="footnote rule-notice">对所有账号生效，{{ cancelling ? '保留已有文件和下载任务。' : '匹配后按规则自动下载。' }}</p>
           <div class="tail">
             <button v-if="entry" class="f-soft" :disabled="saving || conflict" @click="cancelling = !cancelling; failure = ''">
               {{ cancelling ? '保留订阅' : '取消订阅' }}

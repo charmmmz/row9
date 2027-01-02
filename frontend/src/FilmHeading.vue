@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { subtitle, title, type Film } from './api'
 
 const props = defineProps<{
@@ -7,13 +8,32 @@ const props = defineProps<{
   compact?: boolean
 }>()
 const cached = !!props.logo
+const failed = ref('')
+const showLogo = computed(() => props.logo !== null && failed.value !== props.logo?.src)
+const name = computed(() => title(props.film) || '')
+const heading = ref<HTMLElement>()
+const emit = defineEmits<{ clipped: [value: boolean] }>()
+function measure() {
+  const node = heading.value
+  if (!props.compact && node) emit('clipped', node.scrollHeight > node.clientHeight + 1)
+}
+let observer: ResizeObserver | undefined
+onMounted(() => {
+  if (props.compact || !heading.value) return
+  observer = new ResizeObserver(measure)
+  observer.observe(heading.value)
+})
+watch([name, showLogo], measure, { flush: 'post' })
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <component :is="compact ? 'span' : 'div'" class="film-heading" :class="{ 'has-logo': logo !== null }">
-    <em v-if="subtitle(film)" :aria-hidden="logo !== null">{{ subtitle(film) }}</em>
-    <component :is="compact ? 'strong' : 'h2'">{{ title(film) }}</component>
-    <img v-if="logo" class="fd-logo" :class="{ arriving: !cached }" :src="logo.src" alt="" />
+  <component :is="compact ? 'span' : 'div'" class="film-heading" :title="name"
+    :class="{ 'has-logo': showLogo, 'long-name': name.length > 12 }">
+    <em v-if="subtitle(film)" :aria-hidden="showLogo">{{ subtitle(film) }}</em>
+    <component :is="compact ? 'strong' : 'h2'" ref="heading">{{ name }}</component>
+    <img v-if="logo && showLogo" :key="logo.src" class="fd-logo" :class="{ arriving: !cached }"
+      :src="logo.src" alt="" @error="failed = ($event.target as HTMLImageElement).src" />
   </component>
 </template>
 

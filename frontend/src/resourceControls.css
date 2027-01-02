@@ -1,10 +1,13 @@
 .rc {
-  font-size: 14px;
+  font-size: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 .rc button:disabled {
   opacity: 0.52;
   cursor: default;
+}
+.rc .accent[role='alert'] {
+  color: var(--danger);
 }
 .rc-radio {
   display: inline-grid;
@@ -16,8 +19,8 @@
   border-radius: 50%;
 }
 [aria-pressed='true'] > .rc-radio {
-  border-color: var(--red);
-  background: var(--red);
+  border-color: var(--ink);
+  background: var(--ink);
   color: var(--paper);
 }
 .rc-radio svg.lucide {
@@ -36,18 +39,24 @@
 .rc-toolbar {
   padding: 5px 0 11px;
 }
+.rc-toolbar, .rc-toolbar > div {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
 .rc-toolbar button,
 .rc-actions > button {
-  min-height: 42px;
+  min-height: 44px;
 }
 .rc-toolbar button:hover,
 .rc-actions > button:not(.rc-main):hover {
   color: var(--signal);
 }
 .rc-switch i {
+  flex: none;
   display: inline-flex;
   border-radius: 50px;
-  background: var(--soft);
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--soft);
   padding: 3px;
   width: 32px;
   transition: background 0.2s;
@@ -57,14 +66,20 @@
   width: 13px;
   height: 13px;
   border-radius: 100%;
-  background: var(--panel);
+  background: var(--quiet);
   transition: transform 0.2s;
 }
 .rc-switch[aria-checked='true'] i {
-  background: var(--signal);
+  background: var(--ink);
+  box-shadow: none;
 }
 .rc-switch[aria-checked='true'] i:before {
+  background: var(--paper);
   transform: translateX(13px);
+}
+@media (forced-colors: active) {
+  .rc-switch i { outline: 1px solid ButtonText; }
+  .rc-switch i:before { outline: 2px solid ButtonText; outline-offset: -2px; }
 }
 .rc-actions {
   position: sticky;
@@ -85,7 +100,11 @@
   flex: none;
 }
 .rc-main:not(:disabled):hover {
-  background: var(--signal);
+  background: color-mix(in srgb, var(--ink) 90%, var(--paper));
+}
+.rc select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .rc :is(article, table) :is(button, a) {
   scroll-margin-block: 110px;
@@ -101,7 +120,7 @@
   .rc-toolbar > div,
   .rc-actions {
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--text-secondary);
   }
   .rc-actions {
     bottom: calc(78px + env(safe-area-inset-bottom));
@@ -119,12 +138,16 @@
   .rc-main {
     padding-inline: 15px;
   }
+  .rc-actions > .rc-main {
+    max-width: 65%;
+    overflow-wrap: anywhere;
+  }
 }
 @media (max-width: 425px) {
   .rc-toolbar,
   .rc-toolbar > div,
   .rc-actions {
-    gap: 6px;
+    gap: 0 6px;
   }
   .rc-toolbar button,
   .rc-actions > :is(button, a) {

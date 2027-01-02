@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { Bell, Search } from '@lucide/vue'
+import { computed } from 'vue'
+import { resourceLabels } from './filmCommands'
 import { allowed, type Film } from './api'
 import FilmFavorite from './FilmFavorite.vue'
 import FilmSearchAction from './FilmSearchAction.vue'
 import WatchLaterButton from './WatchLaterButton.vue'
 import { showWatchLater } from './watchLater'
 
-defineProps<{
+const props = defineProps<{
   film: Film
   canSearch: boolean
   canFollow: boolean
@@ -14,11 +16,16 @@ defineProps<{
   busy: boolean
   searchId?: string
   episode?: boolean
+  seasonSearch?: boolean
   season?: number
   number?: number
   subscriptionError?: boolean
 }>()
 defineEmits<{ find: []; subscribe: [] }>()
+const labels = computed(() => resourceLabels(props.seasonSearch ? props.season : undefined,
+  props.episode ? props.number : undefined))
+const subscriptionLabel = computed(() => props.subscribed ? '管理订阅' : props.subscriptionError
+  ? '核对订阅状态' : props.film.type === 'TV' ? '订阅本季' : '添加订阅')
 </script>
 
 <template>
@@ -28,28 +35,20 @@ defineEmits<{ find: []; subscribe: [] }>()
       v-if="canSearch"
       class="film-find"
       :search-id="searchId"
-      :result-label="episode ? '本集结果' : film.type === 'TV' ? '本季结果' : undefined"
+      :result-label="labels.result"
       :busy="busy"
-      :hint="episode ? '查找本集' : film.type === 'TV' ? '查找本季' : '查找资源'"
+      :hint="labels.action"
       @find="$emit('find')"
     >
-      <Search aria-hidden="true" />{{ busy ? '提交中…' : episode ? '查找本集' : '查找资源' }}
+      <Search aria-hidden="true" />{{ busy ? '提交中…' : labels.action }}
     </FilmSearchAction>
     <button
       v-if="canFollow"
       type="button"
       class="film-bell"
       :class="{ subscribed }"
-      :title="
-        subscribed
-          ? '管理订阅'
-          : subscriptionError
-            ? '核对订阅状态'
-            : film.type === 'TV'
-              ? '订阅本季'
-              : '添加订阅'
-      "
-      :aria-label="subscribed ? '管理订阅' : subscriptionError ? '核对订阅状态' : '添加订阅'"
+      :title="subscriptionLabel"
+      :aria-label="subscriptionLabel"
       :aria-pressed="subscriptionError && !subscribed ? undefined : subscribed"
       @click="$emit('subscribe')"
     >
@@ -71,7 +70,6 @@ defineEmits<{ find: []; subscribe: [] }>()
   --action-ink: var(--ink);
   --action-tint: var(--wash);
   --action-active: var(--signal);
-  --action-line: var(--line);
   display: flex;
   position: relative;
   align-items: center;
@@ -95,19 +93,12 @@ defineEmits<{ find: []; subscribe: [] }>()
   letter-spacing: 0.015em;
   line-height: 1.35;
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
   border-radius: 11px;
   min-height: 68px;
-  min-width: 0;
-}
-.film-actions > button:not(:first-of-type):before {
-  content: '';
-  position: absolute;
-  height: 46%;
-  width: 1px;
-  background: var(--action-line);
-  left: -3px;
-  top: 27%;
+  min-width: 44px;
 }
 .film-actions > :is(button, a) svg.lucide {
   width: 23px;
@@ -117,7 +108,7 @@ defineEmits<{ find: []; subscribe: [] }>()
 .film-actions .fd-favorite span {
   display: inline-flex;
 }
-.film-actions > button[aria-pressed='true'] {
+.film-actions > button[aria-pressed='true'] svg {
   color: var(--action-active);
 }
 .film-actions .film-bell.subscribed svg {

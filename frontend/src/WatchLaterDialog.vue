@@ -2,7 +2,7 @@
 import LoadingStatus from './LoadingStatus.vue'
 import { computed, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
-import { ArrowRight, ListVideo, MonitorPlay, Trash2 } from '@lucide/vue'
+import { ArrowRight, CircleMinus, ListVideo, MonitorPlay, Plus, RefreshCw } from '@lucide/vue'
 import { request, session, title, type Film } from './api'
 import ResourceModal from './ResourceModal.vue'
 import ProviderMark from './ProviderMark.vue'
@@ -21,7 +21,6 @@ import {
 } from './watchLaterModel'
 
 const props = defineProps<{
-  inline?: boolean
   start: WatchPanel
   revision: string
   film?: Film
@@ -30,34 +29,31 @@ const props = defineProps<{
   number?: number
 }>()
 const emit = defineEmits<{ close: [] }>()
-const { state, busy, error, readError, refresh, submit } = useWatchLater()
+const { state, busy, error, readError, refresh, submit, loading } = useWatchLater()
 const current = computed(() => (state.value?.revision === props.revision ? state.value : undefined))
 const view = ref(props.start)
 const headings = {
-  preference: '待播方式',
-  once: '这次加到哪里？',
+  once: '本次待播方式',
   manage: '管理待播',
-  episode: '选择待播单集',
+  episode: '选择单集',
   move: '转入跨端待播？',
 }
-const mode = ref<WatchMode>(props.start === 'episode' ? 'plugin' : current.value?.mode || 'local')
-const playing = computed(
-  () => view.value !== 'preference' && props.film?.type !== 'TV' && !!props.film?.progress_percent,
-)
+const playing = computed(() => props.film?.type !== 'TV' && !!props.film?.progress_percent)
 const allowPlugin = computed(() => !!current.value?.available && !playing.value)
 const choices = [
-  { key: 'plugin', icon: MonitorPlay, note: ['在兼容客户端的', '「继续观看」里查看。'] },
-  { key: 'local', icon: ListVideo, note: ['仅自己可见，', '不同步到 Jellyfin。'] },
+  { key: 'plugin', icon: MonitorPlay, scope: '单集' },
+  { key: 'local', icon: ListVideo, scope: '整剧' },
 ] as const
 const entries = computed(() =>
   current.value && props.film ? queuedFor(current.value.items, props.film) : [],
 )
-const shown = computed(() =>
-  entries.value.filter(
-    (e) => !props.entry || (e.entry_id === props.entry.entry_id && e.mode === props.entry.mode),
-  ),
-)
-const move = ref<WatchEntry>()
+const move = ref<WatchEntry | undefined>(props.start === 'move' ? props.entry : undefined)
+const moveAvailable = computed(() => {
+  const source = move.value
+  return source?.mode === 'local' && entries.value.some(e =>
+    e.mode === source.mode && e.entry_id === source.entry_id && e.item_id === source.item_id,
+  )
+})
 const series = computed(() => props.film?.type === 'TV')
 const episodeMode = computed(
   () =>
@@ -66,8 +62,7 @@ const episodeMode = computed(
       allowPlugin.value &&
       series.value &&
       props.film?.item_id &&
-      mode.value === 'plugin' &&
-      ['once', 'move', 'episode'].includes(view.value)
+      ((view.value === 'move' && moveAvailable.value) || view.value === 'episode')
     ),
 )
 const episodeList = useQuery({
@@ -94,6 +89,11 @@ const seasons = computed(() => [...new Set(episodes.value.map((e) => e.season))]
 const season = ref(props.season)
 const selected = ref('')
 const seasonItems = computed(() => episodes.value.filter((e) => e.season === season.value))
+const episodeRows = ref<HTMLElement>()
+watch(episodeRows, rows => {
+  const active = rows?.querySelector<HTMLElement>('[aria-current="true"]')
+  if (rows && active) rows.scrollTop = active.offsetTop - (rows.clientHeight - active.offsetHeight) / 2
+}, { flush: 'post' })
 function blocked(e: EpisodeChoice) {
   if (e.played) return '已看完'
   if (e.in_progress) return '已在续播'
@@ -111,38 +111,35 @@ watch(
   { immediate: true },
 )
 const episode = computed(() => seasonItems.value.find((e) => e.item_id === selected.value && !blocked(e)))
-const duplicate = computed(
-  () =>
-    view.value === 'once' &&
-    entries.value.some((e) => e.mode === mode.value && !(series.value && mode.value === 'plugin')),
-)
-const ready = computed(
-  () =>
-    !!current.value?.enabled &&
-    !busy.value &&
-    (mode.value === 'local' || allowPlugin.value) &&
-    !duplicate.value &&
-    (!episodeMode.value || (!episodeList.isFetching.value && !episodeList.error.value && !!episode.value)),
-)
-const labels = { once: '仅这一次', preference: '保存偏好', episode: '加入待播', move: '确认转入', manage: '' }
+function queued(mode: WatchMode) {
+  return !(series.value && mode === 'plugin') && entries.value.some(e => e.mode === mode)
+}
+function canChoose(mode: WatchMode) {
+  return !!current.value?.enabled && !busy.value && (view.value !== 'once' || !queued(mode)) &&
+    (mode === 'local' || allowPlugin.value)
+}
+const canPick = computed(() => episodeMode.value && !episodeList.isFetching.value && !episodeList.error.value)
+const readyToMove = computed(() => moveAvailable.value && canChoose('plugin') &&
+  (!series.value || (canPick.value && !!episode.value)))
 function changeView(next: WatchPanel, transfer?: WatchEntry) {
   if (!current.value || busy.value) return
   view.value = next
   move.value = transfer
-  mode.value = ['episode', 'move'].includes(next) ? 'plugin' : current.value.mode
   error.value = ''
 }
 async function remove(entry: WatchEntry) {
   if (await submit(removeRequest(entry), props.revision)) emit('close')
 }
-async function apply() {
-  if (!ready.value) return
-  if (view.value === 'preference') {
-    if (await submit({ action: 'preference', mode: mode.value }, props.revision)) emit('close')
+async function apply(mode: WatchMode, picked?: EpisodeChoice) {
+  if (!props.film || !canChoose(mode)) return
+  if (view.value === 'once' && mode === 'plugin' && series.value) {
+    changeView('episode')
     return
   }
-  if (!props.film) return
-  const body = addRequest(props.film, mode.value, episode.value, move.value)
+  if (view.value === 'move' && !readyToMove.value) return
+  if (view.value === 'episode' &&
+    (!canPick.value || !picked || !seasonItems.value.includes(picked) || blocked(picked))) return
+  const body = addRequest(props.film, mode, picked ?? episode.value, move.value)
   if (!body) {
     error.value = '请从片库选择具体版本或单集。'
     return
@@ -166,32 +163,33 @@ function acceptClick(e: MouseEvent) {
 </script>
 
 <template>
-  <Teleport to="body" :disabled="inline">
-    <component
-      :is="inline ? 'div' : ResourceModal"
-      :class="{ 'watch-dialog': !inline }"
-      :title="inline ? undefined : headings[view]"
+  <Teleport to="body">
+    <ResourceModal
+      class="watch-dialog"
+      :title="headings[view]"
       @close="close"
       @pointerdown.capture="press"
       @click.capture="acceptClick"
     >
       <div class="watch-body">
         <p v-if="readError" role="alert">
-          {{ readError.message }} <button class="link" @click="refresh">重试</button>
+          {{ readError.message }} <button class="link" :disabled="loading" @click="refresh"><RefreshCw />刷新待播</button>
         </p>
         <p v-else-if="!current" role="alert">观看账号已变更，请关闭后重新打开。</p>
         <p v-else-if="!current.enabled">
-          {{ current.reason || '请先在个人中心的「观看与推荐」中启用 Jellyfin 观看账号。' }}
+          {{ current.reason || '请先启用 Jellyfin 观看账号。' }}
+          <RouterLink class="link" :to="session.accountLinks ? '/settings?section=connections' : '/settings?section=viewing'"
+            @click="close">观看账号 <ArrowRight /></RouterLink>
         </p>
         <template v-else>
-          <div v-if="!inline" class="account">
+          <div class="account">
             <span class="viewer"><ProviderMark name="jellyfin" />Jellyfin · {{ current.name }}</span>
-            <span class="context">{{ film && view !== 'preference' ? title(film) : '仅当前账号生效' }}</span>
+            <span v-if="film" class="context">{{ title(film) }}</span>
           </div>
           <template v-if="view === 'manage'">
             <p class="watch-note">移出待播会保留文件和播放进度。</p>
-            <p v-if="!shown.length">这条记录已不在待播中。</p>
-            <div v-for="e in shown" :key="e.mode + e.entry_id" class="record">
+            <p v-if="!entries.length">这条记录已不在待播中。</p>
+            <div v-for="e in entries" :key="e.mode + e.entry_id" class="record">
               <b
                 >{{ modes[e.mode] }}
                 <span v-if="e.series_id && e.season != null && e.episode != null">{{
@@ -203,7 +201,7 @@ function acceptClick(e: MouseEvent) {
                 :disabled="busy || (e.mode === 'plugin' && !current.available)"
                 @click="remove(e)"
               >
-                <Trash2 />移出待播
+                <CircleMinus />移出待播
               </button>
               <button
                 v-if="e.mode === 'local' && allowPlugin"
@@ -215,7 +213,7 @@ function acceptClick(e: MouseEvent) {
               </button>
             </div>
             <button
-              v-if="series && allowPlugin && !entry"
+              v-if="series && allowPlugin"
               class="link"
               :disabled="busy"
               @click="changeView('episode')"
@@ -224,44 +222,31 @@ function acceptClick(e: MouseEvent) {
             </button>
           </template>
           <template v-else-if="view === 'move'">
-            <p>
+            <p v-if="!moveAvailable" role="alert">这条记录已不在待播中。</p>
+            <p v-else>
               在支持的 Jellyfin 客户端中显示。转入成功后，将从「仅在 Row 9」移出{{
                 series ? '整部剧集' : '这部电影'
               }}。
             </p>
           </template>
-          <fieldset v-else-if="view === 'once' || view === 'preference'" :disabled="busy">
-            <legend>
-              {{
-                view === 'preference' ? '单击「待播」时，直接加入所选位置。' : '本次选择不会更改默认设置。'
-              }}
-            </legend>
-            <label
+          <div v-else-if="view === 'once'" class="destinations">
+            <button
               v-for="choice in choices"
               :key="choice.key"
-              :class="{ chosen: mode === choice.key, unavailable: choice.key === 'plugin' && !allowPlugin }"
+              type="button"
+              :disabled="!canChoose(choice.key)"
+              @click="apply(choice.key)"
             >
               <component :is="choice.icon" />
-              <span
-                ><b>{{ modes[choice.key] }}</b
-                ><small
-                  ><span v-for="part in choice.note" :key="part">{{ part }}</span></small
-                ></span
-              >
-              <input
-                type="radio"
-                name="watch-mode"
-                v-model="mode"
-                :aria-label="modes[choice.key]"
-                :value="choice.key"
-                :disabled="choice.key === 'plugin' && !allowPlugin"
-              />
-            </label>
-          </fieldset>
+              {{ modes[choice.key] }}{{ series ? ' · ' + choice.scope : '' }}
+              <small v-if="queued(choice.key)">已加入</small>
+              <ArrowRight v-else-if="series && choice.key === 'plugin'" />
+            </button>
+          </div>
           <p class="watch-note" v-if="playing">已在续播，播放进度会保留。</p>
           <p class="watch-note" v-else-if="!allowPlugin">
             {{ current.reason || '跨端待播暂不可用，请检查 Jellyfin 插件连接。' }}
-            <button class="link" :disabled="busy" @click="refresh">重试</button>
+            <button class="link" :disabled="busy || loading" @click="refresh"><RefreshCw />刷新待播</button>
           </p>
           <template v-if="episodeMode">
             <p v-if="episodeList.error.value" role="alert">
@@ -270,42 +255,41 @@ function acceptClick(e: MouseEvent) {
             </p>
             <p v-else-if="episodeList.isFetching.value"><LoadingStatus label="正在读取可播放单集" /></p>
             <p v-else-if="!episodes.length" class="watch-note">暂时没有可加入的单集。</p>
-            <div v-else class="pick">
-              <select v-model="season" aria-label="待播季" @change="selected = ''" :disabled="busy">
+            <div v-else class="pick" :class="{ moving: view === 'move' }">
+              <span v-if="seasons.length === 1">{{ seasons[0] ? '第 ' + seasons[0] + ' 季' : '特别篇' }}</span>
+              <select v-else v-model="season" aria-label="待播季" @change="selected = ''" :disabled="busy">
                 <option v-for="s in seasons" :key="s" :value="s">
                   {{ s ? '第 ' + s + ' 季' : '特别篇' }}
                 </option>
               </select>
-              <select v-model="selected" aria-label="待播单集" :disabled="busy">
+              <select v-if="view === 'move'" v-model="selected" aria-label="待播单集" :disabled="busy">
                 <option value="">选择单集</option>
                 <option v-for="e in seasonItems" :key="e.item_id" :value="e.item_id" :disabled="!!blocked(e)">
                   {{ ['第 ' + e.episode + ' 集', e.title, blocked(e)].filter(Boolean).join(' · ') }}
                 </option>
               </select>
+              <div v-else ref="episodeRows" :key="season" class="episodes" role="group" aria-label="待播单集">
+                <button v-for="e in seasonItems" :key="e.item_id" type="button"
+                  :disabled="busy || !!blocked(e)" :aria-current="e.item_id === selected || undefined"
+                  @click="apply('plugin', e)">
+                  <span>第 {{ e.episode }} 集</span>
+                  <span>{{ e.title }}</span>
+                  <small v-if="blocked(e)">{{ blocked(e) }}</small>
+                  <Plus v-else aria-hidden="true" />
+                </button>
+              </div>
             </div>
           </template>
-          <p v-if="duplicate" class="watch-note">已加入「{{ modes[mode] }}」。</p>
-          <p v-else-if="view !== 'manage' && !playing" class="watch-note">
-            {{
-              view === 'once' && series && mode === 'local' ? '整部剧集会加入待播。' : ''
-            }}加入待播不会改变播放进度。
-          </p>
-          <div v-if="view === 'once' || view === 'manage'" class="defaults">
-            默认 · {{ modes[current.mode] }}
-            <button class="link" :disabled="busy" @click="changeView('preference')">
-              更改默认 <ArrowRight />
-            </button>
-          </div>
           <p v-if="error" role="alert">{{ error }}</p>
-          <footer v-if="view !== 'manage'">
+          <footer v-if="view === 'move' && moveAvailable">
             <button class="alternate" :disabled="busy" @click="close">取消</button>
-            <button class="primary" :disabled="!ready" @click="apply">
-              {{ busy ? '提交中…' : labels[view] }}
+            <button class="primary" :disabled="!readyToMove" @click="apply('plugin')">
+              {{ busy ? '提交中…' : '确认转入' }}
             </button>
           </footer>
         </template>
       </div>
-    </component>
+    </ResourceModal>
   </Teleport>
 </template>
 
@@ -321,7 +305,6 @@ function acceptClick(e: MouseEvent) {
   overflow-wrap: anywhere;
 }
 .watch-body .account,
-.defaults,
 .record,
 footer {
   display: flex;
@@ -330,14 +313,13 @@ footer {
   flex-wrap: wrap;
 }
 .account,
-.defaults,
-.watch-note,
-.watch-body small {
+.watch-note {
   color: var(--quiet);
   font-size: 13px;
 }
 .viewer {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 7px;
 }
@@ -346,7 +328,6 @@ footer {
   max-width: 60%;
   text-align: right;
 }
-.defaults,
 .record {
   border-top: 1px solid var(--line);
   padding-top: 10px;
@@ -358,7 +339,7 @@ footer {
 .watch-body .link,
 .transfer-one {
   font-size: 13px;
-  min-height: 36px;
+  min-height: 44px;
   color: var(--signal);
 }
 .watch-body .link svg,
@@ -374,65 +355,55 @@ footer {
   color: var(--ink);
   border-radius: 9px;
 }
-fieldset {
+.destinations {
   display: grid;
-  gap: 10px;
-  min-width: 0;
-  border: 0;
-  padding: 0;
-  margin: 0;
 }
-legend {
-  padding: 0;
-  margin-bottom: 12px;
-}
-label {
-  display: flex;
-  gap: 13px;
-  align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 14px;
-  cursor: pointer;
-}
-label > span {
-  flex: 1;
-}
-label svg {
-  width: 23px;
-  height: 23px;
-}
-label b {
+.destinations button {
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
   font-size: 15px;
 }
-label small span {
-  display: inline-block;
+.destinations button:enabled:hover {
+  background: var(--wash);
 }
-label small {
-  display: block;
-  margin-top: 3px;
-}
-label.chosen:not(.unavailable) {
-  border-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 6%, var(--panel));
-}
-label.chosen:not(.unavailable) svg {
-  color: var(--signal);
-}
-label.unavailable {
+.destinations button:disabled {
   color: var(--quiet);
-  cursor: not-allowed;
 }
-input {
-  accent-color: var(--signal);
-  width: 18px;
-  height: 18px;
+.destinations button > :last-child:not(:first-child) {
+  margin-left: auto;
 }
 .pick {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   gap: 10px;
 }
+.pick.moving {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.episodes {
+  position: relative;
+  max-height: 48dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.episodes button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  text-align: left;
+  gap: 12px;
+  min-height: 44px;
+  border-top: 1px solid var(--line);
+  outline-offset: -3px;
+}
+.episodes button:enabled:is(:hover, [aria-current]) { color: var(--signal) }
+.episodes button:disabled, .episodes svg { color: var(--quiet) }
+.episodes svg { width: 17px; height: 17px }
 select {
   color: var(--ink);
   background: var(--wash);
@@ -450,21 +421,13 @@ footer {
   justify-content: flex-end;
 }
 @media (max-width: 420px) {
+  .pick.moving { grid-template-columns: minmax(0, 1fr) }
   .context {
     max-width: 100%;
     text-align: left;
   }
   .account {
     gap: 6px 10px;
-  }
-  label {
-    padding: 11px;
-    gap: 10px;
-  }
-}
-@media (max-width: 365px) {
-  label small span {
-    display: block;
   }
 }
 </style>

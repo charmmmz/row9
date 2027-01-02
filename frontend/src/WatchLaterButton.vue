@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, CircleCheck, CirclePlay, ListVideo, Plus, RefreshCw } from '@lucide/vue'
+import { Check, CircleCheck, CirclePlay, ListPlus, Plus, RefreshCw } from '@lucide/vue'
 import type { Film } from './api'
 import { useWatchLater } from './watchLater'
 import { addRequest, modes, queuedFor, type WatchPanel } from './watchLaterModel'
@@ -11,16 +11,16 @@ const { state, busy, submit, refresh, error, readError, loading } = useWatchLate
 const entries = computed(() => (state.value?.enabled ? queuedFor(state.value.items, props.film) : []))
 const playing = computed(() => !!props.film.progress_percent && props.film.type !== 'TV')
 const label = computed(() =>
-  readError.value ? '重试' : entries.value.length ? (props.placement ? '已加入待播' : '已加入')
+  readError.value ? '刷新待播' : entries.value.length ? (props.placement ? '已加入待播' : '已加入')
     : playing.value ? '续播中' : props.placement ? '加入待播' : '待播',
 )
 const hint = computed(() => {
-  if (readError.value) return '重新读取待播'
+  if (readError.value) return '刷新待播'
   if (!props.film.item_id) return '请从片库选择具体版本'
   if (entries.value.length) return '管理待播'
   if (playing.value) return '已在继续观看中'
   if (!state.value?.enabled) return '查看待播设置'
-  return '加入待播 · ' + modes[state.value.mode] + '，右键或长按更换方式'
+  return '加入待播 · ' + modes[state.value.mode]
 })
 const panel = ref<{ start: WatchPanel; revision: string }>()
 let held: ReturnType<typeof setTimeout> | undefined
@@ -112,8 +112,11 @@ onBeforeUnmount(cancelPress)
     type="button"
     class="film-queue"
     :title="hint"
-    :aria-label="readError ? '重新读取待播' : label"
-    :aria-pressed="!!entries.length"
+    :aria-label="entries.length ? '已加入待播' : label"
+    :aria-description="readError ? undefined : hint"
+    :aria-pressed="state ? !!entries.length : undefined"
+    :aria-busy="busy || (!state && loading) || undefined"
+    :aria-expanded="panel ? true : undefined"
     :disabled="busy || (!state && loading)"
     aria-keyshortcuts="Shift+F10"
     @click.stop="activate"
@@ -130,10 +133,10 @@ onBeforeUnmount(cancelPress)
     <CircleCheck v-else-if="entries.length" aria-hidden="true" />
     <CirclePlay v-else-if="playing" aria-hidden="true" />
     <Plus v-else-if="placement" aria-hidden="true" />
-    <ListVideo v-else aria-hidden="true" />
+    <ListPlus v-else aria-hidden="true" />
     {{ placement === 'festival' && !readError && !playing ? (entries.length ? '已待播' : '待播') : label }}
   </button>
-  <span v-if="error || readError" class="fd-warning" role="alert">{{ error || readError?.message }}</span>
+  <span v-if="!panel && (error || readError)" class="fd-warning" role="alert">{{ error || readError?.message }}</span>
   <WatchLaterDialog
     v-if="panel"
     v-bind="panel"
@@ -150,4 +153,5 @@ onBeforeUnmount(cancelPress)
   -webkit-user-select: none;
   user-select: none;
 }
+.film-queue[aria-busy=true]:disabled { cursor: progress; opacity: .8 }
 </style>

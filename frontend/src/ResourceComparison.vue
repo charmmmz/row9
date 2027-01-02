@@ -8,19 +8,17 @@ import {
   Check,
   ChevronDown,
   CircleCheck,
-  Columns3,
   Equal,
   FileText,
-  Star,
 } from '@lucide/vue'
-import { labels, bytes, unknown, type Field, type Candidate, type Delta } from './resourceScore'
+import { labels, unknown, type Field, type Candidate, type Delta } from './resourceScore'
 import { allowed } from './api'
 import type { Shelf } from './resourceData'
 import ResourceGrade from './ResourceGrade.vue'
-import ResourceField from './ResourceField.vue'
 const props = defineProps<{
   items: Candidate[]
   active: Candidate
+  canChange: boolean
   best?: number
   shelf: Shelf
   upgrade?: boolean
@@ -42,42 +40,50 @@ function resize() {
 }
 onMounted(() => narrow.addEventListener('change', resize))
 onUnmounted(() => narrow.removeEventListener('change', resize))
-const diff = ref(false)
+const diffChoice = ref<boolean>()
 const names = ref(false)
 const columns = computed(() => (phone.value ? [props.active] : props.items))
 const pair = computed(() => columns.value.length === 2)
 const comparable = computed(() => pair.value || !!props.shelf.specs)
 const fields = Object.keys(labels) as Field[]
-const visible = computed(() => {
+const differences = computed(() => {
   const [first, second] = columns.value
   const other = second?.specs || props.shelf.specs
-  if (!diff.value || !other) return fields
-  return fields.filter(
-    (k) =>
-      first.specs[k] !== other[k] ||
-      (props.upgrade && (first.specs[k] === unknown || first.specs[k] !== props.shelf.specs?.[k])),
+  if (!other) return fields
+  // Two missing release claims do not establish a match.
+  return fields.filter(k =>
+    first.specs[k] === unknown || first.specs[k] !== other[k] ||
+    (props.upgrade && first.specs[k] !== props.shelf.specs?.[k]),
   )
 })
-const maxSize = computed(() =>
-  Math.max(1, bytes(props.shelf.specs?.size || ''), ...columns.value.map((c) => c.volume)),
-)
+const diff = computed(() => diffChoice.value ?? (
+  pair.value && !props.upgrade && !props.shelf.specs &&
+  differences.value.length < fields.length &&
+  fields.some(k => columns.value[0].specs[k] !== columns.value[1].specs[k])
+))
+const visible = computed(() => diff.value ? differences.value : fields)
 </script>
 <template>
   <div class="rc-toolbar">
     <strong v-if="upgrade">版本对照</strong>
     <button v-else @click="emit('back')"><ArrowLeft />{{ phone ? '返回结果' : '返回资源结果' }}</button>
     <div>
-      <button v-if="comparable" class="rc-switch" role="switch" :aria-checked="diff" @click="diff = !diff">
+      <button v-if="comparable" class="rc-switch" role="switch" :aria-checked="diff" @click="diffChoice = !diff">
         {{ pair && !upgrade ? '只看候选差异' : '只看差异' }}<i />
       </button>
-      <button @click="emit('change')"><ArrowLeftRight />{{ phone ? '换选' : '更换候选' }}</button>
+      <button v-if="canChange" @click="emit('change')"><ArrowLeftRight />{{ phone ? '换选' : '更换候选' }}</button>
     </div>
   </div>
-  <div v-if="phone && items.length > 1" class="pair" role="group" aria-label="选择与片库对比的版本">
+  <div v-if="phone && items.length > 1" class="pair" role="group"
+    :aria-label="shelf.specs ? '选择与片库对比的版本' : '选择候选版本'">
     <button v-for="c in items" :key="c.id" :aria-pressed="c.id === active.id" @click="emit('pick', c.id)">
       <i class="rc-radio"><Check v-if="c.id === active.id" /></i>{{ c.short
       }}{{ items[0].short === items[1].short ? ' · ' + c.specs.size : '' }}
     </button>
+  </div>
+  <div v-if="!shelf.specs && shelf.status" class="shelf-status" :class="{ failed: shelf.failed }" role="status">
+    {{ shelf.status }}
+    <button v-if="shelf.failed" class="accent" @click="emit('retry')">重试</button>
   </div>
   <div v-if="shelf.versions.length > 1" class="version">
     <label
@@ -89,41 +95,38 @@ const maxSize = computed(() =>
     >
   </div>
   <table aria-label="版本比较">
-    <caption>
-      候选规格来自发布标注，入库后以媒体流为准。
-    </caption>
     <colgroup>
       <col class="legend" />
-      <col />
-      <col v-for="c in columns" :key="c.id" :class="{ live: c.id === active.id }" />
+      <col v-if="shelf.specs" />
+      <col v-for="c in columns" :key="c.id" :class="{ live: pair && c.id === active.id }" />
     </colgroup>
     <thead>
       <tr>
-        <th><Columns3 />版本</th>
-        <th>
+        <th scope="col">版本</th>
+        <th v-if="shelf.specs" scope="col">
           <div class="shelf">
             <div>
               <strong
-                >库内{{ shelf.specs && shelf.specs.res !== unknown ? ' ' + shelf.specs.res : '版本' }}</strong
+                >库内{{ shelf.specs.res !== unknown ? ' ' + shelf.specs.res : '版本' }}</strong
               >
-              <small
+              <small :class="{ failed: shelf.failed }"
                 >{{ shelf.status || shelf.server }}{{ shelf.inferred ? ' · 推断 ' + shelf.inferred : '' }}
                 <button v-if="shelf.failed" class="accent" @click="emit('retry')">重试</button></small
               >
             </div>
-            <CircleCheck v-if="shelf.specs" aria-label="已入库" />
+            <CircleCheck aria-label="已入库" />
           </div>
         </th>
-        <th v-for="c in columns" :key="c.id" :class="{ chosen: c.id === active.id }">
+        <th v-for="c in columns" :key="c.id" scope="col" :class="{ chosen: pair && c.id === active.id }">
           <button
             :aria-pressed="c.id === active.id"
-            :aria-label="'选用 ' + c.title"
+            :aria-label="'选用 ' + c.title + '，发布标注'"
             class="pick"
             @click="emit('pick', c.id)"
           >
             <span
               ><strong>{{ phone ? c.short : c.title }}</strong
-              ><small>{{ c.specs.site }} · {{ c.specs.size }}</small></span
+              ><small>发布标注 · {{ c.specs.site }} · {{ c.specs.size }}</small></span
             >
             <i class="rc-radio" v-if="!phone"><Check v-if="c.id === active.id" /></i>
           </button>
@@ -132,19 +135,16 @@ const maxSize = computed(() =>
     </thead>
     <tbody>
       <tr>
-        <th scope="row"><Star />推荐分</th>
-        <td class="muted">{{ shelf.specs ? '当前版本' : '—' }}</td>
-        <td v-for="c in columns" :key="c.id">
+        <th scope="row">推荐分</th>
+        <td v-if="shelf.specs" class="muted">当前版本</td>
+        <td v-for="c in columns" :key="c.id" class="score-cell">
           <ResourceGrade :item="c" :best="best" @click="emit('score', c.id)" />
         </td>
       </tr>
       <tr v-for="k in visible" :key="k">
-        <th scope="row"><ResourceField :field="k" /></th>
-        <td :class="{ muted: !shelf.specs || shelf.specs[k] === unknown }">
-          {{ shelf.specs?.[k] || '—' }}
-          <div v-if="k === 'size' && shelf.specs && bytes(shelf.specs.size)" class="track">
-            <i :style="{ width: (100 * bytes(shelf.specs.size)) / maxSize + '%' }" />
-          </div>
+        <th scope="row">{{ labels[k] }}</th>
+        <td v-if="shelf.specs" :class="{ muted: shelf.specs[k] === unknown }">
+          {{ shelf.specs[k] || '—' }}
         </td>
         <td
           v-for="c in columns"
@@ -154,24 +154,21 @@ const maxSize = computed(() =>
           {{ c.specs[k] }}
           <span v-if="changes?.[c.id]?.[k] === 'up'" aria-label="提升"> ↑</span>
           <span v-else-if="changes?.[c.id]?.[k] === 'down'" aria-label="降低"> ↓</span>
-          <div v-if="k === 'size' && c.volume" class="track">
-            <i :style="{ width: (100 * c.volume) / maxSize + '%' }" />
-          </div>
         </td>
       </tr>
       <tr class="original" :aria-hidden="!names">
         <th scope="row">
-          <InlineReveal :open="names"><div class="release-text"><FileText />{{ phone ? '原名' : '文件与发布名' }}</div></InlineReveal>
+          <InlineReveal :open="names"><div class="release-text">{{ phone ? '原名' : shelf.specs ? '文件与发布名' : '发布名' }}</div></InlineReveal>
         </th>
-        <td><InlineReveal :open="names"><div class="release-text">{{ shelf.file || '—' }}</div></InlineReveal></td>
+        <td v-if="shelf.specs"><InlineReveal :open="names"><div class="release-text">{{ shelf.file || '—' }}</div></InlineReveal></td>
         <td v-for="c in columns" :key="c.id">
           <InlineReveal :open="names"><div class="release-text">{{ c.row.torrent_name }}</div></InlineReveal>
         </td>
       </tr>
     </tbody>
   </table>
-  <div class="summary" v-if="visible.length < fields.length">
-    <Equal />已隐藏 {{ fields.length - visible.length }} 项相同规格
+  <div class="summary" v-if="!visible.length">
+    <Equal />规格相同
   </div>
   <slot />
   <div class="rc-actions">
@@ -194,17 +191,12 @@ const maxSize = computed(() =>
 
 <style scoped>
 .up {
-  color: light-dark(#176b4b, #8edab2);
+  color: var(--success);
   font-weight: 550;
 }
 .down {
-  color: var(--signal);
-}
-caption {
-  text-align: left;
-  color: var(--quiet);
-  font-size: 12px;
-  padding-block: 6px 12px;
+  color: var(--danger);
+  font-weight: 550;
 }
 td {
   white-space: pre-line;
@@ -215,40 +207,42 @@ table {
   table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
-  font-size: 14px;
+  font-size: var(--text-secondary);
   line-height: 1.4;
 }
-.legend {
-  width: 16%;
-}
+.legend { width: 16% }
 th,
 td {
   padding: 7px clamp(10px, 1.35vw, 23px);
-  border-block: 1px solid var(--line);
   height: 40px;
   font-weight: 450;
   overflow-wrap: anywhere;
 }
 tr > th:first-child,
 .muted {
-  font-size: 13px;
+  font-size: var(--text-meta);
   color: var(--quiet);
 }
 tr > th:first-child {
   padding-inline: 2px;
+  text-wrap: balance;
 }
-th > svg,
-.original th svg {
-  width: 16px;
-  height: 16px;
-  margin-right: 8px;
-  vertical-align: -3px;
+thead th {
+  border-bottom: 1px solid var(--line);
 }
 .live {
-  background: color-mix(in srgb, var(--warm) 82%, var(--paper));
+  background: var(--selected);
 }
-.chosen {
-  border-top: 2px solid var(--signal);
+.chosen strong {
+  font-weight: 700;
+}
+@media (hover: hover) {
+  tbody tr:hover {
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+  }
+  .pick:hover strong, .pair button:hover {
+    color: var(--signal);
+  }
 }
 .shelf,
 .pick {
@@ -261,38 +255,42 @@ th > svg,
   text-align: left;
 }
 .shelf svg {
-  color: var(--signal);
+  color: var(--success);
+}
+.shelf-status {
+  color: var(--quiet);
+  font-size: var(--text-meta);
+  margin-bottom: 10px;
+}
+.shelf-status.failed, .shelf .failed { color: var(--danger) }
+.shelf-status button,
+.shelf button {
+  min-height: 44px;
+  padding-inline: 10px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .22em;
 }
 strong,
 small {
   display: block;
 }
 strong {
-  font-size: 15px;
+  font-size: var(--text-body);
 }
 small {
   margin-top: 4px;
+  font-size: var(--text-meta);
   font-weight: 400;
+  line-height: 1.45;
 }
-td .grade {
+.score-cell {
+  padding-block: 0;
+}
+.score-cell .grade {
   justify-content: flex-start;
   padding: 0;
-  min-height: 34px;
-}
-.track {
-  display: inline-block;
-  vertical-align: middle;
-  width: 38%;
-  margin-left: 12px;
-  height: 4px;
-  background: var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.track i {
-  display: block;
-  height: 100%;
-  background: var(--quiet);
+  min-height: 44px;
 }
 .original > :is(th, td) {
   height: 0;
@@ -300,7 +298,7 @@ td .grade {
   border: 0;
 }
 .original td {
-  font: 12.5px/1.7 var(--mono);
+  font: var(--text-meta)/1.65 var(--mono);
 }
 .original .release-text {
   padding-block: 12px;
@@ -309,7 +307,7 @@ td .grade {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-meta);
   color: var(--quiet);
   padding: 17px 0;
 }
@@ -331,12 +329,13 @@ td .grade {
   min-width: 0;
   gap: 10px;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--text-meta);
 }
 .version select {
   color: inherit;
   font: inherit;
   min-width: 0;
+  min-height: 44px;
   max-width: 60vw;
   background: var(--wash);
   border: 0;
@@ -345,78 +344,47 @@ td .grade {
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 2px 0 14px;
 }
 .pair button {
-  border-radius: 11px;
+  color: var(--quiet);
+  border-radius: 8px;
   min-height: 44px;
   padding: 6px;
-  background: var(--wash);
   overflow-wrap: anywhere;
 }
 .pair button[aria-pressed='true'] {
-  background: var(--warm);
-  color: var(--signal);
+  font-weight: 600;
+  color: var(--ink);
 }
 @media (max-width: 800px) {
   .rc-toolbar {
     padding-block: 0 4px;
   }
   .pair {
-    margin: 0 0 10px;
+    margin: 0 0 4px;
   }
   .shelf,
   .pick {
     min-height: 46px;
   }
   .legend {
-    width: 22%;
+    width: 4.65em;
   }
   th,
   td {
-    padding: 5px 10px;
-    font-size: 13px;
+    padding: 6px clamp(5px, 1.5vw, 10px);
     height: 35px;
   }
-  strong {
-    font-size: 14px;
-  }
-  small {
-    font-size: 12px;
-  }
-  .track,
+  th:last-child, td:last-child { padding-inline-end: 0 }
+  .version select { font-size: max(1rem, 16px) }
   .shelf svg {
     display: none;
   }
 }
-@media (max-width: 530px) {
-  .legend {
-    width: 61px;
-  }
-  th > svg,
-  .original th svg {
-    display: none;
-  }
-  tr > th:first-child,
-  .muted,
-  th,
-  td {
-    font-size: 12.5px;
-  }
-  th,
-  td {
-    padding-inline: 6px;
-  }
-  .original td {
-    font-size: 11.5px;
-  }
-}
 @media (max-width: 365px) {
-  .legend {
-    width: 54px;
-  }
   .rc-actions button svg:first-child,
   .rc-toolbar > div > button:last-child svg {
     display: none;

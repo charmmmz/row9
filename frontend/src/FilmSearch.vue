@@ -5,7 +5,7 @@ import { computed, ref, watch, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/vue-query'
 import {
-  BookmarkCheck,
+  BellRing,
   ChevronDown,
   CircleCheck,
   CircleX,
@@ -23,7 +23,7 @@ import FilmLayout from './FilmLayout.vue'
 import { useFilmLayout } from './filmLayout'
 import SearchDetails from './SearchDetails.vue'
 import FilmDetail from './FilmDetail.vue'
-import { useFilmFeed } from './filmDetail'
+import { useFilmFeed, type Catalog } from './filmDetail'
 import DownloadRing from './DownloadRing.vue'
 import Notice from './Notice.vue'
 
@@ -103,7 +103,7 @@ onUnmounted(() => {
   mobile.removeEventListener('change', resize)
 })
 
-const { data, isFetching, isFetchingNextPage, error, fetchNextPage, hasNextPage, refetch } = useInfiniteQuery(
+const { data, isFetching, isFetchingNextPage, isFetchNextPageError, error, fetchNextPage, hasNextPage, refetch } = useInfiniteQuery(
   {
     queryKey: ['films', source, query] as const,
     initialPageParam: 1,
@@ -113,11 +113,15 @@ const { data, isFetching, isFetchingNextPage, error, fetchNextPage, hasNextPage,
     getNextPageParam: (last, pages) => (last.more ? pages.length + 1 : undefined),
   },
 )
+const editing = computed(() => text.value.trim() !== query.value)
+const pageError = computed(() => !editing.value && isFetchNextPageError.value ? error.value : null)
+const searchError = computed(() => !editing.value && !isFetchNextPageError.value ? error.value : null)
 const films = computed(() => {
+  if (editing.value || !query.value) return []
   const all = data.value?.pages.flatMap((p) => p.items) || []
   return [...new Map(all.map((f) => [f.key, f])).values()]
 })
-const unavailable = computed(() => [...new Set(data.value?.pages.flatMap((p) => p.unavailable))])
+const unavailable = computed(() => editing.value ? [] : [...new Set(data.value?.pages.flatMap((p) => p.unavailable ?? []))])
 const feed = useFilmFeed(() => source.value === 'tmdb' && films.value.length > 0)
 const { tasks, submitted, controlError, control, waiting, failure } = feed
 const summaryOnly = ref(false)
@@ -152,15 +156,25 @@ const filtered = computed(() =>
   }),
 )
 const rows = computed(() => filtered.value.filter((f) => !kind.value || f.type === kind.value))
+const taskFilter = computed(() => ['active', 'paused'].includes(status.value.id) && !!films.value.length)
+const filterUnavailable = computed(() => {
+  if (taskFilter.value) return !!failure.value
+  if (status.value.id === 'following') return unavailable.value.includes('订阅管理')
+  return ['owned', 'missing'].includes(status.value.id) && unavailable.value.includes('我的媒体库')
+})
+const showCounts = computed(() => !editing.value && !!query.value && !!data.value &&
+  !filterUnavailable.value && !(taskFilter.value && waiting.value))
 // The outgoing page is still visible when the router first attempts to restore scrolling.
 const savedTop = window.history.state?.scroll?.top
-if (savedTop > 0) {
+if (typeof savedTop === 'number') {
   const restore = watch(
     [root, rows],
     ([el, items]) => {
       if (!el || !items.length) return
-      window.scrollTo({ top: savedTop })
       restore()
+      if (document.activeElement !== document.body) return
+      if (savedTop > 0) window.scrollTo({ top: savedTop, behavior: 'instant' })
+      if (route.query.pick) el.querySelector<HTMLElement>('.current .film-row')?.focus({ preventScroll: true })
     },
     { flush: 'post' },
   )
@@ -168,6 +182,12 @@ if (savedTop > 0) {
 const selected = computed(
   () => rows.value.find((f) => f.key === route.query.pick) || (narrow.value ? undefined : rows.value[0]),
 )
+// Reuse the opened panel's artwork without looking up every search hit or changing action targets.
+const { data: opened } = useQuery<Catalog>({
+  queryKey: computed(() => ['film-info', selected.value?.key]),
+  enabled: false,
+})
+const selectedArt = computed(() => selected.value?.tmdbid.startsWith('DB:') ? opened.value : undefined)
 watch([selected,summaryOnly,narrow],([film])=>emit('select',film),{immediate:true})
 const libraryId = computed(() => selected.value?.library_id)
 const { data: specs } = useQuery({
@@ -247,7 +267,10 @@ function keys(e: KeyboardEvent) {
   if (e.key === 'Enter' && el === input.value && (text.value.trim() !== query.value || error.value)) {
     e.preventDefault()
     if (text.value.trim() !== query.value) search()
-    else refetch()
+    else if (!isFetching.value) {
+      if (pageError.value) void fetchNextPage()
+      else void refetch()
+    }
     return
   }
   if (!buttons.length) return
@@ -314,7 +337,7 @@ function keys(e: KeyboardEvent) {
             @click="filter({ kind: t.id || undefined })"
           >
             <component v-if="t.icon" :is="t.icon" />{{ t.name }}
-            <span>{{ filtered.filter((f) => !t.id || f.type === t.id).length }}</span>
+            <span v-if="showCounts">{{ filtered.filter((f) => !t.id || f.type === t.id).length }}</span>
           </button>
         </div>
         <label v-if="filters.length > 1" :class="{ accent: status.id }">
@@ -329,47 +352,24 @@ function keys(e: KeyboardEvent) {
         </label>
         <FilmLayout v-model="list" />
       </div>
-      <p v-if="unavailable.length" class="warning" role="status">
-        {{ unavailable.join('、') }}暂时不可用 <button @click="refetch()">重试</button>
+      <p v-if="unavailable.length && !searchError" class="warning" role="status">
+        {{ unavailable.join('、') }}暂时不可用 <button :disabled="isFetching" @click="refetch()">重试</button>
       </p>
       <p v-if="failure && films.length && source === 'tmdb'" class="warning" role="status">
         下载进度暂时无法更新
       </p>
       <p v-if="controlError" class="warning" role="alert">{{ controlError }}</p>
-      <div v-if="!query" class="nothing">输入片名，搜索电影或剧集</div>
-      <Notice
-        loading-label="正在搜索影片"
-        v-else-if="error || (!films.length && isFetching)"
-        :busy="isFetching"
-        :error="error"
-        @retry="refetch()"
-      />
-      <div v-else-if="!rows.length" class="nothing">
-        <LoadingStatus
-          v-if="waiting && ['active', 'paused'].includes(status.id) && films.length"
-          label="正在读取下载队列"
-        />
-        <template v-else>
-          <span role="status">{{ films.length ? '没有符合筛选条件的影片' : '没有找到匹配的影片' }}</span>
-          <button
-            class="accent"
-            v-if="kind || status.id"
-            @click="filter({ kind: undefined, status: undefined })"
-          >
-            清除筛选
-          </button>
-        </template>
-      </div>
       <div class="film-list" :class="{ 'film-cards': !list }">
         <article
           v-for="({ film, summary, job, owned, formats, subscribed, label, active }, i) of results"
           :key="film.key" :class="{ current: active }"
         >
           <FilmEntry class="film-row" :film="film" :number="i + 1" :active="active" :cards="!list"
+            :artwork="active ? selectedArt : undefined"
             :summary="summary" :aria-label="label" @click="pick(film)">
             <template v-if="subscribed || owned || job || formats" #marks>
               <span class="search-marks">
-                <BookmarkCheck v-if="subscribed" class="accent" aria-label="已订阅" />
+                <BellRing v-if="subscribed" class="accent" aria-label="已订阅" />
                 <CircleCheck v-if="owned" class="stock" :aria-label="owned" />
                 <FilmListFormats v-if="formats" :formats="formats" />
                 <span v-if="job" class="job" :title="taskLabel(job)"><DownloadRing :task="job" />{{ target(job) }}</span>
@@ -385,13 +385,34 @@ function keys(e: KeyboardEvent) {
           />
         </article>
       </div>
-      <button class="more-results" v-if="hasNextPage" :disabled="isFetching" @click="fetchNextPage()">
-        <LoadingStatus v-if="isFetchingNextPage" label="正在加载更多" />
+      <Notice
+        loading-label="正在搜索影片"
+        v-if="text.trim() && (editing || searchError || (!films.length && isFetching && !isFetchingNextPage))"
+        :class="{ compact: rows.length }"
+        :busy="editing || isFetching"
+        :error="searchError"
+        @retry="refetch()"
+      />
+      <div v-else-if="query && !editing && !rows.length && !isFetchingNextPage && !pageError && !filterUnavailable" class="nothing">
+        <LoadingStatus v-if="waiting && taskFilter" label="正在读取下载队列" />
+        <template v-else>
+          <span role="status">{{ films.length ? '没有符合筛选条件的影片' : '没有找到匹配的影片' }}</span>
+          <button
+            class="accent"
+            v-if="kind || status.id"
+            @click="filter({ kind: undefined, status: undefined })"
+          >
+            清除筛选
+          </button>
+        </template>
+      </div>
+      <p v-if="pageError && !isFetchingNextPage" class="warning" role="alert">
+        {{ pageError.message }} <button :disabled="isFetching" @click="fetchNextPage()">重试</button>
+      </p>
+      <button class="more-results" v-else-if="!editing && hasNextPage" :disabled="isFetching" @click="fetchNextPage()">
+        <LoadingStatus v-if="isFetchingNextPage" in-button label="正在加载更多" />
         <template v-else>显示更多</template>
       </button>
-      <div class="keys" v-if="!narrow && rows.length">
-        <kbd>↑</kbd><kbd>↓</kbd> 选片 <kbd>↵</kbd> 进入操作区
-      </div>
     </div>
     <aside v-if="!narrow && selected && preview" aria-label="选中影片的详细状态">
       <FilmDetail
@@ -405,7 +426,7 @@ function keys(e: KeyboardEvent) {
       />
       <template v-else>
         <button class="picture" @click="summaryOnly = false" :aria-label="selected.title + ' 影片详情'">
-          <Art :item="selected" :key="selected.key" />
+          <Art :item="selected" :key="selected.key" :fallback="selectedArt" />
           <span class="caption">
             <em>{{ subtitle(selected) }}</em>
             <strong>{{ selected.title }}</strong>
@@ -441,8 +462,7 @@ function keys(e: KeyboardEvent) {
 .film-bar > div,
 .film-bar label,
 .search-marks,
-.job,
-.keys {
+.job {
   display: flex;
   align-items: center;
 }
@@ -529,7 +549,6 @@ function keys(e: KeyboardEvent) {
 .stock { color: var(--shelf) }
 .job { gap: 5px }
 .job svg { width: 16px; height: 16px }
-.keys,
 .more-results,
 .nothing,
 .warning {
@@ -550,15 +569,9 @@ function keys(e: KeyboardEvent) {
 .more-results {
   width: 100%;
 }
-.keys {
-  gap: 6px;
-  font-size: 12px;
-}
-.keys kbd:last-child {
-  margin-left: 9px;
-}
 .warning button {
   color: var(--signal);
+  min-height: 44px;
 }
 aside {
   position: sticky;

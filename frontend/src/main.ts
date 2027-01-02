@@ -44,7 +44,7 @@ const router = createRouter({
   ],
   scrollBehavior: (to, from, saved) =>
     saved ||
-    (from.path === to.path && to.path === '/downloads'
+    (from.path === to.path && to.path === '/downloads' && !(to.query.id && history.state?.fromQueue)
       ? false
       : to.path === filmSearch.path && from.path === to.path && from.query.q === to.query.q
         ? false

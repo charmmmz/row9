@@ -19,13 +19,13 @@ function submit() {
       <span>只选 4K，Atmos 优先</span>
       <span class="switch" />
     </button>
-    <p>没有合适的 Atmos 时，接受 DD+ 5.1。手动搜索仍显示全部版本。</p>
+    <p v-if="fourKAtmos">无匹配时接受 DD+ 5.1。</p>
     <label class="groups">
       优先发布组
       <input type="text" v-model="names" placeholder="如 BTM，多个用逗号分隔" :disabled="busy"
         autocomplete="off" autocapitalize="off" :spellcheck="false" />
     </label>
-    <p>同等条件下按填写顺序优先，留空则不限发布组。</p>
+    <p>同等条件下按顺序优先。</p>
     <p v-if="error" role="alert" class="accent">{{ error }}</p>
     <div class="actions">
       <button type="button" class="link" :disabled="busy" @click="emit('close')">取消</button>

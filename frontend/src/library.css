@@ -1,5 +1,4 @@
 .lib {
-  --lib-motion: 0.215s;
   --lib-gap: clamp(13px, 1.4vw, 22px);
   font:
     400 14px/1.45 'Helvetica Neue',
@@ -57,33 +56,56 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 5px 12px;
+  gap: 4px 12px;
 }
 .lib-head h1 {
-  font-size: 35px;
-  letter-spacing: -0.05em;
+  font: var(--page-heading);
 }
-.lib-types {
+.lib-type-row {
   grid-column: 1/-1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: var(--section-gap);
 }
-.lib .r9-section-tabs > button {
-  font-size: inherit;
+.lib .lib-types {
+  margin-bottom: 0;
+  overflow-x: auto;
 }
+.lib .lib-update {
+  flex: none;
+  min-height: 44px;
+  color: var(--signal);
+  font-size: var(--text-meta);
+}
+.lib .lib-types > button {
+  font-size: var(--text-secondary);
+}
+.lib .lib-types > button:not([aria-pressed='true']) { font-weight: 400; }
+.lib .lib-types small { font-size: var(--text-meta); }
 .lib-sync {
   margin-left: auto;
   white-space: nowrap;
 }
+.lib .lib-sync .lib-icon { min-height: 44px; }
 .lib-sync small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .lib-bar {
-  padding-bottom: 20px;
+  padding-bottom: var(--section-gap);
   gap: 12px;
 }
 .lib-input {
   margin-right: auto;
-  width: min(356px, 100%);
+  width: max(288px, 30%);
+}
+.lib .lib-input {
+  min-height: 44px;
+}
+.lib .lib-input input {
+  font-size: var(--text-title);
 }
 .lib .lib-input .lib-icon {
   width: 24px;
@@ -95,9 +117,39 @@
   padding-inline: 10px;
   color: var(--quiet);
 }
-.lib-filter.applied {
-  color: var(--signal);
-  background: var(--warm);
+.lib-filters,
+.lib-sort {
+  display: inline-flex;
+  flex: none;
+  border-radius: 9px;
+}
+.lib-filters.applied {
+  background: var(--selected);
+}
+.lib-filters.applied button {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lib-sort {
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 520;
+}
+.lib-sort select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+.lib-sort:has(select:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
 }
 .lib .lib-filter svg:not(:first-child) {
   width: 14px;
@@ -168,7 +220,6 @@
   aspect-ratio: 2/3;
   border-radius: 9px;
   background: var(--wash);
-  transition: box-shadow 0.18s;
 }
 .lib-cover > img,
 .lib-cover > .placeholder,
@@ -177,35 +228,39 @@
   height: 100%;
   object-fit: cover;
   pointer-events: none;
-  transition: transform 0.32s var(--ease);
 }
-.lib-wall .chosen .lib-cover {
+.lib-wall .chosen .lib-choose:not(:focus-visible) .lib-cover {
   box-shadow:
     0 0 0 2px var(--paper),
-    0 0 0 4px var(--red);
+    0 0 0 4px var(--ink);
+}
+@media (forced-colors: active) {
+  .lib-wall .chosen .lib-caption strong { text-decoration: underline; }
+  .lib-radio { outline: 1px solid ButtonText; }
+  [aria-pressed='true'] > .lib-radio { outline: 2px solid ButtonText; outline-offset: -6px; }
 }
 .lib-caption {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 .lib-caption strong {
-  font-size: 15px;
-  font-weight: 610;
-  line-height: 1.36;
-  letter-spacing: -0.015em;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .lib-wall .lib-caption {
-  padding: 12px 2px 0;
+  padding: 10px 0 0;
 }
 .lib-wall .lib-caption strong {
   padding-right: 20px;
 }
 .lib-wall .lib-caption small {
+  font-size: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -235,10 +290,11 @@
 }
 .lib-wall .lib-more {
   position: absolute;
+  /* Anchor to the poster's 2:3 edge even when there is no year. */
+  top: 150cqw;
   right: -6px;
-  bottom: 13px;
   width: 30px;
-  min-height: 30px;
+  min-height: 42px;
 }
 .lib-stamps {
   --mark-ink: #f3f1e9;
@@ -292,7 +348,7 @@
     padding: 29px 8px 9px;
   }
   .lib-caption strong {
-    font-size: 14px;
+    font-size: var(--text-body);
   }
 }
 @container shelftile (max-width:137px) {
@@ -309,20 +365,13 @@
     font-size: min(9.6cqw, 11px);
     padding: 23px 6px 8px;
   }
-  .lib-wall .lib-caption {
-    padding: 9px 0 0;
-  }
   .lib-wall .lib-caption strong {
-    font-size: 13.5px;
+    font-size: var(--text-secondary);
     padding-right: 17px;
-  }
-  .lib-wall .lib-caption small {
-    font-size: 11px;
   }
   .lib-wall .lib-more {
     width: 24px;
-    min-height: 26px;
-    bottom: 12px;
+    min-height: 40px;
     right: -4px;
   }
 }
@@ -331,15 +380,14 @@
   top: calc(clamp(76px, 6.1vw, 98px) + 16px);
   max-height: calc(100dvh - clamp(76px, 6.1vw, 98px) - 32px);
   overflow: auto;
-  border-radius: 17px;
-  background: var(--panel);
-  box-shadow: 0 0 0 1px var(--line);
   scrollbar-width: thin;
 }
 .lib-detail {
   container: edition / inline-size;
 }
 .lib-still {
+  --focus: #fffdf7;
+  border-radius: 14px;
   height: clamp(214px, 20.8vw, 260px);
   background: #20282c;
   isolation: isolate;
@@ -372,8 +420,8 @@
   inset: 0;
   z-index: -1;
   background:
-    linear-gradient(0deg, #05090efa 0%, #060e16bf 25%, transparent 89%),
-    linear-gradient(90deg, #08182555, transparent 75%);
+    linear-gradient(0deg, #05090efa 0%, #060e16c9 28%, transparent 89%),
+    linear-gradient(90deg, #08182573, transparent 80%);
 }
 .lib .lib-exit {
   position: absolute;
@@ -381,7 +429,7 @@
   right: 12px;
   min-height: 32px;
   width: 32px;
-  background: #090c0e80;
+  background: #090c0ea6;
   backdrop-filter: blur(12px);
   color: #fff;
 }
@@ -408,6 +456,9 @@
   border-radius: 6px;
   box-shadow: 0 4px 15px #0003;
 }
+.lib-still :is(.lib-mini, .lib-scenery):has(> .placeholder) {
+  display: none;
+}
 .lib-title em,
 .lib-title small {
   display: block;
@@ -424,6 +475,7 @@
 .lib-title strong {
   font: 700 28px/1.23 var(--serif);
   letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -431,7 +483,7 @@
   margin: 2px 0 6px;
 }
 .lib-title small {
-  color: #f9f8efdc;
+  color: #f9f8ef;
   font-size: 12px;
 }
 .lib-still .lib-rail {
@@ -463,10 +515,10 @@
   font-size: min(3.78cqw, 17px);
 }
 .lib-rail:hover svg {
-  color: var(--red);
+  color: #ffcfb8;
 }
 .lib-inside {
-  padding: 17px 20px 13px;
+  padding: 17px 2px 13px;
 }
 .lib-inside.lib-single,
 .lib-inside:has(> .film-actions button) {
@@ -482,6 +534,8 @@
 .lib-subhead {
   min-height: 22px;
   font-size: 15px;
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .lib-subhead small {
   margin-left: auto;
@@ -502,14 +556,16 @@
   opacity: 0;
 }
 .lib-subhead label:focus-within {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--focus);
 }
 .lib-versions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 11px 0 12px;
 }
 .lib-versions button {
+  min-height: 44px;
   gap: 10px;
   justify-content: flex-start;
   padding: 11px 12px;
@@ -517,8 +573,7 @@
   border-radius: 10px;
 }
 .lib-versions button[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1.5px var(--red);
-  background: var(--warm);
+  background: var(--selected);
 }
 .lib-versions .list-formats.detail {
   font-size: clamp(11px, 3.4cqw, 14px);
@@ -534,6 +589,7 @@
 }
 .lib-versions button > small {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .lib-radio {
   flex: none;
@@ -542,10 +598,10 @@
   box-shadow: inset 0 0 0 1px var(--quiet);
   border-radius: 50%;
 }
-.lib-versions [aria-pressed='true'] .lib-radio {
-  border: 2px solid var(--red);
-  background: var(--red);
-  box-shadow: inset 0 0 0 2px var(--warm);
+[aria-pressed='true'] > .lib-radio {
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--selected);
 }
 .lib-info {
   padding-bottom: 9px;
@@ -591,7 +647,7 @@
   margin-left: auto;
 }
 .lib .lib-row.lib-manage-tracks {
-  color: var(--signal);
+  color: var(--ink);
   font-weight: 550;
 }
 .lib-track {
@@ -610,7 +666,8 @@
   font-size: 13.5px;
   font-weight: 540;
 }
-.lib-action small {
+.lib-action small,
+.lib-action .switch {
   margin-left: auto;
 }
 .lib-inside .lib-action + .lib-action {
@@ -692,10 +749,9 @@
 }
 .lib-inside > .film-actions {
   padding-block: 9px;
-  border-bottom: 1px solid var(--line);
 }
 .lib-inside > .film-actions:has(button) + .lib-subhead {
-  margin-top: 14px;
+  margin-top: 8px;
 }
 @container edition (max-width:420px) {
   .lib-track :is(.fmt-thdatmos, .fmt-ddpatmos) {
@@ -954,20 +1010,6 @@
 .lib-skeleton-poster {
   aspect-ratio: 2/3;
 }
-.lib-detail {
-  animation: lib-in var(--lib-motion) var(--ease);
-}
-.lib-wall,
-.lib-list,
-.lib-info {
-  animation: lib-rise var(--lib-motion) var(--ease);
-}
-.lib-list .lib-line {
-  animation: lib-in var(--lib-motion) var(--ease);
-}
-.lib-wall .lib-cover {
-  animation: lib-rise var(--lib-motion) var(--ease);
-}
 .lib-spinning {
   animation: lib-spin 1.8s linear infinite;
 }
@@ -979,41 +1021,18 @@
     background-position: 0;
   }
 }
-@keyframes lib-rise {
-  from {
-    opacity: 0.48;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes lib-in {
-  from {
-    opacity: 0.48;
-    transform: translateY(5px) scale(0.984);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 @keyframes lib-spin {
   to {
     transform: rotate(360deg);
   }
 }
 @media (hover: hover) {
-  .lib-choose:hover .lib-cover > img {
-    transform: scale(1.035);
-  }
   .lib-item:not(.chosen) .lib-choose:hover strong,
   .lib-inside .lib-action:hover,
   .lib-types button:hover {
     color: var(--signal);
   }
-  .lib button:is(.lib-icon:not(.lib-exit), .lib-filter):hover,
+  .lib :is(button.lib-icon:not(.lib-exit), .lib-filter):hover,
   .lib-dialog .lib-action:hover {
     color: var(--ink);
     background: var(--wash);
@@ -1052,22 +1071,11 @@
   }
 }
 @media (max-width: 800px) {
-  .lib-head {
-    padding-top: 17px;
-  }
-  .lib-head h1 {
-    font-size: 30px;
-  }
-  .lib-types {
-    gap: 19px;
-    font-size: 13px;
-  }
   .lib-sync {
     gap: 4px;
   }
   .lib-bar {
     gap: 4px;
-    padding-bottom: 18px;
   }
   .lib-input {
     flex: 1;
@@ -1090,9 +1098,6 @@
   .lib[data-density='紧凑'] .lib-wall {
     gap: 13px 9px;
   }
-  .lib-wall .lib-caption {
-    padding-top: 9px;
-  }
   .lib .lib-return {
     justify-content: flex-start;
     min-height: 48px;
@@ -1100,9 +1105,7 @@
   .lib-railbox {
     position: static;
     max-height: none;
-    box-shadow: none;
     overflow: visible;
-    background: transparent;
   }
   .lib-inside {
     padding: 18px 1px 3px;

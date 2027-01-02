@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { region } from './tmdbPreferences'
-import { computed, watch } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
+import { computed, ref, watch } from 'vue'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, ChevronLeft, Heart, ArrowUpRight, ChevronDown } from '@lucide/vue'
 import { request, session, title, subtitle, type Film } from './api'
@@ -77,22 +77,43 @@ const { data, error, isFetching, refetch } = useQuery({
   staleTime: 5 * 60 * 1000,
 })
 const list = useFilmLayout('browse')
+const cache = useQueryClient()
+const root = ref<HTMLElement>()
+const selected = ref('')
+const keyFor = (item: BrowseFilm) => item.event_id || item.key
+const selectionKey = () => ['discover-browse-selection', params.value, router.options.history.state.position]
+let restoring = false
+watch(params, () => {
+  selected.value = cache.getQueryData<string>(selectionKey()) || ''
+  restoring = !!selected.value && !!router.options.history.state.scroll
+}, { immediate: true })
+function select(item: BrowseFilm) {
+  selected.value = keyFor(item)
+  cache.setQueryData(selectionKey(), selected.value)
+}
 useDiscoveryLogos(() => ['TMDB', 'Trakt'].includes(chart.value.provider)
   ? data.value?.items.slice(0, 12) ?? [] : [])
 watch(
-  data,
-  (v) => {
-    emit('select', v?.items[0])
+  [data, selected],
+  ([v, key]) => {
+    emit('select', v?.items.find(item => keyFor(item) === key) || v?.items[0])
   },
   { immediate: true },
 )
+watch([root, data, selected], ([area, results, key]) => {
+  if (!restoring || !area || !results) return
+  restoring = false
+  // The persistent navigation link can still have focus after browser Back.
+  if (document.activeElement === document.body || document.activeElement?.matches('.mast nav a, .mast .brand'))
+    area.querySelector<HTMLElement>('[data-collection-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true })
+}, { flush: 'post' })
 function summary(item: BrowseFilm) {
   return [item.event_date, item.event_type_name || item.weekday, item.year, item.type === 'TV' ? '剧集' : '电影',
     item.local ? '已入库' : '', subtitle(item)].filter(Boolean).join(' · ')
 }
 </script>
 <template>
-  <section class="discover-browse" :aria-label="data?.label">
+  <section ref="root" class="discover-browse" :aria-label="data?.label">
     <div class="db-filters">
       <div class="db-chips providers" role="group" aria-label="来源">
         <button v-for="provider of providers" :key="provider"
@@ -133,17 +154,13 @@ function summary(item: BrowseFilm) {
       :busy="isFetching"
       loading-label="正在获取片单"
       :error="error"
-      :empty="
-        source === 'trakt'
-          ? '暂无推荐，请核对 Trakt 授权。'
-          : '这一页还没有内容'
-      "
+      :empty="source === 'trakt' ? '暂无推荐' : '这一页还没有内容'"
       @retry="refetch()"
     />
-    <FilmCollection v-else :key="params" :items="data.items" :list="list" :offset="data.offset"
+    <FilmCollection v-else :key="params" :items="data.items" :list="list" :offset="data.offset" :selected="selected"
       :ranked="!mixed && source !== 'bangumi'" continuous
-      :identify="item => item.event_id || item.key" :summary="summary"
-      @select="emit('select', $event)" @details="emit('details', $event)">
+      :identify="keyFor" :summary="summary"
+      @select="select" @details="emit('details', $event)">
       <template #actions="{ film: item }">
         <a
           v-if="item.key.startsWith('TV:BG:')"

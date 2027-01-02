@@ -12,7 +12,7 @@ export function lookup<T>(scope: 'library' | 'online', params: Record<string, st
 }
 
 export function searchNotice(data?: Partial<Pick<LibraryHits, 'partial' | 'fallback'>>) {
-  if (data?.fallback) return '多语言搜索暂不可用，已使用本地搜索'
-  if (data?.partial) return '仅显示部分搜索结果，请尝试更完整的片名'
+  if (data?.fallback) return '多语言搜索暂不可用'
+  if (data?.partial) return '搜索结果不完整'
   return ''
 }

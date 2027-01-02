@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Heart, Play, Star } from '@lucide/vue'
 import { playLink, serverName, title, type Film } from './api'
 import { isVisibleRating, ratingLabel } from './providerMarks'
+import { useReducedMotion } from './motion'
 import DiscoverStill from './DiscoverStill.vue'
 import Poster from './Poster.vue'
 
@@ -21,6 +22,7 @@ function label(film: Film, active: boolean) {
 
 // Use the same short drag for touch and mouse. Trackpads use native horizontal scrolling.
 const strip = ref<HTMLElement>()
+const reduced = useReducedMotion()
 let target: number | undefined
 let drag: { pointer: number; x: number; y: number; left: number; index: number } | undefined
 let moved = false
@@ -37,7 +39,7 @@ function align(instant = false) {
   const left = stride(el) * index
   if (!interrupted && Math.abs(el.scrollLeft - left) <= 1) return
   target = index
-  el.scrollTo({ left, behavior: instant || interrupted ? 'instant' : 'auto' })
+  el.scrollTo({ left, behavior: instant || interrupted || reduced.value ? 'instant' : 'smooth' })
   // A cancelled smooth scroll can deliver one last compositor frame after a rapid reversal.
   if (interrupted) requestAnimationFrame(() => {
     if (target !== index || strip.value !== el) return
@@ -93,6 +95,9 @@ function suppressDragClick(e: MouseEvent) {
   e.stopPropagation()
 }
 onMounted(() => align(true))
+watch(reduced, enabled => {
+  if (enabled && target !== undefined && !drag) align(true)
+})
 watch(() => props.index, () => {
   // An update from the scroller itself must not interrupt the finger or momentum.
   const el = strip.value
@@ -177,9 +182,8 @@ watch([() => props.single, () => props.items.length], () => {
 }
 .choose:active { transform: none }
 .choose:focus-visible { outline-offset: -3px }
-.cover-art { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 140ms ease-in-out 40ms }
+.cover-art { position: absolute; inset: 0; width: 100%; height: 100% }
 .cover-art.placeholder { display: grid; place-items: center; padding-bottom: 52px; color: #ccc; background: #363d41 }
-.active .cover-art { opacity: 0; transition-delay: 0ms }
 .hint-title {
   position: absolute;
   inset: auto 0 0;
@@ -211,8 +215,9 @@ watch([() => props.single, () => props.items.length], () => {
   transform: translateX(-50%);
   pointer-events: none;
 }
-.slide .wide-art { opacity: 0; transition: opacity 145ms ease-in-out }
-.active .wide-art { opacity: 1; transition-delay: 25ms }
+/* The poster stays underneath the incoming still so the two never fade to black together. */
+.slide .wide-art { opacity: 0; transition: opacity 160ms ease-out }
+.active .wide-art { opacity: 1 }
 .wide-art::after {
   content: '';
   position: absolute;
@@ -226,9 +231,9 @@ watch([() => props.single, () => props.items.length], () => {
   gap: clamp(5px, .75cqw, 12px);
   padding: clamp(10px, 1.85cqw, 28px);
   text-shadow: 0 1px 8px #080a0e70;
-  animation: reveal-pick 220ms ease-in-out;
+  animation: reveal-pick 180ms ease-out;
 }
-@keyframes reveal-pick { 0%, 40% { opacity: 0 } 100% { opacity: 1 } }
+@keyframes reveal-pick { 0%, 20% { opacity: 0 } 100% { opacity: 1 } }
 .summary h3 {
   font: 500 clamp(26px, 4.3cqw, 60px)/1.06 Georgia, var(--serif);
   letter-spacing: -.035em;
@@ -280,7 +285,6 @@ watch([() => props.single, () => props.items.length], () => {
   touch-action: pan-y pinch-zoom;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
-  scroll-behavior: smooth;
   scrollbar-width: none;
   margin-inline: calc(-1 * var(--peek));
   padding-inline: var(--peek);
@@ -307,11 +311,9 @@ watch([() => props.single, () => props.items.length], () => {
 .single .pick-actions { margin-top: 2px; font-size: 14px }
 .single .pick-actions :is(a,button) { height: 44px }
 .single .pick-actions button { width: 44px }
-.single.dragging { scroll-snap-type: none; scroll-behavior: auto }
+.single.dragging { scroll-snap-type: none }
 .single.dragging, .single.dragging :is(button,a) { cursor: grabbing }
-.row9-reduce .single { scroll-behavior: auto }
 @container (max-width: 330px) {
   .single .summary { gap: 4px }
 }
-.row9-reduce .spotlight * { transition-delay: 0ms }
 </style>

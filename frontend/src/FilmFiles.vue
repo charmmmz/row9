@@ -30,7 +30,7 @@ const props = defineProps<{
 const emit = defineEmits<{ select: [n: number]; find: []; tasks: []; removed: [refreshed: boolean] }>()
 const tv = computed(() => props.film.type === 'TV')
 const versions = computed(() =>
-  tv.value ? props.stock?.episodes[props.episode] || [] : props.stock?.versions || [],
+  tv.value ? props.stock?.episodes?.[props.episode] || [] : props.stock?.versions || [],
 )
 const selection = defineModel<Film['initialVersion']>('selection')
 const index = computed(() => editionIndex(versions.value, selection.value))
@@ -96,7 +96,7 @@ function subtitleBack(event: KeyboardEvent) {
         result-label="本集结果"
         @find="emit('find')"
       >
-        <Search />查找本集
+        <Search />{{ busy ? '提交中…' : '查找本集' }}
       </FilmSearchAction>
       <VersionMenu v-if="target && stock" :key="target.key" :film="film" :target="target" :stock="stock"
         @pin="chooseVersion(index)" @removed="emit('removed', $event)" />

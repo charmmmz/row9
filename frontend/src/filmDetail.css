@@ -44,6 +44,7 @@ dialog.drawer:has(.detail-wide) {
   container: art/inline-size;
 }
 .film-detail .fd-cover {
+  --focus: #fffdf7;
   --gutter: clamp(16px, 4.55cqw, 30px);
   --bar: 96px;
   position: relative;
@@ -113,7 +114,7 @@ dialog.drawer:has(.detail-wide) {
   pointer-events: auto;
   color: #fffdf7;
   backdrop-filter: blur(14px);
-  background: #12161777;
+  background: #121617a6;
   box-shadow: none;
   min-height: 36px;
   min-width: 36px;
@@ -130,6 +131,7 @@ dialog.drawer:has(.detail-wide) {
   text-shadow: 0 1px 5px #0009;
 }
 .fd-cover .print:has(.placeholder) { display: none }
+.fd-cover:has(.print .placeholder) .fd-title { width: calc(100% - 2 * var(--gutter)) }
 .fd-kicker, .fd-kicker span {
   display: flex;
   align-items: center;
@@ -174,6 +176,7 @@ dialog.drawer:has(.detail-wide) {
   letter-spacing: -.035em;
   margin: 0;
   text-wrap: balance;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -232,9 +235,6 @@ dialog.drawer:has(.detail-wide) {
   color: #191a19;
   background: #f7f4ec;
 }
-.film-detail .fd-pill.focused .ring {
-  color: #256899;
-}
 .film-detail .fd-saved {
   color: var(--signal);
 }
@@ -246,7 +246,6 @@ dialog.drawer:has(.detail-wide) {
   --action-ink: #f7f6f1;
   --action-tint: #f7f6f11f;
   --action-active: #ffaf89;
-  --action-line: transparent;
   flex: 1;
   min-width: 0;
   gap: 0;
@@ -262,6 +261,8 @@ dialog.drawer:has(.detail-wide) {
   padding: 5px 10px;
   border-radius: 8px;
   background: var(--paper);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 .fd-actions .fd-play {
   --provider-size: 23px;
@@ -307,7 +308,7 @@ dialog.drawer:has(.detail-wide) {
   right: 0;
   bottom: -1px;
   height: 2px;
-  background: var(--red);
+  background: var(--ink);
   border-radius: 4px;
 }
 .film-detail .fd-tabs i {
@@ -515,7 +516,7 @@ dialog.drawer:has(.detail-wide) {
   font-size: 16px;
 }
 .film-detail .fd-select:focus-within {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .film-detail .fd-episodes {
@@ -535,15 +536,15 @@ dialog.drawer:has(.detail-wide) {
   line-height: 1.2;
 }
 .film-detail .fd-episodes button[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 1.5px var(--red);
-  background: var(--warm);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  background: var(--selected);
 }
 .film-detail .fd-episodes svg {
   width: 15px;
   height: 15px;
 }
 .film-detail .fd-warning {
-  color: var(--signal);
+  color: var(--danger);
   margin-block: 10px;
 }
 .film-detail button:disabled {
@@ -667,6 +668,11 @@ dialog.drawer:has(.detail-wide) {
   .fd-actions .film-actions > :is(button, a) { font-size: 12px; letter-spacing: 0 }
 }
 @container art (max-width:470px) {
+  .fd-cover:not(:has(.print img)) .long-name:not(.has-logo) h2 {
+    width: calc(100cqw - 2 * var(--gutter));
+    font-size: clamp(22px, 6.5cqw, 27px);
+    text-shadow: 0 1px 4px #000c, 0 2px 12px #0009;
+  }
   .film-detail .fd-metadata {
     flex-direction: column;
     align-items: flex-start;
@@ -679,6 +685,8 @@ dialog.drawer:has(.detail-wide) {
   .fd-actions:has(.fd-play) .fd-pill > span:last-child { display: none }
 }
 @container art (max-width:375px) {
+  .film-detail .fd-cover { --gutter: 12px }
+  .film-detail .fd-actions { gap: 4px }
   .film-detail .fd-pill { padding: 0 10px; font-size: 12px }
   .fd-actions .film-actions > :is(button, a) { font-size: 11.5px }
 }

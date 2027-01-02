@@ -8,6 +8,7 @@ defineProps<{ item: Job; selected?: boolean }>()
 defineEmits<{ pick: [] }>()
 const {
   busy,
+  awaiting,
   control,
   query: { error },
 } = useQueue()
@@ -30,6 +31,7 @@ const {
         <small v-else-if="error">{{
           item.noprogress ? '等待下载器更新' : '上次进度 ' + progress(item.progress) + '%'
         }}</small>
+        <small v-else-if="awaiting.has(item.identity)" class="dq-awaiting" role="status">等待下载器更新</small>
         <small v-else-if="item.nomenu">{{ item.client }} · 仅查看</small>
         <small v-else-if="item.state === 'Metadata'">等待元数据</small>
         <small v-else-if="item.state === 'Downloading'"
@@ -44,14 +46,14 @@ const {
         >
         <small v-else
           ><span v-if="item.queuePosition">第 {{ item.queuePosition }} 位</span>
-          <CircleAlert v-if="item.issue || item.state === 'Error'" />{{ description(item) }} ·
+          {{ description(item) }} ·
           {{ item.size > 0 ? bytes(item.size) : '大小未知' }}</small
         >
       </span>
       <small v-if="!error && !item.complete && !item.date && !item.noprogress"
         >{{ progress(item.progress) }}%</small
       >
-      <CircleAlert class="dq-issue" v-if="item.issue" />
+      <CircleAlert class="dq-issue" v-if="item.issue || item.state === 'Error'" />
     </button>
     <button
       v-if="item.identity && !item.nomenu && !item.date && !['Error', 'Checking'].includes(item.state)"
@@ -65,12 +67,7 @@ const {
       :disabled="busy.has(item.id) || !!error"
       @click="control(item)"
     >
-      <span
-        :class="{ 'dq-ring': !item.complete && !item.noprogress, paused: item.state === 'Stoped' }"
-        :style="{ '--done': progress(item.progress) + '%' }"
-      >
-        <Play v-if="item.state === 'Stoped'" /><Pause v-else />
-      </span>
+      <Play v-if="item.state === 'Stoped'" /><Pause v-else />
     </button>
     <ChevronRight v-else aria-hidden="true" class="dq-right" />
   </article>

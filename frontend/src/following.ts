@@ -188,7 +188,7 @@ export type CalendarFeed = {
 
 export function calendarRefreshMessage(feed: CalendarFeed, previous?: string) {
   if (!feed.updated || feed.updated === previous) return '日历未更新，请稍后重试'
-  return feed.partial ? '日历已刷新，部分排期未能更新' : '日历已刷新'
+  return feed.partial ? '部分排期未能更新' : ''
 }
 
 export type CalendarEvent = {

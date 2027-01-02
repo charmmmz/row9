@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import BackdropImage from './BackdropImage.vue'
+import ExpandableTitle from './ExpandableTitle.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
 import InlineReveal from './InlineReveal.vue'
 import { computed, ref, watch, onMounted, onUnmounted, reactive } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useQuery } from '@tanstack/vue-query'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { updateSearchResult } from './resourceSearch'
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
@@ -36,6 +37,7 @@ import {
 } from './resourceScore'
 import { useComparisonLibrary, usePreferences } from './resourceData'
 import ResourceComparison from './ResourceComparison.vue'
+import ResourceReleaseName from './ResourceReleaseName.vue'
 import ResourceGrade from './ResourceGrade.vue'
 import SourceDetails from './SourceDetails.vue'
 import ResourceModal from './ResourceModal.vue'
@@ -59,7 +61,9 @@ type Results = {
 }
 const route = useRoute()
 const router = useRouter()
+const cache = useQueryClient()
 const returnToWork = !!window.history.state?.returnToWork && window.history.state.returnToWork===window.history.state.back
+const returnToArchive = !!window.history.state?.fromArchive && window.history.state.fromArchive === window.history.state.back
 const id = computed(() => String(route.params.id))
 const { data, error, isFetching, refetch } = useQuery({
   queryKey: ['resources', id],
@@ -67,6 +71,9 @@ const { data, error, isFetching, refetch } = useQuery({
   refetchInterval: (q) => (!q.state.error && q.state.data?.running ? 2000 : false),
   staleTime: 0,
 })
+watch(data, (result) => {
+  if (result?.expired || result?.stopped || result?.failed) updateSearchResult(cache, id.value)
+}, { immediate: true })
 const { preferences, save, saving, message, ready, failed, retry } = usePreferences()
 const device = computed(() => {
   const p = preferences.value.profile
@@ -75,13 +82,18 @@ const device = computed(() => {
 const keyword = ref(''),
   sort = ref('rank'),
   filtering = ref(false)
+const filterButton = ref<HTMLButtonElement>()
+const resultsButton = ref<HTMLButtonElement>()
 const criteria = reactive<Partial<Record<Filter, string>>>({})
 const selectedFilters = computed(() => filterKeys.filter((k) => criteria[k]))
-const resubmitting = ref(false),
-  repeatError = ref(''),
+const filterCount = computed(() => selectedFilters.value.length + Number(!!keyword.value))
+const operation = ref<'repeat' | 'release' | 'stop'>()
+const resubmitting = computed(() => !!operation.value)
+const repeatError = ref(''),
   term = ref('')
 let preserveFor = '',
   disposed = false
+let resultVersion = 0
 watch(
   [id, () => data.value?.keyword],
   ([, value]) => {
@@ -98,37 +110,45 @@ const heading = computed(() => {
 async function repeat(byName = false) {
   if (resubmitting.value || data.value?.running) return
   const previous = id.value
+  const version = resultVersion
   if (byName && !term.value.trim()) return
-  resubmitting.value = true
+  const keyword = term.value.trim()
+  operation.value = byName ? 'release' : 'repeat'
   repeatError.value = ''
   try {
     const result = await request<{ search_id: string }>(
       byName ? 'searches/release' : 'searches/' + previous + '/repeat',
       undefined,
-      byName ? { keyword: term.value.trim() } : {},
+      byName ? { keyword } : {},
     )
-    if (!disposed && id.value === previous) {
-      if (!byName || term.value.trim() === data.value?.keyword) preserveFor = result.search_id
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(result.search_id || '')) throw new Error('未能获取搜索任务')
+    if (!byName) updateSearchResult(cache, previous, result.search_id)
+    if (!disposed && version === resultVersion) {
+      if (!byName || keyword === data.value?.keyword) preserveFor = result.search_id
       await router.replace({ path: '/resources/' + result.search_id, query: route.query })
     }
   } catch (e) {
-    repeatError.value = (e as Error).message
+    if (!disposed && version === resultVersion) repeatError.value = (e as Error).message
   } finally {
-    resubmitting.value = false
+    if (version === resultVersion) operation.value = undefined
   }
 }
 async function stop() {
   if (resubmitting.value || !data.value?.can_stop) return
   const previous = id.value
-  resubmitting.value = true
+  const version = resultVersion
+  operation.value = 'stop'
   repeatError.value = ''
   try {
     await request('searches/' + previous + '/stop', undefined, {})
+    updateSearchResult(cache, previous)
   } catch (e) {
-    repeatError.value = (e as Error).message
+    if (!disposed && version === resultVersion) repeatError.value = (e as Error).message
   } finally {
-    resubmitting.value = false
-    if (!disposed && id.value === previous) await refetch()
+    if (!disposed && version === resultVersion) {
+      await refetch()
+      if (version === resultVersion) operation.value = undefined
+    }
   }
 }
 const expanded = ref<number>()
@@ -141,6 +161,13 @@ const options = computed(
   () =>
     Object.fromEntries(filterKeys.map((k) => [k, filterValues(values.value, k)])) as Record<Filter, string[]>,
 )
+// Repeated searches can keep a filter that is no longer present in the new results.
+const visibleFilters = computed(() => filterKeys.flatMap(k => {
+  const selected = criteria[k]
+  const choices = options.value[k]
+  if (!selected && !values.value.some(row => new Set(row[k]).size < choices.length)) return []
+  return [{ k, choices: selected && !choices.includes(selected) ? [selected, ...choices] : choices }]
+}))
 const matches = computed(() => {
   const words = keyword.value.toLowerCase().trim().split(/\s+/).filter(Boolean)
   const result = rows.value.filter((c, index) => {
@@ -169,12 +196,10 @@ const best = computed(() => {
   )
   if (first && first.row.preference?.tier !== 0 && !first.missing && first.seeds) return first.id
 })
-function clearFilters() {
+function clearFilters(event?: MouseEvent) {
   keyword.value = ''
   for (const key of filterKeys) delete criteria[key]
-}
-function releaseParts(name: string) {
-  return name.split(/(?<=\.)(?!\d(?:\.|-|$)|26[45](?:\.|-|$))/)
+  if (event) (filtering.value ? resultsButton : filterButton).value?.focus({ preventScroll: true })
 }
 function metadata(c: Candidate) {
   return [c.specs.codec, c.specs.subs].filter((v) => v !== unknown).join(' · ')
@@ -222,9 +247,12 @@ const {
 } = useComparisonLibrary(
   computed(() => confirming.value || scored.value || (comparing.value ? active.value : undefined)),
 )
-const alternatives = computed(() =>
-  rows.value.filter((c) => !ids.value.includes(c.id) && c.target === active.value?.target).sort(rank),
-)
+const canReplace = (c: Candidate) => !ids.value.includes(c.id) && c.target === active.value?.target
+const canChange = computed(() => comparing.value && rows.value.some(canReplace))
+const alternatives = computed(() => rows.value.filter(canReplace).sort(rank))
+watch(canChange, available => {
+  if (!available) replacing.value = false
+})
 function toggle(c: Candidate) {
   if (ids.value.includes(c.id)) {
     ids.value = ids.value.filter((n) => n !== c.id)
@@ -279,6 +307,8 @@ onUnmounted(() => {
   document.removeEventListener('keydown', keydown)
 })
 watch(id, () => {
+  resultVersion++
+  operation.value = undefined
   sourceItem.value = undefined
   if (id.value !== preserveFor) {
     clearFilters()
@@ -343,12 +373,13 @@ function weight(n: Preferences['weight']) {
         />
         <div>
           <button v-if="!comparing&&returnToWork" class="link" @click="router.back()"><ArrowLeft/>返回原作品</button>
+          <button v-else-if="!comparing && returnToArchive" class="link" @click="router.back()"><ArrowLeft />搜索历史</button>
           <RouterLink v-else-if="!comparing" :to="{ path: '/resources', query: route.query }"
             ><ArrowLeft />搜索历史</RouterLink
           >
           <span v-else class="step">版本比较</span>
           <h1>
-            {{ heading }} <small>{{ data?.year }}</small>
+            <ExpandableTitle :text="heading"><small v-if="data?.year"> {{ data.year }}</small></ExpandableTitle>
           </h1>
           <div
             class="summary"
@@ -364,7 +395,7 @@ function weight(n: Preferences['weight']) {
             {{ data?.indexer ? data.indexer + ' · ' : '' }}{{ options.site.length }} 个站点 ·
             {{ rows.length }} 条资源
             <button v-if="!data?.by_name" class="link" :disabled="resubmitting" @click="repeat()">
-              <RefreshCw />重搜
+              <RefreshCw />{{ operation === 'repeat' ? '提交中…' : '重新搜索' }}
             </button>
             <RouterLink v-if="returnToWork" to="/resources">搜索历史 <ArrowRight /></RouterLink>
           </div>
@@ -379,12 +410,13 @@ function weight(n: Preferences['weight']) {
           <TvMinimal />{{ device }}<ChevronDown />
         </button>
       </div>
-      <p v-if="failed" class="error" role="alert">未能读取偏好设置 <button @click="retry()">重试</button></p>
+      <p v-if="failed && rows.length" class="error" role="alert">未能读取偏好设置 <button @click="retry()">重试</button></p>
       <p v-if="repeatError" class="error" role="alert">{{ repeatError }}</p>
       <ResourceComparison
         v-if="comparing && active"
         :active="active"
         :items="picks"
+        :can-change="canChange"
         :best="best"
         @next="confirmDownload(active)"
         :shelf="shelf"
@@ -398,22 +430,21 @@ function weight(n: Preferences['weight']) {
       <div v-show="!comparing">
         <form
           class="find-release new-release"
-          v-if="data && !error && !data.running"
+          v-if="data && !data.running"
           @submit.prevent="repeat(true)"
         >
           <Search /><input
             type="search"
             maxlength="250"
             aria-label="按发布名查找"
-            placeholder="输入片名、季集或完整发布名"
+            placeholder="片名或发布名"
             v-model="term"
           />
           <button type="submit" class="link" :disabled="!term.trim() || resubmitting">
-            {{ data.by_name && term.trim() === data.keyword ? '重新搜索' : '按发布名搜索' }}
+            {{ operation === 'release' ? '提交中…' : data.by_name && term.trim() === data.keyword ? '重新搜索' : '按发布名搜索' }}
           </button>
         </form>
         <div class="controls" v-show="rows.length">
-          <resource-titles />
           <div class="filters">
             <select v-model="sort" aria-label="排序方式">
               <option value="rank">推荐优先</option>
@@ -422,19 +453,21 @@ function weight(n: Preferences['weight']) {
               <option value="large">体积最大</option>
               <option value="original">原始顺序</option>
             </select>
-            <button type="button" class="link" @click="filtering = true">
-              <ListFilter />筛选{{
-                selectedFilters.length || keyword ? ' · ' + (selectedFilters.length + Number(!!keyword)) : ''
-              }}
+            <button ref="filterButton" type="button" class="link" aria-haspopup="dialog" @click="filtering = true">
+              <ListFilter />筛选{{ filterCount ? ' · ' + filterCount : '' }}
             </button>
           </div>
+          <resource-titles />
         </div>
-        <div v-if="selectedFilters.length || keyword" class="active-filters">
-          <button v-if="keyword" @click="keyword = ''">关键词 · {{ keyword }}<X /></button>
-          <button v-for="k of selectedFilters" :key="k" @click="delete criteria[k]">
+        <div v-if="filterCount" class="active-filters">
+          <button v-if="keyword" :aria-label="'清除关键词 · ' + keyword" @click="keyword = ''; filterButton?.focus({ preventScroll: true })">
+            关键词 · {{ keyword }}<X />
+          </button>
+          <button v-for="k of selectedFilters" :key="k" :aria-label="'清除' + filterLabels[k] + ' · ' + criteria[k]"
+            @click="delete criteria[k]; filterButton?.focus({ preventScroll: true })">
             {{ filterLabels[k] }} · {{ criteria[k] }}<X />
           </button>
-          <button class="link" @click="clearFilters">清空筛选</button>
+          <button v-if="filterCount > 1" class="link" @click="clearFilters">清除筛选</button>
         </div>
         <ResourceModal v-if="filtering" title="筛选资源" @close="filtering = false">
           <label class="find-release local-filter"
@@ -444,33 +477,34 @@ function weight(n: Preferences['weight']) {
               aria-label="在结果中搜索"
               placeholder="筛选发布名、制作组…"
           /></label>
-          <div class="filter-grid">
-            <label v-for="k in filterKeys" :key="k"
+          <div v-if="visibleFilters.length" class="filter-grid">
+            <label v-for="{ k, choices } in visibleFilters" :key="k"
               >{{ filterLabels[k] }}
-              <select :aria-label="filterLabels[k]" v-model="criteria[k]" :disabled="!options[k].length">
-                <option :value="undefined">{{ options[k].length ? '全部' : '不适用' }}</option>
-                <option v-for="s in options[k]" :key="s">{{ s }}</option>
+              <select :aria-label="filterLabels[k]" v-model="criteria[k]">
+                <option :value="undefined">全部</option>
+                <option v-for="s in choices" :key="s" :value="s">{{ s }}</option>
               </select>
             </label>
           </div>
           <div class="filter-actions">
-            <button class="link" @click="clearFilters">清空条件</button>
-            <button class="primary" @click="filtering = false">查看 {{ matches.length }} 个结果</button>
+            <button v-if="filterCount" class="link" @click="clearFilters">清除筛选</button>
+            <button ref="resultsButton" class="primary" @click="filtering = false">查看 {{ matches.length }} 个结果</button>
           </div>
         </ResourceModal>
         <p v-if="data?.running && !error" class="notice">
-          <LoadingStatus label="正在检索站点" /> <span class="waiting-title">{{ data.title }}</span>
-          <RouterLink class="link" :to="{ path: '/resources', query: route.query }">返回列表，后台继续</RouterLink>
+          <LoadingStatus :label="operation === 'stop' ? '正在停止搜索' : '正在检索站点'" />
+          <span class="waiting-title">{{ data.title }}</span>
+          <RouterLink v-if="returnToWork" class="link" :to="{ path: '/resources', query: route.query }">搜索历史</RouterLink>
           <button v-if="data.can_stop" type="button" class="link" :disabled="resubmitting" @click="stop">
             停止搜索
           </button>
         </p>
-        <div v-else-if="!isFetching && !error && data && !rows.length" class="notice" role="status">
+        <div v-else-if="data && !error && !rows.length" class="notice" role="status">
           <span>{{
             data.stopped
               ? '搜索已停止，后续结果不会保存'
               : data.failed
-                ? '搜索未完成，请检查索引器或重新搜索'
+                ? '搜索未完成'
                 : data.expired
                   ? '搜索记录已过期或已删除'
                   : '没有匹配的资源'
@@ -481,7 +515,7 @@ function weight(n: Preferences['weight']) {
             :disabled="resubmitting"
             @click="repeat()"
           >
-            <RefreshCw />重新搜索
+            <RefreshCw />{{ operation === 'repeat' ? '提交中…' : '重新搜索' }}
           </button>
         </div>
         <Notice
@@ -492,16 +526,16 @@ function weight(n: Preferences['weight']) {
           empty="暂无搜索结果"
           @retry="refetch()"
         />
-        <div v-else-if="!matches.length" class="notice" role="status">
-          没有符合条件的资源<button class="link" @click="clearFilters">清除筛选</button>
+        <div v-else-if="!matches.length && !error" class="notice" role="status">
+          没有符合条件的资源
         </div>
-        <template v-else>
+        <template v-else-if="matches.length">
           <div class="results headings">
             <span />
-            <span
-              ><span data-title="release">完整发布名</span><span data-title="specs">资源规格</span> ·
-              {{ matches.length }} 条</span
-            >
+            <span>
+              <span data-title="release">完整发布名</span><span data-title="specs">资源规格</span>
+              <template v-if="matches.length !== rows.length"> · {{ matches.length }} 条</template>
+            </span>
             <span>站点</span><span class="num">大小</span><span class="num">做种</span
             ><span class="num">推荐分</span>
           </div>
@@ -528,11 +562,7 @@ function weight(n: Preferences['weight']) {
                 >{{ c.row.media }} {{ c.row.episode }}</span
               >
               <strong>
-                <span data-title="release"
-                  ><template v-for="(part, i) in releaseParts(c.row.torrent_name)" :key="i"
-                    ><wbr v-if="i" />{{ part }}</template
-                  ></span
-                >
+                <span data-title="release"><ResourceReleaseName :name="c.row.torrent_name" /></span>
                 <span data-title="specs">{{ c.specs.source !== unknown ? c.specs.source : c.group || c.short }}</span>
               </strong>
               <FilmListFormats :formats="releaseFormats(c.specs)" />
@@ -545,15 +575,15 @@ function weight(n: Preferences['weight']) {
                   [c.specs.source !== unknown && c.group, c.specs.codec, c.specs.subs].filter((v) => v && v !== unknown).join(' · ')
                 }}</span>
               </span>
-              <span class="sub"
-                >{{ c.specs.site }} · {{ c.specs.size }} <ArrowUpFromLine />{{ c.specs.seeds }} 做种</span
-              >
+              <span class="sub">
+                <span>{{ c.specs.site }}</span><span>{{ c.specs.size }}</span><span>{{ c.specs.seeds }} 做种</span>
+              </span>
               <InlineReveal inline :open="expanded === c.id">
                 <span class="reveal">
                   <span data-title="release">{{
                     c.row.spec_title === c.row.torrent_name ? '暂无解析规格' : c.row.spec_title
                   }}</span>
-                  <span data-title="specs">{{ c.row.torrent_name }}</span>
+                  <span data-title="specs"><ResourceReleaseName :name="c.row.torrent_name" /></span>
                 </span>
               </InlineReveal>
             </button>
@@ -582,7 +612,7 @@ function weight(n: Preferences['weight']) {
             显示更多 · 还有 {{ matches.length - limit }} 条 <ChevronDown />
           </button>
         </template>
-        <div v-if="rows.length" class="rc-actions">
+        <div v-if="picks.length" class="rc-actions">
           <div class="picked" aria-live="polite">
             <small>已选 {{ picks.length }} / 2</small>
             <button v-for="c in picks" :key="c.id" :aria-label="'移除候选 ' + c.short" @click="toggle(c)">
@@ -590,9 +620,11 @@ function weight(n: Preferences['weight']) {
               ><X />
             </button>
           </div>
-          <button class="rc-main" :disabled="!picks.length" @click="compare">比较版本<ArrowRight /></button>
+          <button class="rc-main" @click="compare">比较版本<ArrowRight /></button>
         </div>
       </div>
+      <Notice v-if="rows.length && error" class="compact" loading-label="正在刷新搜索结果"
+        :error="error" :busy="isFetching" @retry="refetch()" />
     </div>
     <ResourceScore
       v-if="scored"
@@ -646,7 +678,6 @@ function weight(n: Preferences['weight']) {
         <b>{{ c.grade }}</b
         ><ChevronRight />
       </button>
-      <p v-if="!alternatives.length">没有其他匹配的候选</p>
       <button class="more" @click="back">查看全部资源<ArrowRight /></button>
     </ResourceModal>
   </section>
@@ -663,22 +694,25 @@ function weight(n: Preferences['weight']) {
   margin: 12px 0;
 }
 .active-filters button:not(.link) {
-  font-size: 13px;
-  padding: 7px 13px;
-  border-radius: 20px;
-  background: var(--warm);
-  color: var(--signal);
+  font-size: var(--text-meta);
+  padding: 0 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font-weight: 550;
 }
+.active-filters button:first-child { padding-inline-start: 0 }
 .active-filters svg.lucide {
   width: 14px;
+  color: var(--quiet);
 }
+.active-filters button:hover svg { color: var(--signal) }
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 15px;
 }
 .filter-grid label {
-  font-size: 13px;
+  font-size: var(--text-meta);
   color: var(--quiet);
 }
 .filter-grid select {
@@ -687,19 +721,22 @@ function weight(n: Preferences['weight']) {
   max-width: none;
   margin-top: 5px;
   min-height: 44px;
-  font-size: 16px;
+  font-size: var(--text-title);
 }
 .filter-actions {
   margin-top: 26px;
   justify-content: space-between;
 }
+.filter-actions .primary { margin-left: auto }
 .filters .link {
   min-height: 44px;
-  padding-inline: 6px;
+  padding-inline: 4px;
+  font-size: var(--text-secondary);
   white-space: nowrap;
 }
-.summary button {
-  font-size: 13px;
+.summary :is(button, a), .headline > div > :is(button, a) {
+  font-size: var(--text-meta);
+  min-height: 44px;
 }
 .waiting-title {
   max-width: 60%;
@@ -723,7 +760,7 @@ function weight(n: Preferences['weight']) {
   margin-bottom: 16px;
 }
 .rc .find-release input {
-  font-size: 16px;
+  font-size: max(1rem, 16px);
   min-width: 0;
 }
 .active-filters button {
@@ -731,10 +768,18 @@ function weight(n: Preferences['weight']) {
   overflow-wrap: anywhere;
 }
 .new-release .link {
-  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: var(--text-meta);
   white-space: nowrap;
-  min-height: 42px;
+  min-height: 44px;
 }
+.new-release .link:disabled {
+  color: var(--quiet);
+  font-weight: 400;
+  opacity: 1;
+}
+.new-release .link:enabled:hover { color: var(--signal) }
 .headline {
   position: relative;
   isolation: isolate;
@@ -744,8 +789,9 @@ function weight(n: Preferences['weight']) {
   justify-content: space-between;
   gap: 14px;
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-meta);
   margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 .headline img {
   position: absolute;
@@ -755,22 +801,24 @@ function weight(n: Preferences['weight']) {
   z-index: -1;
   object-position: 50% 19%;
   mask-image:
-    linear-gradient(to right, transparent, #000 48%, transparent),
-    linear-gradient(to bottom, transparent, #000 15%, #000 60%, transparent);
+    linear-gradient(to right, transparent, #0001 20%, #000 58%, transparent),
+    linear-gradient(to bottom, transparent, #000 28%, #000 56%, transparent 94%);
   mask-composite: intersect;
 }
 .headline > div {
   min-width: 0;
-  text-shadow: 0 0 12px var(--paper);
+  text-shadow: 0 0 2px var(--paper), 0 0 10px var(--paper);
 }
 .headline h1 {
-  font: 600 clamp(30px, 3.2vw, 48px) / 1.2 var(--serif);
-  margin: 10px 0;
+  font: var(--page-heading);
+  margin: 4px 0;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .headline h1 small {
-  font: 400 14px system-ui;
+  font: 400 var(--text-secondary) system-ui;
+  white-space: nowrap;
+  margin-inline-start: 0.45em;
 }
 .summary,
 .controls,
@@ -786,33 +834,40 @@ function weight(n: Preferences['weight']) {
 }
 .headline a:hover,
 .option:hover,
-.add:hover,
-.download:hover,
-.error {
+.download:hover {
   color: var(--signal);
 }
+.add[aria-pressed='false']:hover .rc-radio { border-color: var(--ink) }
+.error { color: var(--danger) }
 .device {
   padding: 0 13px;
-  min-height: 40px;
+  min-height: 44px;
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--panel);
+  border-radius: 10px;
   flex: none;
+  max-width: 45%;
+}
+.headline:has(img) .device {
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+}
+.device:enabled:hover,
+.picked button:hover {
+  color: var(--signal);
 }
 .controls {
-  padding: 10px 0 16px;
-  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+  justify-content: space-between;
+  gap: 6px 10px;
 }
 .find-release,
 select {
   border-radius: 10px;
   padding: 0 11px;
-  height: 38px;
+  min-height: 44px;
   color: var(--ink);
   background: var(--wash);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-meta);
   min-width: 0;
   border: 0;
 }
@@ -831,53 +886,65 @@ select {
   color: var(--ink);
   outline: none;
 }
+.find-release input::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
 .find-release:focus-within {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .filters {
-  order: 1;
-  flex: 1;
-  flex-wrap: nowrap;
-  gap: 7px;
+  gap: 4px;
+}
+.filters select {
+  font-size: var(--text-secondary);
+  padding-inline: 0 4px;
+  background: transparent;
 }
 resource-titles {
-  order: 2;
-  margin-left: auto;
+  max-width: 100%;
 }
 .source-actions {
   grid-column: 2 / -1;
 }
 .source-action {
-  padding: 4px 0 12px;
-  color: var(--signal);
-  font-size: 13px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: var(--text-meta);
 }
 .results {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) 12% 88px 65px 76px 40px;
+  grid-template-columns: 44px minmax(0, 1fr) 12% 88px 65px 76px 44px;
   gap: 10px;
   align-items: center;
   overflow-wrap: anywhere;
 }
 .headings {
   color: var(--quiet);
-  height: 42px;
-  font-size: 13px;
+  min-height: 42px;
+  font-size: var(--text-meta);
 }
 .num {
   justify-self: end;
+  text-align: end;
+}
+.results .grade {
+  justify-content: flex-end;
+  padding-inline-end: 0;
+  min-height: 44px;
 }
 article {
-  border-top: 1px solid var(--line);
-  transition: background 0.16s;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  transition: background-color var(--switch-motion);
 }
 article.marked {
-  background: color-mix(in srgb, var(--warm) 65%, var(--paper));
+  background: var(--selected);
 }
 .add,
 .download {
   align-self: stretch;
-  min-height: 42px;
+  min-height: 44px;
 }
 .download {
   color: var(--quiet);
@@ -893,7 +960,11 @@ article.marked {
   line-height: 1.5;
 }
 .identity strong {
-  font-size: 15px;
+  display: block;
+  font-size: var(--text-title);
+  line-height: 1.4;
+  font-weight: 600;
+  margin-bottom: 3px;
 }
 .identity:hover strong {
   color: var(--signal);
@@ -903,15 +974,15 @@ article.marked {
 .meta,
 .sub {
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-meta);
 }
 .meta {
   margin-top: 3px;
   gap: 6px;
 }
 .meta b {
-  color: var(--signal);
-  font-size: 12px;
+  color: var(--ink);
+  font-weight: 600;
 }
 .episode,
 .reveal {
@@ -933,11 +1004,10 @@ article.marked {
   flex: none;
 }
 .picked button {
-  font-size: 13px;
+  font-size: var(--text-meta);
   padding: 0 12px;
-  background: var(--wash);
-  border-radius: 20px;
-  min-height: 34px;
+  min-height: 44px;
+  min-width: 44px;
 }
 .picked button span {
   overflow: hidden;
@@ -968,16 +1038,8 @@ dialog p {
   overflow-wrap: anywhere;
 }
 @media (max-width: 1080px) {
-  .filters {
-    order: 3;
-    flex-basis: 100%;
-  }
-  .filters select {
-    flex: 1;
-    max-width: none;
-  }
   .results {
-    grid-template-columns: 34px minmax(0, 1fr) 11% 78px 52px 62px 36px;
+    grid-template-columns: 44px minmax(0, 1fr) 11% 78px 52px 62px 44px;
   }
 }
 @media (max-width: 800px) {
@@ -990,7 +1052,8 @@ dialog p {
     display: none;
   }
   .comparing h1 {
-    font-size: 26px;
+    font-size: 1.75rem;
+    line-height: 1.2;
   }
   .headline {
     min-height: 114px;
@@ -999,36 +1062,22 @@ dialog p {
   }
   .headline img {
     width: 80%;
-    opacity: 0.55;
+    opacity: 0.46;
   }
   .device {
-    font-size: 12px;
+    font-size: var(--text-meta);
     padding: 0 10px;
     gap: 5px;
   }
   .controls {
-    gap: 9px;
-    border: 0;
-    padding: 4px 0 12px;
+    padding: 2px 0 8px;
   }
-  .find-release,
-  select {
-    height: 42px;
-  }
-  .find-release {
-    flex: 1 1 120px;
-    padding-inline: 8px;
+  .rc .new-release {
+    padding-inline: 10px;
     gap: 6px;
   }
-  .filters {
-    gap: 5px;
-  }
-  .filters select {
-    font-size: 12px;
-    padding-inline: 5px;
-  }
   .results {
-    grid-template-columns: 33px minmax(0, 1fr) 58px;
+    grid-template-columns: 44px minmax(0, 1fr) max(54px, 3.65rem);
     column-gap: 6px;
     row-gap: 0;
     padding-right: 4px;
@@ -1042,7 +1091,7 @@ dialog p {
     grid-column: 2/-1;
     display: flex;
     justify-self: start;
-    font-size: 13px;
+    font-size: var(--text-meta);
     color: var(--signal);
     margin-bottom: 6px;
   }
@@ -1053,81 +1102,50 @@ dialog p {
     padding-block: 13px;
   }
   .identity strong {
-    font-size: 14px;
-  }
-  .meta,
-  .sub {
-    font-size: 12px;
-    gap: 4px;
+    font-size: var(--text-body);
   }
   .sub {
     display: flex;
-    margin-top: 4px;
-  }
-  .sub svg {
-    width: 13px;
-    height: 13px;
-    margin-left: 4px;
+    gap: 0 9px;
+    margin-top: 2px;
   }
   .picked {
     gap: 5px;
   }
   .picked button {
-    font-size: 12px;
-    min-height: 38px;
+    font-size: var(--text-meta);
     gap: 3px;
     padding: 0 8px;
   }
 }
 @media (max-width: 530px) {
-  .headline > div {
-    max-width: 100%;
-  }
   .headline {
-    display: block;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
     min-height: 100px;
   }
-  .headline > div > a {
-    min-height: 38px;
-  }
-  .headline h1 {
-    margin-top: 6px;
-  }
+  .headline > div { display: contents }
+  .headline > div > :is(a, button) { justify-self: start }
+  .headline h1, .headline .summary { grid-column: 1 / -1 }
   .comparing .step {
     display: inline-flex;
-    min-height: 34px;
+    min-height: 44px;
     align-items: center;
   }
   .headline.comparing h1 {
     margin: 2px 0 4px;
   }
   .device {
-    position: absolute;
-    top: 0;
-    right: 0;
-    max-width: 65%;
-    border: none;
-    min-height: 38px;
+    grid-area: 1 / 2;
+    justify-self: end;
+    max-width: 100%;
   }
   .picked:has(button) small {
     display: none;
   }
 }
-@media (max-width: 385px) {
-  .filters {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-  }
-  .filters select {
-    width: 100%;
-    padding-inline: 10px;
-  }
-  .find-release {
-    max-width: none;
-    flex-basis: 100%;
-  }
-  resource-titles {
-    margin-left: 0;
-  }
+@media (max-width: 365px) {
+  .new-release > svg { display: none }
 }
 </style>

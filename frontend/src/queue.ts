@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { allowed, request, type Download } from './api'
 import { listFormats, releaseFormats } from './library'
-import { scheduleActions, type ScheduleAction } from './queueModel'
+import { queueProgress, scheduleActions, type ScheduleAction } from './queueModel'
 import type { Activity, Stage } from './activity'
 import { digits, formatBytes as bytes } from './fileSize'
 
@@ -132,7 +132,16 @@ export function provideQueue() {
     refetchInterval: computed(() => (open.value || managing.value ? 3000 : 30000)),
   })
   const rows = computed(() => query.data.value?.items || [])
+  // Acknowledged commands can precede the downloader's next snapshot.
+  const awaiting = reactive(new Map<string, string>())
+  watch(rows, (jobs) => {
+    for (const [identity, state] of awaiting) {
+      const job = jobs.find((item) => item.identity === identity)
+      if (!job || job.state !== state) awaiting.delete(identity)
+    }
+  })
   const running = computed(() => rows.value.filter((t) => !t.complete))
+  const overall = computed(() => queueProgress(running.value))
   const totals = computed(() =>
     rows.value.reduce((a, t) => ({ down: a.down + (t.down || 0), up: a.up + (t.up || 0) }), {
       down: 0,
@@ -156,19 +165,20 @@ export function provideQueue() {
     if (task.state === 'Error' && !task.retry) return
     const action = schedule ?? (task.state === 'Error' ? 'retry' : task.state === 'Stoped' ? 'resume' : 'pause')
     busy.add(task.id)
+    awaiting.delete(task.identity)
     message.value = ''
     try {
       await act(action, payload(task))
       await refresh()
       if (!schedule && rows.value.find((t) => t.identity === task.identity)?.state === task.state)
-        message.value = '已提交，等待下载器更新状态'
+        awaiting.set(task.identity, task.state)
     } catch (e) {
       message.value = (e as Error).message
     } finally {
       busy.delete(task.id)
     }
   }
-  const state = { query, rows, totals, running, open, client, message, busy, control, refresh }
+  const state = { query, rows, totals, running, overall, open, client, message, busy, awaiting, control, refresh }
   provide(key, state)
   return state
 }

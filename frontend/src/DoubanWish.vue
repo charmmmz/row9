@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronDown,
   Clock3,
-  Info,
   Check,
   Clapperboard,
   TvMinimal,
@@ -130,7 +129,7 @@ async function save() {
       preferences: draft.value,
     })
     reset()
-    message.value = '偏好已保存，已有追更保持不变。'
+    message.value = '已保存'
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -160,23 +159,20 @@ async function save() {
         <div v-if="!mobile || (!expanded && (changed || !saved.configured))" class="controls">
           <button class="link" :disabled="saving || !changed" @click="reset">还原</button>
           <button class="primary" :disabled="saving || (!changed && saved.configured)" @click="save">
-            <Check />{{ saving ? '保存中…' : '保存偏好' }}
+            <Check />{{ saving ? '保存中…' : !changed && message ? message : '保存偏好' }}
           </button>
         </div>
         <div class="schedule">
           <Clock3 /><span v-if="saved.interval && saved.days"
             >{{ saved.interval === '1' ? '每小时' : '每 ' + saved.interval + ' 小时' }}检查近
             {{ saved.days }} 天的想看记录 · </span
-          >仅应用于新增共享追更
+          >新增共享追更 · {{ draft.enabled ? '自动搜索并下载' : '仅记录' }}
         </div>
         <p v-if="saved.warning" class="accent">{{ saved.warning }}</p>
-        <p v-if="!saved.configured">
-          首次保存后，「想看」单独按本页设置执行。开启后会自动搜索并下载，关闭后仅记录。
-        </p>
+        <p v-if="!saved.configured">首次保存后，「想看」单独按本页设置执行。</p>
         <p v-if="error" role="alert" class="accent">
           {{ error }} <button class="link" @click="leave() && refetch()">重新读取</button>
         </p>
-        <p v-else-if="!changed && message" role="status">{{ message }}</p>
       </header>
       <div class="columns">
         <fieldset :disabled="saving" aria-label="追更条件">
@@ -230,11 +226,10 @@ async function save() {
               </div>
             </div>
           </SettingRow>
-          <div class="setting" v-else-if="!mobile">选择依据<small>按下方偏好选择</small></div>
           <SettingRow
             label="已入库作品"
             :icon="LibraryBig"
-            :summary="rule.library === 'skip' ? '跳过' : '允许洗版'"
+            :summary="rule.library === 'skip' ? '跳过' : '升级到更高分辨率'"
             :value="rule.library"
             :changed="rule.library !== saved.preferences[kind].library"
             @restore="rule.library = $event"
@@ -244,7 +239,7 @@ async function save() {
               <div class="rail" role="group" aria-label="已入库作品">
                 <button :aria-pressed="rule.library === 'skip'" @click="rule.library = 'skip'">跳过</button>
                 <button :aria-pressed="rule.library === 'upgrade'" @click="rule.library = 'upgrade'">
-                  允许洗版
+                  升级到更高分辨率
                 </button>
               </div>
             </div>
@@ -280,13 +275,13 @@ async function save() {
             </div>
           </SettingRow>
           <small v-if="rule.library === 'upgrade'" class="wish-note"
-            >仅升级到更高分辨率。无法确认原画质时跳过，剧集缺集时先补齐。</small
+            >原画质未知时跳过。{{ kind === 'film' ? '' : '缺集时先补齐。' }}</small
           >
         </fieldset>
-        <SettingRow label="选片预览" :icon="ListChecks" :summary="match?.title">
+        <SettingRow label="匹配示例" :icon="ListChecks" :summary="match?.title">
           <aside>
             <div class="heading">
-              <h2 v-if="!mobile">选片预览</h2>
+              <h2 v-if="!mobile">匹配示例</h2>
               <label>
                 <select v-model="scene" aria-label="模拟资源情况">
                   <option value="all">全部版本</option>
@@ -298,7 +293,7 @@ async function save() {
             <div class="still">
               <img :src="coast" alt="" />
               <h2>{{ kind === 'film' ? '灯塔以南' : '海岸来信' }}</h2>
-              {{ kind === 'film' ? '电影 · 2025' : '剧集 · 第 1 季第 1 集' }} · 示例资源
+              {{ kind === 'film' ? '电影 · 2025' : '剧集 · 第 1 季第 1 集' }}
             </div>
             <div>
               <button v-if="previewError" class="link" @click="retry()">预览失败，重试</button>
@@ -331,9 +326,6 @@ async function save() {
           </aside>
         </SettingRow>
       </div>
-      <small class="wish-note"
-        ><Info />预览使用示例资源，不会发起下载。实际选片还需满足站点和过滤规则。</small
-      >
     </template>
   </section>
 </template>
@@ -416,8 +408,7 @@ header p {
   gap: 5px;
   flex-wrap: wrap;
 }
-.schedule svg,
-.wish-note svg {
+.schedule svg {
   width: 15px;
 }
 .columns {
@@ -475,6 +466,9 @@ fieldset {
 }
 .rail button {
   flex: 1;
+}
+.rail[aria-label='已入库作品'] button:last-child {
+  flex: 2;
 }
 .rail button[aria-pressed='true'] {
   background: var(--ink);

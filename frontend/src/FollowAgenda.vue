@@ -36,13 +36,14 @@ const props = defineProps<{
   catalog?: CalendarFeed
   loading: boolean
   failed: boolean
+  subscriptionFailed?: boolean
 }>()
 const { kind, format, only, days, list, setKind, canFilter, reset: resetFilters } = props.filters
 const emit = defineEmits<{ select: [day: string]; details: [film: Film]; retry: [] }>()
 const route = useRoute()
 const movieQuery = ref('')
 const expanded = ref(false)
-const modal = ref<'filters' | 'update' | 'reminder'>()
+const modal = ref<'update' | 'reminder'>()
 const reminder = ref<CalendarEvent>()
 const downloaded = ref(new Set<string>())
 const supportsSync = computed(() => props.catalog?.calendarSync === true)
@@ -86,13 +87,14 @@ function preview(date?: string) {
   else cancel()
 }
 const rows = computed(() => list.value ? future.value.slice(0, 6) : current.value.filter(e => e !== featured.value))
-const busy = computed(() => props.loading || !!props.catalog?.pending)
+const failure = computed(() => props.failed ? '读取日程失败' : props.subscriptionFailed ? '订阅读取失败' : '')
+const busy = computed(() => props.loading || (!failure.value && !!props.catalog?.pending))
 const stale = computed(() => props.catalog?.stale || props.catalog?.partial)
 const empty = computed(() => {
   const c = props.catalog
-  if (c?.partial && !c.updated) return '排期暂不可用，服务器将自动重试'
+  if (c?.partial && !c.updated) return '排期暂不可用'
   if (!list.value && ((c?.start && props.day < c.start) || (c?.end && props.day > c.end))) return '当天超出已保存的公开排期范围'
-  return only.value ? '暂无已订阅的日程' : '暂无符合条件的日程'
+  return only.value ? '暂无已订阅的日程' : filtered.value ? '暂无符合条件的日程' : '暂无日程'
 })
 const label = ({ work, ep }: CalendarEvent) => work.type === 'MOV'
   ? ep.name || '数字发行'
@@ -139,32 +141,28 @@ function download(e: CalendarEvent) {
 }
 </script>
 <template>
-  <CalendarMovieSearch v-if="session.movieReleases && allowed('资源搜索')" v-model="movieQuery" @details="emit('details', $event)" />
-  <div v-show="!movieQuery.trim()" class="calendar-tools">
-    <div class="calendar-types" role="group" aria-label="日程类型">
-      <button v-for="k in ['all', 'MOV', 'TV'] as const" :key="k" :aria-pressed="kind === k" @click="setKind(k)">
-        <i v-if="k !== 'all'" class="cal-dot" :class="{ tv: k === 'TV' }"></i>
-        {{ { all: '全部', MOV: '电影', TV: '剧集' }[k] }}
-      </button>
-    </div>
-    <div class="cal-options">
-      <button v-if="canFilter && narrow" class="cal-link" aria-label="只看已订阅" :aria-pressed="only" @click="only = !only"><Bell /></button>
-      <button v-if="narrow && kind !== 'TV'" class="cal-link" aria-label="筛选日程" :aria-pressed="!!format" @click="modal = 'filters'">
-        <SlidersHorizontal />
-      </button>
-      <component :is="narrow ? ResourceModal : 'div'" v-if="!narrow || modal === 'filters'"
-        :title="narrow ? '筛选日程' : undefined" class="cal-fields" @close="modal = undefined">
-        <template v-if="kind !== 'TV'">
-          <label><span v-if="narrow">发行类型</span>
-            <select v-model="format" aria-label="电影发行类型">
-              <option value="">全部发行</option>
-              <option v-for="value in releaseFormats" :key="value">{{ value }}</option>
-            </select><ChevronDown />
-          </label>
-        </template>
-        <button v-if="canFilter" class="cal-link" :aria-pressed="only" @click="only = !only"><Bell />只看已订阅</button>
-        <button v-if="narrow" class="f-primary" @click="modal = undefined">完成</button>
-      </component>
+  <div class="agenda-toolbar">
+    <CalendarMovieSearch v-if="session.movieReleases && allowed('资源搜索')" v-model="movieQuery" @details="emit('details', $event)" />
+    <div v-show="!movieQuery.trim()" class="calendar-tools">
+      <div class="calendar-types" role="group" aria-label="日程类型">
+        <button v-for="k in ['all', 'MOV', 'TV'] as const" :key="k" :aria-pressed="kind === k" @click="setKind(k)">
+          <i v-if="k !== 'all'" class="cal-dot" :class="{ tv: k === 'TV' }"></i>
+          {{ { all: '全部', MOV: '电影', TV: '剧集' }[k] }}
+        </button>
+      </div>
+      <div class="cal-options cal-fields">
+        <label v-if="kind !== 'TV'" :class="{ 'cal-format-icon': narrow, filtered: format }">
+          <SlidersHorizontal v-if="narrow" aria-hidden="true" />
+          <select v-model="format" aria-label="电影发行类型">
+            <option value="">全部发行</option>
+            <option v-for="value in releaseFormats" :key="value">{{ value }}</option>
+          </select>
+          <ChevronDown v-if="!narrow" aria-hidden="true" />
+        </label>
+        <button v-if="canFilter" class="cal-link" aria-label="只看已订阅" :aria-pressed="only" @click="only = !only">
+          <Bell /><template v-if="!narrow">只看已订阅</template>
+        </button>
+      </div>
     </div>
   </div>
   <div v-show="!movieQuery.trim()" class="release-agenda">
@@ -176,7 +174,7 @@ function download(e: CalendarEvent) {
         <ChevronRight />
       </button>
     </section>
-    <section ref="calendarDay" class="cal-day" aria-live="polite">
+    <section ref="calendarDay" class="cal-day">
       <div class="cal-heading">
         <template v-if="list">
           <button class="cal-link" @click="list = false"><ChevronLeft />单日</button><span></span>
@@ -184,12 +182,12 @@ function download(e: CalendarEvent) {
             <option v-for="n in releaseRanges" :key="n" :value="n">未来 {{ n }} 天</option>
           </select><ChevronDown /></label>
         </template>
-        <template v-else>
+        <div v-else class="cal-date" aria-live="polite">
           <h2>{{ day === today ? '今天' : shortDay(day) }}</h2>
           <small>{{ day === today ? shortDay(day) + ' · ' : '' }}周{{ dayName(day) }}</small>
-          <span></span><small v-if="current.length">{{ current.length }} 项日程</small>
-        </template>
-        <button class="cal-info" :class="{ stale }" aria-label="查看排期更新" @click="modal = 'update'">
+          <small v-if="current.length">{{ current.length }} 项日程</small>
+        </div>
+        <button v-if="narrow || !catalog?.updated" class="cal-info" :class="{ stale }" aria-label="查看排期更新" @click="modal = 'update'">
           <Clock v-if="stale" /><Info v-else />
         </button>
         <button v-if="supportsSync" class="cal-link cal-share" aria-label="同步到日历" title="同步到日历" @click="sync.open">
@@ -200,8 +198,8 @@ function download(e: CalendarEvent) {
       <div v-else-if="supportsSync && !showing && !modal && (problem || sync.error.value)" class="cal-error" role="alert">
         {{ problem || '个人提醒读取失败' }}<button class="cal-link" @click="sync.open">查看个人日历</button>
       </div>
-      <CoverSwap v-if="featured" class="cal-features" :identity="featured.id + ':' + featured.work.backdrop"
-        :card="featured" wait-image :wait-title="false" v-slot="{ card, stalled, imageReady }">
+      <CoverSwap v-if="featured" class="cal-features" :key="featured.id + ':' + featured.work.backdrop"
+        :card="featured" wait-image v-slot="{ card, stalled, imageReady }">
         <button @click="open(card)">
           <Poster v-if="stalled && card.work.image" :src="card.work.image" />
           <Poster :src="card.work.backdrop" :fallback="card.work.image" wide priority @load="imageReady" @error="imageReady" />
@@ -217,15 +215,14 @@ function download(e: CalendarEvent) {
         <CalendarReminder v-if="card.ep.date > today" :event="card" hero :sync="controls"
           :exported="downloaded.has(card.id)" @more="remind" />
       </CoverSwap>
-      <Notice v-if="!rows.length && !featured && (busy || failed)" :busy="busy" loading-label="正在读取日程"
-        empty="读取日程失败" @retry="emit('retry')" />
+      <Notice v-if="!rows.length && !featured && (busy || failure)" :busy="busy" loading-label="正在读取日程"
+        :error="failure" @retry="emit('retry')" />
       <div v-else-if="!rows.length && !featured" class="notice" role="status">
         {{ empty }}<button v-if="filtered" class="link" @click="resetFilters">重置筛选</button>
       </div>
-      <button v-else-if="failed" class="cal-link" @click="emit('retry')">日程刷新失败，重试</button>
       <template v-for="(group, index) in [rows, list ? future.slice(6) : later]" :key="index">
-        <div v-if="index && !list" class="cal-heading cal-later">
-          <h2>接下来</h2><span></span>
+        <div v-if="index && !list && (group.length || (!busy && !failure))" class="cal-heading cal-later">
+          <h2 v-if="group.length">接下来</h2><span></span>
           <button class="cal-link" @click="list = true; emit('select', today)">未来 {{ days }} 天<ChevronRight /></button>
         </div>
         <button v-if="index && list && group.length" class="cal-link inline-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
@@ -246,6 +243,10 @@ function download(e: CalendarEvent) {
           </div>
         </InlineReveal>
       </template>
+      <button v-if="failure && (featured || rows.length)" class="cal-link" :disabled="busy" @click="emit('retry')">
+        <LoadingStatus v-if="busy" in-button label="正在读取日程" />
+        <template v-else>{{ failed ? '日程刷新失败，重试' : '订阅刷新失败，重试' }}</template>
+      </button>
     </section>
   </div>
   <ResourceModal v-if="modal === 'update'" title="排期更新" class="cal-fields" @close="modal = undefined">

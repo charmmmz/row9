@@ -32,6 +32,12 @@ const magnet = ref(''),
   setting = ref(''),
   disk = ref('')
 const choices = ref<{ profiles: Choice[]; disks: DownloadDisk[]; setting: string }>()
+const fixedProfile = computed(() => {
+  const data = choices.value
+  if (data?.profiles.length === 1 && data.profiles[0].id === (setting.value || data.setting))
+    return data.profiles[0]
+})
+const multipleDisks = computed(() => (choices.value?.disks.length ?? 0) > 1)
 const spaceLabel = (d: DownloadDisk) => d.free == null ? '不可用' : '可用 ' + bytes(d.free)
 const review = ref<{
   ticket: string
@@ -144,17 +150,21 @@ function back() {
               accept=".torrent"
               @change="file = ($event.target as HTMLInputElement).files?.[0]"
           /></label>
-          <label v-else
-            >磁力链接<textarea
-              v-model="magnet"
-              spellcheck="false"
-              maxlength="8192"
-              rows="3"
-              placeholder="magnet:?xt=urn:btih:…"
-            />
-          </label>
+          <textarea
+            v-else
+            aria-label="磁力链接"
+            v-model="magnet"
+            spellcheck="false"
+            maxlength="8192"
+            rows="3"
+            placeholder="magnet:?xt=urn:btih:…"
+          />
           <div class="dq-options">
-            <label>
+            <div v-if="fixedProfile" class="dq-profile">
+              下载器
+              <span>{{ fixedProfile.label }}</span>
+            </div>
+            <label v-else>
               下载器
               <span class="dq-select">
                 <select
@@ -177,24 +187,25 @@ function back() {
               </span>
             </label>
           </div>
-          <div class="dq-storage" role="radiogroup" aria-label="保存位置" :aria-busy="checking">
+          <div class="dq-storage" :role="multipleDisks ? 'radiogroup' : 'group'" aria-label="保存位置" :aria-busy="checking">
             保存位置
             <LoadingStatus v-if="checking" label="正在读取保存位置" />
-            <div v-else-if="choices?.disks.length" class="dq-disks">
-              <div v-for="d in choices.disks" :key="d.id" class="dq-disk">
+            <div v-else-if="choices?.disks.length" :class="{ 'dq-disks': multipleDisks }">
+              <div v-for="d in choices.disks" :key="d.id" class="dq-disk"
+                :title="d.total && d.used != null ? '已用 ' + bytes(d.used) + ' / 共 ' + bytes(d.total) : undefined">
                 <input
+                  v-if="multipleDisks"
                   type="radio"
                   name="disk"
                   v-model="disk"
                   :value="d.id"
                   :disabled="d.free == null"
                   :aria-label="d.label + '，' + spaceLabel(d)"
-                  :title="d.total && d.used != null ? '已用 ' + bytes(d.used) + ' / 共 ' + bytes(d.total) : undefined"
                 />
                 <HardDrive aria-hidden="true" />
                 <span class="dq-disk-name">{{ d.label }}</span>
                 <span class="dq-free">{{ spaceLabel(d) }}</span>
-                <Check v-if="disk === d.id" aria-hidden="true" />
+                <Check v-if="multipleDisks && disk === d.id" aria-hidden="true" />
                 <span v-if="d.free != null && d.total && d.total > 0 && d.used != null" class="dq-usage">
                   <StorageBar :used="d.used" :total="d.total" :aria-label="d.label + ' 已用空间'" />
                   <span>已用 {{ digits((100 * d.used) / d.total) }}%</span>

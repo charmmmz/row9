@@ -26,12 +26,11 @@ const job = computed(() =>
 </script>
 
 <template>
-  <div class="queue-return">
+  <div v-if="source.error.value || job" class="queue-return">
     <button v-if="source.error.value" class="link" @click="source.refetch()">重新核对下载任务</button>
     <RouterLink v-else-if="job" class="link" :to="destination(job)">
-      在下载管理中查看 <ArrowUpRight />
+      查看下载 <ArrowUpRight />
     </RouterLink>
-    <small v-else-if="!source.isPending.value">当前队列和做种列表中没有对应任务</small>
   </div>
 </template>
 
@@ -40,9 +39,9 @@ const job = computed(() =>
   display: flex;
   color: var(--quiet);
   font-size: 13px;
-  margin-top: 10px;
+  margin-left: auto;
 }
-.queue-return .link {
+.queue-return .link:is(:hover, :focus-visible) {
   color: var(--signal);
 }
 </style>

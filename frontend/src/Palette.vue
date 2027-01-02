@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
-import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ArrowUpRight, Command, Search, ArrowUp, ArrowDown, History } from '@lucide/vue'
+import { ArrowUpRight, Search, History } from '@lucide/vue'
 import { allowed, session, title, validFilmId, type Film } from './api'
-import {filmTarget} from './filmCommands'
+import { filmTarget, resourceLabels } from './filmCommands'
 import { destinations, filmSearch, resourceHistory, shortcuts, recentPages } from './pages'
 import { useQueue, destination, description, jobTitle } from './queue'
 import { lookup, searchNotice, type LibraryHits } from './filmLookup'
@@ -25,10 +25,7 @@ const {
   query: { error: queueError },
 } = useQueue()
 const value = ref(''),
-  cursor = ref(0),
-  libraryError = ref(''),
-  onlineError = ref(''),
-  pending = ref(0)
+  cursor = ref(0)
 const word = computed(() => value.value.trim())
 const source = ref(session.source)
 try {
@@ -42,61 +39,74 @@ const expanded = ref('')
 const library = ref<LibraryHits>()
 const canLibrary = allowed('我的媒体库')
 const canOnline = allowed('资源搜索')
-let timer: number
-let controller: AbortController | undefined
-function cancel() {
-  clearTimeout(timer)
-  controller?.abort()
-}
-watch([word, source], ([term, provider]) => {
-  cancel()
+watch([word, source], () => {
   cursor.value = 0
   expanded.value = ''
-  libraryError.value = onlineError.value = ''
-  library.value = undefined
-  results.value = []
-  pending.value = 0
-  if (!term || term.startsWith('>')) return
-  const online = canOnline && term.length >= 2
-  pending.value = Number(canLibrary) + Number(online)
-  const { signal } = (controller = new AbortController())
-  timer = window.setTimeout(() => {
-    const done = () => {
-      if (!signal.aborted) pending.value--
-    }
-    if (canLibrary) {
-      lookup<LibraryHits>('library', { q: term, page_size: '4' }, signal)
-        .then((data) => {
-          if (!signal.aborted) library.value = data
-        })
-        .catch((e) => {
-          if (!signal.aborted) libraryError.value = e.message
-        })
-        .finally(done)
-    }
-    if (online) {
-      lookup<{ items: Film[] }>('online', { q: term, source: provider }, signal)
-        .then((data) => {
-          if (!signal.aborted) results.value = data.items.filter((i) => validFilmId(i.tmdbid))
-        })
-        .catch((e) => {
-          if (!signal.aborted) onlineError.value = e.message
-        })
-        .finally(done)
-    }
-  }, 200)
 })
+
+// Changing TMDB/豆瓣 only invalidates online hits. A retry also keeps the other source intact.
+function useQuickSource(scope: 'library' | 'online') {
+  const online = scope === 'online'
+  const loading = ref(false)
+  const failure = ref('')
+  const retries = ref(0)
+  watch([word, () => online ? source.value : '', retries], ([term, provider, attempt], [, , previous], cleanup) => {
+    if (online) results.value = []
+    else library.value = undefined
+    failure.value = ''
+    loading.value = !!term && !term.startsWith('>') && (online ? canOnline && term.length >= 2 : canLibrary)
+    if (!loading.value) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = window.setTimeout(async () => {
+      try {
+        if (online) {
+          const data = await lookup<{ items: Film[] }>('online', { q: term, source: provider }, signal)
+          if (!signal.aborted) results.value = data.items.filter((i) => validFilmId(i.tmdbid))
+        } else {
+          const data = await lookup<LibraryHits>('library', { q: term, page_size: '4' }, signal)
+          if (!signal.aborted) library.value = data
+        }
+      } catch (e) {
+        if (!signal.aborted) failure.value = (e as Error).message
+      } finally {
+        if (!signal.aborted) loading.value = false
+      }
+    }, attempt === previous ? 200 : 0)
+    cleanup(() => {
+      clearTimeout(timer)
+      controller.abort()
+    })
+  })
+  return { loading, failure, retry: () => { if (failure.value) retries.value++ } }
+}
+const localSearch = useQuickSource('library')
+const onlineSearch = useQuickSource('online')
+const pending = computed(() => localSearch.loading.value || onlineSearch.loading.value)
+const searchError = computed(() => {
+  const local = localSearch.failure.value
+  const online = onlineSearch.failure.value
+  if (local === online) return local
+  return [
+    local && '片库 · ' + local,
+    online && (source.value === 'tmdb' ? 'TMDB' : '豆瓣') + ' · ' + online,
+  ].filter(Boolean).join('　')
+})
+function retrySearch() {
+  localSearch.retry()
+  onlineSearch.retry()
+}
 
 const searches = useResourceSearch()
 const contextTarget = computed(() => filmTarget(props.context))
 const contextSearch = computed(() => contextTarget.value && searches.state(contextTarget.value))
-onUnmounted(cancel)
 type Choice = {
+  key?: string
   command?: string
   disabled?: boolean
   group?: string
   name: string
-  sub: string
+  sub?: string
   item?: Film
   number?: number
   formats?: ListFormats
@@ -108,6 +118,7 @@ const choices = computed<Choice[]>(() => {
   const context = props.context
   const target = contextTarget.value
   const result = contextSearch.value
+  const labels = resourceLabels(context?.season ? target?.season : undefined, target?.episode)
   const scope=target?[target.title,target.season?'第 '+target.season+' 季':''].filter(Boolean).join(' · '):''
   const jump = (path: string, query?: Record<string, string>) => () => {
     emit('close')
@@ -120,18 +131,22 @@ const choices = computed<Choice[]>(() => {
           .slice(0, 4)
       : []
   const active = route.path === '/downloads' ? rows.value.find((t) => t.id === route.query.id) : undefined
+  const recent = !word.value ? recentPages() : []
+  const pageCommand = (page: (typeof destinations)[number]) => ({
+    key: page.path, name: page.name, command: page.alias, run: jump(page.path),
+  })
   const commands: Choice[] = [
     ...(context ? [{ name: '影片详情', sub: title(context), run: () => emit('details', context) }] : []),
     ...(context&&target&&allowed('订阅管理')?[{name:'管理订阅',sub:scope,run:()=>emit('manage',context)}]:[]),
     ...(target && canOnline ? [{
       command: '查找资源',
-      name: result?.id ? '查看结果' : result?.busy ? '提交中…' : '查找资源',
+      name: result?.id ? labels.result : result?.busy ? '提交中…' : labels.action,
       sub: scope + (target.episode ? ' · 第 ' + target.episode + ' 集' : ''),
       disabled: result?.busy,
       run: result?.id ? jump('/resources/' + result.id) : () => searches.find(target),
     }] : []),
     ...(context?.tmdbid && allowed('资源搜索') && allowed('我的媒体库') && context.local
-      ? [{ name: '版本升级', sub: title(context), run: jump('/upgrade', { key: context.key }) }]
+      ? [{ key: 'upgrade:' + context.key, name: '版本升级', sub: title(context), run: jump('/upgrade', { key: context.key }) }]
       : []),
     ...(active &&
     !active.nomenu &&
@@ -149,9 +164,10 @@ const choices = computed<Choice[]>(() => {
         ]
       : []),
     ...(allowed('下载管理')
-      ? [{ name: '下载管理', sub: '队列、做种和下载历史', run: jump('/downloads') }]
+      ? [{ name: '下载管理', command: '正在下载、队列、做种和下载历史', run: jump('/downloads') }]
       : []),
     ...queueItems.map((t) => ({
+      key: 'job:' + t.id,
       name: jobTitle(t),
       sub: description(t) + ' · ' + t.name,
       run: () => {
@@ -159,36 +175,25 @@ const choices = computed<Choice[]>(() => {
         router.push(destination(t))
       },
     })),
-    ...(!word.value ? recentPages().map((p) => ({ name: p.name, sub: '最近访问', run: jump(p.path) })) : []),
+    ...recent.map(pageCommand),
     ...(allowed('探索')
-      ? [{ name: '定制首页', sub: '栏目与海报密度', run: jump('/discover', { customize: '1' }) }]
+      ? [{ name: '定制首页', command: '栏目与海报密度', run: jump('/discover', { customize: '1' }) }]
       : []),
-    ...destinations.map((page) => ({
-      name: page.name,
-      sub: '前往页面',
-      run: () => {
-        emit('close')
-        router.push(page.path)
-      },
-    })),
+    ...destinations.filter(page => !recent.some(p => p.path === page.path)).map(pageCommand),
     {
       name: '切换明暗主题',
-      sub: '外观',
+      command: '外观',
       run: () => {
         emit('theme')
         emit('close')
       },
     },
     ...shortcuts.map(([, name, path]) => ({
-      name, sub: '快捷入口',
+      name,
       run: () => { emit('close'); router.push(path) },
     })),
   ]
-  const filtered = commands.filter(
-    (x) =>
-      ((x.command || '') + x.name + x.sub).toLowerCase().includes(needle) &&
-      (x.sub !== '前往页面' || !commands.some((c) => c.name === x.name && c.sub === '最近访问')),
-  )
+  const filtered = commands.filter(x => ((x.command || '') + x.name + (x.sub || '')).toLowerCase().includes(needle))
   if (!word.value || word.value.startsWith('>')) return filtered
   const film = (item: Film, index: number): Choice => ({
     number: index + 1,
@@ -244,11 +249,6 @@ const choices = computed<Choice[]>(() => {
 watch(choices, (list) => {
   if (cursor.value >= list.length) cursor.value = 0
 })
-function select(choice: Choice, index: number) {
-  cursor.value = index
-  if (!choice.item || !list.value || expanded.value === choice.item.key) choice.run()
-  else expanded.value = choice.item.key
-}
 function key(e: KeyboardEvent) {
   if (e.isComposing || e.keyCode === 229) return
   if (e.key === 'Enter') {
@@ -272,7 +272,7 @@ function key(e: KeyboardEvent) {
         type="search"
         maxlength="120"
         aria-label="搜索与命令"
-        :placeholder="canLibrary || canOnline ? '搜影片，> 查命令' : '搜索页面和命令'"
+        :placeholder="canLibrary || canOnline ? '搜影片或命令' : '搜索页面和命令'"
         @keydown="key"
       />
       <button
@@ -289,35 +289,34 @@ function key(e: KeyboardEvent) {
     </div>
     <div class="matches" ref="matches" :class="{ 'film-cards': !list && choices[0]?.item }">
       <p v-if="contextSearch?.error" class="result-note" role="alert">{{ contextSearch.error }}</p>
-      <p v-if="!pending && !choices.length && !libraryError && !onlineError" class="empty">没有匹配的结果</p>
-      <p v-if="libraryError || searchNotice(library)" class="result-note" role="status">
-        {{ libraryError || searchNotice(library) }}
-      </p>
-      <template v-for="(choice, n) in choices" :key="choice.item?.key || choice.command || choice.name">
+      <p v-if="!pending && !choices.length && !searchError && !searchNotice(library)" class="empty">没有匹配的结果</p>
+      <template v-for="(choice, n) in choices" :key="choice.item?.key || choice.key || choice.command || choice.name">
         <div v-if="choice.group" class="result-group">
           {{ choice.group }}
           <FilmLayout v-if="n === 0 && choice.item" v-model="list" />
         </div>
-        <FilmEntry v-if="choice.item" :film="choice.item" :number="choice.number || 1"
+        <FilmEntry v-if="choice.item" direct :film="choice.item" :number="choice.number || 1"
           :summary="choice.sub" :aria-description="choice.formats?.label" :cards="!list"
           :active="list ? expanded === choice.item.key : cursor === n"
-          :data-current="cursor === n || undefined" @click="select(choice, n)" @pointermove="cursor = n">
+          :data-current="cursor === n || undefined" @click="choice.run" @pointermove="cursor = n">
           <template v-if="choice.formats" #marks>
             <FilmListFormats :formats="choice.formats" />
           </template>
         </FilmEntry>
         <button v-else class="hint" :disabled="choice.disabled" :class="{ active: cursor === n }" :data-current="cursor === n || undefined"
           @click="choice.run" @pointermove="cursor = n">
-          <Search v-if="choice.search" /><Command v-else />
+          <Search v-if="choice.search" />
           <strong>{{ choice.name }}</strong>
-          <small>{{ choice.sub }}</small>
+          <small v-if="choice.sub">{{ choice.sub }}</small>
           <ArrowUpRight />
         </button>
       </template>
-      <p v-if="onlineError" class="result-note" role="status">{{ onlineError }}</p>
       <p v-if="pending" class="result-note"><LoadingStatus label="正在搜索影片" /></p>
+      <p v-else-if="searchError" class="result-note" role="status">
+        {{ searchError }} <button class="link" @click="retrySearch">重试</button>
+      </p>
+      <p v-else-if="searchNotice(library)" class="result-note" role="status">{{ searchNotice(library) }}</p>
     </div>
-    <div class="shortcuts"><ArrowUp /><ArrowDown /> 选择 <kbd>Enter</kbd> 打开</div>
   </div>
 </template>
 
@@ -336,6 +335,11 @@ function key(e: KeyboardEvent) {
   justify-content: space-between;
   align-items: center;
   font-weight: 650;
+}
+.result-note .link {
+  color: var(--signal);
+  margin-inline-start: 6px;
+  font-size: inherit;
 }
 .result-group:not(:first-child) {
   margin-top: 6px;

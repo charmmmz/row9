@@ -179,7 +179,7 @@ const subtitleOpen = streamPreferences.section('subtitles', true)
 
 <style scoped>
 .lib :is(.lib-video,.audio-header)[aria-expanded] > svg:last-child { margin-left: 0; }
-.lib :is(.lib-video,.audio-header)[aria-expanded=true] > svg:last-child { color: var(--signal); }
+.lib-info .lib-row:disabled { opacity: 1; cursor: default; }
 .lib .lib-row.lib-video[aria-expanded] { padding-right: 0; }
 .video-summary { min-width: 0; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
 .video-summary :deep(.list-formats.detail) { justify-content: flex-end; font-size: clamp(10px, 3.3cqw, 14px); }

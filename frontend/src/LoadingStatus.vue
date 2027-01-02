@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // One status per pending operation. Pass a verb and object, without punctuation.
-defineProps<{ label: string }>()
+defineProps<{ label: string; iconOnly?: boolean; inButton?: boolean }>()
 </script>
 
 <template>
-  <span class="loading-status" role="status" aria-atomic="true">
+  <!-- A nested status role would remove the text from the button's accessible name. -->
+  <span class="loading-status" :role="inButton || iconOnly ? undefined : 'status'"
+    :aria-live="inButton || iconOnly ? 'polite' : undefined" aria-atomic="true">
     <span class="loading-ring" aria-hidden="true"></span>
-    <span>{{ label }}…</span>
+    <span :class="{ 'sr-only': iconOnly }">{{ label }}…</span>
   </span>
 </template>
 

@@ -23,7 +23,7 @@ const props = defineProps<{
   busy: boolean
 }>()
 const emit = defineEmits<{ control: [t: Download]; close: []; manage: [season: number] }>()
-const { records, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = props.activity
+const { records, error, isFetching, isFetchingNextPage, isFetchNextPageError, hasNextPage, fetchNextPage, refetch } = props.activity
 const subscriptionRows = computed(() => props.subscriptions.map(sub => {
   const season = seasonNumber(sub.season)
   const state = states[sub.state || ''] || '已订阅'
@@ -72,11 +72,8 @@ const historyLimit = ref(30)
         <Play v-if="task.state === 'Stoped'" /><Pause v-else />
       </button>
     </div>
-    <p v-if="offline" class="fd-muted" role="status">下载进度暂时无法更新</p>
-    <p v-if="error" role="alert">
-      {{ error.message }} <button class="fd-link" @click="refetch()">重试</button>
-    </p>
-    <p v-else-if="!subscriptions.length && !records.tasks.length && !records.history.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
+    <p v-if="offline && !error" class="fd-muted" role="status">下载进度暂时无法更新</p>
+    <p v-else-if="!error && !subscriptions.length && !records.tasks.length && !records.history.length && !tasks.length && !isFetchingNextPage" class="fd-muted">
       <LoadingStatus v-if="busy || isFetching" label="正在核对任务" />
       <template v-else>暂无可确认的关联任务</template>
     </p>
@@ -116,8 +113,12 @@ const historyLimit = ref(30)
         /></RouterLink>
       </InlineReveal>
     </article>
-    <button v-if="hasNextPage" :disabled="isFetching" class="fd-link" @click="fetchNextPage()">
-      <LoadingStatus v-if="isFetchingNextPage" label="正在加载更多" />
+    <p v-if="error && !isFetchNextPageError" role="alert">
+      {{ error.message }} <button class="fd-link" :disabled="isFetching" @click="refetch()">重试</button>
+    </p>
+    <button v-else-if="hasNextPage" :disabled="isFetching" class="fd-link" @click="fetchNextPage()">
+      <LoadingStatus v-if="isFetchingNextPage" in-button label="正在加载更多" />
+      <span v-else-if="isFetchNextPageError" aria-live="polite">加载失败，重试</span>
       <template v-else>更早的记录</template>
     </button>
     <section v-if="records.history.length" aria-label="历史记录">

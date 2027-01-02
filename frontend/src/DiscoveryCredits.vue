@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from '@lucide/vue'
 import { allowed, imageUrl, request, type Film } from './api'
-import type { Catalog } from './filmDetail'
+import type { Catalog, FilmographyPosition } from './filmDetail'
 import { personInitials, personLink, type Credit, type BrowseResult } from './discoverModel'
 import FilmCollection from './FilmCollection.vue'
 import FilmLayout from './FilmLayout.vue'
@@ -13,8 +13,8 @@ import Notice from './Notice.vue'
 import ResourceModal from './ResourceModal.vue'
 import InlineReveal from './InlineReveal.vue'
 import PersonBiography from './PersonBiography.vue'
-const props = defineProps<{ catalog: Catalog; tv: boolean }>()
-const emit = defineEmits<{ related: [film: Film] }>()
+const props = defineProps<{ catalog: Catalog; tv: boolean; restore?: FilmographyPosition }>()
+const emit = defineEmits<{ related: [film: Film, works: FilmographyPosition] }>()
 const groups = computed(() => {
   const sources = [
     { title: props.tv ? '主创' : '导演', names: props.catalog.directors, role: 'creator' },
@@ -37,7 +37,7 @@ const groups = computed(() => {
     }),
   })).filter(group => group.members.length)
 })
-const expanded = ref(false)
+const expanded = defineModel<boolean>('expanded', { default: false })
 const failed = ref(new Set<string>())
 const previewCount = 4
 const people = computed(() => groups.value.flatMap(group => group.members))
@@ -45,7 +45,9 @@ const rows = computed(() => {
   const entries = people.value
   return entries.length > previewCount ? [entries.slice(0, previewCount), entries.slice(previewCount)] : [entries]
 })
-const person = ref<Credit>()
+const restored = props.restore
+const person = ref<Credit | undefined>(restored
+  ? people.value.find(entry => entry.credit?.id === restored.id)?.credit : undefined)
 const canBrowse = computed(() => !!person.value && allowed('探索'))
 const { data: profile } = useQuery({
   enabled: canBrowse,
@@ -58,9 +60,12 @@ const { data: profile } = useQuery({
 const details = computed(() => profile.value?.id === person.value?.id ? profile.value : undefined)
 const portrait = computed(() => [person.value?.image, details.value?.image]
   .map(imageUrl).find(src => src && !failed.value.has(src)))
-const kind = ref(props.tv ? 'TV' : 'MOV')
+const kind = ref(restored?.kind || (props.tv ? 'TV' : 'MOV'))
 const list = useFilmLayout('filmography')
-const page = ref(1)
+const page = ref(restored?.page || 1)
+const selected = ref(restored?.selected || '')
+const works = ref<HTMLElement>()
+watch([kind, page, person], () => { selected.value = '' })
 const { data, error, isFetching, refetch } = useQuery({
   enabled: canBrowse,
   queryKey: computed(() => ['discover-person', person.value?.id, kind.value, page.value] as const),
@@ -77,8 +82,24 @@ function lookup(credit: Credit) {
   person.value = credit
 }
 function open(f: Film) {
+  if (!person.value) return
+  emit('related', f, {
+    id: person.value.id, kind: kind.value, page: page.value, selected: f.key,
+    top: works.value?.closest('dialog')?.scrollTop ?? 0,
+  })
   person.value = undefined
-  emit('related', f)
+}
+if (restored && person.value) {
+  const stop = watch([works, data], async ([el, items]) => {
+    if (!el || !items) return
+    stop()
+    // The native modal sets its own focus when mounted.
+    await nextTick()
+    if (!el.isConnected || person.value?.id !== restored.id || selected.value !== restored.selected) return
+    const dialog = el.closest('dialog')
+    if (dialog) dialog.scrollTop = restored.top
+    el.querySelector<HTMLElement>('[data-collection-key="' + CSS.escape(restored.selected) + '"]')?.focus({ preventScroll: true })
+  }, { flush: 'post' })
 }
 </script>
 <template>
@@ -92,6 +113,7 @@ function open(f: Film) {
   <InlineReveal v-for="(row, index) in rows" :key="index" :open="index === 0 || expanded">
     <div class="faces">
       <component v-for="entry in row" :key="entry.key" :is="entry.credit ? 'button' : 'div'"
+        :data-credit-id="entry.credit?.id"
         :aria-label="entry.credit ? '查看' + entry.name + '的作品' : undefined"
         @click="entry.credit && lookup(entry.credit)">
         <span aria-hidden="true" class="avatar">
@@ -115,7 +137,7 @@ function open(f: Film) {
         <span class="person-name">{{ person.name }}<small>TMDB <ArrowUpRight /></small></span>
       </a>
     </template>
-    <div class="works">
+    <div class="works" ref="works">
       <PersonBiography v-if="details?.biography" :key="person.id" :text="details.biography" />
       <div class="work-tools">
         <div role="group" aria-label="作品类型">
@@ -138,7 +160,7 @@ function open(f: Film) {
         empty="暂无相关作品"
         @retry="refetch()"
       />
-      <FilmCollection v-else :items="data.items" :list="list"
+      <FilmCollection v-else v-model:selected="selected" :items="data.items" :list="list"
         :summary="f => [f.year, f.role].filter(Boolean).join(' · ')" @details="open" />
       <div v-if="page > 1 || data?.more" class="pager">
         <button class="small" :disabled="page === 1" aria-label="上一页" @click="page--">

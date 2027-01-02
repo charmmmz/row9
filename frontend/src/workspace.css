@@ -1,10 +1,9 @@
 .row9-reduce *,
 .row9-reduce *::before,
-.row9-reduce *::after {
-  animation-duration: 0.001ms !important;
-  animation-delay: 0s !important;
-  transition-duration: 0.001ms !important;
-  transition-delay: 0s !important;
+.row9-reduce *::after,
+.row9-reduce dialog::backdrop {
+  animation: none !important;
+  transition: none !important;
   scroll-behavior: auto !important;
 }
 .r9-state {
@@ -58,7 +57,7 @@
   overflow-wrap: anywhere;
 }
 .r9-main h1 {
-  font-size: clamp(30px, 3vw, 43px);
+  font: var(--page-heading);
 }
 .r9-main h2 {
   font-size: clamp(21px, 2vw, 27px);
@@ -81,7 +80,7 @@
   opacity: 0.46;
 }
 .r9-main :is([role='alert'], .error) {
-  color: var(--signal);
+  color: var(--danger);
 }
 .r9-line,
 .r9-entry {
@@ -99,27 +98,26 @@
 .r9-section-tabs {
   display: flex;
   gap: 24px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 18px;
+  margin-bottom: var(--section-gap);
 }
-.r9-section-tabs > button {
+.r9-section-tabs > :is(button, a) {
   position: relative;
-  min-height: 45px;
-  font-size: 14px;
+  min-height: 44px;
+  font-size: var(--text-secondary);
   gap: 6px;
   white-space: nowrap;
   color: var(--quiet);
 }
-.r9-section-tabs > button[aria-pressed='true'] {
+.r9-section-tabs > :is(button[aria-pressed='true'], a.chosen) {
   color: var(--ink);
   font-weight: 600;
 }
-.r9-section-tabs > button::after {
+.r9-section-tabs > :is(button, a)::after {
   content: '';
   position: absolute;
   inset: auto 0 -1px;
   height: 2px;
-  background: var(--red);
+  background: var(--ink);
   pointer-events: none;
   transform: scaleX(0);
   opacity: 0;
@@ -127,7 +125,7 @@
     transform var(--switch-motion),
     opacity var(--switch-motion);
 }
-.r9-section-tabs > button[aria-pressed='true']::after {
+.r9-section-tabs > :is(button[aria-pressed='true'], a.chosen)::after {
   transform: scaleX(1);
   opacity: 1;
 }
@@ -162,7 +160,7 @@
   font-size: 14px;
 }
 .r9-search:focus-within {
-  box-shadow: 0 0 0 1.5px var(--red);
+  outline: 2px solid var(--focus);
 }
 .r9-search input {
   flex: 1;
@@ -176,10 +174,10 @@
   opacity: 1;
 }
 .r9-list-tabs {
-  margin: 5px 0 13px;
+  margin: 4px 0 var(--section-gap);
 }
 .r9-list-tabs small {
-  font-size: 12px;
+  font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
   color: var(--quiet);
 }
@@ -199,7 +197,6 @@
   }
   .r9-list-tabs > button {
     gap: 4px;
-    font-size: 13px;
   }
 }
 @media (max-width: 365px) {
@@ -238,6 +235,35 @@
 }
 .r9-entry > :last-child {
   margin-left: auto;
+}
+[role='switch'] > span.switch {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  width: 48px;
+  border-radius: 16px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--soft);
+}
+[role='switch'] > span.switch::after {
+  content: '';
+  background: var(--quiet);
+  width: 22px;
+  height: 22px;
+  box-shadow: 0 1px 5px #0002;
+  border-radius: 50%;
+}
+[role='switch'][aria-checked='true'] > span.switch {
+  background: var(--ink);
+  box-shadow: none;
+  justify-content: flex-end;
+}
+[role='switch'][aria-checked='true'] > span.switch::after {
+  background: var(--paper);
+}
+@media (forced-colors: active) {
+  [role='switch'] > span.switch { outline: 1px solid ButtonText; }
+  [role='switch'] > span.switch::after { outline: 2px solid ButtonText; outline-offset: -2px; }
 }
 :is(a, button).r9-entry:hover {
   color: var(--signal);

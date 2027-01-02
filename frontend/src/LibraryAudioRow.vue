@@ -123,7 +123,7 @@ const note = computed(() => {
   height: 14px;
   color: var(--quiet);
 }
-.audio-mix:is(:hover, :focus-visible, [aria-expanded='true']) > svg { color: var(--signal); }
+.audio-mix:is(:hover, :focus-visible) > svg { color: var(--signal); }
 .audio-fields { border-top: 1px solid var(--line); }
 .lib-audio-row button.audio-mix:disabled { opacity: 1; cursor: default; }
 @container edition (max-width: 350px) {

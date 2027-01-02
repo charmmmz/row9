@@ -3,7 +3,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { createSSRApp, h } from 'vue'
+import { createRenderer, createSSRApp, h, nextTick } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { RouterLink } from 'vue-router'
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
@@ -27,12 +27,13 @@ const { default: Panel } = await server.ssrLoadModule('/src/FilmPanel.vue')
 const { tmdb } = await server.ssrLoadModule('/src/tmdbPreferences.ts')
 
 async function render({ releases, schedule, start = '概览', local = false, libraryItem, versions = [], episodes = {}, tv = false,
+  restore, backToSearch = false, hasBack = false, extra = {},
   subs = [], items = [], history = [], live, permissions = ['订阅管理', '我的媒体库', '媒体整理'] } = {}) {
   session.permissions = permissions
   session.movieReleases = !!releases
   const type = tv ? 'TV' : 'MOV'
   const key = type + ':42'
-  const seed = { key, type, tmdbid: '42', title: 'Sicario', overview: 'Synopsis' }
+  const seed = { key, type, tmdbid: '42', title: 'Sicario', overview: 'Synopsis', ...extra }
   const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnMount: false } } })
   if (schedule) seed.releaseSchedule = schedule
   if (libraryItem) seed.item_id = libraryItem
@@ -47,7 +48,7 @@ async function render({ releases, schedule, start = '概览', local = false, lib
   const Detail = {
     setup() {
       if (live) useFilmFeed(() => false).tasks.set(live.id, live)
-      return () => h(Panel, { seed, start, expanded: false, mobile: false, half: false, hasBack: false })
+      return () => h(Panel, { seed, start, restore, expanded: false, mobile: false, half: false, hasBack, backToSearch })
     },
   }
   const app = createSSRApp({
@@ -59,6 +60,77 @@ async function render({ releases, schedule, start = '概览', local = false, lib
   app.component('RouterLink', RouterLink)
   return renderToString(app.use(VueQueryPlugin, { queryClient }))
 }
+
+test('detail has one back action and restores expanded metadata and the selected related film', async () => {
+  const extra = { related: [{ key: 'MOV:1', type: 'MOV', title: '山河' }] }
+  const root = await render({ backToSearch: true })
+  assert.match(root, /aria-label="返回搜索"/)
+  assert.doesNotMatch(root, /返回上一部/)
+  const child = await render({ extra, hasBack: true, backToSearch: true, restore: { details: true, related: 'MOV:1' } })
+  assert.match(child, /aria-label="返回上一部"/)
+  assert.doesNotMatch(child, /返回搜索/)
+  assert.match(child, /收起资料.*selected.*data-collection-key="MOV:1"/s)
+})
+
+test('back restores the correct scroll positions and trigger before returning to quick search', async t => {
+  globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  globalThis.CSS = { escape: value => value }
+  t.after(() => { delete globalThis.matchMedia; delete globalThis.CSS })
+  const { default: Detail } = await server.ssrLoadModule('/src/FilmDetail.vue')
+  const root = { key: 'MOV:1', title: 'Root' }
+  const related = { key: 'MOV:2', title: 'Related' }
+  const events = []
+  let state
+  const { createApp } = createRenderer({ createComment: () => ({}), insert() {}, remove() {} })
+  const app = createApp({ setup() {
+    state = Detail.setup({ film: root, returnToSearch: true }, { expose() {}, emit: event => events.push(event) })
+    return () => null
+  } })
+  app.provide(Symbol.for('v-scx'), {}).mount({})
+  t.after(() => app.unmount())
+  const drawer = { scrollTop: 230 }, inset = { scrollTop: 102 }, hero = { scrollTop: 17 }
+  const focused = []
+  state.container.value = {
+    closest: () => drawer,
+    querySelector: selector => {
+      if (selector === '.fd-inset') return inset
+      if (selector === '.fd-hero') return hero
+      if (selector === 'dialog[open]') return null
+      return { focus() { focused.push(selector) } }
+    },
+  }
+  state.panel.value = { back: () => false, overviewPosition: () => ({ details: true, related: related.key }) }
+  state.related(related)
+  await nextTick()
+  assert.equal(state.current.value.key, related.key)
+  assert.equal(drawer.scrollTop, 0)
+  inset.scrollTop = hero.scrollTop = 0
+  state.back()
+  await nextTick()
+  assert.equal(state.current.value.key, root.key)
+  assert.equal(state.restore.value.details, true)
+  assert.deepEqual([drawer.scrollTop, inset.scrollTop, hero.scrollTop], [230, 102, 17])
+  assert.match(focused.at(-1), /MOV:2/)
+  state.back()
+  assert.deepEqual(events, ['backToSearch'])
+})
+
+test('season, episode and general search controls have distinct labels and episode playback follows the chosen file', async () => {
+  const episodes = { 6: [
+    { file_key: 'first', file: 'one.mkv', url: 'https://local.example/first', audio: [], subtitles: [] },
+    { file_key: 'second', file: 'two.mkv', url: 'https://local.example/second', audio: [], subtitles: [] },
+  ] }
+  const series = { tv: true, local: true, episodes, permissions: ['资源搜索', '我的媒体库'] }
+  assert.match(await render(series), /查找资源/)
+  const episode = await render({ ...series, start: '季集', restore: {
+    season: 1, episode: 6, selection: { fileKey: 'second', index: 0 },
+  } })
+  assert.match(episode, /查找本季/)
+  assert.match(episode, /href="https:\/\/local.example\/second"/)
+  assert.doesNotMatch(episode, /local.example\/first/)
+  const files = await render({ ...series, start: '版本与文件' })
+  assert.match(files, /查找本季.*查找本集/s)
+})
 
 test('a lone overview needs no tab bar or subscription toolbar, including empty direct targets', async () => {
   for (const start of ['概览', '版本与文件', '任务记录']) {

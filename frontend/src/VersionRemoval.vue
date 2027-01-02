@@ -121,7 +121,7 @@ async function remove() {
       <button :disabled="writing" @click="emit('close')">取消</button>
       <button v-if="error" @click="check">重新核对</button>
       <button v-else-if="preview" class="confirm" :class="{ permanent }" :disabled="writing" @click="remove">
-        <LoadingStatus v-if="writing" label="正在删除" /><template v-else>{{ permanent ? '永久删除' : '从片库移除' }}</template>
+        <LoadingStatus v-if="writing" in-button label="正在删除" /><template v-else>{{ permanent ? '永久删除' : '从片库移除' }}</template>
       </button>
     </div>
   </ResourceModal>

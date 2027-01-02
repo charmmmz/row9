@@ -88,7 +88,7 @@ export async function request<T>(
   signal?: AbortSignal,
   body?: Record<string, unknown>,
 ): Promise<T> {
-  if (body && !navigator.onLine) throw new Error('网络已断开，未提交修改。请在重新连接后核对。')
+  if (body && !navigator.onLine) throw new Error('网络已断开，未提交修改。')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 35000)
   const cancel = () => controller.abort()
@@ -110,12 +110,11 @@ export async function request<T>(
       window.dispatchEvent(new Event('row9:expired'))
       throw new Error('登录已过期')
     }
-    if (res.status === 500) {
-      window.dispatchEvent(new CustomEvent('row9:server-error', { detail: { write: !!body } }))
-    }
+    // Read errors belong to the result area. A failed write may already have taken effect.
+    if (res.status === 500 && body) window.dispatchEvent(new Event('row9:write-unconfirmed'))
     const data = await res.json().catch(() => null)
     if (!res.ok || !data)
-      throw Object.assign(new Error(data?.msg || '服务暂时不可用，请稍后再试'), { status: res.status })
+      throw Object.assign(new Error(data?.msg || '服务暂时不可用'), { status: res.status })
     return data
   } catch (error) {
     if (controller.signal.aborted) throw new Error('连接超时，请重试')

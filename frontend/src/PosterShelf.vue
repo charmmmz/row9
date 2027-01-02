@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight } from '@lucide/vue'
 import { badge, progress, title, type Film, type Section } from './api'
+import { useReducedMotion } from './motion'
 import Poster from './Poster.vue'
 import FilmCollection from './FilmCollection.vue'
 import DiscoverSectionLink from './DiscoverSectionLink.vue'
@@ -16,6 +17,8 @@ function listSummary(film: Film) {
   return [film.year, film.local && (film.progress_percent ?? 0) <= 0 && '已入库'].filter(Boolean).join(' · ')
 }
 const rail = ref<HTMLElement>()
+const reduced = useReducedMotion()
+let destination: number | undefined
 const canBack = ref(false)
 const canForward = ref(false)
 // Scroll offsets can be fractional even when the viewport width is an integer.
@@ -24,6 +27,7 @@ const tolerance = 1
 function updateEdges() {
   const el = rail.value
   if (!el) return
+  if (destination !== undefined && Math.abs(el.scrollLeft - destination) <= tolerance) destination = undefined
   canBack.value = el.scrollLeft > tolerance
   canForward.value = el.scrollWidth - el.clientWidth - el.scrollLeft > tolerance
 }
@@ -38,7 +42,15 @@ onBeforeUnmount(() => {
   if (rail.value && !props.list) emit('leave', rail.value.scrollLeft)
   resize.disconnect()
 })
-watch(() => props.section.items.length, updateEdges, { flush: 'post' })
+watch([() => props.section.items.length, () => props.list], () => {
+  destination = undefined
+  updateEdges()
+}, { flush: 'post' })
+watch(reduced, enabled => {
+  if (!enabled || destination === undefined) return
+  rail.value?.scrollTo({ left: destination, behavior: 'instant' })
+  destination = undefined
+})
 
 function turnPage(direction: -1 | 1) {
   const el = rail.value
@@ -59,11 +71,17 @@ function turnPage(direction: -1 | 1) {
   }
   stops.push(end)
   if (direction < 0) stops.reverse()
-  const left = stops.find((offset) => (offset - el.scrollLeft) * direction > tolerance)
-  if (left !== undefined) el.scrollTo({ left })
+  // A quick second press advances from the requested page, not a frame midway there.
+  const origin = destination ?? el.scrollLeft
+  const left = stops.find((offset) => (offset - origin) * direction > tolerance)
+  if (left === undefined) return
+  const instant = reduced.value || destination !== undefined
+  destination = instant ? undefined : left
+  el.scrollTo({ left, behavior: instant ? 'instant' : 'smooth' })
 }
 
 function focusPoster(index: number) {
+  destination = undefined
   const card = rail.value?.children[index]
   if (card instanceof HTMLButtonElement) card.focus()
 }
@@ -90,7 +108,8 @@ function focusPoster(index: number) {
     </div>
     <FilmCollection v-if="list" v-model:selected="selected" :items="section.items" list continuous
       :summary="listSummary" :inline-progress="section.id === 'trending'" @details="emit('details', $event)" />
-    <div v-show="!list" ref="rail" class="rail" :class="{ resume: section.id === 'continue' }" @scroll.passive="updateEdges">
+    <div v-show="!list" ref="rail" class="rail" :class="{ resume: section.id === 'continue' }" @scroll.passive="updateEdges"
+      @pointerdown="destination = undefined" @wheel.passive="destination = undefined" @scrollend="destination = undefined">
       <button
         class="tile"
         v-for="(film, i) in section.items"

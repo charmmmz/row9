@@ -31,8 +31,8 @@ test('only digital can be pending after cinema, and finished schedules retain th
 
 test('refresh feedback distinguishes partial results from an unchanged calendar', () => {
   const fresh = { updated: '2026-12-26T02:41:43+08:00', partial: false }
-  assert.equal(calendarRefreshMessage(fresh), '日历已刷新')
-  assert.equal(calendarRefreshMessage({ ...fresh, partial: true }), '日历已刷新，部分排期未能更新')
+  assert.equal(calendarRefreshMessage(fresh), '')
+  assert.equal(calendarRefreshMessage({ ...fresh, partial: true }), '部分排期未能更新')
   assert.equal(calendarRefreshMessage({ ...fresh, partial: true }, fresh.updated), '日历未更新，请稍后重试')
   assert.equal(calendarRefreshMessage({ partial: true }), '日历未更新，请稍后重试')
 })

@@ -20,8 +20,8 @@ const draft = reactive<Profile>(
     <div class="device">
       <TvMinimal /><select aria-label="常用设备" v-model="draft.device">
         <option>Apple TV</option>
-        <option>其他设备</option></select
-      ><small v-if="!inline">手动配置</small>
+        <option>其他设备</option>
+      </select>
     </div>
     <p>常用播放器</p>
     <button
@@ -34,7 +34,7 @@ const draft = reactive<Profile>(
       <Play /><span>{{ player }}</span
       ><Check v-if="draft.player === player" class="accent" />
     </button>
-    <p>我的设备和软件能播放</p>
+    <p>设备支持的格式</p>
     <button
       v-for="(label, key) in capabilities"
       :key="key"
@@ -48,7 +48,6 @@ const draft = reactive<Profile>(
       ><small>{{ draft[key] ? '可用' : '待确认' }}</small
       ><i />
     </button>
-    <p>按所有设备的播放能力评估。待确认的格式只提示，不影响推荐分。</p>
     <p v-if="error" role="alert" class="accent">{{ error }}</p>
     <div :class="{ 'device-actions': inline }">
       <button v-if="inline" class="link" :disabled="busy" @click="emit('close')">取消</button>

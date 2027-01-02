@@ -36,8 +36,8 @@ export type WatchRequest =
   | { action: 'add'; mode: WatchMode; item_id: string; move_entry_id?: string }
   | { action: 'remove'; mode: WatchMode; item_id: string; entry_id: string }
 
-export const modes = { plugin: '跨端待播', local: '仅在 Row 9' } as const
-export type WatchPanel = 'preference' | 'once' | 'manage' | 'episode' | 'move'
+export const modes = { plugin: 'Jellyfin「继续观看」', local: '仅在 Row 9' } as const
+export type WatchPanel = 'once' | 'manage' | 'episode' | 'move'
 export const episodeCode = (season: number, episode: number) =>
   'S' + String(season).padStart(2, '0') + 'E' + String(episode).padStart(2, '0')
 // Jellyfin accepts both dashed and compact UUIDs. Keep all other IDs opaque.

@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/vue-query'
 import { ArrowUpRight, Info, RotateCcw, SlidersHorizontal, X } from '@lucide/vue'
 import { playLink, request, serverName, subtitle, title, validFilmId, type Discovery, type Film } from './api'
 import { previewBackdrop } from './artwork'
+import { useReducedMotion } from './motion'
 import type { Catalog } from './filmDetail'
 import { assignSeats, drawThree, tonightDeck, type DrawPreferences } from './tonight'
 import { showWatchLater } from './watchLater'
@@ -30,6 +31,9 @@ const hand = shallowRef<Film[]>([])
 const round = ref(0)
 const canShuffle = ref(false)
 const selection = ref<number>()
+const reduced = useReducedMotion()
+const effect = ref<'deal' | 'turn'>()
+watch(reduced, enabled => { if (enabled) effect.value = undefined })
 const pick = computed(() => selection.value == null ? undefined : hand.value[selection.value])
 const seats = [8, 9, 10]
 const horizon = '/static/img/row9/horizon-dark.webp'
@@ -49,10 +53,15 @@ const note = computed(() => {
 })
 function deal(previous: Film[] = []) {
   const { cards, canShuffle: more } = drawThree(deck.value, preferences.value, previous)
+  effect.value = previous.length && !reduced.value ? 'deal' : undefined
   selection.value = undefined
   hand.value = assignSeats(cards)
   canShuffle.value = more
   round.value++
+}
+function reveal(index: number) {
+  effect.value = reduced.value ? undefined : 'turn'
+  selection.value = index
 }
 watch(deck, () => { if (!pick.value) deal() }, { immediate: true })
 watch(selection, () => nextTick(() => {
@@ -114,13 +123,13 @@ onBeforeUnmount(() => {
         </template>
       </div>
       <template v-else>
-        <div class="stage">
+        <div class="stage" :class="effect">
           <div class="hand" :key="round" :class="{ revealed: pick, shortage: !hand.length }"
             :inert="!!pick || !hand.length" :aria-hidden="!!pick || !hand.length">
             <button v-for="(seat, i) in seats" :key="seat" class="paper back"
               :class="{ chosen: selection === i }" :style="{ '--index': i }"
               :aria-label="seatLabel(seat) + '，揭晓电影'" :disabled="!!pick || !hand[i]"
-              @click="selection = i">
+              @click="reveal(i)">
               <span class="landscape">
                 <img :src="horizon" alt="" />
                 <Row9Lettering theme="dark" />
@@ -316,17 +325,20 @@ progress { width: 100%; height: 5px; accent-color: #a64224; margin-top: 4px }
 @media (hover: hover) {
   .buttons > button:first-child:hover, .choices > :hover, header button:hover { color: var(--signal) }
   .shuffle:hover { background: var(--wash) }
-  .hand:not(.revealed) button:enabled:hover { transform: translateY(-4px) }
+  .hand:not(.revealed) button:enabled:hover { filter: brightness(1.08) }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .hand { animation: deal 280ms ease-in-out }
-  .revealed .back { transition: opacity .24s }
-  .revealed .chosen { opacity: 1; animation: turn 480ms ease-in-out forwards }
-  .shown { animation: reveal 480ms ease-in-out }
+  .deal .hand { animation: deal 150ms ease-out }
+  .turn { --flip: 320ms ease-in-out }
+  .turn .back:not(.chosen) { transition: opacity 120ms ease-out }
+  .turn .chosen { animation: turn var(--flip) }
+  .turn .shown { animation: reveal var(--flip) }
 }
-@keyframes deal { 50% { transform: translateY(-6px) } }
+@keyframes deal { from { opacity: .55 } }
 @keyframes turn {
-  to { transform: translateX(calc((1 - var(--index)) * (100% + var(--gap)))) perspective(900px) rotateY(-180deg) }
+  from { opacity: 1 }
+  50% { transform: translateX(calc((1 - var(--index)) * (100% + var(--gap)))) perspective(900px) rotateY(-90deg) }
+  to { opacity: 1; transform: translateX(calc((1 - var(--index)) * (100% + var(--gap)))) perspective(900px) rotateY(-180deg) }
 }
 @keyframes reveal { from { transform: perspective(900px) rotateY(180deg) } }
 @media (max-height: 550px) and (min-width: 600px) {

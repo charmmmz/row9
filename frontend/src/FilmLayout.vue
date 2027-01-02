@@ -28,39 +28,21 @@ async function choose(next: boolean, event: MouseEvent) {
 .film-layout {
   display: inline-flex;
   flex: none;
-  position: relative;
-  isolation: isolate;
-  padding: 3px;
   gap: 2px;
-  background: var(--wash);
-  border-radius: 24px;
 }
-.film-layout::before {
-  content: '';
-  z-index: -1;
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  width: calc(50% - 4px);
-  background: var(--ink);
-  border-radius: 20px;
-  transition: transform var(--switch-motion);
-}
-.film-layout:has(> button:last-child[aria-pressed=true])::before { transform: translateX(calc(100% + 2px)) }
 .film-layout button {
-  min-height: 34px;
+  min-height: 38px;
   width: 38px;
-  border-radius: 20px;
+  border-radius: 9px;
   color: var(--quiet);
 }
-.film-layout button[aria-pressed=true] { color: var(--paper) }
+.film-layout button[aria-pressed=true] { color: var(--ink); background: var(--wash) }
 .film-layout button:hover:not([aria-pressed=true]) { color: var(--signal) }
 .film-layout button svg { width: 17px; height: 17px }
 @media (pointer: coarse) {
   .film-layout button { min-width: 40px; min-height: 44px }
 }
 @media (max-width: 550px) {
-  .film-layout:not(.paired) { padding: 0; background: none }
-  .film-layout:not(.paired)::before { display: none }
   .film-layout:not(.paired) button { width: 42px; height: 44px; color: var(--ink) }
   .film-layout:not(.paired) button[aria-pressed=true] { display: none }
   .film-layout:not(.paired) button svg { width: 19px; height: 19px }

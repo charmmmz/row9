@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { Heart } from '@lucide/vue'
 import { allowed, filmRuntime, subtitle, title, type Film, type Section } from './api'
-import { appearance } from './appearance'
+import { useReducedMotion } from './motion'
 import { previewBackdrop } from './artwork'
 import { festivalDisplay } from './discoverModel'
 import { festivalWheel, posterPosition } from './festivalSlide'
@@ -31,6 +31,7 @@ const facts = computed(() => [film.value.year, subtitle(film.value) || filmRunti
 const scene = computed(() => previewBackdrop(film.value))
 const card = ref<HTMLElement>()
 const dragPosition = ref<number>()
+const reduced = useReducedMotion()
 const wheel = festivalWheel()
 const clamp = (value: number) => Math.max(0, Math.min(value, last.value))
 let drag: { id: number; x: number; y: number; start: number; stride: number } | undefined
@@ -99,8 +100,7 @@ function move(e: PointerEvent) {
       return
     }
   }
-  if (!appearance.reduce && !matchMedia('(prefers-reduced-motion: reduce)').matches)
-    dragPosition.value = clamp(index.value + dx / drag.stride)
+  if (!reduced.value) dragPosition.value = clamp(index.value + dx / drag.stride)
 }
 function finish(e: PointerEvent) {
   if (!drag || drag.id !== e.pointerId) return
@@ -119,6 +119,9 @@ function suppressDragClick(e: MouseEvent) {
   }
 }
 watch(() => props.list, wheel.reset)
+watch(reduced, enabled => {
+  if (enabled) dragPosition.value = undefined
+})
 watch([() => props.list, () => film.value?.key], () => {
   drag = undefined
   dragPosition.value = undefined
@@ -139,7 +142,7 @@ watch([() => props.list, () => film.value?.key], () => {
       @wheel="scroll" @pointerleave="wheel.reset" @keydown="keydown" @dragstart.prevent
       @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish"
       @lostpointercapture="finish" @click.capture="suppressDragClick">
-      <Transition name="still">
+      <Transition name="still" :css="!reduced">
         <FramedStill v-if="scene" :key="scene" class="scene" :src="scene" mode="cover" priority="low" />
       </Transition>
       <div class="festival-heading">
@@ -203,7 +206,7 @@ watch([() => props.list, () => film.value?.key], () => {
   opacity: .9;
   mask-image: linear-gradient(90deg, transparent 7%, black 39%, black 68%, transparent 99%);
 }
-.still-enter-active, .still-leave-active { transition: opacity var(--inline-motion) }
+.still-enter-active, .still-leave-active { transition: opacity var(--switch-motion) }
 .still-enter-from, .still-leave-to { opacity: 0 }
 .showcase::before {
   content: '';
@@ -300,7 +303,7 @@ watch([() => props.list, () => film.value?.key], () => {
   box-shadow: 0 8px 20px #0704057d, 0 2px 5px #0d080935, inset 0 0 0 1px #ffffff12;
   transform: translate(calc(var(--slot) * var(--spread) * 100%), calc(var(--depth) * 1.4%))
     rotate(var(--tilt)) scale(calc(1 - var(--depth) * .136));
-  transition: transform 210ms cubic-bezier(.18, .74, .24, 1), opacity 150ms ease;
+  transition: transform 180ms var(--ease), opacity 150ms ease;
   cursor: grab;
 }
 .reel button[inert] { pointer-events: none }

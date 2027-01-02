@@ -44,12 +44,10 @@ async function manageFilm(item:Film){
 const mode = computed(() => (appearance.dark ? 'dark' : 'light'))
 const online = ref(navigator.onLine)
 const expired = ref(false)
-const serviceError = ref('')
+const unconfirmed = ref(false)
 const broken = ref(false)
-function showError(event: Event) {
-  serviceError.value = (event as CustomEvent).detail?.write
-    ? '操作结果未确认，请先核对任务状态。'
-    : '服务暂时不可用。'
+function warnUnconfirmed() {
+  unconfirmed.value = true
 }
 onErrorCaptured((error) => {
   console.error(error)
@@ -77,8 +75,12 @@ applyAppearance()
 const { data: activity } = useActivityCount()
 const { error: feedbackError, undoToken, pending, hide, undo } = useFeedback()
 const panel = ref<'search' | 'detail'>()
-const closing = ref(false)
+const fromSearch = ref(false)
+let searchFocus: HTMLElement | undefined
+let searchOffset = 0
 const selected = ref<Film>()
+const startFull = ref(false)
+let resourceOrigin: { path: string; position: number; film: Film; full: boolean } | undefined
 const origin = ref('')
 const context = ref<Film>()
 const active = computed(() => route.path === '/library/subtitles' ? '/library' : route.path)
@@ -100,16 +102,28 @@ watch(
   () => nextTick(positionPill),
 )
 watch(active, () => {
+  // Only the matching browser-history entry may reopen a film. Keep no hidden
+  // detail component, playback requests or film data in browser storage.
+  const state = window.history.state
+  const results = route.path.startsWith('/resources/')
+  const resume = resourceOrigin?.path === route.fullPath && resourceOrigin.position === state?.position
+    ? resourceOrigin : undefined
+  if (!results) resourceOrigin = undefined
+  else if (panel.value === 'detail' && filmPanel.value && state?.returnToWork && state.returnToWork === state.back) {
+    const { film, full } = filmPanel.value.entry()
+    resourceOrigin = { path: state.back, position: state.position - 1, film, full }
+  }
+  queueOpen.value = false
   tonight.value = false
   broken.value = false
-  serviceError.value = ''
+  unconfirmed.value = false
   context.value = undefined
   close()
+  if (resume) openFilm(resume.film, '', resume.full)
   nextTick(positionPill)
 })
 function show(type: 'search' | 'detail') {
   queueOpen.value = false
-  closing.value = false
   panel.value = type
   nextTick(() => {
     if (panel.value !== type) return
@@ -123,13 +137,31 @@ function openTonight() {
   queueOpen.value = false
   tonight.value = true
 }
-function openFilm(film: Film, section = '') {
+function openFilm(film: Film, section = '', full = false) {
   // A ticket stays behind the native detail dialog so closing it returns to the same draw.
+  if (panel.value === 'search') {
+    fromSearch.value = true
+    searchFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    searchOffset = dialog.value?.querySelector('.matches')?.scrollTop ?? 0
+  }
   closeNested()
   detailContext.value=film
   selected.value = film
+  startFull.value = full
   origin.value = section
   show('detail')
+}
+async function returnToSearch() {
+  if (!fromSearch.value) return
+  panel.value = 'search'
+  fromSearch.value = false
+  await nextTick()
+  if (panel.value !== 'search') return
+  const list = dialog.value?.querySelector('.matches')
+  if (list) list.scrollTop = searchOffset
+  const target = searchFocus?.isConnected ? searchFocus : dialog.value?.querySelector('input')
+  target?.focus({ preventScroll: true })
+  searchFocus = undefined
 }
 // Consume a bookmarked film once. The panel uses the same authorized APIs as a search result.
 watch(
@@ -143,20 +175,13 @@ watch(
   },
   { immediate: true },
 )
-async function close() {
+function close() {
   closeNested()
-  if (closing.value) return
-  const el = dialog.value
-  if (panel.value === 'detail' && el?.open) {
-    // Keep the native backdrop, focus trap and film mounted through the exit.
-    closing.value = true
-    await nextTick()
-    await Promise.allSettled(el.getAnimations().map((animation) => animation.finished))
-    if (!closing.value || dialog.value !== el) return
-  }
-  el?.close()
+  // Release the native focus trap before the next shortcut or navigation.
+  dialog.value?.close()
   panel.value = undefined
-  closing.value = false
+  fromSearch.value = false
+  searchFocus = undefined
 }
 async function dismissFilm() {
   if (!selected.value) return
@@ -176,7 +201,7 @@ function keys(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     if(nestedOpen.value)closeNested()
-    else if(panel.value==='detail'&&!closing.value){
+    else if(panel.value==='detail'){
       nestedOpen.value=true
       nextTick(()=>{
         if(!nestedOpen.value)return
@@ -193,7 +218,7 @@ onMounted(() => {
   window.addEventListener('online', network)
   window.addEventListener('offline', network)
   window.addEventListener('row9:expired', expire)
-  window.addEventListener('row9:server-error', showError)
+  window.addEventListener('row9:write-unconfirmed', warnUnconfirmed)
   system.addEventListener('change', applyAppearance)
   observer.observe(nav.value!)
   positionPill()
@@ -204,7 +229,7 @@ onUnmounted(() => {
   window.removeEventListener('online', network)
   window.removeEventListener('offline', network)
   window.removeEventListener('row9:expired', expire)
-  window.removeEventListener('row9:server-error', showError)
+  window.removeEventListener('row9:write-unconfirmed', warnUnconfirmed)
   system.removeEventListener('change', applyAppearance)
 })
 </script>
@@ -246,9 +271,9 @@ onUnmounted(() => {
           </template>
         </nav>
         <div class="tools" :class="{ 'lib-tools': active === '/library' }">
-          <button class="find" @click="show('search')"><Search />搜索 <kbd>⌘ K</kbd></button>
+          <button class="find" aria-keyshortcuts="Control+k Meta+k" @click="show('search')"><Search />搜索</button>
           <span id="library-tools"></span>
-          <DownloadFloat v-if="allowed('下载管理')" />
+          <DownloadFloat v-if="allowed('下载管理') && active !== '/downloads'" />
           <DiscoverMenu @draw="openTonight" @details="openFilm" @open="queueOpen = false" />
         </div>
       </div>
@@ -259,10 +284,10 @@ onUnmounted(() => {
         <CloudOff />网络已断开，修改暂时无法提交。
         <button class="link" @click="network">重新检查</button>
       </div>
-      <div class="r9-offline" role="alert" v-else-if="serviceError">
-        500 · {{ serviceError }}
+      <div class="r9-offline" role="alert" v-else-if="unconfirmed">
+        操作结果未确认，请先核对任务状态。
         <button class="link" @click="reloadPage">重新载入</button>
-        <button class="link" @click="serviceError = ''">关闭</button>
+        <button class="link" @click="unconfirmed = false">关闭</button>
       </div>
       <section class="r9-state" v-if="broken">
         <h1>页面暂时无法显示</h1>
@@ -270,9 +295,7 @@ onUnmounted(() => {
         <a href="/" class="link">返回首页</a>
       </section>
       <RouterView v-else v-slot="{ Component }">
-        <Transition name="page" mode="out-in">
-          <component :is="Component" @manage="manageFilm" @details="openFilm" @select="context = $event" />
-        </Transition>
+        <component :is="Component" @manage="manageFilm" @details="openFilm" @select="context = $event" />
       </RouterView>
     </main>
     <Transition name="toast">
@@ -283,13 +306,14 @@ onUnmounted(() => {
     </Transition>
     <dialog
       ref="dialog"
-      :class="{ drawer: panel === 'detail', quick: panel === 'search', closing }"
+      :class="{ drawer: panel === 'detail', quick: panel === 'search' }"
       @cancel.prevent="panel === 'detail' ? filmPanel?.back() : close()"
       @click.self="close"
       :aria-label="panel === 'detail' ? '影片详情' : panel === 'search' ? '搜索与命令' : ''"
     >
       <Palette
-        v-if="panel === 'search'"
+        v-if="panel === 'search' || fromSearch"
+        v-show="panel === 'search'"
         :context="context"
         @manage="manageFilm"
         @close="close"
@@ -297,10 +321,13 @@ onUnmounted(() => {
         @theme="toggleTheme"
       />
       <FilmDetail
-        v-else-if="panel === 'detail' && selected"
+        v-if="panel === 'detail' && selected"
+        :return-to-search="fromSearch"
+        @back-to-search="returnToSearch"
         ref="filmPanel"
         :key="selected.key"
         :film="selected"
+        :full="startFull"
         @target="detailContext=$event"
         :dismissible="!!origin && allowed('探索')"
         :message="feedbackError"

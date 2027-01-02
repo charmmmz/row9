@@ -26,6 +26,7 @@ export const resourceHistory = {
 
 type Page = {
   name: string
+  alias?: string
   path: string
   icon: Component
   visible: boolean
@@ -99,6 +100,7 @@ export const additional: Page[] = [
   {
     path: '/files',
     name: '文件与整理',
+    alias: '文件管理',
     icon: Folder,
     visible: allowed('媒体整理'),
     component: () => import('./FileManager.vue'),
@@ -119,7 +121,7 @@ export const additional: Page[] = [
   },
 ]
 if (!pages.length) pages.push(additional.find((p) => p.path === '/manage' && p.visible) || additional[0])
-export const destinations = [
+export const destinations: Page[] = [
   ...pages,
   ...[filmSearch, resourceHistory, ...additional].filter((p) => p.visible && !pages.includes(p)),
 ]
@@ -142,10 +144,8 @@ export function recentPages() {
 export const shortcuts = [
   ['探索', '榜单推荐', '/discover?tab=ranking'],
   ['订阅管理', '订阅日历', '/following?calendar=1'],
-  ['下载管理', '正在下载', '/downloads'],
   ['媒体整理', '手动识别', '/activity/issues'],
   ['媒体整理', '整理历史', '/files?tab=history'],
-  ['媒体整理', '文件管理', '/files'],
   ['站点管理', '站点维护', '/manage?item=site'],
   ['服务', '服务', '/operations?tab=schedule'],
   ['系统设置', '下载盘设置', '/manage?item=downloader'],

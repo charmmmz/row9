@@ -245,6 +245,10 @@ const picks = ref<number[]>([]),
 const shown = computed(() =>
   picks.value.map((id) => candidates.value.find((c) => c.id === id)).filter((c) => !!c),
 )
+const canChange = computed(() => candidates.value.length > shown.value.length)
+watch(canChange, available => {
+  if (!available) replace.value = false
+})
 const current = computed(() => shown.value.find((c) => c.id === choice.value) || shown.value[0])
 const graded = computed(() => candidates.value.find((c) => c.id === score.value))
 const best = computed(() => candidates.value.find((c) => !c.assessment.priority && !c.missing)?.id)
@@ -459,6 +463,7 @@ function label(f: ShelfItem) {
             :busy="libraryLookup.isFetching.value"
             :error="libraryLookup.error.value"
             :empty="version < 0 ? '所选版本已变化，请返回影片详情重新选择' : '未能核实库内版本，请同步片库后再试'"
+            :retry-empty="version >= 0"
             @retry="libraryLookup.refetch()"
           />
           <template v-else>
@@ -496,6 +501,7 @@ function label(f: ShelfItem) {
                 upgrade
                 :key="currentTarget"
                 :items="shown"
+                :can-change="canChange"
                 :active="current"
                 :shelf="shelf"
                 :best="best"

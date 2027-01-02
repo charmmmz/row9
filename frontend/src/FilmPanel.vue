@@ -38,6 +38,7 @@ import {
   playLink,
   request,
   serverName,
+  title,
   type Film,
 } from './api'
 import {
@@ -48,6 +49,8 @@ import {
   useFilmDetail,
   useMovieReleases,
   type FilmTab,
+  type OverviewPosition,
+  type FilmographyPosition,
 } from './filmDetail'
 import { taskLabel } from './filmStatus'
 import Art from './Art.vue'
@@ -73,6 +76,8 @@ const props = defineProps<{
   half: boolean
   mobile: boolean
   hasBack: boolean
+  backToSearch?: boolean
+  restore?: OverviewPosition
   dismissible?: boolean
   pending?: boolean
   message?: string
@@ -81,7 +86,7 @@ const emit = defineEmits<{
   expand: [value: boolean]
   close: []
   previous: []
-  related: [film: Film]
+  related: [film: Film, works?: FilmographyPosition]
   dismiss: []
   resolution: [value: string]
   target:[film:Film]
@@ -91,9 +96,9 @@ const cover = ref<HTMLElement>()
 const shade = ref<DetailShade>()
 const tv = props.seed.type === 'TV'
 const tag = props.seed.episode?.match(/^S(\d{1,3})(?:\s*E(\d{1,4}))?$/i)
-const season = ref(seasonNumber(tag?.[1] || props.seed.season) || 1)
-const selected = ref(Number(tag?.[2]) || 0)
-const onlyMissing = ref(false)
+const season = ref(props.restore?.season ?? (seasonNumber(tag?.[1] || props.seed.season) || 1))
+const selected = ref(props.restore?.episode ?? (Number(tag?.[2]) || 0))
+const onlyMissing = ref(props.restore?.missing ?? false)
 const { key, id, numeric, valid, film, info, catalog, metadata, logo, library, subs, canLoad, canFollow, subscriptions, currentSub } =
   useFilmDetail(props.seed, season)
 const logoOffset = ref(0)
@@ -116,7 +121,7 @@ const schedule = computed(() => {
   const data = releaseData.value?.dates[region.value] ? releaseData.value : seed ?? releaseData.value
   if (data) return { ...data, region: region.value, status: seed?.status }
 })
-const releaseExpanded = ref(false)
+const releaseExpanded = ref(props.restore?.releases ?? false)
 const timeline = computed(() => {
   const data = schedule.value
   if (!data) return
@@ -131,10 +136,14 @@ const { data: followData, error: followError } = subs
 const canSearch = allowed('资源搜索') && valid
 const canEdit = canSearch && canFollow && numeric
 const editingRules = ref(false)
-const fullInfo = ref(false)
-const allVersions = ref(false)
+const fullInfo = ref(props.restore?.details ?? false)
+const clippedTitle = ref(false)
+const allVersions = ref(props.restore?.versions ?? false)
+const creditsExpanded = ref(props.restore?.credits ?? false)
+const returningToWorks = ref(props.restore?.works)
+const relatedSelection = ref(props.restore?.related ?? '')
 const relatedList = useFilmLayout('related', false)
-const selectedFile = ref<Film['initialVersion']>(props.seed.initialVersion)
+const selectedFile = ref<Film['initialVersion']>(props.restore ? props.restore.selection : props.seed.initialVersion)
 const removedMessage = ref('')
 function removed(refreshed: boolean) {
   selectedFile.value = undefined
@@ -147,10 +156,11 @@ const feed = useFilmFeed(() => canReadQueue)
 const { submitted, failure, controlError, waiting, control } = feed
 const tasks = computed(() => canReadQueue ? [...feed.tasks.values()].filter((t) => t.film_key === key) : [])
 const active = computed(() => tasks.value.find((t) => !tv || t.season === season.value))
+const fromDouban = id.startsWith('DB:')
 function useScores(source: 'mdblist' | 'douban') {
   return useQuery({
     queryKey: computed(() => ['film-ratings', film.value.type, catalog.value?.imdb_id, source] as const),
-    enabled: computed(() => !!catalog.value?.imdb_id),
+    enabled: computed(() => !!catalog.value?.imdb_id && !(fromDouban && source === 'douban')),
     queryFn: ({ queryKey: [, kind, imdb], signal }) =>
       request<{ ratings: Score[] }>('films/' + kind + '/ratings/' + imdb + (source === 'douban' ? '?source=douban' : ''), signal),
     staleTime: 600000,
@@ -165,7 +175,9 @@ const scores = computed(() => detailScores({
     : film.value.rating,
   vote: catalog.value?.vote,
   extra: [...(metadata.value?.library_rating && film.value.rating ? [film.value.rating] : []),
-    ...(douban.data.value?.ratings ?? []), ...(externalScores.data.value?.ratings ?? [])],
+    ...(fromDouban ? [] : douban.data.value?.ratings ?? []),
+    ...(catalog.value?.tmdb_rating ? [catalog.value.tmdb_rating] : []),
+    ...(externalScores.data.value?.ratings ?? [])],
   id: valid ? id : '',
   tv,
   media: playLink(film.value),
@@ -174,7 +186,7 @@ const scores = computed(() => detailScores({
 const ratings = computed(() => scores.value.primary)
 const editions = computed(() => {
   if (tv || !canReadFiles || !stock.value?.local) return []
-  return stock.value.versions.map((v: Edition, index) => ({
+  return (stock.value.versions ?? []).map((v: Edition, index) => ({
     selection: { fileKey: v.file_key, index },
     formats: editionFormats(v),
     notes: editionSummary(v),
@@ -188,7 +200,7 @@ const owned = computed(() =>
     .sort((a, b) => a - b),
 )
 const hasFiles = computed(() => canLoad && !!stock.value?.local &&
-  (tv ? owned.value.length > 0 : stock.value.versions.length > 0))
+  (tv ? owned.value.length > 0 : !!stock.value.versions?.length))
 const incompleteLibrary = computed(() => !!libraryError.value || (stock.value?.local && !stock.value.complete))
 const tab = ref<FilmTab>(props.start || '概览')
 const manage = ref(false)
@@ -240,7 +252,7 @@ const canPlay = computed(() => {
 const server = computed(() => serverName(film.value))
 const version = computed(() => currentEdition.value ? currentEdition.value.resolution : props.seed.resolution)
 watch(
-  () => stock.value?.versions[0]?.resolution || props.seed.resolution,
+  () => stock.value?.versions?.[0]?.resolution || props.seed.resolution,
   (v) => {
     if (v) emit('resolution', v)
   },
@@ -264,7 +276,7 @@ const numbers = computed(() => {
 })
 const episodes = computed(() =>
   numbers.value.map((number) => {
-    const have = !!stock.value?.episodes[number]?.length
+    const have = !!stock.value?.episodes?.[number]?.length
     const task = episodeTask(tasks.value, season.value, number)
     const last = catalog.value?.last_aired
     const aired =
@@ -289,7 +301,10 @@ const picked = computed(
     visible.value[0],
 )
 const episode = computed(() => picked.value?.number || 0)
-const episodeFile = computed(() => stock.value?.episodes[episode.value]?.[0])
+const episodeFile = computed(() => {
+  const versions = stock.value?.episodes?.[episode.value]
+  return versions?.[editionIndex(versions, selectedFile.value)]
+})
 const episodeLink = computed(() => playLink({ ...film.value, media_server_url: episodeFile.value?.url }))
 const episodeSummary = computed(() => {
   const file = episodeFile.value
@@ -366,7 +381,25 @@ function manageSubscription(){
   editingRules.value=false
   if(props.half)emit('expand',true)
 }
-defineExpose({ back,manageSubscription })
+// Both the filmography and the related shelf originate from the overview.
+function overviewPosition(works?: FilmographyPosition): OverviewPosition {
+  return {
+    season: season.value, episode: selected.value, selection: selectedFile.value, missing: onlyMissing.value,
+    releases: releaseExpanded.value, versions: allVersions.value, details: fullInfo.value,
+    credits: creditsExpanded.value, related: relatedSelection.value, works,
+  }
+}
+function entry() {
+  const number = (tab.value === '季集' || tab.value === '版本与文件') ? episode.value || selected.value : selected.value
+  const film: Film = {
+    ...props.seed,
+    ...(tv && { season: season.value, episode: number ? 'S' + season.value + 'E' + number : undefined }),
+    initialVersion: selectedFile.value,
+    initialTab: tab.value,
+  }
+  return { film, tab: tab.value }
+}
+defineExpose({ back, manageSubscription, overviewPosition, entry })
 function choose(value: number) {
   if (value !== episode.value) selectedFile.value = undefined
   selected.value = value
@@ -398,12 +431,13 @@ function finishSwipe(e: TouchEvent) {
   <div class="fd-layout" :class="{ 'fd-split': split }">
     <span role="status" class="fd-search-notice">{{ searchNotice }}</span>
     <div class="fd-corners">
-      <button v-if="hasBack" class="fd-icon fd-left" aria-label="返回上一部" @click="emit('previous')">
+      <button v-if="hasBack || backToSearch" class="fd-icon fd-left"
+        :aria-label="hasBack ? '返回上一部' : '返回搜索'" @click="emit('previous')">
         <ArrowLeft />
       </button>
       <button
         class="fd-icon"
-        :class="{ 'fd-left': mobile && !hasBack }"
+        :class="{ 'fd-left': mobile && !hasBack && !backToSearch }"
         :aria-label="expanded ? (mobile ? '收起至半屏' : '回到分栏') : '展开为整页'"
         @click="emit('expand', !expanded)"
       >
@@ -427,7 +461,8 @@ function finishSwipe(e: TouchEvent) {
             <strong>{{ tv ? '剧集' : '电影' }}</strong>
             <span v-if="film.year">{{ film.year }}</span>
           </div>
-          <FilmHeading :film="film" :logo="logo" :style="{ '--fd-logo-offset': logoOffset + 'px' }" />
+          <FilmHeading :film="film" :logo="logo" :style="{ '--fd-logo-offset': logoOffset + 'px' }"
+            @clipped="clippedTitle = $event" />
           <div class="fd-metadata">
             <em v-if="genres" :title="genres">{{ genres }}</em>
             <span v-if="runtime">{{ runtime }}</span>
@@ -457,6 +492,7 @@ function finishSwipe(e: TouchEvent) {
           </button>
           <FilmActions
             :season="tv ? season : undefined"
+            :season-search="tv && !half && !manage && (tab === '季集' || tab === '版本与文件')"
             :number="tv ? selected : undefined"
             :film="film"
             :can-search="canSearch"
@@ -631,6 +667,7 @@ function finishSwipe(e: TouchEvent) {
                   <template v-else>{{ score.display }}</template></dd>
               </template>
               <template v-for="[label, value] of [
+                ['片名',clippedTitle && title(film) !== film.original_title ? title(film) : ''],
                 ['原名',film.original_title], ['首映',tv ? catalog?.premiere || film.year : ''],
                 ['制片地区',catalog?.countries?.join('、')], ['语言',catalog?.languages?.join('、')],
                 ['类型',film.genres?.join('、')], [tv?'主创':'导演',catalog?.directors?.join('、')],
@@ -642,16 +679,20 @@ function finishSwipe(e: TouchEvent) {
           </InlineReveal>
           <DiscoveryCredits
             v-if="catalog?.directors?.length || catalog?.cast?.length || catalog?.people?.length"
+            v-model:expanded="creditsExpanded"
+            :restore="returningToWorks"
+            @vue:mounted="returningToWorks = undefined"
             :catalog="catalog"
             :tv="tv"
-            @related="emit('related', $event)"
+            @related="(film, works) => emit('related', film, works)"
           />
           <div v-if="catalog?.related?.length" class="fd-recs">
             <div class="fd-recs-head">
               <h3 class="fd-heading">相似作品</h3>
               <FilmLayout v-model="relatedList" show-both />
             </div>
-            <FilmCollection :items="catalog.related" :list="relatedList" year-only @details="emit('related', $event)" />
+            <FilmCollection v-model:selected="relatedSelection" :items="catalog.related"
+              :list="relatedList" year-only @details="emit('related', $event)" />
           </div>
           <p v-if="metadataError" class="fd-muted" role="status">
             {{ metadataError.message }}
@@ -789,7 +830,7 @@ function finishSwipe(e: TouchEvent) {
                 result-label="本集结果"
                 @find="find(episode)"
               >
-                查找本集
+                {{ searchFor(episode).busy ? '提交中…' : '查找本集' }}
               </FilmSearchAction>
             </div>
             <p v-else class="fd-muted">暂无可核对的集数</p>
@@ -807,7 +848,7 @@ function finishSwipe(e: TouchEvent) {
                 class="fd-link"
                 @find="find(gapToFind.number)"
               >
-                查找第 {{ gapToFind.number }} 集 <ArrowUpRight />
+                {{ searchFor(gapToFind.number).busy ? '提交中…' : '查找第 ' + gapToFind.number + ' 集' }} <ArrowUpRight />
               </FilmSearchAction>
             </div>
           </template>

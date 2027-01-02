@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { filmPresentation, libraryCatalog } from '../src/libraryMetadata.ts'
+import { imageUrl } from '../src/artwork.ts'
+import { detailScores } from '../src/providerMarks.ts'
+
+test('Douban search preserves signed thumbnails, detail identity and provider-specific scores', () => {
+  const image = 'https://qnmob3-sign.doubanio.com/view/photo/large/public/blue.jpg?sa_ct=1&sa_cv=a+b%2Fz'
+  const seed = { key: 'MOV:DB:26184352', tmdbid: 'DB:26184352', title: '生为蓝调', image, overview: '加拿大 / 音乐' }
+  const detail = { title: 'Born to Be Blue', image: 'full', overview: '剧情简介', backdrop: 'wide' }
+  const film = filmPresentation(seed, detail)
+  assert.equal(new URL(imageUrl(image), 'https://row9.example').searchParams.get('url'), image)
+  assert.equal(film.image, 'full')
+  assert.equal(film.overview, '剧情简介')
+  assert.equal(film.title, seed.title)
+  assert.equal(film.key, seed.key)
+  assert.equal(filmPresentation(seed, detail, { image: 'local' }).image, 'local')
+  assert.equal(filmPresentation(seed, undefined).image, image)
+  const tmdb = { source: 'tmdb', label: 'TMDB', display: '6.5', url: 'https://www.themoviedb.org/movie/327528' }
+  const scores = detailScores({ id: film.tmdbid, tv: false, vote: 7.6, extra: [tmdb] })
+  assert.deepEqual(scores.primary.map(r => r.href), ['https://movie.douban.com/subject/26184352/', tmdb.url])
+})
 
 const online = {
   title: 'Online', genres: ['Drama'], runtime_minutes: 105, overview: 'External', year: '2001',

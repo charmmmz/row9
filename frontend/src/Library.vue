@@ -25,6 +25,7 @@ import {
 import { allowed, request, session, title, type Film } from './api'
 import LoadingStatus from './LoadingStatus.vue'
 import FilmSearchAction from './FilmSearchAction.vue'
+import { resourceLabels } from './filmCommands'
 import { seasonNumber, useFilmSubscriptions } from './filmDetail'
 import { searchTarget, useResourceSearch } from './resourceSearch'
 import {
@@ -67,6 +68,7 @@ const media = matchMedia('(max-width:800px)')
 const mobile = ref(media.matches)
 const area = ref<HTMLElement>(),
   rail = ref<HTMLElement>(),
+  filterButton = ref<HTMLButtonElement>(),
   field = ref<HTMLInputElement>()
 const settingsKey =
   'nastool-library:' + document.querySelector<HTMLScriptElement>('script[data-version]')?.dataset.version
@@ -86,6 +88,7 @@ const defaults = {
   kind: 'all' as Kind,
   query: '',
   sort: 0,
+  searchSort: 3,
   page: 1,
   filters: emptyFilters(),
   key: '',
@@ -93,10 +96,10 @@ const defaults = {
   files: false,
   version: -1,
   offset: 0,
-  part: undefined as Pick<Choice, 'season' | 'episode'> | undefined,
+  part: undefined as Pick<Choice, 'season' | 'episode' | 'file_key' | 'item_id'> | undefined,
 }
 const ui = reactive({ ...defaults, ...client.getQueryData<typeof defaults>(['library-view']) })
-const { data, error, isLoading, refetch } = useQuery({
+const { data, error, isLoading, isFetching, refetch } = useQuery({
   queryKey: ['library', 'shelf'],
   queryFn: ({ signal }) => request<Shelf>('library/shelf', signal),
   staleTime: 30000,
@@ -104,10 +107,15 @@ const { data, error, isLoading, refetch } = useQuery({
 })
 const items = computed(() => data.value?.items || [])
 const term = computed(() => ui.query.trim())
-const settled = ref('')
+const settled = ref(term.value)
 const searching = computed(() => !!term.value)
-const searchSort = ref(3)
-const activeSort = computed(() => (searching.value ? searchSort.value : ui.sort))
+const activeSort = computed({
+  get: () => searching.value ? ui.searchSort : ui.sort,
+  set: (i: number) => {
+    if (searching.value) ui.searchSort = i
+    else ui.sort = i
+  },
+})
 const sortOptions = computed(() => (searching.value ? [...sorts, '相关性'] : sorts))
 watch(
   () => route.query.q,
@@ -118,7 +126,7 @@ watch(
       ui.kind = 'all'
       ui.filters = emptyFilters()
       ui.page = 1
-      searchSort.value = 3
+      ui.searchSort = 3
     }
   },
   { immediate: true },
@@ -126,7 +134,8 @@ watch(
 watch(
   term,
   (q, old, cleanup) => {
-    if (!old) searchSort.value = 3
+    if (old === undefined && q === settled.value) return
+    if (!old) ui.searchSort = 3
     settled.value = ''
     if (!q) return
     const wait = window.setTimeout(() => (settled.value = q), 200)
@@ -143,7 +152,13 @@ const hits = useQuery({
   gcTime: 30000,
 })
 const pendingSearch = computed(() => searching.value && (!settled.value || hits.isLoading.value))
-const notice = computed(() => (searching.value ? searchNotice(hits.data.value) : ''))
+const searchError = computed(() => searching.value && settled.value ? hits.error.value : null)
+const loadError = computed(() => error.value || searchError.value)
+const notice = computed(() => searching.value && !loadError.value ? searchNotice(hits.data.value) : '')
+function retryRead() {
+  if (error.value) void refetch()
+  if (searchError.value) void hits.refetch()
+}
 const candidates = computed(() => {
   if (!searching.value) return items.value
   const keys = hits.data.value?.keys || []
@@ -199,9 +214,9 @@ watch([selected,showing,live],([film,visible])=>{
   const part=choice(film)
   emit('select',part?.season?{...film,season:part.season,episode:part.episode?'S'+part.season+'E'+part.episode:undefined}:film)
 },{immediate:true})
-watch(pages, (n) => {
-  if (!pendingSearch.value && ui.page > n) ui.page = n
-})
+watch([pages, pendingSearch, isLoading, loadError], ([n, pending, loading, failure]) => {
+  if (!pending && !loading && !failure && ui.page > n) ui.page = n
+}, { immediate: true })
 watch(
   () => [ui.query, ui.kind, activeSort.value, ui.filters],
   () => {
@@ -212,13 +227,15 @@ watch(
 function edition(value: Choice | undefined, index: number) {
   live.value = value
   ui.version = index
-  if (value) ui.part = { season: value.season, episode: value.episode }
+  if (value) ui.part = {
+    season: value.season, episode: value.episode, file_key: value.file_key, item_id: value.item_id,
+  }
 }
 function move(page: number) {
   ui.page = page
   window.scrollTo({ top: 0 })
 }
-const popup = ref<'筛选' | '排序' | '显示设置' | '影音规格图例' | '同步片库' | '快捷操作' | '订阅条件'>()
+const popup = ref<'筛选' | '显示设置' | '影音规格图例' | '同步片库' | '快捷操作' | '订阅条件'>()
 const anchor = ref<{ x: number; y: number }>()
 const target = ref<ShelfItem>()
 const subSeason = ref(0)
@@ -228,6 +245,7 @@ const draftTotal = computed(
     subset(candidates.value, '', draft.value).filter((f) => ui.kind === 'all' || ui.kind === f.type).length,
 )
 const filtersActive = computed(() => filterCount(ui.filters))
+const combined = computed(() => [filtersActive.value, searching.value, ui.kind !== 'all'].filter(Boolean).length > 1)
 function filters() {
   draft.value = { ...ui.filters }
   popup.value = '筛选'
@@ -235,6 +253,10 @@ function filters() {
 function apply() {
   ui.filters = { ...draft.value }
   popup.value = undefined
+}
+function clearFilters() {
+  ui.filters = emptyFilters()
+  filterButton.value?.focus({ preventScroll: true })
 }
 function quick(f: ShelfItem, el: HTMLElement, x: number, y: number) {
   el.focus({ preventScroll: true })
@@ -248,8 +270,20 @@ function subscribe(f: ShelfItem, season: number) {
   popup.value = '订阅条件'
 }
 function returnToItem() {
-  const el = area.value?.querySelector<HTMLButtonElement>('[data-film="' + selected.value?.key + '"]')
+  const el = area.value?.querySelector<HTMLButtonElement>('[data-film="' + CSS.escape(selected.value?.key || '') + '"]')
   el?.focus({ preventScroll: true })
+}
+// A returning search may populate the wall after the router's first scroll restoration.
+const returning = router.options.history.state.scroll
+if (returning && typeof returning === 'object' && 'top' in returning && typeof returning.top === 'number') {
+  const top = returning.top
+  const stop = watch([area, visible], ([el, cards]) => {
+    if (!el || !cards.length || one.value || editing.value) return
+    stop()
+    if (document.activeElement !== document.body && !document.activeElement?.matches('.mast nav a, .mast .brand')) return
+    if (top > 0) window.scrollTo({ top, behavior: 'instant' })
+    if (ui.key && cards.some(film => film.key === ui.key)) returnToItem()
+  }, { flush: 'post' })
 }
 function chooseFilm(item: ShelfItem) {
   if (display.list) {
@@ -314,8 +348,13 @@ watch(one, (now, was) => {
       returnToItem()
     })
 })
-function resize() {
-  if (!media.matches && phoneDetail.value && !editing.value) {
+async function resize() {
+  // Keep an open episode picker mounted when the sidebar becomes a full page.
+  if (media.matches && !editing.value && selected.value && rail.value?.querySelector('.film-queue[aria-expanded="true"]')) {
+    ui.offset = window.scrollY
+    await router.replace({ path: '/library', query: { ...route.query, item: selected.value.key } })
+  }
+  if (!media.matches && typeof route.query.item === 'string' && !editing.value) {
     ui.key = selected.value?.key || ''
     ui.show = true
     router.replace('/library')
@@ -328,8 +367,9 @@ function focusSearch() {
 }
 function keys(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || popup.value || document.querySelector('dialog[open]')) return
+  if (e.target instanceof HTMLSelectElement) return
   if (editing.value) {
-    if (e.key === 'Escape' && !(e.target instanceof HTMLSelectElement)) {
+    if (e.key === 'Escape') {
       const back = area.value?.querySelector<HTMLButtonElement>('[data-cc-back]')
       if (back) back.click()
       else leaveSubtitles()
@@ -387,11 +427,6 @@ function clearAll() {
   ui.kind = 'all'
   ui.query = ''
 }
-function sortBy(i: number) {
-  if (searching.value) searchSort.value = i
-  else ui.sort = i
-  popup.value = undefined
-}
 function checkSync() {
   syncError.value = ''
   sync.refetch()
@@ -418,6 +453,7 @@ const quickTarget = computed(() => {
   return searchTarget(item, choice(item)?.season)
 })
 const quickSearch = computed(() => quickTarget.value && searches.state(quickTarget.value))
+const quickLabels = computed(() => resourceLabels(quickTarget.value?.season))
 const quickSubs = useFilmSubscriptions(() =>
   popup.value === '快捷操作' && target.value && canIdentify(target.value) ? target.value : undefined,
 )
@@ -456,6 +492,8 @@ const exportMissing = computed({
   set: (checked: boolean) => { writeChoice.value = checked },
 })
 const syncing = computed(() => starting.value || status.value?.state === 'running')
+const synced = computed(() => syncResult.value === 'done' && !error.value && !isFetching.value)
+const retryingRead = computed(() => !!((error.value && isFetching.value) || (searchError.value && hits.isFetching.value)))
 watch(status, (value, old) => {
   if (!value) return
   if (value.state === 'running') {
@@ -538,21 +576,29 @@ const options = [
           <small v-if="status?.state === 'running' && status.percent && popup !== '同步片库'" role="progressbar" aria-label="片库同步进度" :aria-valuenow="status.percent">
             {{ status.percent }}%
           </small>
-          <button class="lib-icon" :title="syncResult === 'done' ? '片库已同步' : '同步片库'"
-            :aria-label="syncResult === 'done' ? '片库已同步，可再次同步' : '同步片库'" @click="popup = '同步片库'">
-            <Check v-if="syncResult === 'done'" aria-hidden="true" />
+          <button class="lib-icon" :title="synced ? '片库已同步' : '同步片库'"
+            :aria-label="synced ? '片库已同步，可再次同步' : '同步片库'" @click="popup = '同步片库'">
+            <Check v-if="synced" aria-hidden="true" />
             <RefreshCw v-else :class="{ 'lib-spinning': syncing }" />
           </button>
         </div>
-        <div class="lib-types r9-section-tabs" role="group" aria-label="片库分类">
-          <button
-            v-for="(name, k) in types"
-            :key="k"
-            :aria-label="name"
-            :aria-pressed="ui.kind === k"
-            @click="ui.kind = k"
-          >
-            {{ name }}<small v-if="data">{{ count(k).toLocaleString('zh-CN') }}</small>
+        <div class="lib-type-row">
+          <div class="lib-types r9-section-tabs" role="group" aria-label="片库分类">
+            <button
+              v-for="(name, k) in types"
+              :key="k"
+              :aria-label="name"
+              :aria-pressed="ui.kind === k"
+              @click="ui.kind = k"
+            >
+              {{ name }}<small v-if="data && !pendingSearch && (!searchError || hits.data.value)">{{ count(k).toLocaleString('zh-CN') }}</small>
+            </button>
+          </div>
+          <button v-if="loadError && visible.length && !pendingSearch" class="link lib-update"
+            :title="loadError.message" :aria-description="loadError.message" aria-live="polite"
+            :disabled="retryingRead" @click="retryRead">
+            <LoadingStatus v-if="retryingRead" in-button label="正在刷新" />
+            <template v-else>更新失败，重试</template>
           </button>
         </div>
       </div>
@@ -569,34 +615,39 @@ const options = [
             <X />
           </button>
         </div>
-        <button aria-label="筛选" class="lib-filter" :class="{ applied: filtersActive }" @click="filters">
-          <ListFilter /><span v-if="!mobile">筛选</span><b v-if="filtersActive">{{ filtersActive }}</b>
-        </button>
-        <button aria-label="排序" class="lib-filter" @click="popup = '排序'">
-          <ArrowDownWideNarrow /><template v-if="!mobile"
-            >{{ sortOptions[activeSort] }}<ChevronDown
-          /></template>
-        </button>
+        <div class="lib-filters" :class="{ applied: filtersActive }">
+          <button ref="filterButton" aria-label="筛选" class="lib-filter" aria-haspopup="dialog"
+            :aria-description="filtersActive ? '已选 ' + filtersActive + ' 项' : undefined" @click="filters">
+            <ListFilter /><span v-if="!mobile">筛选</span><b v-if="filtersActive">{{ filtersActive }}</b>
+          </button>
+          <button v-if="filtersActive" class="lib-filter" aria-label="清空筛选" title="清空筛选" @click="clearFilters">
+            <X />
+          </button>
+        </div>
+        <label class="lib-filter lib-sort">
+          <ArrowDownWideNarrow />
+          <template v-if="!mobile"><span aria-hidden="true">{{ sortOptions[activeSort] }}</span><ChevronDown /></template>
+          <select aria-label="排序" v-model.number="activeSort">
+            <option v-for="(name, i) in sortOptions" :key="name" :value="i">{{ name }}</option>
+          </select>
+        </label>
         <FilmLayout :model-value="display.list" @update:model-value="switchView" />
       </div>
-      <button v-if="data?.needsIndex && !syncing" class="lib-hint lib-index" @click="popup = '同步片库'">
-        <RefreshCw />部分影音规格待补全，点此同步
+      <button v-if="data?.needsIndex && !syncing" class="lib-hint lib-index" aria-label="部分影音规格待补全，打开同步片库" @click="popup = '同步片库'">
+        <RefreshCw />部分影音规格待补全
       </button>
     </template>
     <div class="lib-body" :class="{ 'lib-split': showing && !mobile && !editing }">
       <div v-if="!one && !editing" class="lib-browser">
-        <p v-if="notice" class="lib-hint" role="status">{{ notice }}</p>
         <div v-if="isLoading || pendingSearch" class="lib-wall" role="status" aria-label="正在加载片库">
           <div class="lib-skeleton lib-skeleton-poster" v-for="i in 6" :key="i"></div>
         </div>
-        <Notice v-else-if="error" :error="error" @retry="refetch()" />
-        <Notice v-else-if="searching && hits.error.value" :error="hits.error.value" @retry="hits.refetch()" />
-        <div v-else-if="!visible.length" class="lib-empty">
+        <div v-else-if="!loadError && !visible.length && !notice" class="lib-empty">
           <p>{{ items.length ? '没有符合条件的作品' : '暂无同步条目' }}</p>
-          <button v-if="items.length" @click="clearAll">清除筛选</button>
-          <button v-else @click="popup = '同步片库'">同步片库</button>
+          <button v-if="!items.length" @click="popup = '同步片库'">同步片库</button>
+          <button v-else-if="combined" @click="clearAll">显示全部作品</button>
         </div>
-        <template v-else>
+        <template v-else-if="visible.length">
           <div :class="display.list ? 'lib-list' : 'lib-wall'" :data-view="display.list ? 'list' : 'wall'">
             <LibraryTile
               v-for="(item, i) in visible"
@@ -622,6 +673,10 @@ const options = [
             </button>
           </div>
         </template>
+        <p v-if="notice && !isLoading && !pendingSearch" class="lib-hint" role="status">{{ notice }}</p>
+        <Notice v-if="loadError && !visible.length && !isLoading && !pendingSearch"
+          :error="loadError" :busy="retryingRead"
+          :loading-label="error ? '正在读取片库' : '正在搜索影片'" @retry="retryRead" />
       </div>
       <aside v-if="showing && selected" ref="rail" :class="editing ? 'cc-board' : 'lib-railbox'">
         <LibraryDetail
@@ -667,9 +722,9 @@ const options = [
           <Captions />字幕管理
         </button>
         <FilmSearchAction v-if="quickTarget" class="lib-action" :busy="!!quickSearch?.busy"
-          :search-id="quickSearch?.id" :result-label="quickTarget.season ? '本季结果' : undefined"
+          :search-id="quickSearch?.id" :result-label="quickLabels.result"
           @find="searches.find(quickTarget)">
-          <Search />{{ quickSearch?.busy ? '提交中…' : '找资源' }}
+          <Search />{{ quickSearch?.busy ? '提交中…' : quickLabels.action }}
         </FilmSearchAction>
         <p v-if="quickSearch?.error" role="alert">{{ quickSearch.error }}</p>
         <button
@@ -697,22 +752,11 @@ const options = [
           class="lib-action"
           v-for="o of options"
           :key="o.key"
-          :aria-pressed="display[o.key]"
+          role="switch"
+          :aria-checked="display[o.key]"
           @click="display[o.key] = !display[o.key]"
         >
-          <component :is="o.icon" />{{ o.name }}<small>{{ display[o.key] ? '开启' : '关闭' }}</small
-          ><Check v-if="display[o.key]" />
-        </button>
-      </template>
-      <template v-if="popup === '排序'">
-        <button
-          class="lib-action"
-          v-for="(name, i) in sortOptions"
-          :key="i"
-          :aria-pressed="activeSort === i"
-          @click="sortBy(i)"
-        >
-          {{ name }}<small></small><Check v-if="activeSort === i" />
+          <component :is="o.icon" />{{ o.name }}<span class="switch" aria-hidden="true" />
         </button>
       </template>
       <template v-if="popup === '筛选'">

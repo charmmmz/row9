@@ -10,9 +10,11 @@ import Poster from './Poster.vue'
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
   film: Film
+  artwork?: Film
   number: number
   active: boolean
   cards?: boolean
+  direct?: boolean
   yearOnly?: boolean
   inlineProgress?: boolean
   summary?: string
@@ -24,8 +26,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ save: [] }>()
 const failed = ref('')
+const poster = computed(() => ({
+  src: props.artwork?.image || props.film.image,
+  fallback: props.artwork?.image ? props.film.image : undefined,
+}))
 const still = computed(() => {
-  const url = previewBackdrop(props.film)
+  const url = previewBackdrop(props.film) || (props.artwork && previewBackdrop(props.artwork)) || ''
   return failed.value === url ? '' : url
 })
 const rank = computed(() => String(props.number).padStart(2, '0'))
@@ -40,7 +46,7 @@ const inlineWidth = computed(() => {
 const hint = computed(() => [title(props.film), props.active && !props.inlineProgress && score.value].filter(Boolean).join(' · '))
 const label = computed(() => [rank.value, title(props.film), facts.value,
   inlineWidth.value && '已看 ' + inlineWidth.value, score.value,
-  props.active || props.cards ? '查看详情' : '展开影片'].filter(Boolean).join('，'))
+  props.active || props.cards || props.direct ? '查看详情' : '展开影片'].filter(Boolean).join('，'))
 </script>
 
 <template>
@@ -48,7 +54,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
     <button v-if="cards" type="button" class="poster-card" :class="{ selected: active, 'year-only': yearOnly }"
       :aria-label="label" v-bind="$attrs">
       <span class="print">
-        <Poster :src="film.image" />
+        <Poster v-bind="poster" />
         <em v-if="ranked">{{ rank }}</em>
         <span class="progress" v-if="film.progress_percent">
           <i :style="{ width: progress(film.progress_percent) + '%' }"></i>
@@ -59,18 +65,18 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
       <small v-else-if="film.year">{{ film.year }}</small>
       <slot name="marks" />
     </button>
-    <div v-else class="pick" :class="{ active, 'no-art': !still && !film.image, 'with-progress': inlineWidth }"
+    <div v-else class="pick" :class="{ active, 'no-art': !still && !poster.src, 'with-progress': inlineWidth }"
       :style="{ '--watched': inlineWidth }">
       <span class="still" :class="{ continuous: continuous && still }" aria-hidden="true">
         <FramedStill v-if="still && (active || featured)" :src="still" mode="lineup" :continuous="continuous"
           :priority="active ? 'high' : 'low'" @error="failed = $event" />
-        <Poster v-else-if="(active || featured) && !still && film.image" class="fallback" :src="film.image" />
+        <Poster v-else-if="(active || featured) && !still && poster.src" class="fallback" v-bind="poster" />
       </span>
-      <button class="pick-trigger" :aria-expanded="active" :title="hint" :aria-label="label" v-bind="$attrs">
+      <button class="pick-trigger" :aria-expanded="direct ? undefined : active" :title="hint" :aria-label="label" v-bind="$attrs">
         <em class="rank">{{ rank }}</em>
       </button>
       <span class="pick-layout compact" aria-hidden="true">
-        <span class="portrait"><Poster :src="film.image" /></span>
+        <span class="portrait"><Poster v-bind="poster" /></span>
         <span class="names">
           <strong>{{ title(film) }}</strong>
           <small v-if="summary || (inlineProgress && rating)">{{ [summary, rating?.display].filter(Boolean).join(' · ') }}</small>
@@ -131,16 +137,14 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
 .selected:not(:focus-visible) .print { outline: 2px solid var(--signal); outline-offset: 2px }
 .poster-card:focus-visible { border-radius: 9px }
 .poster-card:is(:hover, :focus-visible) strong { color: var(--signal) }
-.poster-card .print > img { transition: transform var(--switch-motion) }
-@media (prefers-reduced-motion: no-preference) {
-  html:not(.row9-reduce) .poster-card:focus-visible .print > img { transform: scale(1.035) }
-}
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  html:not(.row9-reduce) .poster-card:hover .print > img { transform: scale(1.035) }
+  html:not(.row9-reduce) .poster-card .print > img { transition: transform var(--switch-motion) }
+  html:not(.row9-reduce) .poster-card:hover .print > img { transform: scale(1.02) }
 }
 .poster-card strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35 }
 .year-only .print { width: 100%; margin-bottom: clamp(4px, 4cqw, 8px) }
-.year-only .print .placeholder { display: grid; place-items: center; color: var(--quiet) }
+.print .placeholder, .portrait .placeholder { display: grid; place-items: center; color: var(--quiet) }
+.poster-card small { overflow-wrap: anywhere }
 .year-only strong { font-size: clamp(13px, 9cqw, 17px); line-height: 1.23; font-weight: 620; letter-spacing: -.025em; text-wrap: balance }
 .year-only small { font-size: clamp(12px, 7cqw, 14px); line-height: 1.35; color: var(--quiet) }
 .marked .pick:not(.active) { height: var(--row-height, 108px) }
@@ -170,7 +174,7 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
 .pick {
   --expanded: 112px;
   --duration: 220ms;
-  --fade-out: calc(var(--duration) * .4);
+  --reveal-delay: calc(var(--duration) * .2);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -197,11 +201,11 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
   align-items: center;
   gap: inherit;
   pointer-events: none;
-  transition: opacity calc(var(--duration) - var(--fade-out)) ease-out var(--fade-out);
+  transition: opacity calc(var(--duration) - var(--reveal-delay)) ease-out var(--reveal-delay);
 }
 .pick.active .compact, .pick:not(.active) .expanded {
   opacity: 0;
-  transition: opacity var(--fade-out) ease-in;
+  transition: opacity calc(var(--duration) * .4) ease-in;
 }
 .portrait {
   position: relative;
@@ -268,9 +272,6 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
 @container (width < 960px) {
   .marked .pick { --expanded: 150px }
   .featured .fallback { display: none }
-  .pick.no-art .still { display: none }
-  .entry-wrap .pick.no-art .expanded .names { width: auto; flex: 1 }
-  .pick.no-art .expanded > svg { color: var(--quiet); filter: none }
   .entry-wrap:not(.featured) .score { margin-left: 6px }
   .entry-wrap:not(.featured) .score span { display: none }
   .entry-wrap:not(.featured) .score svg { display: inline; width: 11px; height: 11px; color: var(--signal); fill: currentColor }
@@ -334,6 +335,10 @@ const label = computed(() => [rank.value, title(props.film), facts.value,
   .still { width: 54% }
 }
 .still.continuous { width: 100%; background: none; mask-image: none }
+.pick:is(.no-art, :has(.still > .placeholder)) .still { display: none }
+.entry-wrap .pick:is(.no-art, :has(.still > .placeholder)) .expanded { width: 100% }
+.entry-wrap .pick:is(.no-art, :has(.still > .placeholder)) .expanded .names { width: 100%; flex-shrink: 1 }
+.pick:is(.no-art, :has(.still > .placeholder)) .expanded > svg { color: var(--quiet); filter: none }
 .still.continuous::after { background: linear-gradient(90deg, transparent 89%, #0007) }
 .pick:not(.active) .still.continuous {
   visibility: hidden;

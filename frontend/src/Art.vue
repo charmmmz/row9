@@ -10,6 +10,8 @@ const props = defineProps<{ item: Film; library?: Partial<Film>; fallback?: Film
 const emit = defineEmits<{ settled: []; shade: [value?: DetailShade] }>()
 const failed = ref(new Set<string>())
 const ready = ref(false)
+const detailPoster = computed(() => !props.library?.image &&
+  String(props.item.tmdbid).startsWith('DB:') && props.fallback?.image)
 // A refresh can finish before image.decode(). Only the opening revision skips the fade.
 const cached = props.detail ? cachedLibraryBackdrop(props.item, props.library?.backdrop) : ''
 // Keep the artwork the user opened, even when the catalog supplies a different backdrop.
@@ -31,7 +33,9 @@ function onError() {
 <template>
   <div class="scene" aria-hidden="true">
     <div class="orbit-lines"></div>
-    <div class="print" v-if="(!source && !checking) || standby"><Poster :src="library?.image || item.image" :fallback="fallback?.image" /></div>
+    <div class="print" v-if="(!source && !checking) || standby">
+      <Poster :src="detailPoster || library?.image || item.image" :fallback="detailPoster ? item.image : fallback?.image" />
+    </div>
     <FramedStill
       v-if="source"
       class="shot"
@@ -58,7 +62,7 @@ function onError() {
   height: 100%;
   display: block;
   opacity: 0;
-  transition: opacity 0.32s;
+  transition: opacity var(--switch-motion);
 }
 .shot.ready {
   opacity: 1;

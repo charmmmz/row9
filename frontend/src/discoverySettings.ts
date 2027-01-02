@@ -16,6 +16,7 @@ export function useDiscoverySettings() {
     refetchOnWindowFocus: 'always',
   })
   const count = useIsMutating({ mutationKey: prefsKey })
+  const submitting = ref(false)
   const write = useMutation({
     mutationKey: prefsKey,
     mutationFn: (values: Record<string, unknown>) =>
@@ -26,11 +27,12 @@ export function useDiscoverySettings() {
         cache.invalidateQueries({ queryKey: ['following', 'agenda'] })
     },
   })
-  const busy = computed(() => !!count.value || write.isPending.value)
+  const busy = computed(() => submitting.value || !!count.value || write.isPending.value)
   const settings = query.data
   async function change(action: string, values: Record<string, unknown> = {}) {
     const revision = settings.value?.revision
     if (!revision || busy.value) return false
+    submitting.value = true
     message.value = ''
     try {
       await cache.cancelQueries({ queryKey: prefsKey })
@@ -41,6 +43,8 @@ export function useDiscoverySettings() {
       if ((e as { status?: number }).status === 409 || action === 'save' || action === 'unsave')
         await query.refetch()
       return false
+    } finally {
+      submitting.value = false
     }
   }
   const favorite = (film: Film) =>
@@ -48,7 +52,8 @@ export function useDiscoverySettings() {
       (!!film.item_id && item.item_id === film.item_id && item.type === film.type))
   const saved = (film: Film) => !!favorite(film)
   const toggle = (film: Film) => {
-    if (settings.value?.favorites_error) return query.refetch()
+    if (busy.value || query.isFetching.value) return
+    if (settings.value?.favorites_error || query.error.value) return query.refetch({ cancelRefetch: false })
     const key = bookmarkKey(film)
     const existing = favorite(film)
     if (existing) return change('unsave', { key: existing.key })

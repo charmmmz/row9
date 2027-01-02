@@ -267,14 +267,6 @@ function dropDraft(){
     </div>
     <p v-if="route.query.tab==='feeds' && !session.admin" role="status">自定义订阅仅向管理员开放。当前显示共享订阅。</p>
     <p v-if="note" role="status"><Check /> {{ note }}</p>
-    <Notice
-      loading-label="正在加载订阅"
-      v-if="!items.length"
-      :busy="isFetching"
-      :error="error"
-      :empty="q ? '没有匹配的订阅' :tab==='drafts'?'暂无草稿，可从只读订阅复制兼容的条件': tab === 'history' ? '暂无完成的记录' : '暂无订阅'"
-      @retry="refetch()"
-    />
     <div v-for="r in items" :key="(r.type || tab) + r.id" class="r9-entry">
       <button class="summary" @click="open(r)">
         <Rss v-if="tab === 'feeds'" /><Clock3 v-else-if="tab === 'history'" /><Poster
@@ -315,6 +307,14 @@ function dropDraft(){
         <Pause v-if="r.enabled" /><Play v-else />
       </button>
     </div>
+    <Notice
+      loading-label="正在加载订阅"
+      v-if="!items.length || error" :class="{ compact: items.length }"
+      :busy="isFetching && (!data || !!error)"
+      :error="error"
+      :empty="q ? '没有匹配的订阅' : tab === 'drafts' ? '暂无草稿' : tab === 'history' ? '暂无完成的记录' : '暂无订阅'"
+      @retry="refetch()"
+    />
     <div class="r9-line" v-if="tab === 'history' && (page > 1 || data?.more)">
       <button :disabled="page <= 1" @click="page--">上一页</button>第 {{ page }} 页<button
         :disabled="!data?.more"

@@ -65,9 +65,7 @@ const unavailable = computed(
     <p class="footnote rule-notice">
       <UsersRound />
       <span
-        >{{ work.type === 'TV' ? '只对' + seasonLabel(work) + '生效。' : '' }}订阅对所有用户生效，{{
-          original ? '已有文件和下载任务不受影响。' : '匹配后按下载规则处理。'
-        }}</span
+        >{{ work.type === 'TV' ? seasonLabel(work) + ' · ' : '' }}对所有账号生效，匹配后按规则自动下载。</span
       >
     </p>
     <p v-if="unavailable" class="danger">部分站点已不可用，请重新选择。</p>

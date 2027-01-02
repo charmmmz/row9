@@ -20,6 +20,7 @@ globalThis.document = { getElementById: () => ({ dataset: { session: '{"scope":"
 await server.ssrLoadModule('/src/api.ts')
 delete globalThis.document
 globalThis.ResizeObserver = class {}
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } })
 const { default: Shelf } = await server.ssrLoadModule('/src/PosterShelf.vue')
 const { default: Discover } = await server.ssrLoadModule('/src/Discover.vue')
 
@@ -123,7 +124,7 @@ test('direct links to recommendation lists preserve the heading, context, order 
       assert.deepEqual([...html.matchAll(/aria-label="0\d，(\w+ Film \d)，/g)].map(match => match[1]),
         [1, 2, 3].map(n => list + ' Film ' + n))
       assert.equal(html.includes('class="film-collection film-cards"'), layout === 'cards')
-      assert.doesNotMatch(html, /class="db-tabs"|class="picks"|暂无内容/)
+      assert.doesNotMatch(html, /aria-label="发现栏目"|class="picks"|暂无内容/)
     }
   }
 })
@@ -164,4 +165,104 @@ test('poster cards and other shelves retain their own watch indicators', async (
   const { list, compact } = await shelf('recent', film)
   assert.equal(compact, '2026 · 已看 45% · 8.4')
   assert.match(list, /class="film-progress"/)
+})
+
+const films = Array.from({ length: 8 }, (_, i) => ({
+  key: 'local:' + i, item_id: String(i), title: 'Film ' + i, type: 'MOV', local: true,
+}))
+const section = { id: 'recent', title: '最近入库', items: films }
+
+async function renderSelection(component, props, select) {
+  const scene = {
+    ...component,
+    setup(props, context) {
+      const state = component.setup(props, context)
+      select(state)
+      return state
+    },
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/discover', component: Discover }] })
+  await router.push('/discover')
+  const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } })
+  queryClient.setQueryData(['discover'], { sections: [section] })
+  try {
+    return await renderToString(createSSRApp(scene, props).use(router).use(VueQueryPlugin, { queryClient }))
+  } finally {
+    queryClient.clear()
+  }
+}
+
+test('rapid shelf paging targets consecutive pages, reduced motion lands directly', async t => {
+  const { appearance } = await server.ssrLoadModule('/src/appearance.ts')
+  const { default: Spotlight } = await server.ssrLoadModule('/src/DiscoverSpotlight.vue')
+  const initial = appearance.reduce
+  t.after(() => { appearance.reduce = initial })
+  for (const reduced of [false, true]) {
+    appearance.reduce = reduced
+    const calls = []
+    const rail = {
+      clientWidth: 200, scrollWidth: 800, scrollLeft: 0,
+      children: films.map((_, i) => ({ getBoundingClientRect: () => ({ left: 100 * i, right: 100 * (i + 1) }) })),
+      scrollTo(opts) { calls.push(opts); if (opts.behavior === 'instant') this.scrollLeft = opts.left },
+    }
+    await renderSelection(Shelf, { section, list: false }, state => {
+      state.rail.value = rail
+      state.turnPage(1)
+      state.turnPage(1)
+    })
+    assert.deepEqual(calls, [
+      { left: 200, behavior: reduced ? 'instant' : 'smooth' },
+      { left: 400, behavior: 'instant' },
+    ])
+    await renderSelection(Spotlight, { items: films.slice(0, 4), index: 1, single: true, saved: () => false, busy: false }, state => {
+      state.strip.value = rail
+      state.align()
+    })
+    assert.deepEqual(calls.at(-1), { left: 200, behavior: reduced ? 'instant' : 'smooth' })
+  }
+})
+
+test('the festival still changes selection and consumes the drag click without animated tracking', async t => {
+  const { appearance } = await server.ssrLoadModule('/src/appearance.ts')
+  const { default: Festival } = await server.ssrLoadModule('/src/FestivalShelf.vue')
+  const initial = appearance.reduce
+  t.after(() => { appearance.reduce = initial })
+  for (const reduced of [false, true]) {
+    appearance.reduce = reduced
+    await renderSelection(Festival, { section, list: false, saved: () => false, busy: false }, state => {
+      state.card.value = { querySelector: () => ({ offsetWidth: 100 }) }
+      const target = { closest: () => null, setPointerCapture() {} }
+      const start = state.index.value
+      state.start({ pointerId: 2, button: 0, isPrimary: true, clientX: 80, clientY: 12, timeStamp: 0, target })
+      state.move({ pointerId: 2, clientX: 44, clientY: 12 })
+      assert.equal(state.dragPosition.value, reduced ? undefined : start + .5)
+      state.finish({ pointerId: 2, type: 'pointerup', clientX: 44, timeStamp: 150 })
+      assert.equal(state.index.value, start + 1)
+      let blocked = false
+      state.suppressDragClick({ detail: 1, preventDefault() { blocked = true }, stopPropagation() {} })
+      assert.equal(blocked, true)
+    })
+  }
+})
+
+test('the first draw stays still; only explicit shuffles and reveals can animate', async t => {
+  const { appearance } = await server.ssrLoadModule('/src/appearance.ts')
+  const { default: Draw } = await server.ssrLoadModule('/src/TonightDraw.vue')
+  const initial = appearance.reduce
+  t.after(() => { appearance.reduce = initial })
+  for (const reduced of [false, true]) {
+    appearance.reduce = reduced
+    const html = await renderSelection(Draw, {}, state => {
+      assert.equal(state.effect.value, undefined)
+      assert.equal(state.hand.value.length, 3)
+      state.deal(state.hand.value)
+      assert.equal(state.effect.value, reduced ? undefined : 'deal')
+      state.reveal(1)
+      assert.equal(state.effect.value, reduced ? undefined : 'turn')
+      assert.equal(state.pick.value.key, state.hand.value[1].key)
+    })
+    assert.match(html, /class="[^"]*revealed[^"]*" inert aria-hidden="true"/)
+    assert.equal(html.match(/<button class="[^"]*shown[^"]*"/g)?.length, 1)
+    assert.match(html, /再抽一次/)
+  }
 })

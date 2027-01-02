@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { title } from './api'
 import { ChevronRight } from '@lucide/vue'
 import { useLibraryBackdrop } from './artwork'
 import type { useFilmMedia } from './filmDetail'
@@ -20,7 +21,8 @@ const { seed, film, logo, info, library, metadata } = props.media
 const catalog = info.data
 const { art, reject } = useLibraryBackdrop(seed, catalog,
   computed(() => metadata.value?.backdrop), library.isFetching)
-const showPoster = computed(() => !art.value && !info.isLoading.value && !library.isFetching.value)
+const showPoster = computed(() => !art.value && !!(film.value.image || catalog.value?.image)
+  && !info.isLoading.value && !library.isFetching.value)
 </script>
 
 <template>
@@ -31,7 +33,7 @@ const showPoster = computed(() => !art.value && !info.isLoading.value && !librar
     <component
       :is="onOverview ? 'button' : 'div'"
       class="lib-title"
-      :aria-label="onOverview ? '影片详情' : undefined"
+      :aria-label="onOverview ? title(film) + '，查看详情' : undefined"
       :onClick="onOverview"
     >
       <span v-if="showPoster" class="lib-mini"><Poster :src="film.image" :fallback="catalog?.image" /></span>

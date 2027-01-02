@@ -169,7 +169,11 @@ const titles: Record<string, string> = {
   file: '入库文件',
   job: '下载进度',
 }
-const heading = computed(() => (props.pane === 'edit' && !props.draft ? '新增订阅' : titles[props.pane]))
+const heading = computed(() => {
+  if (props.pane === 'edit' && !props.draft) return '新增订阅'
+  if (props.pane === 'find' && tv.value) return props.pack ? '查找本季' : '查找本集'
+  return titles[props.pane]
+})
 const description: Record<string, string> = {
   cancel: '取消后将停止自动查找。已有下载和片库文件会保留。',
   pause: '暂停后不再查找新资源，已有下载会继续。可以随时恢复。',
@@ -273,7 +277,7 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
           class="f-primary"
           @click="emit('find', ep.n)"
         >
-          <Search />{{ tv ? '找第 ' + ep.n + ' 集' : '查找资源' }}
+          <Search />{{ tv ? '查找本集' : '查找资源' }}
         </button>
         <button v-else-if="canEdit" class="f-soft" @click="emit('open', 'edit')">
           <SlidersHorizontal />{{ sub ? '订阅条件' : '订阅' }}
@@ -300,7 +304,7 @@ const label = { miss: '已播缺集', have: '已入库', later: '未播出', job
       </div>
     </div>
   </template>
-  <div v-else class="subpage rise" :key="pane">
+  <div v-else class="subpage" :key="pane">
     <div class="backbar">
       <button class="ico" aria-label="返回" :disabled="busy" @click="emit('back')"><ArrowLeft /></button>
       <h3>{{ heading }}</h3>

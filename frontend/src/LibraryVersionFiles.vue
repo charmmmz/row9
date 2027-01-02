@@ -67,7 +67,7 @@ const fileSummary = computed(() => {
     </component>
   </div>
   <div v-else-if="multiple" class="lib-versions">
-    <button v-for="(v, i) in versions" :key="i" :aria-pressed="i === index" @click="emit('select', i)">
+    <button v-for="(v, i) in versions" :key="v.file_key || i" :aria-pressed="i === index" @click="emit('select', i)">
       <span class="lib-radio"></span>
       <span>
         <FilmListFormats :formats="options[i].formats" detail />
@@ -129,7 +129,7 @@ const fileSummary = computed(() => {
 </template>
 
 <style scoped>
-.movie-versions { display: grid; gap: 2px }
+.movie-versions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px }
 .lib-inside .movie-versions { margin-top: 9px }
 .movie-versions .cut-row {
   display: grid;
@@ -145,17 +145,12 @@ const fileSummary = computed(() => {
   min-height: 48px;
   padding: 10px 11px;
 }
-.cut-row[aria-pressed='true'] { background: var(--warm) }
-.cut-row[aria-pressed='true'] .lib-radio {
-  border: 1.5px solid var(--signal);
-  background: var(--signal);
-  box-shadow: inset 0 0 0 2.5px var(--warm);
-}
+.cut-row[aria-pressed='true'] { background: var(--selected) }
 .cut-row[aria-pressed='false']:hover { background: var(--wash) }
-.cut-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 9px }
+.cut-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 9px; min-width: 0; overflow-wrap: anywhere }
 .cut-name strong { font-size: 15px }
 .cut-name em { color: var(--quiet); font: italic 15px/1.2 var(--serif) }
-.cut-size { grid-column: -2; justify-self: end; white-space: nowrap }
+.cut-size { grid-column: -2; justify-self: end; white-space: nowrap; font-variant-numeric: tabular-nums }
 .multiple .cut-size { min-width: 68px; text-align: right }
 .lib .movie-name {
   width: 100%;

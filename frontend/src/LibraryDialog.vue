@@ -4,7 +4,6 @@ import { X } from '@lucide/vue'
 const props = defineProps<{ title: string; anchor?: { x: number; y: number }; motion: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const el = ref<HTMLDialogElement>()
-let closing = false
 // The release of the long press may be retargeted to the newly opened dialog.
 // Require the next pointer activation to have started inside this dialog.
 let pressed = false
@@ -27,20 +26,7 @@ function position() {
   dialog.style.left = Math.max(10, Math.min(x - 16, window.innerWidth - dialog.offsetWidth - 14)) + 'px'
   dialog.style.top = Math.max(10, Math.min(y + 5, window.innerHeight - dialog.offsetHeight - 14)) + 'px'
 }
-async function close() {
-  if (closing) return
-  closing = true
-  const panel = el.value
-  if (panel && props.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const motion = panel.animate(
-      [
-        { opacity: 1, transform: 'none' },
-        { opacity: 0, transform: 'translateY(5px) scale(.986)' },
-      ],
-      { duration: 115, easing: 'ease-out' },
-    )
-    await motion.finished.catch(() => {})
-  }
+function close() {
   emit('close')
 }
 onMounted(async () => {

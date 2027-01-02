@@ -1,5 +1,5 @@
 import { computed, ref, inject, provide, watch, type InjectionKey, type Ref } from 'vue'
-import { useInfiniteQuery, useQuery } from '@tanstack/vue-query'
+import { queryOptions, useInfiniteQuery, useQuery } from '@tanstack/vue-query'
 import { allowed, request, session, validFilmId, type Download, type Film } from './api'
 import { filmRecords, type Inbox } from './activity'
 import { createStreamPreferences } from './streamPreferences'
@@ -39,6 +39,19 @@ export function useFilmFeed(enabled: () => boolean) {
 
 export const streamPreferences = createStreamPreferences(session.scope)
 export type FilmTab = '概览' | '季集' | '版本与文件' | '任务记录'
+export type FilmographyPosition = { id: string; kind: string; page: number; selected: string; top: number }
+export type OverviewPosition = {
+  season: number
+  episode: number
+  selection?: Film['initialVersion']
+  missing: boolean
+  releases: boolean
+  versions: boolean
+  details: boolean
+  credits: boolean
+  related: string
+  works?: FilmographyPosition
+}
 export type Catalog = Film & {
   logo?: string
   premiere?: string
@@ -52,6 +65,7 @@ export type Catalog = Film & {
   related?: Film[]
   imdb_id?: string
   vote?: number
+  tmdb_rating?: Film['rating']
 }
 export type VersionSpecs = {
   basis: 'release' | 'server' | 'filename' | 'unknown'
@@ -196,8 +210,8 @@ export function useFilmSubscriptions(film: () => Film | undefined) {
   })
 }
 
-export function useMovieReleases(mid: string) {
-  return useQuery({
+export function movieReleaseQuery(mid: string) {
+  return queryOptions({
     queryKey: ['movie-releases', mid],
     enabled: !!session.movieReleases && /^[1-9]\d{0,15}$/.test(mid),
     queryFn: ({ signal }) => request<Pick<NonNullable<Film['releaseSchedule']>, 'dates' | 'today'>>(
@@ -205,6 +219,10 @@ export function useMovieReleases(mid: string) {
     staleTime: 300000,
     retry: false,
   })
+}
+
+export function useMovieReleases(mid: string) {
+  return useQuery(movieReleaseQuery(mid))
 }
 
 export function useFilmDetail(seed: Film, season: Ref<number>) {

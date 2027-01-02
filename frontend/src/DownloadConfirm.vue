@@ -3,18 +3,16 @@ import FramedStill from './FramedStill.vue'
 import FilmListFormats from './FilmListFormats.vue'
 import { releaseFormats, editionFormats } from './library'
 import LoadingStatus from './LoadingStatus.vue'
-import StorageBar from './StorageBar.vue'
-import { computed, ref } from 'vue'
+import DownloadDiskUsage from './DownloadDiskUsage.vue'
+import InlineReveal from './InlineReveal.vue'
+import { computed, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
 import {
   ArrowLeft,
   ArrowDownToLine,
-  ArrowUpFromLine,
-  RadioTower,
   FileText,
   Download,
   HardDrive,
-  FolderSync,
   ChevronDown,
   ChevronRight,
   CircleCheck,
@@ -33,7 +31,7 @@ import { request } from './api'
 import { firstBackdrop } from './artwork'
 import type { Catalog } from './filmDetail'
 import { activityLabel } from './activity'
-import { digits, formatBytes } from './fileSize'
+import { formatBytes } from './fileSize'
 import { diskUsage } from './queueModel'
 import type { Candidate } from './resourceScore'
 import type { Shelf } from './resourceData'
@@ -108,14 +106,21 @@ const compactPath = computed(() => {
   return parts.length > 5 ? '…/' + parts.slice(-5).join('/') : details.value
 })
 const short = computed(() => remaining.value != null && remaining.value < 0)
-const usage = computed(() => diskUsage(disk.value))
+const diskChoices = computed(() => review.value?.disks?.map(d => ({ ...d, usage: diskUsage(d) })))
+const canChangeDisk = computed(() => diskChoices.value?.some(d => d.id !== disk.value?.id))
+const fixedUsage = computed(() => canChangeDisk.value ? undefined : diskUsage(disk.value))
+const showUsage = ref(false)
+watch([() => profile.value?.id, () => disk.value?.id, canChangeDisk], () => { showUsage.value = false })
+function openDisk() {
+  if (canChangeDisk.value) modal.value = 'disk'
+  else if (fixedUsage.value) showUsage.value = !showUsage.value
+}
 const progress = computed(() => Math.max(0, Math.min(100, task.value?.live?.progress ?? 0)))
 const checking = computed(() => uncertain.value || task.value?.state === 'manual')
 const title = computed(() => {
-  if (checking.value) return '提交结果待确认'
+  if (checking.value) return '可能已提交，请勿重复添加'
   if (!task.value) return '确认下载'
-  if (review.value?.task) return '已有下载任务'
-  return ['running', 'queued', 'paused', 'submitted'].includes(task.value.state) ? '已添加下载' : '下载任务'
+  return review.value?.task ? '已有下载任务' : '下载任务'
 })
 const space = (value: number) => formatBytes(value, 'space')
 function select(changes: Partial<Options>) {
@@ -154,8 +159,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
           <div class="dc-film-line">{{ item.sourceLabel }}</div>
           <div class="dc-spec"><FilmListFormats :formats="releaseFormats(item.specs)" detail /></div>
           <div class="dc-meta">
-            <span><RadioTower />{{ item.specs.site }}</span
-            ><span><ArrowUpFromLine />{{ item.specs.seeds }} 做种</span>
+            <span>{{ item.specs.site }}</span>
+            <span>{{ item.specs.seeds }} 做种</span>
           </div>
           <button class="dc-release" aria-label="完整发布名" @click="modal = 'release'">
             <FileText /><span class="dc-word">完整发布名</span>
@@ -164,30 +169,21 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
       </div>
       <div class="dc-block">
         <div class="dc-topline">
-          <h1>{{ title }}</h1>
+          <h1 aria-live="polite">{{ title }}</h1>
           <span class="dc-size">{{ review?.size ? space(review.size) : item.specs.size }}</span>
         </div>
         <div v-if="!canDownload" class="dc-alert" role="alert">
           <CircleAlert />需要资源搜索和下载管理权限才能添加任务。
         </div>
         <template v-else-if="checking">
-          <div class="dc-alert" role="alert">
-            <CircleAlert />
-            <div>
-              <strong>等待下载器确认</strong>{{ error || '任务可能已经提交，先核对下载器中的记录。' }}
-            </div>
-          </div>
+          <p v-if="error" role="alert" class="dc-error">{{ error }}</p>
           <div class="dc-foot">
-            <span class="dc-muted">暂停重复提交</span
-            ><button class="dc-primary" :disabled="!!busy" @click="verify()">
+            <button class="dc-primary" :disabled="!!busy" @click="verify()">
               <RefreshCw />{{ busy ? '核对中…' : '核对任务' }}
             </button>
           </div>
         </template>
         <template v-else-if="task">
-          <div class="dc-ok" role="status">
-            <CircleCheck />{{ review?.task ? '已找到原任务，不会重复添加' : '已记录任务' }}
-          </div>
           <div class="dc-ticks">
             <div
               v-if="task.live"
@@ -200,7 +196,8 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               <b>{{ Math.round(progress) }}%</b>
             </div>
             <div>
-              <strong>{{ activityLabel(task) }}</strong><small v-if="task.live && review?.size"
+              <strong role="status">{{ !task.live && task.state === 'submitted' ? '等待下载器更新' : activityLabel(task) }}</strong>
+              <small v-if="task.live && review?.size"
                 >{{ space((review.size * progress) / 100) }} / {{ space(review.size) }}</small
               >
             </div>
@@ -218,10 +215,6 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               {{ linksEpisodes ? '逐集硬链接到片库' : methods[task.options.method] }}
               <small v-if="libraryPath">{{ libraryPath }}</small>
             </div>
-          </div>
-          <div class="dc-node">
-            <CircleCheck />
-            <div>保留原有文件</div>
           </div>
           <p v-if="error" role="alert" class="dc-error">{{ error }}</p>
           <div class="dc-foot">
@@ -262,40 +255,35 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
               :disabled="!!busy || review.profiles?.length === 1"
               @click="modal = 'setting'"
             >
-              <span class="dc-group"><Download />下载器</span>
-              <span class="dc-value"
-                >{{ profile?.label }}<ChevronDown v-if="(review.profiles?.length || 0) > 1"
-              /></span>
+              <span class="dc-group">下载器</span>
+              <span class="dc-value">{{ profile?.label }}</span>
+              <ChevronDown v-if="(review.profiles?.length || 0) > 1" aria-hidden="true" />
             </button>
           </div>
           <div class="dc-lineitem">
-            <button class="dc-row" :disabled="!!busy || !disk" @click="modal = 'disk'">
-              <span class="dc-group"><HardDrive />下载盘</span>
-              <span class="dc-value">{{ disk?.label || '未配置' }}<ChevronDown v-if="disk" /></span>
-            </button>
-            <div class="dc-disk" v-if="disk?.free != null">
-              <StorageBar
-                v-if="usage"
-                class="dc-track"
-                :used="usage.used"
-                :total="usage.total"
-                :aria-label="disk.label + ' 已用空间'"
-              />
-              <div class="dc-diskkey">
-                <span v-if="usage" class="dc-used">
-                  已用 {{ digits(usage.percent) }}% · {{ space(usage.used) }} / {{ space(usage.total) }}
+            <button class="dc-row inline-toggle" :disabled="!!busy || (!canChangeDisk && !fixedUsage)"
+              :aria-expanded="fixedUsage ? showUsage : undefined" :aria-haspopup="canChangeDisk ? 'dialog' : undefined"
+              @click="openDisk">
+              <span class="dc-group">下载盘</span>
+              <span class="dc-value">
+                <span class="dc-capacity">
+                  {{ disk?.label || '未配置' }}
+                  <small v-if="disk?.free != null" :class="{ 'dc-error': short }">当前可用 {{ space(disk.free) }}</small>
                 </span>
-                <span v-else>本次 {{ review.size ? space(review.size) : '未知' }}</span>
-                <span :class="{ 'dc-error': short }">当前可用 {{ space(disk.free) }}</span>
+              </span>
+              <ChevronDown v-if="fixedUsage || canChangeDisk" aria-hidden="true" />
+            </button>
+            <InlineReveal :open="!!fixedUsage && showUsage">
+              <div v-if="disk && fixedUsage" class="dc-usage">
+                <DownloadDiskUsage :name="disk.label" :usage="fixedUsage" />
               </div>
-            </div>
+            </InlineReveal>
           </div>
           <div class="dc-lineitem" v-if="method">
             <button class="dc-row" :disabled="!!busy || !review.canOrganize" @click="modal = 'method'">
-              <span class="dc-group"><FolderSync />完成后</span>
-              <span class="dc-value"
-                >{{ linksEpisodes ? '逐集硬链接到片库' : methods[method] }}<ChevronDown v-if="review.canOrganize"
-              /></span>
+              <span class="dc-group">完成后</span>
+              <span class="dc-value">{{ linksEpisodes ? '逐集硬链接到片库' : methods[method] }}</span>
+              <ChevronDown v-if="review.canOrganize" aria-hidden="true" />
             </button>
           </div>
           <div v-if="busy === 'preview'" class="dc-hint">
@@ -315,7 +303,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
                   ><button v-else @click="select({ method: 'save' })">改为仅下载</button>
                 </div>
               </template>
-              <button v-else-if="short" @click="modal = 'disk'">换一个下载盘</button>
+              <button v-else-if="short && canChangeDisk" @click="modal = 'disk'">换一个下载盘</button>
               <button v-else-if="review.linkUnavailable" @click="select({ method: 'save' })">
                 改为仅下载
               </button>
@@ -331,7 +319,7 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
             </div>
             <div v-if="linksEpisodes" class="dc-hint">
               <CircleCheck />
-              <span>下载完成后按文件名识别每集，保留做种文件，不覆盖已有文件。无法识别或有冲突的文件可在「动态」中核对。</span>
+              <span>按文件名识别单集，保留做种文件，不覆盖已有文件。</span>
             </div>
             <div v-else-if="method === 'link'" class="dc-pair">
               <div class="dc-ver">
@@ -425,19 +413,23 @@ const backLabel = computed(() => (props.fromComparison ? '版本比较' : '资�
       <template v-else-if="modal === 'disk'">
         <button
           class="dc-choice"
-          v-for="d in review?.disks"
+          v-for="d in diskChoices"
           :key="d.id"
           :aria-pressed="d.id === disk?.id"
           @click="select({ disk: d.id })"
         >
           <HardDrive /><span
             ><b>{{ d.label }}</b>
-            <small v-if="d.free != null && review"
-              >可用 {{ space(d.free) }} · {{ d.free >= review.size ? '下载后剩余' : '还差' }}
-              {{ space(d.free - review.size) }}</small
-            >
-            <small v-else>可用空间未知</small></span
-          ><Check v-if="d.id === disk?.id" />
+            <small v-if="d.free != null && review">
+              可用 {{ space(d.free) }} ·
+              <span :class="{ 'dc-error': d.free < review.size }">
+                {{ d.free >= review.size ? '下载后剩余' : '还差' }} {{ space(d.free - review.size) }}
+              </span>
+            </small>
+            <small v-else>可用空间未知</small>
+            <DownloadDiskUsage v-if="d.usage" :name="d.label" :usage="d.usage" />
+          </span>
+          <Check v-if="d.id === disk?.id" />
         </button>
       </template>
       <template v-else>

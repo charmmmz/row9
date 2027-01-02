@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
+import QueueRetry from './QueueRetry.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useInfiniteQuery, useQuery } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
@@ -63,11 +64,13 @@ const route = useRoute(),
 const {
   rows,
   running,
+  overall,
   totals,
   client,
   query: { data, error, isPending, dataUpdatedAt, errorUpdatedAt },
   control,
   refresh,
+  awaiting,
   message,
 } = useQueue()
 const can = allowed('下载管理'),
@@ -83,6 +86,7 @@ const find = ref(false),
   search = ref<HTMLInputElement>(),
   searchTrigger = ref<HTMLButtonElement>()
 const adding = ref(false),
+  submitted = ref(''),
   remove = ref<Job>()
 const labels = { queue: '队列', seed: '做种', history: '历史' }
 const submissions = computed(() => route.query.history === 'submitted')
@@ -139,6 +143,7 @@ const queueKeys = computed(() => new Set(queueSearch.value?.queueKeys))
 const searchingAliases = computed(() => canMatch && !!term.value &&
   (term.value !== settled.value || problems.isLoading.value))
 const seeds = computed(() => rows.value.filter((t) => t.complete))
+const counts = computed(() => ({ queue: running.value.length, seed: seeds.value.length, history: 0 }))
 const source = computed(() =>
   tab.value === 'history'
     ? history.data.value?.pages.flatMap((p) => p.items) || []
@@ -175,6 +180,11 @@ const matches = computed(() =>
   ),
 )
 const archived = computed(() => tab.value === 'history')
+async function loadHistoryPage() {
+  const view = submissions.value
+  const result = await history.fetchNextPage()
+  if (result.isSuccess && archived.value && view === submissions.value) limit.value += queuePage
+}
 const readOnly = computed(() => data.value && 'read_only' in data.value && data.value.read_only === true)
 const sortable = computed(() => !archived.value && !readOnly.value)
 const filtered = computed(() => (sortable.value ? sortJobs(matches.value, order.value) : matches.value))
@@ -188,13 +198,25 @@ const linked = computed(() =>
     ? selectedRow(rows.value, picked.value, linkedAt.value)
     : undefined,
 )
+watch([picked, linked], ([id, job]) => {
+  if (job || id !== submitted.value) submitted.value = ''
+})
 const missing = computed(
   () =>
     picked.value &&
     !current.value &&
     !linked.value &&
-    !(archived.value ? history.isPending.value : isPending.value),
+    !(archived.value ? history.isPending.value || history.error.value : isPending.value || error.value),
 )
+const paging = computed(() => archived.value && (history.isFetchingNextPage.value || history.isFetchNextPageError.value))
+const reading = computed(() => archived.value
+  ? history.isLoading.value || !!(history.error.value && history.isFetching.value)
+  : isPending.value)
+const searchMessage = computed(() => {
+  if (!canMatch || !term.value || missing.value || (linked.value && !current.value)) return ''
+  if (searchingAliases.value || paging.value || reading.value || (archived.value ? history.error.value : error.value)) return ''
+  return problems.error.value ? '多语言搜索暂不可用' : searchNotice(queueSearch.value)
+})
 watch(
   [() => linked.value && (linked.value.complete ? 'seed' : 'queue'), tab, error],
   ([view, selected, failure]) => {
@@ -270,10 +292,25 @@ function change(key: string, id = '') {
 }
 watch(
   () => route.fullPath,
-  () => {
+  async () => {
+    if (route.path !== '/downloads') return
     const v = String(route.query.view || 'queue')
-    if (v === tab.value && (route.query.id || '') === picked.value) return
-    change(v === 'history' || v === 'seed' ? v : 'queue', String(route.query.id || ''))
+    const id = String(route.query.id || '')
+    if (v !== tab.value) {
+      change(v === 'history' || v === 'seed' ? v : 'queue', id)
+      return
+    }
+    const previous = picked.value
+    if (previous === id) return
+    picked.value = id
+    await nextTick()
+    if (picked.value !== id || !matchMedia('(max-width:800px)').matches) return
+    if (id) detail.value?.querySelector<HTMLButtonElement>('.dq-back')?.focus({ preventScroll: true })
+    else {
+      const rows = list.value?.querySelectorAll<HTMLElement>('[data-entry]')
+      const row = Array.from(rows ?? []).find(el => el.dataset.entry === previous)
+      row?.querySelector<HTMLButtonElement>('.dq-pick')?.focus({ preventScroll: true })
+    }
   },
   { immediate: true },
 )
@@ -283,7 +320,11 @@ function listTab(key: string) {
 }
 function backToList() {
   if (!picked.value) return
-  picked.value = ''
+  const state = window.history.state
+  if (state?.fromQueue && state.back === state.fromQueue) {
+    router.back()
+    return
+  }
   router.replace({ path: '/downloads', query: { ...route.query, id: undefined, added: undefined } })
 }
 function schedule(job: Job, op: ScheduleAction) {
@@ -293,8 +334,10 @@ function schedule(job: Job, op: ScheduleAction) {
 }
 function select(job: Job) {
   cancelIntent()
-  picked.value = job.id
-  router.replace({
+  // Let the router save the list scroll before switching to the narrow detail pane.
+  const push = !picked.value && matchMedia('(max-width:800px)').matches
+  if (!push) picked.value = job.id
+  const target = {
     path: '/downloads',
     query: {
       ...route.query,
@@ -303,7 +346,9 @@ function select(job: Job) {
       view: tab.value === 'queue' ? undefined : tab.value,
       client: client.value || undefined,
     },
-  })
+  }
+  if (push) void router.push({ ...target, state: { fromQueue: route.fullPath } })
+  else void router.replace(target)
 }
 function move(event: KeyboardEvent, index: number) {
   const jobs = filtered.value
@@ -324,13 +369,13 @@ async function added(id: string, name: string) {
   adding.value = false
   client.value = name
   await router.replace({ path: '/downloads', query: { client: name, id } })
-  message.value = '已提交任务，等待下载器确认'
+  if (picked.value === id && !linked.value) submitted.value = id
   await refresh()
 }
 async function removed() {
+  if (remove.value) awaiting.set(remove.value.identity, remove.value.state)
   remove.value = undefined
   backToList()
-  message.value = '已提交移除请求'
   await refresh()
 }
 </script>
@@ -340,14 +385,12 @@ async function removed() {
       <div class="dq-line">
         <h1>下载管理</h1>
         <button v-if="!readOnly" class="primary" @click="adding = true" :disabled="isPending || !!error"><Plus />添加任务</button>
-        <button v-else class="link" @click="refresh">刷新任务</button>
+        <button v-else-if="!error && (archived || filtered.length)" class="link" @click="refresh">刷新任务</button>
       </div>
-      <div v-if="error" class="dq-line error" role="alert">
-        下载器断线，显示上次记录<button class="link" @click="refresh">重试</button>
-      </div>
+      <QueueRetry v-if="error && !archived && data" />
       <div v-else class="dq-rates">
         <select
-          v-if="data && data.clients.length > 1"
+          v-if="data && !error && data.clients.length > 1"
           aria-label="切换下载器"
           :value="data.client"
           @change="
@@ -358,16 +401,18 @@ async function removed() {
           "
         >
           <option v-for="c of data.clients" :key="c.id" :value="c.id">{{ c.label }}</option></select
-        ><span v-else>{{ readOnly ? data?.client : '共享队列' }}</span>
+        ><span v-else-if="data && !error && (readOnly || rows.length)">{{ readOnly ? data.client : '共享队列' }}</span>
         <span v-if="readOnly">仅查看</span>
-        <template v-else><b><ArrowDown />{{ speed(totals.down) }}</b
-        ><b><ArrowUp />{{ speed(totals.up) }}</b>
+        <template v-else-if="rows.length && !error">
+          <span v-if="running.length > 1 && overall != null" title="队列总进度（按已知大小计算）">{{ overall }}%</span>
+          <b><ArrowDown />{{ speed(totals.down) }}</b>
+          <b><ArrowUp />{{ speed(totals.up) }}</b>
         </template>
       </div>
       <div class="r9-section-tabs r9-list-tabs" role="group" aria-label="下载视图">
         <button v-for="(name, key) of labels" :key="key" :aria-pressed="tab === key" @click="listTab(key)">
           {{ name
-          }}<small v-if="key !== 'history'">{{ key === 'queue' ? running.length : seeds.length }}</small>
+          }}<small v-if="counts[key]">{{ counts[key] }}</small>
         </button>
         <div class="r9-tab-tools">
           <button
@@ -381,15 +426,18 @@ async function removed() {
             <Search />
           </button>
           <button
-            v-if="!archived"
+            v-if="!archived && (states.length > 1 || state || filters)"
             aria-label="筛选状态"
-            :aria-pressed="!!state || filters"
+            :aria-description="state || undefined"
+            :aria-expanded="filters"
+            :class="{ 'dq-sorted': state }"
+            :title="state || '筛选状态'"
             @click="filters = !filters"
           >
             <ListFilter />
           </button>
           <button
-            v-if="sortable"
+            v-if="sortable && (source.length > 1 || order.key || sorting)"
             aria-label="任务排序"
             :aria-expanded="sorting"
             :title="order.key ? sortLabels[order.key] + (order.ascending ? '升序' : '降序') : '任务排序'"
@@ -417,21 +465,13 @@ async function removed() {
         <button :aria-pressed="!submissions" @click="showHistory(false)">任务记录</button>
         <button :aria-pressed="submissions" @click="showHistory(true)">提交记录</button>
       </div>
-      <div class="dq-filters" v-if="filters || state">
-        <button
-          v-for="f in ['', ...states]"
-          :key="f"
-          :aria-pressed="state === f"
-          @click="
-            () => {
-              state = f
-              filters = false
-            }
-          "
-        >
-          {{ f || '全部' }}
-        </button>
-      </div>
+      <InlineReveal :open="filters">
+        <div class="dq-filters" role="group" aria-label="任务状态">
+          <button v-for="f in ['', ...states]" :key="f" :aria-pressed="state === f" @click="state = f">
+            {{ f || '全部' }}
+          </button>
+        </div>
+      </InlineReveal>
       <div v-if="sortable && sorting" class="dq-filters dq-sorts" role="group" aria-label="排序方式">
         <button :aria-pressed="!order.key" @click="sortBy('')">默认</button>
         <button
@@ -450,12 +490,10 @@ async function removed() {
         </button>
       </div>
       <p v-if="message" role="status">{{ message }}</p>
-      <p v-if="searchNotice(queueSearch)" role="status">{{ searchNotice(queueSearch) }}</p>
-      <div v-if="missing || (linked && !current)" class="dq-unavailable" role="status">
-        <span v-if="linked">选中的任务不在当前筛选结果中。</span>
-        <span v-else>{{
-          error ? '无法确认任务，请稍后刷新。' : '未找到指定任务，可能已移除或链接已失效。'
-        }}</span>
+      <div v-if="missing || (linked && !current)" class="dq-unavailable">
+        <span v-if="linked" role="status">选中的任务不在当前筛选结果中。</span>
+        <LoadingStatus v-else-if="submitted" label="等待下载器确认" />
+        <span v-else role="status">未找到指定任务</span>
         <button v-if="linked" class="link" @click="word = state = ''">清除筛选</button>
         <button v-else class="link" @click="backToList">返回列表</button>
       </div>
@@ -473,31 +511,33 @@ async function removed() {
           @keydown.down.prevent="move($event, n)"
         />
       </div>
+      <QueueRetry v-else-if="!archived && error && !data" class="dq-empty" />
       <Notice
-        loading-label="正在读取下载任务"
-        v-else-if="!archived || !history.isFetchingNextPage.value"
-        :busy="searchingAliases || (archived ? history.isFetching.value : isPending)"
-        :error="archived ? history.error.value : error"
-        :empty="word || state ? '没有匹配的任务' : archived ? '还没有下载记录' : '列表为空'"
-        @retry="archived ? history.refetch() : refresh()"
+        :loading-label="archived ? '正在读取下载记录' : '正在读取下载任务'"
+        v-else-if="!missing && !linked && !searchMessage && !paging && (archived || !error)"
+        :busy="searchingAliases || reading"
+        :error="archived ? history.error.value : null"
+        :empty="word || state ? '没有匹配的任务' : archived ? '暂无下载记录' : tab === 'seed' ? '暂无做种任务' : '暂无下载任务'"
+        @retry="history.refetch()"
       />
+      <Notice v-if="archived && filtered.length && history.isRefetchError.value" class="compact"
+        :busy="history.isFetching.value" loading-label="正在读取下载记录" :error="history.error.value" @retry="history.refetch()" />
+      <p v-else-if="searchMessage" role="status">
+        {{ searchMessage }}
+        <button v-if="problems.error.value" class="link" :disabled="problems.isFetching.value" @click="problems.refetch()">重试</button>
+      </p>
       <button v-if="filtered.length > limit" class="link" @click="limit += queuePage">显示更多</button>
       <button
         v-else-if="archived && history.hasNextPage.value"
         class="link"
-        :disabled="history.isFetchingNextPage.value"
-        @click="
-          () => {
-            history.fetchNextPage()
-            limit += queuePage
-          }
-        "
+        :disabled="history.isFetching.value"
+        @click="loadHistoryPage"
       >
-        <LoadingStatus v-if="history.isFetchingNextPage.value" label="正在加载更多" />
+        <LoadingStatus v-if="history.isFetchingNextPage.value" in-button label="正在加载更多" />
+        <span v-else-if="history.isFetchNextPageError.value" aria-live="polite">加载失败，重试</span>
         <template v-else>更早的记录</template>
       </button>
       <div class="dq-line dq-links">
-        <RouterLink to="/activity" class="link"><Inbox />我的动态</RouterLink>
         <RouterLink v-if="files" class="link" to="/files?tab=history&from=downloads"><Folder />整理记录</RouterLink>
         <RouterLink to="/activity/issues" class="link"
           ><ListChecks />待处理 {{ (problems.data.value?.issues ?? 0) + extraIssues || '' }}</RouterLink
@@ -507,15 +547,15 @@ async function removed() {
     <section class="dq-detail" v-if="current" ref="detail">
       <button class="dq-back link" @click="backToList"><ChevronLeft />返回列表</button>
       <p v-if="message" class="dq-mobile-message" role="status">{{ message }}</p>
-      <CoverSwap v-if="cover" :identity="coverIdentity(current)" :card="cover" :wait-image="!!current.backdrop"
-        :wait-title="!!film" v-slot="{ card, switching, stalled, imageReady, titleReady }">
+      <CoverSwap v-if="cover" :key="coverIdentity(current)" :card="cover" :wait-image="!!current.backdrop"
+        v-slot="{ card, stalled, imageReady }">
         <div class="dq-hero">
           <Art :item="card.work" :standby="stalled" @settled="imageReady" />
           <div>
             <h2>
               <button v-if="card.film" type="button" aria-haspopup="dialog"
                 :aria-label="card.film.title + ' 影片详情'" @click="emit('details', card.film)">
-                <TaskHeading :film="card.film" :switching="switching" @ready="titleReady" />
+                <TaskHeading :film="card.film" />
                 <ArrowUpRight aria-hidden="true" />
               </button>
               <template v-else>{{ card.work.title }}</template>
@@ -528,10 +568,13 @@ async function removed() {
           </div>
         </div>
       </CoverSwap>
-      <template v-if="archived">
+      <template v-if="archived" :key="current.activity || current.id">
         <div class="dq-line">
           <h2>{{ current.activity ? '任务记录' : '提交记录' }}</h2>
           <small>{{ current.date }}</small>
+          <RouterLink v-if="current.activity" class="link" :to="{ path: '/activity', query: { task: current.activity } }">
+            <Inbox />查看动态
+          </RouterLink>
         </div>
         <template v-if="current.activity">
           <p v-if="current.removal" class="dq-removal">
@@ -539,23 +582,21 @@ async function removed() {
               current.removal.erase ? '并删除下载文件' : '，保留下载文件'
             }}
           </p>
-          <DeliveryInfo v-if="record?.plan" :plan="record.plan" />
+          <DeliveryInfo v-if="record?.plan" :plan="record.plan" compact />
           <ActivityTimeline
             v-if="record?.events.length"
+            preview
             :events="record.events"
             :live="record.live ? task(record) : undefined"
           />
           <Notice
             loading-label="正在读取任务进展"
             v-else
-            :busy="log.isFetching.value"
+            :busy="log.isLoading.value"
             :error="log.error.value"
             empty="暂无可核实的进展"
             @retry="log.refetch()"
           />
-          <RouterLink class="link" :to="{ path: '/activity', query: { task: current.activity } }"
-            ><Inbox />查看动态</RouterLink
-          >
         </template>
         <template v-else>
           <p>{{ current.name }}</p>
@@ -579,7 +620,7 @@ async function removed() {
         <Notice
           v-else
           loading-label="正在读取任务记录"
-          :busy="log.isFetching.value"
+          :busy="log.isLoading.value"
           :error="log.error.value"
           empty="暂无记录"
           @retry="log.refetch()"

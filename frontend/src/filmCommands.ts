@@ -6,6 +6,12 @@ export function validFilmId(id: unknown) {
   return (typeof id === 'string' || typeof id === 'number') && /^(DB:)?[1-9]\d{0,15}$/.test(String(id))
 }
 
+export function resourceLabels(season?: number, episode?: number) {
+  if (episode) return { action: '查找本集', result: '本集结果' }
+  if (season) return { action: '查找本季', result: '本季结果' }
+  return { action: '查找资源', result: '查看结果' }
+}
+
 export function activityFilm(item: Activity | Job): Film | undefined {
   if (item.type !== 'MOV' && item.type !== 'TV') return
   const { id, type, title, tmdbid, year, image, backdrop } = item

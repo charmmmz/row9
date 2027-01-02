@@ -143,7 +143,7 @@ export function matches(v: Specs, count: number, filters: Filters) {
   )
 }
 export function pick(item: ShelfItem, filters: Filters) {
-  return item.choices.find((v) => matches(v, v.count, filters))
+  return item.choices?.find((v) => matches(v, v.count, filters))
 }
 export function subset(items: ShelfItem[], keyword: string, filters: Filters) {
   const q = keyword.trim().toLowerCase()
@@ -419,7 +419,7 @@ export function guideMarks(v?: Specs) {
   return result
 }
 export function seasonList(f: ShelfItem) {
-  return Object.keys(f.seasons)
+  return Object.keys(f.seasons || {})
     .map(Number)
     .filter((n) => n > 0)
     .sort((a, b) => a - b)

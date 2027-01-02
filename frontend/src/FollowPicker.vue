@@ -33,23 +33,24 @@ const { data, error, refetch } = useQuery({
       maxlength="120"
       placeholder="搜索电影、剧集"
   /></label>
-  <p class="blank" v-if="!text.trim()">输入片名查找电影或剧集</p>
-  <button v-else-if="error" class="f-soft" @click="refetch()">查找失败，重试</button>
-  <p class="blank" v-else-if="text.trim() !== word || !data"><LoadingStatus label="正在搜索影片" /></p>
-  <p class="blank" v-else-if="!data.items.length">没有找到相关作品</p>
-  <div v-else>
-    <button
-      v-for="item in data.items"
-      :key="item.key"
-      class="f-row"
-      @click="$emit('pick', { ...item, season: item.type === 'TV' ? item.season || 1 : 0 })"
-    >
-      <Poster :src="item.image" class="f-art" /><span class="grow"
-        ><strong>{{ item.title }}</strong
-        ><small>{{
-          [item.type === 'TV' ? '剧集 · 选择季' : '电影', item.year].filter(Boolean).join(' · ')
-        }}</small></span
-      ><ChevronRight class="muted" />
-    </button>
-  </div>
+  <template v-if="text.trim()">
+    <button v-if="error && text.trim() === word" class="f-soft" @click="refetch()">查找失败，重试</button>
+    <p class="blank" v-else-if="text.trim() !== word || !data"><LoadingStatus label="正在搜索影片" /></p>
+    <p class="blank" v-else-if="!data.items.length">没有找到相关作品</p>
+    <div v-else>
+      <button
+        v-for="item in data.items"
+        :key="item.key"
+        class="f-row"
+        @click="$emit('pick', { ...item, season: item.type === 'TV' ? item.season || 1 : 0 })"
+      >
+        <Poster :src="item.image" class="f-art" /><span class="grow"
+          ><strong>{{ item.title }}</strong
+          ><small>{{
+            [item.type === 'TV' ? '剧集 · 选择季' : '电影', item.year].filter(Boolean).join(' · ')
+          }}</small></span
+        ><ChevronRight class="muted" />
+      </button>
+    </div>
+  </template>
 </template>

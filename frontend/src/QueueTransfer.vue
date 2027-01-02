@@ -9,6 +9,7 @@ import { status, type Activity } from './activity'
 import { act, bytes, description, digits, eta, payload, speed, useQueue, type Job, type JobFile } from './queue'
 import { scheduleActions, scheduleLabels, type ScheduleAction } from './queueModel'
 import QueueDisclosure from './QueueDisclosure.vue'
+import QueueRetry from './QueueRetry.vue'
 import DeliveryInfo from './DeliveryInfo.vue'
 import InlineReveal from './InlineReveal.vue'
 import LoadingStatus from './LoadingStatus.vue'
@@ -20,7 +21,7 @@ const props = defineProps<{
   chart?: { down: string; up: string }
 }>()
 const emit = defineEmits<{ remove: []; schedule: [op: ScheduleAction] }>()
-const { query: { data, error }, busy, refresh, control } = useQueue()
+const { query: { data, error }, busy, awaiting, control } = useQueue()
 const manageable = computed(() => !props.job.nomenu && !!props.job.identity)
 const pending = computed(() => busy.has(props.job.id))
 const disabled = computed(() => pending.value || !!error.value)
@@ -30,10 +31,13 @@ const percent = computed(() => {
   if (!complete && !noprogress && progress != null && Number.isFinite(progress))
     return Math.max(0, Math.min(100, progress))
 })
-const active = computed(() => !error.value && props.job.state === 'Downloading' && manageable.value)
+const active = computed(() =>
+  !error.value && !awaiting.has(props.job.identity) && props.job.state === 'Downloading' && manageable.value,
+)
 const state = computed(() => {
   const job = props.job
   if (error.value) return '上次状态'
+  if (awaiting.has(job.identity)) return '等待下载器更新'
   if (job.state === 'Error') return '下载异常'
   if (job.forced && active.value) return '强制下载中'
   return description(job)
@@ -74,7 +78,7 @@ const files = useQuery({
       <div class="dq-headline">
         <strong v-if="job.complete">{{ job.ratio }}<small>分享率</small></strong>
         <strong v-else-if="percent != null">{{ digits(percent) }}<span>%</span></strong>
-        <b :class="{ live: active || job.state === 'Error' }">{{ state }}</b>
+        <b role="status" :class="{ failed: job.state === 'Error' }">{{ state }}</b>
         <span v-if="active && eta(job.eta)">剩余{{ eta(job.eta) }}</span>
       </div>
       <progress v-if="percent != null" :value="percent" max="100" aria-label="下载进度"
@@ -88,9 +92,7 @@ const files = useQuery({
         <b v-if="job.complete && !error && job.up >= 0"><ArrowUp aria-label="上传速度" />{{ speed(job.up) }}</b>
       </div>
     </div>
-    <div v-if="error" class="dq-unavailable dq-mobile-message" role="alert">
-      下载器断线，显示上次记录<button class="link" @click="refresh">重试</button>
-    </div>
+    <QueueRetry v-if="error" class="dq-mobile-message" />
     <div v-else-if="job.failure" class="dq-unavailable" role="alert">{{ job.failure }}</div>
     <RouterLink v-if="job.issue" :to="{ path: '/activity/issues', query: { task: job.activity } }" class="dq-line dq-call">
       {{ job.stage && status[job.stage]?.[0] }} <span>去处理 <ChevronRight /></span>
@@ -120,7 +122,6 @@ const files = useQuery({
       </InlineReveal>
       <LoadingStatus v-if="pending" label="正在更新任务" />
     </div>
-    <p v-else>仅可查看任务。请在 {{ clientLabel }} 客户端管理。</p>
 
     <dl class="dq-facts">
       <dt>{{ job.complete || !manageable ? '下载器' : '下载队列' }}</dt>
@@ -140,12 +141,13 @@ const files = useQuery({
     </QueueDisclosure>
     <QueueDisclosure v-if="manageable" v-model="filesOpen" title="文件与位置" :icon="Folder">
       <DeliveryInfo v-if="record?.plan || job.plan" :plan="(record?.plan || job.plan)!" />
-      <small v-else class="dq-hint">保存位置与入库方式待核对</small>
       <div v-for="f of files.data.value?.items" :key="f.name" class="spec">
         {{ f.name }} <small>{{ bytes(f.size) }}</small>
       </div>
-      <Notice loading-label="正在读取文件" v-if="!files.data.value?.items.length && !error"
-        :busy="files.isFetching.value" :error="files.error.value" empty="暂无文件信息" @retry="files.refetch()" />
+      <Notice class="compact" loading-label="正在读取文件"
+        v-if="!error && (files.error.value || !files.data.value?.items.length)"
+        :busy="files.isFetching.value && (!files.data.value || !!files.error.value)"
+        :error="files.error.value" empty="暂无文件信息" @retry="files.refetch()" />
     </QueueDisclosure>
     <QueueDisclosure v-if="manageable && !error" title="传输速率" :icon="Pulse" note="最近 60 秒">
       <div class="dq-rates">
@@ -157,7 +159,6 @@ const files = useQuery({
         <path :d="chart.down" class="dq-incoming" /><path :d="chart.up" class="dq-outgoing" />
       </svg>
     </QueueDisclosure>
-    <small v-if="!job.activity" class="dq-hint">共享任务 · 无个人动态</small>
   </div>
 </template>
 
@@ -177,7 +178,7 @@ const files = useQuery({
 }
 .dq-headline {
   color: var(--quiet);
-  font-size: 13px;
+  font-size: var(--text-secondary);
 }
 .dq-headline strong {
   font: bold clamp(38px, 10cqi, 50px)/1 var(--latin);
@@ -193,7 +194,8 @@ const files = useQuery({
 .dq-headline > span, .dq-amount b {
   margin-left: auto;
 }
-.live, .dq-amount svg, .dq-actions button:is([aria-expanded='true'], .forced) {
+.failed { color: var(--danger); }
+.dq-actions button:is([aria-expanded='true'], .forced) {
   color: var(--signal);
 }
 progress {
@@ -206,7 +208,7 @@ progress {
   overflow: hidden;
   margin-top: 14px;
   background: var(--line);
-  --bar: var(--signal);
+  --bar: var(--ink);
 }
 progress::-webkit-progress-bar { background: transparent }
 progress::-webkit-progress-value { background: var(--bar); border-radius: 4px }
@@ -215,8 +217,8 @@ progress.muted { --bar: var(--quiet) }
 .dq-amount {
   color: var(--quiet);
   align-items: center;
-  font-size: 13px;
-  margin-top: 9px;
+  font-size: var(--text-secondary);
+  margin-top: 8px;
 }
 .dq-amount b {
   gap: 2px;
@@ -240,19 +242,11 @@ progress.muted { --bar: var(--quiet) }
   align-content: center;
   min-height: 60px;
   gap: 6px;
-  font-size: 13px;
-  position: relative;
+  font-size: var(--text-secondary);
 }
 .dq-actions svg {
   width: 21px;
   height: 21px;
-}
-.dq-actions button + button::before {
-  content: '';
-  position: absolute;
-  inset: 25% auto 25% 0;
-  width: 1px;
-  background: var(--line);
 }
 .dq-schedule {
   display: grid;

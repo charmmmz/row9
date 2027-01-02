@@ -47,7 +47,6 @@ export function useCalendarSync(available: Ref<boolean>, updated: Ref<string | u
         if (!link) throw new Error('请使用 HTTPS 打开 Row 9，或设置服务器的 HTTPS 外网地址。')
         if (destination === 'calendar') {
           location.assign(link.webcal)
-          message.value = '请在日历中确认订阅。未打开时可复制链接。'
         } else {
           try {
             await navigator.clipboard.writeText(link.https)

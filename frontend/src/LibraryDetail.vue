@@ -40,7 +40,7 @@ const props = defineProps<{
   managing: boolean
   searches: ReturnType<typeof useResourceSearch>
   start?: Choice
-  part?: Pick<Choice, 'season' | 'episode'>
+  part?: Pick<Choice, 'season' | 'episode' | 'file_key' | 'item_id'>
   version: number
 }>()
 const emit = defineEmits<{
@@ -76,9 +76,10 @@ const episodes = computed(() =>
     .sort((a, b) => a - b),
 )
 const versions = computed<Edition[]>(() =>
-  tv ? stock.value?.episodes[episode.value] || [] : stock.value?.versions || [],
+  tv ? stock.value?.episodes?.[episode.value] || [] : stock.value?.versions || [],
 )
 const index = ref(props.version)
+let returningFile = props.part
 const active = computed(() => versions.value[index.value])
 const edition = computed(() => editionSubtitles(film.value, stock.value, active.value, season.value, episode.value))
 const removedMessage = ref('')
@@ -109,7 +110,7 @@ const guide = computed(() => active.value ? editionFormats(active.value) : listF
 const canSearch = allowed('资源搜索') && canIdentify(props.item)
 const search = computed(() => searchTarget(props.item, season.value, episode.value))
 const searchState = computed(() => props.searches.state(search.value))
-const episodeCount = computed(() => episodes.value.length || props.item.seasons[season.value])
+const episodeCount = computed(() => episodes.value.length || props.item.seasons?.[season.value])
 const meta = computed(() =>
   tv
     ? [
@@ -151,10 +152,10 @@ watch(
   versions,
   (list, previous) => {
     if (!list.length) return
-    const pinned = previous?.[index.value]
+    const pinned = previous?.[index.value] ?? returningFile
+    returningFile = undefined
     if (pinned?.file_key) {
-      const match = list.findIndex(v => v.file_key === pinned.file_key && v.item_id === pinned.item_id)
-      if (match >= 0) index.value = match
+      index.value = list.findIndex(v => v.file_key === pinned.file_key && v.item_id === pinned.item_id)
     }
     if (!list[index.value]) {
       index.value = Math.max(
@@ -221,6 +222,7 @@ watch(
     >
       <FilmActions
         v-if="!managing"
+        :season-search="tv"
         :season="tv ? season : undefined"
         :number="tv ? episode : undefined"
         :film="film"

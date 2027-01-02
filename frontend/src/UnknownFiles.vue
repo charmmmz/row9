@@ -58,15 +58,7 @@ function updated() {
     <p v-if="data && picked.length !== selected.length" role="status">
       部分记录已变更或已处理，请重新核对勾选项。
     </p>
-    <Notice
-      loading-label="正在加载未识别文件"
-      v-if="!data?.items.length || error"
-      :error="error"
-      :busy="isFetching"
-      empty="没有未识别的文件"
-      @retry="refetch()"
-    />
-    <div v-else class="r9-line fm-selection-tools">
+    <div v-if="data?.items.length" class="r9-line fm-selection-tools">
       <button class="link" @click="picked = selected.length ? [] : data!.items.slice(0, 80).map(key)">
         {{ selected.length ? '取消选择' : '全选（最多 80 条）' }}
       </button>
@@ -85,6 +77,14 @@ function updated() {
       />
       <span>{{ row.path }}</span>
     </label>
+    <Notice
+      loading-label="正在加载未识别文件"
+      v-if="!data?.items.length || error" :class="{ compact: data?.items.length }"
+      :error="error"
+      :busy="isFetching && (!data || !!error)"
+      empty="没有未识别的文件"
+      @retry="refetch()"
+    />
   </section>
 </template>
 <style scoped>

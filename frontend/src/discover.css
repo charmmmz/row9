@@ -8,25 +8,34 @@
 .r9-discover[data-density='compact'] {
   --db-columns: 6;
 }
+.r9-discover .personal-queue .entry-actions {
+  flex-direction: row;
+  gap: 0;
+}
+.r9-discover .queue-action {
+  width: 44px;
+  height: 44px;
+  color: var(--quiet);
+}
+.r9-discover .queue-action:enabled:hover {
+  color: var(--signal);
+}
 .r9-discover .rail {
   grid-auto-columns: calc((100% + var(--db-gap)) / var(--db-columns) - var(--db-gap));
   gap: var(--db-gap);
 }
-.db-heading,
-.db-tabs {
+.db-heading {
   display: flex;
   align-items: center;
-}
-.db-heading {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
 }
 .db-heading h1 {
-  font: 650 clamp(29px, 3.2vw, 41px) / 1.4 var(--serif);
+  font: var(--page-heading);
 }
 .db-heading h1 small {
-  font: 500 13px system-ui;
+  font: 500 var(--text-meta) system-ui;
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -44,20 +53,7 @@
 }
 .db-edit svg { width: 19px; height: 19px }
 .db-tabs {
-  gap: clamp(20px, 3vw, 46px);
-  border-bottom: 1px solid var(--line);
-  margin: 10px 0 clamp(17px, 2vw, 30px);
-}
-.db-tabs a {
-  color: var(--quiet);
-  min-height: 47px;
-  padding-inline: 2px;
-  border-bottom: 2px solid transparent;
-}
-.db-tabs .chosen {
-  border-color: var(--signal);
-  color: var(--ink);
-  font-weight: 600;
+  margin-top: 4px;
 }
 .db-chips {
   display: inline-flex;
@@ -257,11 +253,6 @@
   }
   .r9-discover[data-density='compact'] {
     --db-columns: 3;
-  }
-  .db-tabs {
-    gap: 0;
-    justify-content: space-between;
-    font-size: 14px;
   }
   .db-chips button {
     padding-inline: 13px;

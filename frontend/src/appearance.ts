@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { session } from './api'
+import { motionPreference } from './motion'
 import { createAppearanceStore, defaults, type AppearanceSettings, type Mode } from './appearanceSettings'
 
 export type { Mode } from './appearanceSettings'
@@ -11,7 +12,8 @@ const store = createAppearanceStore(session.scope, {
   getItem: (key) => localStorage.getItem(key),
   setItem: (key, value) => localStorage.setItem(key, value),
 })
-export const appearance = reactive({ ...store.initial, dark: false })
+motionPreference.value = store.initial.reduce
+export const appearance = reactive({ ...store.initial, reduce: motionPreference, dark: false })
 
 export function applyAppearance() {
   appearance.dark =

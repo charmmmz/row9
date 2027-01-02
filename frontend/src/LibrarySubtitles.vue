@@ -535,7 +535,7 @@ load(false, true)
       </dl>
       <div v-if="center && selected.sync?.state === 'review' && canSync(selected)" class="cc-offset">
         <label>手动调整（秒）<input v-model.number="shift" type="number" min="-600" max="600" step="0.01" placeholder="0" /></label>
-        <small>正数延后，负数提前。请先核对实际对白。</small>
+        <small>正数延后，负数提前。</small>
         <div v-if="selected.cue_ms?.length" class="cc-cues">
           <div><small>原字幕</small><small>调整后</small></div>
           <div v-for="ms in selected.cue_ms" :key="ms"><span>{{ timestamp(ms) }}</span><span>{{ timestamp(ms + offset) }}</span></div>
@@ -669,10 +669,10 @@ load(false, true)
       <p v-if="!choice" class="lib-hint">请选择同名文件的处理方式。</p>
       <p v-else-if="choice === 'copy'" class="lib-hint">保留已有字幕，视频和内嵌轨道不变。</p>
       <label v-if="plan.can_sync && (choice === 'copy' || replace)" class="cc-ack lib-flex">
-        <input v-model="autoSync" type="checkbox" :disabled="!!pending" />下载后自动校准
+        <input v-model="autoSync" type="checkbox" :disabled="!!pending" />自动校准
       </label>
       <p v-if="plan.can_sync && autoSync && (choice === 'copy' || replace)" class="lib-hint">
-        服务器在后台核对时间轴。需要调整且匹配可靠时另存校时版，保留下载的字幕。
+        需要时另存，保留原字幕。
       </p>
       <div class="cc-confirm lib-flex">
         <button class="cc-cancel" :disabled="!!pending" @click="back">取消</button>

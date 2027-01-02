@@ -35,18 +35,16 @@ async function revoke() {
       </div>
     </template>
     <template v-else>
-      <p>订阅一次，之后点「提醒我」即可同步，改档会自动更新。Mac 建议将「自动刷新」设为每小时。</p>
       <div class="cal-actions">
         <button class="f-primary" :disabled="busy" @click="change({ action: 'link' }, 'calendar')">
           <CalendarPlus />订阅到 Apple 日历
         </button>
-        <button class="f-soft" :disabled="busy" @click="change({ action: 'link' }, 'clipboard')"><Copy />复制链接</button>
+        <button class="f-soft" :disabled="busy" @click="change({ action: 'link' }, 'clipboard')"><Copy />复制私人链接</button>
       </div>
-      <small>要在前一天 18:00 收到提醒，请在订阅详细信息中关闭「移除提醒」。持有链接的人可查看日程，请勿分享。</small>
+      <small>持有链接的人可查看日程。</small>
       <small v-if="message" role="status">{{ message }}</small>
       <input v-if="manualURL" readonly :value="manualURL" aria-label="私人订阅链接" @focus="($event.target as HTMLInputElement).select()" />
-      <h3>自动加入</h3>
-      <small v-if="allowed('订阅管理')">影视订阅由多个账号共享。以下选择只影响你的日历。</small>
+      <h3>自动加入我的日历</h3>
       <template v-for="scope in scopes" :key="scope.id">
         <button v-if="allowed(scope.permission)" class="cal-setting" role="switch" :aria-checked="data[scope.id]"
           :disabled="busy" @click="change({ action: 'scope', id: scope.id, enabled: !data[scope.id] })">

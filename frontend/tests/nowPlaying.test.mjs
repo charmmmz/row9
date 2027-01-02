@@ -51,10 +51,12 @@ test('every page keeps the lettering before navigation and the personal menu aft
   }
 })
 
-test('accounts without Discover still reach settings without links to inaccessible lists', async () => {
-  const html = await avatar([playing], ['我的媒体库'], '/library')
-  assert.match(html, /aria-label="99 个人菜单".*href="\/settings"/s)
-  assert.doesNotMatch(html, /我的待播|我的收藏|今晚放映|\bwave\b/)
+test('accounts without Discover go straight to settings from the avatar', async () => {
+  for (const [permission, path] of [['我的媒体库', '/library'], ['资源搜索', '/resources'], ['下载管理', '/downloads']]) {
+    const html = await avatar([playing], [permission], path)
+    assert.match(html, /<a (?=[^>]*aria-label="设置")(?=[^>]*href="\/settings")[^>]*><img [^>]*99\.webp/, path)
+    assert.doesNotMatch(html, /个人菜单|personal-links|我的待播|我的收藏|今晚放映|\bwave\b/, path)
+  }
 })
 
 test('the avatar moves for any active device and stays still when all sessions are paused', async () => {

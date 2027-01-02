@@ -29,7 +29,7 @@ function toggle(key: ShelfId) {
 </script>
 <template>
   <section>
-    <button class="link" @click="emit('done')"><ChevronLeft />发现</button>
+    <button class="link" @click="emit('done')"><ChevronLeft />返回发现</button>
     <div class="db-heading">
       <h1>定制首页</h1>
       <button class="link" :disabled="!settings || busy" @click="reset">
@@ -40,8 +40,8 @@ function toggle(key: ShelfId) {
     <div v-else class="customize">
       <section class="dc-settings">
         <div class="dc-line">
-          <small>{{ session.username }} · 个人设置</small>
-          <small role="status">{{ busy ? '保存中…' : message ? '保存失败' : '自动保存' }}</small>
+          <small>{{ session.username }}</small>
+          <small v-if="busy" role="status">保存中…</small>
         </div>
         <p v-if="message" role="alert" class="error">{{ message }}</p>
         <div class="dc-row">
@@ -92,9 +92,8 @@ function toggle(key: ShelfId) {
           </button>
         </div>
         <RouterLink v-if="Object.keys(settings.removed).length" class="link" to="/discover?list=continue"
-          >管理已移除的续播记录</RouterLink
+          >管理隐藏的续播记录</RouterLink
         >
-        <button class="primary" :disabled="busy" @click="emit('done')">完成</button>
       </section>
       <section class="dc-preview">
         <h2>首页预览</h2>

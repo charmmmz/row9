@@ -12,6 +12,7 @@ const route = useRoute()
 const profile = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 const open = ref(false)
+const avatar = '/static/img/row9/99.webp'
 const canDiscover = allowed('探索')
 const canViewPlayback = canDiscover && allowed('我的媒体库')
 const { data, isError, isStale, refetch } = useQuery({
@@ -71,25 +72,26 @@ watch(open, (show, _, cleanup) => {
         <path d="M2 0H19Q21 0 21 2V4.2a2.8 2.8 0 0 0 0 5.6V12Q21 14 19 14H2Q0 14 0 12V9.8a2.8 2.8 0 0 0 0-5.6V2Q0 0 2 0ZM13.86 0v2.1m0 4.06v2.1m0 3.64V14"/>
       </svg>
     </button>
-    <div class="personal" ref="profile" @keydown.esc.stop.prevent="close"
+    <RouterLink v-if="!canDiscover" class="avatar" to="/settings" aria-label="设置" title="设置">
+      <img width="40" height="40" alt="" :src="avatar" />
+    </RouterLink>
+    <div v-else class="personal" ref="profile" @keydown.esc.stop.prevent="close"
       @keydown.down.prevent="navigate(1)" @keydown.up.prevent="navigate(-1)">
-      <button ref="trigger" :aria-label="sessions.length ? '99 个人菜单，' + status : '99 个人菜单'"
+      <button class="avatar" ref="trigger" :aria-label="sessions.length ? '99 个人菜单，' + status : '99 个人菜单'"
         :title="sessions.length ? status : '99 个人菜单'" :aria-expanded="open"
         aria-controls="personal-links" @click="open = !open">
-        <img width="40" height="40" alt="" :src="'/static/img/row9/99.webp'" />
+        <img width="40" height="40" alt="" :src="avatar" />
         <span v-if="sessions.length" class="wave" :class="{ playing }" aria-hidden="true"><i/><i/><i/></span>
       </button>
       <div v-show="open" id="personal-links" :class="{ 'with-playback': sessions.length }" @click="open = false">
         <NowPlaying v-if="open && sessions.length" :items="sessions" @details="details" @click.stop />
-        <template v-if="canDiscover">
-          <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
-            :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
-            <ListPlus />我的待播
-          </RouterLink>
-          <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
-            <Heart />我的收藏
-          </RouterLink>
-        </template>
+        <RouterLink v-if="canUseWatchLater" to="/discover?list=watch-later"
+          :aria-current-value="route.query.list === 'watch-later' ? 'page' : 'false'">
+          <ListPlus />我的待播
+        </RouterLink>
+        <RouterLink to="/discover?list=saved" :aria-current-value="route.query.list === 'saved' ? 'page' : 'false'">
+          <Heart />我的收藏
+        </RouterLink>
         <RouterLink to="/settings"><Settings />设置</RouterLink>
       </div>
     </div>
@@ -98,19 +100,19 @@ watch(open, (show, _, cleanup) => {
 
 <style scoped>
 .discovery-actions { display: flex; align-items: center; gap: 10px; margin-inline-start: 6px }
-button { width: 44px; height: 44px; border-radius: 50% }
+button, .avatar { width: 44px; height: 44px; border-radius: 50% }
 .draw { background: var(--wash); color: var(--signal) }
 .draw svg { overflow: visible; transform: rotate(-16deg) }
 .draw:hover { color: var(--ink) }
 .personal { position: relative; display: flex }
-.personal button { position: relative }
-.personal button img {
+.avatar { position: relative }
+.avatar img {
   background: #d4a675;
   border-radius: 50%;
   outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   outline-offset: -1px;
 }
-.personal button:is(:hover, [aria-expanded=true]) img { outline: 2px solid var(--signal) }
+.avatar:is(:hover, [aria-expanded=true]) img { outline: 2px solid var(--signal) }
 .wave {
   position: absolute;
   right: -1px;
@@ -126,16 +128,16 @@ button { width: 44px; height: 44px; border-radius: 50% }
   background: var(--signal);
 }
 .wave i { width: 2px; height: 10px; border-radius: 1px; background: var(--paper) }
-.wave i:first-child { transform: scaleY(.55) }
-.wave i:last-child { transform: scaleY(.7) }
+.wave.playing i:first-child { transform: scaleY(.55) }
+.wave.playing i:last-child { transform: scaleY(.7) }
+.wave:not(.playing) i:nth-child(2) { display: none }
 @media (prefers-reduced-motion: no-preference) {
-  .wave.playing i { animation: equalizer .88s ease-in-out infinite alternate }
+  :where(html:not(.row9-reduce)) .wave.playing i { animation: equalizer .88s ease-in-out 2 }
   .wave.playing i:nth-child(2) { animation-duration: .68s; animation-delay: -.6s }
   .wave.playing i:last-child { animation-duration: .78s; animation-delay: -.3s }
 }
 @keyframes equalizer {
-  from { transform: scaleY(.35) }
-  to { transform: scaleY(1) }
+  50% { transform: scaleY(.25) }
 }
 #personal-links {
   position: absolute;
@@ -155,7 +157,7 @@ button { width: 44px; height: 44px; border-radius: 50% }
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-a {
+#personal-links a {
   display: flex;
   justify-content: flex-start;
   gap: 12px;

@@ -96,14 +96,6 @@ async function remove() {
         <ListChecks />{{ bulk ? '取消批量' : '批量操作' }}
       </button>
     </div>
-    <Notice
-      loading-label="正在加载整理记录"
-      v-if="!data?.items.length || error"
-      :busy="isFetching"
-      :error="error"
-      empty="未找到整理记录"
-      @retry="refetch()"
-    />
     <div v-if="bulk && data?.items.length" class="r9-line fm-selection-tools">
       <button class="link" @click="picked = picked.length === data.items.length ? [] : data.items.map(r => r.id)">
         {{ picked.length === data.items.length ? '取消全选' : '全选本页' }}
@@ -163,7 +155,15 @@ async function remove() {
       </span>
       <ChevronRight v-if="!bulk" />
     </button>
-    <div v-if="data" class="r9-line">
+    <Notice
+      loading-label="正在加载整理记录"
+      v-if="!data?.items.length || error" :class="{ compact: data?.items.length }"
+      :busy="isFetching && (!data || !!error)"
+      :error="error"
+      empty="未找到整理记录"
+      @retry="refetch()"
+    />
+    <div v-if="data && (data.more || page > 1)" class="r9-line">
       <button class="link" :disabled="page === 1" @click="page--">上一页</button
       ><small>第 {{ page }} 页 · 共 {{ data.total }} 条</small
       ><button class="link" :disabled="!data.more" @click="page++">下一页</button>

@@ -26,6 +26,7 @@ import WatchedRatings from './WatchedRatings.vue'
 import ActivityTimeline from './ActivityTimeline.vue'
 import ActivityQueueLink from './ActivityQueueLink.vue'
 import TaskHeading from './TaskHeading.vue'
+import ExpandableTitle from './ExpandableTitle.vue'
 import Poster from './Poster.vue'
 import DownloadRing from './DownloadRing.vue'
 import LoadingStatus from './LoadingStatus.vue'
@@ -33,6 +34,7 @@ import LoadingStatus from './LoadingStatus.vue'
 const props = defineProps<{ item: Activity; marking: boolean; refresh: (item: Activity) => Promise<void> }>()
 defineEmits<{ mark: [operation: string]; back: []; details: [film: Film] }>()
 const film = computed(() => activityFilm(props.item))
+const toolsTitle = allowed('下载管理') ? '下载管理' : '整理记录'
 const pane = ref<'log' | 'files' | 'review'>('log')
 const failed = ref('')
 const pending = ref(false)
@@ -148,8 +150,8 @@ async function send(operation: string) {
         <MailOpen v-if="item.unread" /><Mail v-else />
       </button>
     </div>
-    <CoverSwap :identity="coverIdentity(item)" :card="cover" :wait-image="!!cover.picture" :wait-title="!!film"
-      v-slot="{ card, switching, stalled, imageReady, titleReady }">
+    <CoverSwap :key="coverIdentity(item)" :card="cover" :wait-image="!!cover.picture"
+      v-slot="{ card, stalled, imageReady }">
       <div class="picture" :class="{ soft: !card.picture }">
         <BackdropImage v-if="card.picture" :src="card.picture" priority class="backdrop" @load="imageReady"
           @error="if (picture === card.picture) failed = card.picture; imageReady()" />
@@ -168,10 +170,10 @@ async function send(operation: string) {
               :aria-label="card.title + ' 影片详情'"
               @click="$emit('details', card.film)"
             >
-              <TaskHeading :film="card.film" :switching="switching" @ready="titleReady" />
+              <TaskHeading :film="card.film" />
               <ArrowUpRight aria-hidden="true" />
             </button>
-            <template v-else>{{ card.title }}</template>
+            <ExpandableTitle v-else :text="card.title" />
           </h2>
           <div class="film-spec">
             <span>{{ card.spec }}</span>
@@ -209,9 +211,9 @@ async function send(operation: string) {
         <component :is="icons[action]" />{{ stage === 'awaiting' ? '开始下载' : labels[action] }}
       </button>
       <div v-else-if="canHandleMissing" class="result-actions">
-        <RouterLink class="pill secondary" :to="toolsLink">任务与文件</RouterLink>
+        <RouterLink class="pill secondary" :to="toolsLink">{{ toolsTitle }}</RouterLink>
         <button type="button" class="pill" :disabled="pending" @click="send('handle-missing')">
-          <LoadingStatus v-if="pending" label="正在核对" />
+          <LoadingStatus v-if="pending" in-button label="正在核对" />
           <template v-else><CircleCheck />标记为已处理</template>
         </button>
       </div>
@@ -231,7 +233,7 @@ async function send(operation: string) {
         v-else-if="status[stage][2] === 'issue' && (allowed('媒体整理') || allowed('下载管理'))"
         class="pill"
         :to="toolsLink"
-        >任务与文件</RouterLink
+        >{{ toolsTitle }}</RouterLink
       >
     </div>
     <form v-if="item.torrentChoices && allowed('下载管理')" class="identify" @submit.prevent="validID && send('identify')">
@@ -262,9 +264,9 @@ async function send(operation: string) {
       <div class="subhead">
         <h3>任务记录</h3>
         <small>{{ origin }} · {{ day(item.events[0].time) }}</small>
+        <ActivityQueueLink v-if="item.client && !item.directory && allowed('下载管理')" :item="item" />
       </div>
-      <ActivityTimeline :events="item.events" :live="item.live ? task(item) : undefined" />
-      <ActivityQueueLink v-if="item.client && !item.directory && allowed('下载管理')" :item="item" />
+      <ActivityTimeline preview :events="item.events" />
     </section>
     <section v-else-if="pane === 'files'">
       <div class="subhead"><h3>文件信息</h3></div>
@@ -363,6 +365,10 @@ async function send(operation: string) {
     linear-gradient(16deg, #101110ee 0%, #11120f99 36%, transparent 73%),
     linear-gradient(0deg, #14151488, transparent 55%);
 }
+/* An expanded title can reach the brightest part of the backdrop. */
+.picture:has(.caption [aria-expanded='true'])::after {
+  background-color: #0008;
+}
 .backdrop,
 .blur {
   width: 100%;
@@ -426,8 +432,9 @@ async function send(operation: string) {
   outline: none;
 }
 .film-link:focus-visible::after {
-  outline: 3px solid var(--signal);
+  outline: 2px solid #fffdf6;
   outline-offset: -4px;
+  box-shadow: inset 0 0 0 6px #111b;
 }
 .film-link svg {
   flex: none;
@@ -435,22 +442,11 @@ async function send(operation: string) {
   width: 0.55em;
   height: 0.55em;
 }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .picture :is(.backdrop, .art-print, .blur) {
-    transition: scale 220ms ease-in-out;
-  }
-  .film-link svg {
-    transition: transform 220ms ease-in-out;
-  }
-  .picture:has(.film-link:hover) :is(.backdrop, .art-print, .blur) {
-    scale: 1.025;
-  }
-  .film-link:hover svg {
-    transform: translate(2px, -2px);
-  }
-}
 .caption em {
-  display: block;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font:
     italic 400 clamp(16px, 3.9cqw, 26px) / 1.25 Georgia,
     'Iowan Old Style',
@@ -513,8 +509,8 @@ async function send(operation: string) {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 16px;
-  font-weight: 560;
+  font-size: var(--text-title);
+  font-weight: 600;
   --ring-size: 18px;
 }
 .headline small {
@@ -546,28 +542,19 @@ async function send(operation: string) {
   width: 16px;
 }
 .subhead {
-  margin: 16px 0 10px;
-  min-height: 37px;
+  margin: 12px 0 4px;
+  min-height: 40px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: 0;
 }
 .subhead h3 {
-  font:
-    600 15px/1.4 'Helvetica Neue',
-    Arial,
-    sans-serif;
+  font: 600 var(--text-title)/1.4 'Helvetica Neue', Arial, sans-serif;
   letter-spacing: 0;
 }
 .subhead small {
-  font-size: 12px;
+  font-size: var(--text-meta);
   color: var(--quiet);
-}
-.green svg {
-  color: var(--green);
-}
-.blue svg {
-  color: var(--blue);
-}
-.saved svg {
-  color: var(--signal);
 }
 .issue {
   color: var(--issue);
@@ -609,7 +596,7 @@ p.error {
   }
   .headline small,
   .film-spec {
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   .soft .film-spec {
     display: grid;
@@ -640,9 +627,6 @@ p.error {
   }
   .mail {
     display: none;
-  }
-  .subhead {
-    margin: 11px 0 5px;
   }
 }
 @media (max-height: 820px) {

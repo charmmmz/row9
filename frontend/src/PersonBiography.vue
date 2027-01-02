@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { ChevronDown } from '@lucide/vue'
+import { prefersReducedMotion } from './motion'
 
 const props = defineProps<{ text: string }>()
 const id = useId()
@@ -43,7 +44,7 @@ function measure() {
   shortHeight.value = height(preview.value)
 }
 function toggleText() {
-  closing.value = expanded.value && !matchMedia('(prefers-reduced-motion: reduce)').matches
+  closing.value = expanded.value && !prefersReducedMotion()
   expanded.value = !expanded.value
 }
 onMounted(() => {

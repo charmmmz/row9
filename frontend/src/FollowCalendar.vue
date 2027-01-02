@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ChevronDown } from '@lucide/vue'
 import { calendarDays, dayName, moveDay, shortDay } from './following'
+import { useReducedMotion } from './motion'
 const props = defineProps<{ day: string; today: string; narrow: boolean; counts: Map<string, Set<string>> }>()
 const emit = defineEmits<{ select: [day: string]; preview: [day?: string] }>()
 const month = ref(!props.narrow)
@@ -13,13 +14,26 @@ watch(
 )
 const grid = ref<HTMLElement>()
 const days = computed(() => calendarDays(props.day, month.value))
-watch(month, async () => {
+const reduced = useReducedMotion()
+let animation: Animation | undefined
+function stop() {
+  animation?.cancel()
+  animation = undefined
+}
+onBeforeUnmount(stop)
+watch([month, reduced], async ([, reduce], [, wasReduced], cleanup) => {
   const element = grid.value
-  if (!element || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (!element || reduce || wasReduced) return stop()
+  // On reversal, start where this grid is now, then measure the natural new height.
   const from = element.getBoundingClientRect().height
+  stop()
+  let superseded = false
+  cleanup(() => { superseded = true })
   await nextTick()
-  const to = element.scrollHeight
-  element.animate([{ height: from + 'px' }, { height: to + 'px' }], {
+  if (superseded || element !== grid.value || reduced.value) return
+  const to = element.getBoundingClientRect().height
+  if (Math.abs(to - from) < 1) return
+  animation = element.animate([{ height: from + 'px' }, { height: to + 'px' }], {
     duration: 220,
     easing: 'ease-in-out',
   })
