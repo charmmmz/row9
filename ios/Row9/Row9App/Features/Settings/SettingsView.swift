@@ -108,6 +108,7 @@ final class SettingsStore {
 enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
     case appearance = "外观与观看"
     case tmdb = "TMDB"
+    case connections = "关联账号"
     case notifications = "通知"
     case downloads = "下载偏好"
     case status = "连接状态"
@@ -118,6 +119,7 @@ enum SettingsPage: String, Hashable, CaseIterable, Identifiable {
         switch self {
         case .appearance: "sun.max"
         case .tmdb: "film"
+        case .connections: "link"
         case .notifications: "bell"
         case .downloads: "arrow.down"
         case .status: "antenna.radiowaves.left.and.right"
@@ -236,7 +238,10 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("row9.appearance") private var appearance = "system"
     private var pages: [SettingsPage] {
-        SettingsPage.allCases.filter { $0 != .tmdb || companion?.tmdbPreferences != nil }
+        SettingsPage.allCases.filter {
+            ($0 != .tmdb || companion?.tmdbPreferences != nil) &&
+            ($0 != .connections || companion?.accountLinks == true || companion?.personalDouban == true)
+        }
     }
     @State private var selected = SettingsPage.appearance
     @State private var store: SettingsStore?
@@ -390,7 +395,7 @@ struct SettingsView: View {
                     } else {
                         DetailSection("外观") { AppearanceOptions(choice: $appearance) }
                     }
-                    if let api = sessionStore.apiClient { ViewingPreferences(api: api) }
+                    if companion?.accountLinks != true, let api = sessionStore.apiClient { ViewingPreferences(api: api) }
                     if split {
                         DetailSection("当前连接") {
                             VStack(spacing: 0) {
@@ -417,6 +422,14 @@ struct SettingsView: View {
                 case .tmdb:
                     if let companion, let preferences = companion.tmdbPreferences {
                         TMDBSettings(session: companion, preferences: preferences)
+                    }
+                case .connections:
+                    if let companion, companion.accountLinks {
+                        AccountLinksView(session: companion, canManageWishes: store?.settings?.canManageDouban == true) {
+                            await store?.load()
+                        }.id(sessionStore.workspaceID)
+                    } else if let companion, companion.personalDouban {
+                        PersonalDoubanView(session: companion).id(sessionStore.workspaceID)
                     }
                 case .account: accountSection
                 default:
@@ -490,17 +503,21 @@ struct SettingsView: View {
                         case .serviceGroup(let group):
                             ForEach(group.services) { ServiceStatusRow(service: $0, store: store).settingsRow() }
                         case .externalAPIs(let services):
-                            ForEach(services) { service in
-                                VStack(spacing: 0) {
-                                    ExternalServiceStatusRow(service: service).settingsRow()
-                                    if service.id == "douban", settings.canManageDouban {
-                                        Button { showingWish = true } label: {
-                                            HStack {
-                                                Text("想看自动追更")
-                                                Spacer()
-                                                chevron
-                                            }.contentShape(Rectangle())
-                                        }.buttonStyle(.plain).settingsRow()
+                            if settings.canManageDouban, companion?.accountLinks == true {
+                                navigationRow(.connections, split: false).settingsRow()
+                            } else {
+                                ForEach(services) { service in
+                                    VStack(spacing: 0) {
+                                        ExternalServiceStatusRow(service: service).settingsRow()
+                                        if service.id == "douban", settings.canManageDouban {
+                                            Button { showingWish = true } label: {
+                                                HStack {
+                                                    Text("想看自动追更")
+                                                    Spacer()
+                                                    chevron
+                                                }.contentShape(Rectangle())
+                                            }.buttonStyle(.plain).settingsRow()
+                                        }
                                     }
                                 }
                             }
@@ -522,7 +539,7 @@ struct SettingsView: View {
             }
         case .notifications:
             notifications(settings, store)
-        case .account, .appearance, .tmdb: EmptyView()
+        case .account, .appearance, .tmdb, .connections: EmptyView()
         }
     }
 
@@ -722,6 +739,9 @@ private struct WatchedSettings: View {
                 .settingsRow()
                 Text(current.bound ? "仅记录开启后看完的电影。关闭后保留已有动态。" : "请先绑定并启用观看账号。")
                     .font(.footnote).foregroundStyle(Cinema.quiet)
+                if current.bound && session.movieTickets && !session.personalDouban {
+                    DoubanConnectionView(api: session.api, settings: true)
+                }
             } else if errorMessage == nil {
                 CinemaLoading("正在读取观影设置")
             }

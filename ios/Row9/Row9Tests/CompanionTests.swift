@@ -5,6 +5,84 @@ import Testing
 @testable import Row9
 
 struct CompanionTests {
+    @Test func doubanSearchKeepsSignedPosterAndTwoDistinctRatingLinks() throws {
+        let film = try JSONDecoder().decode(CompanionFilm.self, from: Data("""
+        {"key":"MOV:DB:26184352","tmdbid":"DB:26184352","type":"MOV","title":"生为蓝调",
+         "image":"https://qnmob3-sign.doubanio.com/view/photo/large/public/p2313912703.jpg?sa_ct=1&sa_cv=a+b%2Fz",
+         "rating":{"label":"豆瓣","display":"7.6"}}
+        """.utf8))
+        let base = try #require(URL(string: "https://row9.example"))
+        let url = try #require(HomeImageURLResolver.resolvedURL(path: film.image, baseURL: base))
+        #expect(url.path == "/douban/image")
+        #expect(!url.absoluteString.contains("+"))
+        #expect(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == film.image)
+        #expect(film.mediaID == nil && film.catalogID == "DB:26184352")
+        let data = try JSONDecoder().decode(FilmCatalog.self, from: Data("""
+        {"image":"large","vote":7.6,"imdb_id":"tt2133196","tmdb_rating":{"source":"tmdb","label":"TMDB",
+         "display":"6.5","url":"https://www.themoviedb.org/movie/327528"}}
+        """.utf8))
+        let posters = film.detailPosters(library: nil, online: data.image)
+        #expect(posters.main == "large" && posters.fallback == film.image)
+        #expect(film.detailPosters(library: "local", online: data.image).main == "local")
+        let tmdb = try #require(data.tmdbRating)
+        let scores = FilmDetailScores(film: film, home: nil, vote: data.vote, douban: nil, external: [tmdb])
+        #expect(scores.primary.map(\.displayText) == ["7.6", "6.5"])
+        #expect(scores.primary.compactMap { $0.url?.lastPathComponent } == ["26184352", "327528"])
+    }
+
+    @Test func personalDoubanUsesOnlyTheSelectedScopeAndRefreshesOnOpen() throws {
+        let json = Data("""
+            {"version":2,"account":"demo","wishes":true,"ratings":false,"more":true,
+             "items":[{"id":"1296794","title":"The Thing","date":"2027-01-01","image":""}]}
+            """.utf8)
+        let shelf = try JSONDecoder().decode(PersonalDoubanLibrary.self, from: json)
+        #expect(shelf.items.first?.id == "1296794")
+        let body = shelf.settings(connection: "demo", ratings: true)
+        #expect(Set(body.keys) == ["action", "connection", "version", "wishes", "ratings"])
+        #expect(body["wishes"] as? Bool == true)
+        #expect(body["ratings"] as? Bool == true)
+        let ticket = try JSONDecoder().decode(MovieTicket.self, from: Data("""
+            {"version":1,"stars":4,"note":"","pullEnabled":true,"checkedAt":100000,"personalStars":4,"imported":true}
+            """.utf8))
+        #expect(ticket.personalStars == 4 && ticket.imported == true)
+        #expect(!ticket.needsRatingRead(now: 121599))
+        #expect(ticket.needsRatingRead(now: 121600))
+    }
+
+    @Test func personalTicketNeverSendsNotesOrImplicitRatings() throws {
+        let ticket = try JSONDecoder().decode(MovieTicket.self, from: Data("""
+            {"stars":4,"version":2,"note":"私密短评","previousStars":3,"number":2}
+            """.utf8))
+        #expect(ticket.doubanRating(confirmed: false, connection: "demo") == nil)
+        #expect(ticket.doubanRating(confirmed: true, connection: nil) == nil)
+        let body = try #require(ticket.doubanRating(confirmed: true, connection: "demo"))
+        #expect(Set(body.keys) == ["stars", "version", "connection"])
+        #expect(body["stars"] as? Int == 4)
+        #expect(body["version"] as? Int == 2)
+        #expect(ticket.previousStars == 3)
+        let cleared = try JSONDecoder().decode(MovieTicket.self, from: Data(#"{"stars":0,"version":3,"note":"保留短评"}"#.utf8))
+        #expect(cleared.doubanRating(confirmed: true, connection: "demo") == nil)
+    }
+
+    @MainActor
+    @Test(arguments: [320, 390, 600] as [CGFloat])
+    func watchedTicketKeepsItsShapeWithoutArtwork(width: CGFloat) throws {
+        let api = NastoolAPIClient(baseURL: try #require(URL(string: "https://example.invalid")))
+        let row = try JSONDecoder().decode(InboxItem.self, from: Data("""
+            {"id":25,"state":"watched","revision":42,"unread":true,"title":"The Thing","year":"1982",
+             "ticket":{"stars":5,"version":1,"note":"私密短评","number":2,"previous":1234000},
+             "type":"MOV","events":[{"kind":"watched","time":1234567,"detail":"Jellyfin"}]}
+            """.utf8))
+        #expect(row.ticket?.number == 2)
+        let session = CompanionSession(api: api)
+        for expanded in [false, true] {
+            let ticket = MovieTicketFace(session: session, item: row, expanded: expanded)
+            let size = UIHostingController(rootView: ticket).sizeThatFits(in: CGSize(width: width, height: 900))
+            #expect(abs(size.width - width) < 1)
+            #expect(abs(size.height - width / (expanded ? 1.13 : 2.04)) < 1)
+        }
+    }
+
     @Test func watchedMovieUsesLocalFilmAndDetailRatings() throws {
         let row = try JSONDecoder().decode(InboxItem.self, from: Data("""
             {"id":22,"state":"watched","revision":44,"unread":true,"title":"Forrest Gump",
@@ -12,6 +90,7 @@ struct CompanionTests {
              "type":"MOV","tmdbid":"13","events":[{"kind":"watched","time":1234567,"detail":"Jellyfin"}]}
             """.utf8))
         #expect(row.statusTitle == "已看完")
+        #expect(row.ticket == nil)
         #expect(row.subtitle == "1994 · 142 分钟")
         #expect(row.watchLink == nil && row.action == nil && row.listFormats == nil)
         #expect(RecentFilter.watched.title == row.statusTitle)

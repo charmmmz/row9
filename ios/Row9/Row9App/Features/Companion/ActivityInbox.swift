@@ -49,6 +49,8 @@ struct ActivityInbox: View {
     @State private var selectedByCover = false
     @State private var coverStage = CoverStage<BannerData>()
     @State private var filter = RecentFilter.all
+    @State private var oldestFirst = false
+    @State private var ticketCount: Int?
     @State private var term = ""
     @State private var find = false
     @State private var undo: String?
@@ -74,8 +76,10 @@ struct ActivityInbox: View {
         return aliases ? "片名、别名、年份或集数" : "片名、年份或集数"
     }
     private var query: [String] {
-        [section == .recent ? filter.rawValue : section == .downloads ? "completed" : "issues", searchTerm]
+        [section == .recent ? filter.rawValue : section == .downloads ? "completed" : "issues", searchTerm,
+         ticketList && oldestFirst ? "oldest" : "latest"]
     }
+    private var ticketList: Bool { section == .recent && filter == .watched && session.movieTickets }
     private var files: [ReviewFile] {
         guard organize else { return [] }
         let word = searchTerm
@@ -206,6 +210,9 @@ struct ActivityInbox: View {
             let content = detail(entry, wide: wide)
             if wide {
                 content
+            } else if case .record(let item) = entry, item.ticket != nil {
+                content.presentationBackground(Cinema.paper)
+                    .presentationDragIndicator(.visible).presentationDetents([.large])
             } else if case .file = entry {
                 content.presentationBackground(Cinema.paper)
                     .presentationDragIndicator(.visible).presentationDetents([.large])
@@ -222,6 +229,7 @@ struct ActivityInbox: View {
         })
         .task(id: query + [String(session.activityTools), String(session.releaseAlerts), String(session.watchedActivity)]) {
             page = nil
+            ticketCount = nil
             releases = []
             items = []
             error = nil
@@ -373,24 +381,45 @@ struct ActivityInbox: View {
         term = ""
     }
 
-    private var recentFilter: some View {
+    private var options: [RecentFilter] {
+        RecentFilter.allCases.filter {
+            ($0 != .watchable || session.watchableActivity) && ($0 != .watched || session.watchedActivity)
+        }
+    }
+
+    @ViewBuilder private var recentFilter: some View {
+        if session.movieTickets {
+            CinemaFilter(items: options.map { ($0, $0 == .all ? "全部" : $0 == .unread ? "未读" : $0.title) },
+                         selection: $filter)
+            .padding(.horizontal, 10)
+        }
         HStack {
-            if let first = items.first { Text(day(first)).font(Cinema.heading(20)) }
+            if ticketList {
+                Text("观影票根").font(Cinema.heading(22))
+                if let ticketCount { Text("\(ticketCount) 张").font(.caption).foregroundStyle(Cinema.quiet) }
+            } else if let first = items.first { Text(day(first)).font(Cinema.heading(20)) }
             Spacer()
-            Menu {
-                Picker("筛选动态", selection: $filter) {
-                    ForEach(RecentFilter.allCases.filter {
-                        ($0 != .watchable || session.watchableActivity) && ($0 != .watched || session.watchedActivity)
-                    }, id: \.self) {
-                        Text($0.title).tag($0)
-                    }
+            if ticketList {
+                Button("观看时间", systemImage: oldestFirst ? "arrow.up" : "arrow.down") {
+                    selected = nil
+                    oldestFirst.toggle()
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(filter.title)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }.font(.subheadline).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
-            }.accessibilityLabel("筛选动态").accessibilityValue(filter.title)
+                .font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
+                .accessibilityValue(oldestFirst ? "最早在前" : "最新在前")
+            } else if !session.movieTickets {
+                Menu {
+                    Picker("筛选动态", selection: $filter) {
+                        ForEach(options, id: \.self) {
+                            Text($0.title).tag($0)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(filter.title)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.font(.subheadline).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
+                }.accessibilityLabel("筛选动态").accessibilityValue(filter.title)
+            }
         }.padding(.horizontal, 14).padding(.top, 6)
             .onChange(of: filter) { selected = nil }
             .onChange(of: session.watchableActivity) {
@@ -474,22 +503,29 @@ struct ActivityInbox: View {
         if section == .issues && !items.isEmpty { heading("待核对任务") }
         let days = dayChanges
         ForEach(items) { item in
-            VStack(alignment: .leading, spacing: 0) {
-                if let date = days[item.id] { heading(date) }
-                HStack(spacing: 0) {
-                    Button {
-                        selectedByCover = false
-                        selected = .record(item.id)
-                    } label: {
-                        ActivityRow(item: item, api: session.api, selected: current == .record(item.id),
-                                    completed: section == .downloads)
-                    }.buttonStyle(.plain).accessibilityIdentifier("activity.\(item.id)")
-                    if section == .issues, downloads,
-                       let job = queue.entries.first(where: { $0.info?.activity == item.id && $0.action == "retry" }) {
-                        Button("重试") { Task { await queue.perform(job, session: session) } }
-                            .frame(minWidth: 44, minHeight: 44).font(.subheadline)
-                            .disabled(queue.busy.contains(job.id))
-                            .accessibilityLabel("重试下载，" + item.title)
+            if ticketList, item.ticket != nil {
+                MovieTicketRow(session: session, item: item) {
+                    selectedByCover = false
+                    selected = .record(item.id)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let date = days[item.id] { heading(date) }
+                    HStack(spacing: 0) {
+                        Button {
+                            selectedByCover = false
+                            selected = .record(item.id)
+                        } label: {
+                            ActivityRow(item: item, api: session.api, selected: current == .record(item.id),
+                                        completed: section == .downloads)
+                        }.buttonStyle(.plain).accessibilityIdentifier("activity.\(item.id)")
+                        if section == .issues, downloads,
+                           let job = queue.entries.first(where: { $0.info?.activity == item.id && $0.action == "retry" }) {
+                            Button("重试") { Task { await queue.perform(job, session: session) } }
+                                .frame(minWidth: 44, minHeight: 44).font(.subheadline)
+                                .disabled(queue.busy.contains(job.id))
+                                .accessibilityLabel("重试下载，" + item.title)
+                        }
                     }
                 }
             }
@@ -606,6 +642,7 @@ struct ActivityInbox: View {
         requestID = id
         let key = query
         var fields = ["tab": key[0], "q": key[1]]
+        if key[2] == "oldest" { fields["oldest"] = "1" }
         if !key[1].isEmpty, section != .recent, downloads, session.can("我的媒体库"), session.can("资源搜索") {
             fields["queue"] = "1"
         }
@@ -624,7 +661,7 @@ struct ActivityInbox: View {
                 updated.insert(item, at: 0)
             }
             items = updated
-            if !next { releases = result.releases ?? [] }
+            if !next { releases = result.releases ?? []; ticketCount = result.ticketCount }
             page = result
             issues = result.issues
             session.observe(result)

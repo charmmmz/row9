@@ -3,6 +3,57 @@ import XCTest
 
 @MainActor
 final class SettingsStoreTests: XCTestCase {
+    func testSharedCredentialsOnlySubmitOneServiceAndDisplayedVersion() throws {
+        let payload = Data("""
+        {"wish":{"configured":true,"enabled":false},
+         "services":{"mdblist":{"configured":true,"version":"one"},
+                     "assrt":{"configured":true,"active":false,"version":"two"}}}
+        """.utf8)
+        let links = try JSONDecoder().decode(AccountLinks.self, from: payload)
+        XCTAssertEqual(links.wish?.value, "已关闭")
+        XCTAssertEqual(links.services?["assrt"]?.active, false)
+        let service = try XCTUnwrap(links.services?["mdblist"])
+        XCTAssertNil(service.replacement(for: .mdblist, value: "  "))
+        XCTAssertNil(service.replacement(for: .mdblist, value: "two keys"))
+        let body = try XCTUnwrap(service.replacement(for: .mdblist, value: " demo "))
+        XCTAssertEqual(Set(body.keys), ["action", "service", "confirm", "version", "value"])
+        XCTAssertEqual(body["service"] as? String, "mdblist")
+        XCTAssertEqual(body["version"] as? String, "one")
+        XCTAssertEqual(body["value"] as? String, "demo")
+        XCTAssertEqual(body["confirm"] as? Bool, true)
+    }
+
+    func testAccountLinksRestrictAssignmentsToAvailableAccounts() throws {
+        let payload = Data("""
+        {"media":{"server":"emby","bound":true,"enabled":true,"name":"客厅","current":"one","revision":"v2",
+                  "choices":[{"id":"one","name":"客厅"},{"id":"two","name":"卧室"}]},
+         "trakt":{"configured":true,"connected":false,"partial":true}}
+        """.utf8)
+        let links = try JSONDecoder().decode(AccountLinks.self, from: payload)
+        let media = try XCTUnwrap(links.media)
+        XCTAssertEqual(media.title, "Emby")
+        XCTAssertNil(media.assignment("one"))
+        XCTAssertNil(media.assignment("occupied"))
+        let replacement = try XCTUnwrap(media.assignment("two"))
+        XCTAssertEqual(replacement["mediaUser"] as? String, "two")
+        XCTAssertEqual(replacement["confirm"] as? Bool, true)
+        XCTAssertEqual(replacement["revision"] as? String, "v2")
+        XCTAssertEqual(media.assignment("")?["mediaUser"] as? String, "")
+        XCTAssertEqual(links.trakt?.value, "需重新授权")
+    }
+
+    func testPersonalAccountLinksDoNotRequireAdminFields() throws {
+        let data = Data("""
+        {"media":{"server":"jellyfin","bound":false,"enabled":false,"name":"","revision":"v1"},"trakt":null}
+        """.utf8)
+        let links = try JSONDecoder().decode(AccountLinks.self, from: data)
+        let media = try XCTUnwrap(links.media)
+        XCTAssertEqual(media.value, "未绑定")
+        XCTAssertNil(media.assignment(""))
+        XCTAssertNil(media.assignment("two"))
+        XCTAssertNil(links.trakt)
+    }
+
     func testSubtitleTimingRequiresCapabilityAndCountsTerminalResults() throws {
         let decoder = JSONDecoder()
         XCTAssertFalse(try decoder.decode(MobileSettings.self, from: Data("{}".utf8)).canManageSubtitleTiming)
@@ -56,7 +107,7 @@ final class SettingsStoreTests: XCTestCase {
 
     func testSettingsNavigationKeepsLocalChoicesAvailableOffline() {
         XCTAssertEqual(SettingsPage.allCases.filter { !$0.needsServer }, [.appearance, .account])
-        XCTAssertEqual(SettingsPage.allCases.filter(\.needsServer), [.tmdb, .notifications, .downloads, .status])
+        XCTAssertEqual(SettingsPage.allCases.filter(\.needsServer), [.tmdb, .connections, .notifications, .downloads, .status])
     }
 
     func testNarrowWindowsAndAccessibilitySizesUseDrillDown() {

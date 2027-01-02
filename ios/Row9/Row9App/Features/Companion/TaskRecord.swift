@@ -22,17 +22,49 @@ struct TaskRecord: View {
     @Environment(\.scenePhase) private var phase
 
     private var item: InboxItem {
-        if let update, update.revision >= initial.revision { return update }
+        if let update, update.id == initial.id, update.revision >= initial.revision,
+           (update.ticket?.version ?? 0) >= (initial.ticket?.version ?? 0) { return update }
         return initial
     }
 
     var body: some View {
         ScrollView {
-            DetailCard(
-                cover: cover.contextMenu { coverActions }.accessibilityActions { coverActions },
-                backTitle: backTitle, close: backTitle == nil ? nil : close
-            ) {
-                details.padding(.bottom, 20)
+            if item.state == "watched", let ticket = item.ticket {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        if let backTitle {
+                            Button(backTitle, systemImage: "chevron.left", action: close)
+                        } else {
+                            Text("观影票根").font(Cinema.heading(22))
+                        }
+                        Spacer()
+                        Text(item.summary).font(.caption).foregroundStyle(Cinema.quiet)
+                        Button(item.unread ? "标为已读" : "标为未读", systemImage: item.unread ? "envelope.open" : "envelope") {
+                            Task { await mark(!item.unread) }
+                        }
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44).disabled(busy)
+                    }
+                    Button {
+                        onOpenFilm?()
+                        presentedFilm = CompanionFilm(task: item)
+                    } label: {
+                        MovieTicketFace(session: session, item: item, expanded: true).id(item.id)
+                    }
+                    .buttonStyle(.plain).accessibilityHint("查看影片详情")
+                    .accessibilityIdentifier("activity.film.\(item.id)")
+                    .contextMenu { coverActions }
+                    if let message { Text(message).font(.footnote).foregroundStyle(Cinema.accent) }
+                    MovieTicketEditor(session: session, item: item, ticket: ticket, opened: opened) { await refresh() }
+                        .id(item.id)
+                }
+                .padding(20).foregroundStyle(Cinema.ink)
+            } else {
+                DetailCard(
+                    cover: cover.contextMenu { coverActions }.accessibilityActions { coverActions },
+                    backTitle: backTitle, close: backTitle == nil ? nil : close
+                ) {
+                    details.padding(.bottom, 20)
+                }
             }
         }
         .sheet(item: $presentedFilm) { film in
@@ -239,7 +271,7 @@ struct TaskRecord: View {
         do {
             let page: InboxPage = try await session.api.companion("activity", query: session.activityQuery(["item": String(item.id)]))
             guard !Task.isCancelled, let latest = page.items.first, latest.id == item.id,
-                latest.revision >= item.revision
+                latest.revision >= item.revision, (latest.ticket?.version ?? 0) >= (item.ticket?.version ?? 0)
             else { return }
             let changed = item.revision != latest.revision
             update = latest
@@ -288,9 +320,10 @@ struct TaskRecord: View {
     }
 }
 
-private struct WatchedRatings: View {
+struct WatchedRatings: View {
     let session: CompanionSession
     let id: Int
+    var heading = true
     private struct Response: Decodable { let ratings: [HomeMediaRating] }
     @State private var badges: [HomeDetailRatingBadge]?
     @State private var width: CGFloat = 0
@@ -298,7 +331,7 @@ private struct WatchedRatings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("去评分").font(.headline).accessibilityAddTraits(.isHeader)
+            if heading { Text("去评分").font(.headline).accessibilityAddTraits(.isHeader) }
             if let failure {
                 ServerNotice(message: failure) { await load() }
             } else if let badges {

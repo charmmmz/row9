@@ -891,6 +891,9 @@ final class CompanionSession {
     private(set) var sharedDownloads = false
     private(set) var watchableActivity = false
     private(set) var watchedActivity = false
+    private(set) var movieTickets = false
+    private(set) var personalDouban = false
+    private(set) var accountLinks = false
     private(set) var libraryMetadata = false
     private(set) var logoPreload = false
     private(set) var charts: [DiscoveryChart] = []
@@ -940,6 +943,9 @@ final class CompanionSession {
             let sharedDownloads: Bool?
             let watchableActivity: Bool?
             let watchedActivity: Bool?
+            let movieTickets: Bool?
+            let personalDouban: Bool?
+            let accountLinks: Bool?
             let libraryMetadata: Bool?
             let logoPreload: Bool?
             let charts: [DiscoveryChart]?
@@ -956,6 +962,9 @@ final class CompanionSession {
             watchableActivity = access.watchableActivity == true
             #if os(iOS)
             watchedActivity = access.watchedActivity == true && can("我的媒体库") && hasInbox
+            movieTickets = watchedActivity && access.movieTickets == true
+            personalDouban = movieTickets && access.personalDouban == true
+            accountLinks = access.accountLinks == true
             #endif
             libraryMetadata = access.libraryMetadata == true && can("我的媒体库")
             logoPreload = access.logoPreload == true && can("探索")
@@ -987,6 +996,9 @@ final class CompanionSession {
             sharedDownloads = false
             watchableActivity = false
             watchedActivity = false
+            movieTickets = false
+            personalDouban = false
+            accountLinks = false
             libraryMetadata = false
             logoPreload = false
             charts = []
@@ -1013,6 +1025,9 @@ final class CompanionSession {
         } catch {
             guard !Task.isCancelled, !error.isRequestCancellation else { return }
             watchedActivity = false
+            movieTickets = false
+            personalDouban = false
+            accountLinks = false
             canWatchLater = false
             subtitleManagement = false
             subtitleCenter = false
