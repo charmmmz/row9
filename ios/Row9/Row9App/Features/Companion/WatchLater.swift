@@ -101,11 +101,17 @@ struct WatchRequest: Identifiable {
 // writes, even if access is later restored. Never replay writes against a new binding.
 @MainActor @Observable
 final class WatchLaterStore {
+    struct FailedPreference {
+        let previous, requested: WatchMode
+        let revision: String
+    }
+
     private let api: NastoolAPIClient
     private var generation = 0
     private var granted = false
     private var writing = false
     private(set) var snapshot: WatchSnapshot?
+    private(set) var failedPreference: FailedPreference?
     private(set) var error: String?
     private(set) var busy = false
 
@@ -118,6 +124,7 @@ final class WatchLaterStore {
             busy = false
             writing = false
             snapshot = nil
+            failedPreference = nil
             error = nil
         }
     }
@@ -126,7 +133,7 @@ final class WatchLaterStore {
         _ = await load()
     }
 
-    private func load(_ body: [String: String]? = nil) async -> WatchSnapshot? {
+    private func load(_ body: [String: String]? = nil, preference: WatchMode? = nil) async -> WatchSnapshot? {
         guard granted, !writing, body == nil || !busy else { return nil }
         // A newly presented sheet can replace a cancelled read. Never interrupt a write.
         generation += 1
@@ -142,12 +149,17 @@ final class WatchLaterStore {
         do {
             let response: WatchSnapshot = try await api.companion("watch-later", body: body)
             guard ticket == generation else { return nil }
+            failedPreference = nil
             snapshot = response
             error = nil
             return response
         } catch {
             guard ticket == generation else { return nil }
             if Task.isCancelled && body == nil { return nil }
+            if let preference, let snapshot {
+                // Keep just the last confirmed setting. Stale entries must not remain usable.
+                failedPreference = FailedPreference(previous: snapshot.mode, requested: preference, revision: snapshot.revision)
+            }
             snapshot = nil
             if case NastoolAPIError.serverMessage(let message) = error {
                 self.error = message
@@ -160,7 +172,14 @@ final class WatchLaterStore {
 
     func save(_ mode: WatchMode, revision: String) async {
         guard let snapshot, snapshot.revision == revision, snapshot.mode != mode, snapshot.allows(mode) else { return }
-        _ = await load(["action": "preference", "revision": revision, "mode": mode.rawValue])
+        _ = await load(["action": "preference", "revision": revision, "mode": mode.rawValue], preference: mode)
+    }
+
+    func retryPreference() async {
+        // A lost reply may follow a successful save or an account change.
+        guard !busy, let change = failedPreference, let fresh = await load(),
+              fresh.revision == change.revision, fresh.mode == change.previous else { return }
+        await save(change.requested, revision: fresh.revision)
     }
 
     func valid(_ request: WatchRequest) -> Bool {

@@ -64,9 +64,6 @@ struct CinemaMotion {
     var press: Animation? { reduced ? nil : .easeOut(duration: 0.1) }
     var change: Animation? { reduced ? nil : .easeInOut(duration: 0.18) }
     var progress: Animation? { reduced ? nil : .easeInOut(duration: 0.22) }
-    var panel: AnyTransition {
-        reduced ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)
-    }
     var text: ContentTransition { reduced ? .identity : .opacity }
     func digits(_ value: Double) -> ContentTransition { reduced ? .identity : .numericText(value: value) }
 }
@@ -81,8 +78,7 @@ struct CinemaControlPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.7 : 1)
-            .scaleEffect(configuration.isPressed && !motion.reduced ? 0.97 : 1)
-            .animation(motion.press, value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : motion.press, value: configuration.isPressed)
     }
 }
 
@@ -147,17 +143,35 @@ struct CompanionField: View {
     }
 }
 
+struct MediaRowSelection: View {
+    @Environment(\.cinemaMotion) private var motion
+    let selected: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12).fill(Cinema.wash)
+            .overlay(alignment: .trailing) {
+                Capsule().fill(Cinema.accent).frame(width: 3).padding(.vertical, 12)
+            }
+            .opacity(selected ? 1 : 0)
+            .animation(motion.change, value: selected)
+            .accessibilityHidden(true)
+    }
+}
+
 struct StageMark: View {
     @Environment(\.cinemaMotion) private var motion
     let state: String
     var progress: Double?
+    static func isFailure(_ state: String) -> Bool {
+        ["conflict", "transfer_error", "download_error", "missing", "unlinked"].contains(state)
+    }
+
     var color: Color {
+        if Self.isFailure(state) { return Cinema.failure }
         switch state {
-        case "ready", "watched": .green
-        case "running", "complete", "submitted": .blue
-        case "conflict", "transfer_error", "download_error", "missing": .red
-        case "match", "awaiting": Cinema.accent
-        default: Cinema.quiet
+        case "ready", "watched", "running": return Cinema.mark
+        case "identify": return Cinema.accent
+        default: return Cinema.quiet
         }
     }
     private var symbol: String {
@@ -785,6 +799,18 @@ private struct TaskBannerTitle: View {
 }
 
 
+struct MediaRowTitle: View {
+    let title: String
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        Text(title).font(.headline).lineSpacing(2)
+            .lineLimit(size.isAccessibilitySize ? nil : 2)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct FilmListRow: View {
     let film: CompanionFilm
     let api: NastoolAPIClient
@@ -794,27 +820,29 @@ struct FilmListRow: View {
     var shelfFilters: ShelfFilters?
     @State private var verifiedSeason = ""
     @State private var verifiedFormats: FilmFormats?
-    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         let formats = verifiedFormats ?? film.listFormats
         HStack(spacing: 13) {
             poster.frame(width: library ? 50 : 40, height: library ? 75 : 60)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 5) {
-                Text(film.title).font(.body.weight(.semibold)).lineLimit(
-                    size.isAccessibilitySize ? nil : 2)
+            VStack(alignment: .leading, spacing: 6) {
+                MediaRowTitle(title: film.title)
                 HStack(spacing: 6) {
                     Image(systemName: film.isTV ? "tv" : "movieclapper").accessibilityLabel(film.kind)
                     let episode = film.isTV ? film.spec_episode.map { String(format: "E%02d", $0) } : nil
                     let subtitle = filmLine(film.released, seasonLabel, episode ?? formats?.episode)
                     if !subtitle.isEmpty { Text(subtitle).monospacedDigit() }
+                    if !library, film.isDouban, let score = film.rating?.displayText.filmText {
+                        Image(systemName: "star.fill").font(.caption2).accessibilityHidden(true)
+                        Text(score).monospacedDigit().accessibilityLabel("豆瓣评分 \(score)")
+                    }
                     if !library, film.subscriptions?.isEmpty == false {
                         Image(systemName: "bookmark.fill").foregroundStyle(Cinema.accent)
                             .accessibilityLabel("已订阅")
                     }
                     if !library, film.local == true { StageMark(state: "ready") }
-                }.font(.caption).foregroundStyle(Cinema.quiet)
+                }.font(.footnote).foregroundStyle(Cinema.quiet)
                 if let formats { FilmListFormats(formats: formats) }
                 if !library, let task = film.task {
                     HStack(spacing: 5) {
@@ -822,19 +850,18 @@ struct FilmListRow: View {
                                   progress: task.progress)
                             .accessibilityHidden(true)
                         Text(task.summary)
-                    }.font(.caption).foregroundStyle(Cinema.quiet)
+                    }.font(.footnote).foregroundStyle(Cinema.quiet)
                         .accessibilityValue(task.progress.map { "\(Int($0))%" } ?? "")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        }.padding(.vertical, library ? 13 : 9).padding(.horizontal, 10)
-            .background(
-                selected ? Cinema.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 12)
-            )
+        }.padding(10)
+            .background { MediaRowSelection(selected: selected) }
             .overlay(alignment: .bottom) {
                 if library && !selected { Divider().padding(.leading, 73).padding(.trailing, 10) }
             }
             .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .task(id: reload) { await verify() }
     }
 

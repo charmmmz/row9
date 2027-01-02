@@ -1,5 +1,22 @@
 import SwiftUI
 
+private extension WatchMode {
+    func destination(series: Bool = false) -> String {
+        let name = self == .plugin ? "Jellyfin「继续观看」" : label
+        return series ? filmLine(name, self == .plugin ? "单集" : "整剧") : name
+    }
+}
+
+extension WatchSnapshot {
+    func oneTimeModes(for target: WatchTarget) -> [WatchMode] {
+        let added = entries(for: target)
+        return WatchMode.allCases.filter { mode in
+            guard let choice = request(target, once: mode) else { return false }
+            return choice.needsEpisode || !added.contains { $0.mode == mode }
+        }
+    }
+}
+
 struct FilmControlLabel: View {
     let title: String
     let symbol: String
@@ -45,8 +62,9 @@ struct WatchLaterButton: View {
         let state = store.snapshot
         let entries = state?.entries(for: target) ?? []
         let selected = !entries.isEmpty
+        let retry = store.error != nil
         Button {
-            if store.error != nil {
+            if retry {
                 Task { await store.reload() }
             } else if !selected, let request = state?.request(target) {
                 choose(request)
@@ -57,11 +75,13 @@ struct WatchLaterButton: View {
             if placement != .detail {
                 let compact = placement == .festival
                 let label = compact ? (selected ? "已待播" : "待播") : (selected ? "已加入待播" : "加入待播")
-                Label(label, systemImage: selected ? "checkmark" : "plus")
+                Label(retry ? "刷新待播" : label, systemImage: retry ? "arrow.clockwise" : selected ? "checkmark" : "plus")
                     .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     .padding(.horizontal, compact ? 14 : 18).frame(minHeight: 44)
                     .foregroundStyle(Cinema.paper)
                     .background(selected && !compact ? Cinema.accent : Cinema.ink, in: Capsule())
+            } else if retry {
+                FilmControlLabel(title: "刷新待播", symbol: "arrow.clockwise")
             } else {
                 FilmControlLabel(title: selected ? "已加入" : inProgress ? "续播中" : "待播",
                                  symbol: selected ? "checkmark.circle.fill" : inProgress ? "play.circle" : "text.badge.plus",
@@ -69,20 +89,23 @@ struct WatchLaterButton: View {
             }
         }
         .accessibilityIdentifier(placement.rawValue + ".watchLater")
-        .accessibilityLabel(store.error != nil ? "重新读取待播" : selected ? "已加入待播" : inProgress ? "续播中" : "待播")
+        .accessibilityLabel(retry ? "重新读取待播" : selected ? "已加入待播" : inProgress ? "续播中" : "待播")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityHint(store.error != nil ? "重试" : selected ? "管理待播记录" : "轻点按默认方式加入，长按更换本次待播方式")
         .disabled(store.busy || (state == nil && store.error == nil))
         .contextMenu {
             if let state {
-                ForEach(WatchMode.allCases, id: \.self) { mode in
-                    if let request = state.request(target, once: mode),
-                       request.needsEpisode || !entries.contains(where: { $0.mode == mode }) {
-                        Button("本次 · \(mode.label)", systemImage: mode.symbol) { choose(request) }
+                ForEach(state.oneTimeModes(for: target), id: \.self) { mode in
+                    Button("本次 · \(mode.destination(series: target.type == "TV"))", systemImage: mode.symbol) {
+                        if let request = state.request(target, once: mode) { choose(request) }
                     }
                 }
             }
-            Button(selected ? "管理待播" : "本次待播方式", systemImage: "list.bullet") { showing = true }
+            if selected {
+                Button("管理待播", systemImage: "list.bullet") { showing = true }
+            } else if state?.allows(.local) != true {
+                Button("刷新待播", systemImage: "arrow.clockwise") { Task { await store.reload() } }
+            }
         }
         .sheet(isPresented: $showing, onDismiss: { pick = nil }) {
             NavigationStack {
@@ -140,11 +163,17 @@ struct WatchLaterError: View {
 private struct WatchRetry: View {
     let store: WatchLaterStore
     let message: String
+    var retryPreference = false
     var body: some View {
         HStack {
             Text(message).foregroundStyle(Cinema.quiet)
             Spacer()
-            Button("刷新") { Task { await store.reload() } }
+            Button(retryPreference ? "重试" : "刷新") {
+                Task {
+                    if retryPreference { await store.retryPreference() }
+                    else { await store.reload() }
+                }
+            }
                 .frame(minWidth: 44, minHeight: 44).disabled(store.busy)
         }.font(.footnote)
     }
@@ -189,16 +218,15 @@ private struct WatchActions: View {
                                 Button {
                                     if let request { choose(request) }
                                 } label: {
-                                    WatchModeLabel(mode: mode, selected: false,
-                                                   hint: request?.needsEpisode == true ? "选择要加入的单集。" : mode.hint)
+                                    WatchModeLabel(mode: mode, selected: false, series: target.type == "TV")
                                 }
                                 .disabled(request == nil)
                             }
                         }
                     } header: {
-                        Text("默认方式 · \(state.mode.label)")
+                        Text("默认 · \(state.mode.destination())")
                     } footer: {
-                        Text("Jellyfin · \(state.name)　不会修改偏好或播放进度。")
+                        Text("Jellyfin · \(state.name)")
                     }
                 }
             } else if let error = store.error {
@@ -229,6 +257,10 @@ private struct WatchEpisodePicker: View {
     @State private var problem: String?
     @State private var attempt = 0
 
+    private func seasonTitle(_ number: Int) -> String {
+        number == 0 ? "特别篇" : "第 \(number) 季"
+    }
+
     var body: some View {
         if !store.valid(request) {
             ContentUnavailableView("待播方式或账号已变更", systemImage: "arrow.clockwise", description: Text("请返回详情重新选择。"))
@@ -236,8 +268,12 @@ private struct WatchEpisodePicker: View {
             let seasons = Set(items.map(\.season)).sorted()
             let current = selected ?? (seasons.contains(season) ? season : seasons.first ?? season)
             List {
-                Picker("季度", selection: Binding(get: { current }, set: { selected = $0 })) {
-                    ForEach(seasons, id: \.self) { number in Text("第 \(number) 季").tag(number) }
+                if seasons.count > 1 {
+                    Picker("季度", selection: Binding(get: { current }, set: { selected = $0 })) {
+                        ForEach(seasons, id: \.self) { number in Text(seasonTitle(number)).tag(number) }
+                    }
+                } else {
+                    Text(seasonTitle(current)).font(.headline).accessibilityAddTraits(.isHeader)
                 }
                 ForEach(items.filter { $0.season == current }) { row in
                     let queued = store.snapshot?.items.contains { $0.mode == .plugin && $0.item_id == row.item_id } == true
@@ -281,15 +317,12 @@ private struct WatchEpisodePicker: View {
 private struct WatchModeLabel: View {
     let mode: WatchMode
     let selected: Bool
-    var hint: String? = nil
+    var series = false
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: mode.symbol).frame(width: 26).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(mode.label).font(.body.weight(.medium))
-                if let hint { Text(hint).font(.footnote).foregroundStyle(Cinema.quiet) }
-            }.multilineTextAlignment(.leading)
+            Text(mode.destination(series: series)).font(.body.weight(.medium)).multilineTextAlignment(.leading)
             Spacer()
             if selected {
                 Image(systemName: "checkmark").foregroundStyle(Cinema.accent).accessibilityHidden(true)
@@ -298,6 +331,7 @@ private struct WatchModeLabel: View {
         .foregroundStyle(Cinema.ink)
         .contentShape(Rectangle())
         .padding(.vertical, 9)
+        .accessibilityHint(mode.hint)
     }
 }
 
@@ -306,10 +340,10 @@ struct WatchPreferences: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
-    @State private var choice: WatchMode?
 
     private var currentValue: String {
-        if let state = store.snapshot { return state.enabled ? state.mode.label : "不可用" }
+        if let state = store.snapshot { return state.enabled ? state.mode.destination() : "不可用" }
+        if store.failedPreference != nil { return "保存待确认" }
         return store.error == nil || store.busy ? "" : "读取失败"
     }
 
@@ -321,10 +355,11 @@ struct WatchPreferences: View {
                 }
             } label: {
                 HStack(spacing: 10) {
-                    Label("待播方式", systemImage: "text.badge.plus")
+                    Label("默认待播方式", systemImage: "text.badge.plus")
                     Spacer(minLength: 0)
                     if store.busy { CinemaLoading("正在更新待播设置", iconOnly: true) }
                     Text(currentValue).font(.subheadline).foregroundStyle(Cinema.quiet)
+                        .opacity(expanded ? 0 : 1).animation(nil, value: expanded)
                     Image(systemName: "chevron.down").font(.caption).foregroundStyle(Cinema.quiet)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
@@ -334,19 +369,23 @@ struct WatchPreferences: View {
             }
             .buttonStyle(CinemaDisclosure.PressStyle(color: Cinema.ink))
             .accessibilityIdentifier("settings.watchLater")
-            .accessibilityLabel("待播方式")
+            .accessibilityLabel("默认待播方式")
             .accessibilityValue([currentValue, expanded ? "已展开" : "已收起"].filter { !$0.isEmpty }.joined(separator: "，"))
 
             VStack(alignment: .leading, spacing: 0) {
-                if let state = store.snapshot, state.enabled {
+                if let current = store.snapshot?.enabled == true ? store.snapshot?.mode : store.failedPreference?.previous {
                     ForEach(WatchMode.allCases, id: \.self) { mode in
-                        let selected = state.mode == mode
-                        Button { if !selected { choice = mode } } label: {
+                        let selected = current == mode
+                        let state = store.snapshot
+                        Button {
+                            guard !selected, let state else { return }
+                            Task { await store.save(mode, revision: state.revision) }
+                        } label: {
                             WatchModeLabel(mode: mode, selected: selected)
                                 .frame(minHeight: 44).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(store.busy || !state.allows(mode))
+                        .disabled(store.busy || state?.allows(mode) != true)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityIdentifier("settings.watchLater." + mode.rawValue)
                     }
@@ -355,26 +394,13 @@ struct WatchPreferences: View {
                     if let state = store.snapshot, !state.enabled || !state.available {
                         WatchRetry(store: store, message: state.reason.filmText ?? "暂时无法连接跨端待播插件。")
                     } else if let error = store.error {
-                        WatchRetry(store: store, message: error)
+                        WatchRetry(store: store, message: error, retryPreference: store.failedPreference != nil)
                     }
                 }
             }
             .cinemaReveal(expanded)
         }
         .task(id: phase) { if phase == .active { await store.reload() } }
-        .onChange(of: store.snapshot?.revision) { choice = nil }
-        .confirmationDialog("更改默认待播方式？", isPresented: Binding(
-            get: { choice != nil }, set: { if !$0 { choice = nil } }
-        ), titleVisibility: .visible, presenting: choice) { mode in
-            Button("保存偏好") {
-                if let revision = store.snapshot?.revision {
-                    Task { await store.save(mode, revision: revision) }
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { mode in
-            Text("Jellyfin · \(store.snapshot?.name ?? "")\n下次轻点「待播」将使用「\(mode.label)」，原有条目保持不变。")
-        }
     }
 }
 
@@ -393,8 +419,7 @@ struct WatchLaterPage: View {
                     }
                     if state.enabled {
                         if state.items.isEmpty {
-                            ContentUnavailableView("暂无待播", systemImage: "text.badge.plus",
-                                                   description: Text("在已入库的影片详情中轻点「待播」。"))
+                            ContentUnavailableView("暂无待播", systemImage: "text.badge.plus")
                         }
                         ForEach(state.items) { item in
                             HStack {
@@ -412,15 +437,15 @@ struct WatchLaterPage: View {
                                     .multilineTextAlignment(.leading).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 // A stale local entry may no longer have a playable detail page.
-                                Menu {
-                                    Button("移出待播", systemImage: "minus.circle", role: .destructive) {
-                                        Task { _ = await store.remove(item, revision: state.revision) }
-                                    }
+                                Button(role: .destructive) {
+                                    Task { _ = await store.remove(item, revision: state.revision) }
                                 } label: {
-                                    Image(systemName: "ellipsis").foregroundStyle(Cinema.quiet)
+                                    Image(systemName: "minus.circle").foregroundStyle(Cinema.quiet)
                                         .frame(width: 44, height: 44).contentShape(Rectangle())
                                 }
-                                .accessibilityLabel("管理《\(item.title)》的待播记录")
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("移出待播《\(item.title)》")
+                                .accessibilityValue(filmLine(item.label, item.mode.label))
                                 .disabled(store.busy || !state.allows(item.mode))
                             }.padding(.vertical, 10)
                             Divider()

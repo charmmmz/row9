@@ -39,9 +39,9 @@ struct TransferToggle: View {
                             .contentTransition(motion.text)
                     }
                 }
-                .foregroundStyle(job.paused || job.failed ? Cinema.accent : Cinema.ink)
+                .foregroundStyle(job.failed ? Cinema.failure : Cinema.ink)
                 .frame(width: 33, height: 33)
-                .background(job.paused || job.failed ? Cinema.accent.opacity(0.12) : Cinema.wash, in: Circle())
+                .background(job.failed ? Cinema.failure.opacity(0.09) : Cinema.wash, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Circle())
                 .animation(motion.change, value: job.action)
             }
@@ -61,7 +61,7 @@ private struct TransferBar: View {
     var body: some View {
         GeometryReader { proxy in
             Capsule().fill(Cinema.line).overlay(alignment: .leading) {
-                Capsule().fill(muted ? Cinema.quiet : Cinema.vermilion)
+                Capsule().fill(muted ? Cinema.quiet : Cinema.mark)
                     .frame(width: proxy.size.width * min(1, max(0, progress / 100)))
                     .animation(motion.progress, value: progress)
                     .animation(motion.change, value: muted)
@@ -103,7 +103,7 @@ struct TransferRow: View {
                                 TransferBar(progress: progress, muted: job.paused)
                             }
                             Text(filmLine(job.queueStatus, job.summary)).font(.caption.monospacedDigit())
-                                .foregroundStyle(job.failed ? Cinema.accent : Cinema.quiet)
+                                .foregroundStyle(job.failed ? Cinema.failure : Cinema.quiet)
                                 .lineLimit(2)
                                 .contentTransition(motion.text)
                                 .animation(motion.change, value: job.detailStatus)
@@ -112,6 +112,7 @@ struct TransferRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }.accessibilityIdentifier("transfer.\(job.id)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .contextMenu {
                     if job.action != nil {
                         Button {
@@ -129,14 +130,11 @@ struct TransferRow: View {
                 TransferToggle(job: job, session: session, queue: queue, showBusy: !selected)
             }.buttonStyle(.plain)
             if !selected, let error = queue.operationErrors[job.id] {
-                Text(error).font(.footnote).foregroundStyle(Cinema.accent)
+                Text(error).font(.footnote).foregroundStyle(Cinema.failure)
             }
         }
         .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 10)
-        .background {
-            RoundedRectangle(cornerRadius: 13).fill(Cinema.wash.opacity(selected ? 1 : 0))
-                .animation(motion.change, value: selected)
-        }
+        .background { MediaRowSelection(selected: selected) }
     }
 }
 
@@ -168,7 +166,7 @@ struct TransferDetail: View {
                         TransferProgress(job: job).padding(.vertical, 22)
                         actions(job)
                         if let error = queue.operationErrors[id] {
-                            Text(error).font(.footnote).foregroundStyle(Cinema.accent).padding(.bottom, 14)
+                            Text(error).font(.footnote).foregroundStyle(Cinema.failure).padding(.bottom, 14)
                         }
                         if let notice { Text(notice).font(.footnote).foregroundStyle(Cinema.quiet).padding(.bottom, 14) }
                         facts(job)
@@ -361,7 +359,7 @@ struct TransferDetail: View {
                 }
                 if added > 0 {
                     let date = Date(timeIntervalSince1970: Double(added))
-                    let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                    let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
                     let day = Calendar.current.isDateInToday(date)
                         ? "今天" : date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
                     fact("添加时间", day + " " + time)
@@ -472,7 +470,7 @@ private struct TransferProgress: View {
     private var status: some View {
         Text(job.detailStatus)
             .font(job.progress == nil ? .headline : .subheadline.weight(.semibold))
-            .foregroundStyle(job.paused ? Cinema.quiet : Cinema.accent)
+            .foregroundStyle(job.failed ? Cinema.failure : job.paused ? Cinema.quiet : Cinema.mark)
             .contentTransition(motion.text)
             .animation(motion.change, value: job.detailStatus)
     }
@@ -492,7 +490,7 @@ private struct TransferProgress: View {
             HStack(spacing: 4) {
                 if job.info != nil {
                     Image(systemName: "arrow.down").font(.caption.weight(.bold))
-                        .foregroundStyle(Cinema.accent).accessibilityHidden(true)
+                        .foregroundStyle(Cinema.mark).accessibilityHidden(true)
                 }
                 Text(speed).fontWeight(.medium)
             }.accessibilityLabel("下载速度 " + speed)

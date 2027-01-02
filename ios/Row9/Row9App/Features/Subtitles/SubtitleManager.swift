@@ -403,19 +403,19 @@ private struct SubtitleReview: View {
                     Text("已有同名外挂字幕")
                 }.listRowBackground(Cinema.surface).disabled(store.busy != nil)
             }
-            Section {
-                switch store.choice {
-                case .ask: Text("请选择同名文件的处理方式").foregroundStyle(Cinema.quiet)
-                case .skip: Button("跳过，返回搜索结果") { store.back() }
-                case .copy, .replace:
+            if store.choice == .skip {
+                Button("跳过，返回搜索结果") { store.back() }
+                    .listRowBackground(Cinema.surface)
+            } else if store.choice == .copy || store.choice == .replace {
+                Section("保存到视频所在目录") {
                     let replacing = store.choice == .replace
                     Text(replacing ? (plan.replace ?? "") : plan.copy).font(.subheadline).textSelection(.enabled)
                     if plan.can_sync == true {
-                        Toggle("下载后自动校准", isOn: $store.autoSync)
+                        Toggle("自动校准", isOn: $store.autoSync)
                             .disabled(store.busy != nil)
                             .accessibilityIdentifier("subtitles.autoSync")
                         if store.autoSync {
-                            Text("服务器在后台核对时间轴。需要调整且匹配可靠时另存校时版，保留下载的字幕。")
+                            Text("需要时另存，保留原字幕。")
                                 .font(.footnote).foregroundStyle(Cinema.quiet)
                         }
                     }
@@ -429,17 +429,15 @@ private struct SubtitleReview: View {
                     .accessibilityIdentifier("subtitles.save")
                     .disabled(!store.canSearch || store.busy != nil || (replacing && !store.canReplace))
                 }
-            } header: {
-                Text("保存到视频所在目录")
-            }
-            .listRowBackground(Cinema.surface)
-            .alert("替换已有外挂字幕？", isPresented: Binding(
-                get: { replacement != nil }, set: { if !$0 { replacement = nil } }
-            ), presenting: replacement) { option in
-                Button("替换", role: .destructive) { Task { await store.save(replacing: option.ticket) } }
-                Button("取消", role: .cancel) {}
-            } message: { option in
-                Text("将覆盖 \(option.replace ?? "")。此操作无法撤销。")
+                .listRowBackground(Cinema.surface)
+                .alert("替换已有外挂字幕？", isPresented: Binding(
+                    get: { replacement != nil }, set: { if !$0 { replacement = nil } }
+                ), presenting: replacement) { option in
+                    Button("替换", role: .destructive) { Task { await store.save(replacing: option.ticket) } }
+                    Button("取消", role: .cancel) {}
+                } message: { option in
+                    Text("将覆盖 \(option.replace ?? "")。此操作无法撤销。")
+                }
             }
         }
     }

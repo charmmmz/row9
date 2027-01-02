@@ -6,16 +6,25 @@ enum Cinema {
     static let wash = color(0xebeae3, 0x292a28)
     static let mark = color(0x373730, 0xdfded5)
     static let ink = color(0x22221f, 0xf3f1e9)
-    static let quiet = color(0x65645d, 0xb3b2aa)
+    static let quiet = color(0x65645d, 0xb3b2aa, increased: (0x44433d, 0xdad9d1))
     static let line = color(0xdeddd4, 0x3c3c37)
-    static let accent = color(0xb83b19, 0xff906a)
+    static let accent = color(0xb83b19, 0xff906a, increased: (0x8b2b11, 0xffb79e))
     static let favorite = color(0x955f51, 0xd09b88)
     static let vermilion = color(0xe84b20, 0xff764b)
+    #if os(iOS)
+    static let failure = color(0xa3232c, 0xff99a4, increased: (0x821421, 0xffc4c9))
+    #endif
 
-    private static func color(_ light: Int, _ dark: Int) -> Color {
+    private static func color(_ light: Int, _ dark: Int, increased: (light: Int, dark: Int)? = nil) -> Color {
         Color(
             uiColor: UIColor { traits in
-                let hex = traits.userInterfaceStyle == .dark ? dark : light
+                let isDark = traits.userInterfaceStyle == .dark
+                var hex = isDark ? dark : light
+                #if os(iOS)
+                if traits.accessibilityContrast == .high, let increased {
+                    hex = isDark ? increased.dark : increased.light
+                }
+                #endif
                 return UIColor(
                     red: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
                     blue: CGFloat(hex & 255) / 255, alpha: 1)
@@ -220,6 +229,32 @@ struct CinemaDisclosureButton: View {
         .buttonStyle(CinemaDisclosure.PressStyle(color: color))
         .accessibilityLabel(title)
         .accessibilityValue(expanded ? "已展开" : "已收起")
+    }
+}
+
+/// For newest-first lists. A single extra row takes the same space as a disclosure.
+struct CinemaHistoryRows<Item, ID: Hashable, Row: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, ID>
+    let preview: Int?
+    @ViewBuilder let row: (Item) -> Row
+    @State private var expanded = false
+
+    var body: some View {
+        let count = preview ?? items.count
+        let more = items.count > count + 1
+        ForEach(items.prefix(more ? count : items.count), id: id, content: row)
+        if more {
+            CinemaDisclosureButton(
+                expanded: $expanded, title: expanded ? "收起" : "更早的 \(items.count - count) 条记录"
+            )
+            .accessibilityIdentifier("history.earlier")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(items.dropFirst(count), id: id, content: row)
+            }
+            .cinemaReveal(expanded)
+            .disabled(!expanded)
+        }
     }
 }
 

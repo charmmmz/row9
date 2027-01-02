@@ -54,6 +54,7 @@ final class GlobalSearchStore {
         let sources: [SearchSource]
         let unified: Bool
         let scope: SearchSource?
+        let provider: FilmSearchProvider
 
         var visible: [SearchSource] {
             if let scope, sources.contains(scope) { return [scope] }
@@ -72,12 +73,25 @@ final class GlobalSearchStore {
         var requestID = UUID()
     }
 
+    var feedback: [SearchFeedback] {
+        guard !pending else { return [] }
+        return SearchFeedback.grouped(request.visible) { source in
+            guard let group = groups[source], group.loading == nil else { return (nil, nil) }
+            return (group.error, group.notice)
+        }
+    }
+
     let session: CompanionSession
     private let defaults: UserDefaults
     private let historyKey: String
     private(set) var recent: [String]
     var text = ""
     var scope: SearchSource?
+    var provider: FilmSearchProvider = .tmdb {
+        didSet {
+            if provider != oldValue { groups.removeValue(forKey: .online) }
+        }
+    }
     var mediaType = ""
     private(set) var groups: [SearchSource: Group] = [:]
     private var loaded: Request?
@@ -112,7 +126,7 @@ final class GlobalSearchStore {
     }
 
     var request: Request {
-        Request(term: term, sources: sources, unified: session.unifiedSearch, scope: scope)
+        Request(term: term, sources: sources, unified: session.unifiedSearch, scope: scope, provider: provider)
     }
 
     func remember() {
@@ -172,28 +186,37 @@ final class GlobalSearchStore {
         await refresh(onlyMissing: true)
     }
 
-    func refresh(onlyMissing: Bool = false) async {
+    func refresh(onlyMissing: Bool = false, pulled: Bool = false, retrying issue: SearchFeedback? = nil) async {
         guard !term.isEmpty, !pending else { return }
-        let needed = request.visible.filter { !onlyMissing || (groups[$0]?.pages ?? 0) == 0 }
-        async let local: Void = loadIfNeeded(.library, in: needed)
-        async let online: Void = loadIfNeeded(.online, in: needed)
-        async let activity: Void = loadIfNeeded(.activity, in: needed)
+        let key = request
+        let needed = key.visible.filter { source in
+            if let issue {
+                return issue.retryable && issue.sources.contains(source) && groups[source]?.error == issue.message
+            }
+            return !onlyMissing || (groups[source]?.pages ?? 0) == 0
+        }
+        async let local: Void = loadIfNeeded(.library, in: needed, for: key, pulled: pulled, retrying: issue != nil)
+        async let online: Void = loadIfNeeded(.online, in: needed, for: key, pulled: pulled, retrying: issue != nil)
+        async let activity: Void = loadIfNeeded(.activity, in: needed, for: key, pulled: pulled, retrying: issue != nil)
         _ = await (local, online, activity)
     }
 
-    private func loadIfNeeded(_ source: SearchSource, in needed: [SearchSource]) async {
-        if needed.contains(source) { await load(source) }
+    private func loadIfNeeded(_ source: SearchSource, in needed: [SearchSource], for key: Request,
+                              pulled: Bool, retrying: Bool) async {
+        guard key == request, needed.contains(source) else { return }
+        await load(source, more: retrying && groups[source]?.failedAppend == true, pulled: pulled, retrying: retrying)
     }
 
-    func load(_ source: SearchSource, more: Bool = false) async {
+    func load(_ source: SearchSource, more: Bool = false, pulled: Bool = false, retrying: Bool = false) async {
         let key = request
         guard !key.term.isEmpty, !pending, key.visible.contains(source), !Task.isCancelled else { return }
         var previous = groups[source] ?? Group()
+        if retrying && previous.loading != nil { return }
         if more && (previous.loading != nil || previous.cursor == nil) { return }
         let id = UUID()
         previous.requestID = id
         previous.error = nil
-        previous.loading = CinemaListLoad(next: more, refreshing: previous.pages > 0)
+        previous.loading = CinemaListLoad(next: more, refreshing: pulled || (!retrying && previous.pages > 0))
         groups[source] = previous
         defer {
             if groups[source]?.requestID == id { groups[source]?.loading = nil }
@@ -214,7 +237,8 @@ final class GlobalSearchStore {
                     updated.cursor = page.more ? page.items.last?.revision : nil
                 case .library, .online:
                     let index = updated.cursor ?? 1
-                    let page = try await session.filmPage(key.term, library: source == .library, page: index)
+                    let page = try await session.filmPage(key.term, library: source == .library, page: index,
+                                                          provider: key.provider)
                     hits = page.items.map(SearchHit.film)
                     updated.notice = page.notice
                     updated.cursor = (page.more ?? (index < (page.pages ?? 1))) ? index + 1 : nil
@@ -225,11 +249,41 @@ final class GlobalSearchStore {
                 if updated.cursor == nil { break }
             }
             updated.loading = nil
+            updated.failedAppend = false
             groups[source] = updated
         } catch {
             guard !Task.isCancelled, key == request, groups[source]?.requestID == id else { return }
-            if !error.isRequestCancellation { groups[source]?.error = error.displayMessage }
+            if !error.isRequestCancellation { groups[source]?.error = error.listMessage }
             groups[source]?.failedAppend = more
         }
+    }
+}
+
+struct SearchFeedback: Identifiable {
+    var sources: [SearchSource]
+    let message: String
+    let retryable: Bool
+    var id: [SearchSource] { sources }
+
+    func label(visibleCount: Int) -> String {
+        if sources.count == visibleCount { return message }
+        return filmLine(sources.map(\.rawValue).joined(separator: "、"), message)
+    }
+
+    static func grouped(
+        _ sources: [SearchSource], status: (SearchSource) -> (error: String?, notice: String?)
+    ) -> [Self] {
+        var result: [Self] = []
+        for source in sources {
+            let state = status(source)
+            guard let message = state.error ?? state.notice else { continue }
+            let retryable = state.error != nil
+            if let match = result.firstIndex(where: { $0.message == message && $0.retryable == retryable }) {
+                result[match].sources.append(source)
+            } else {
+                result.append(Self(sources: [source], message: message, retryable: retryable))
+            }
+        }
+        return result
     }
 }

@@ -109,8 +109,8 @@ private struct CinemaWorkspace: View {
                     previousTab = previous
                     if #unavailable(iOS 26.0) { presentingSearch = true }
                 } else if previous == .search {
+                    searchFocused = false
                     presentingSearch = false
-                    search.reset()
                 }
             }
             .background(Cinema.paper.ignoresSafeArea())
@@ -215,7 +215,10 @@ private struct CinemaWorkspace: View {
                             placement: .navigationBarDrawer(displayMode: .always), prompt: Text(search.prompt))
                 .onSubmit(of: .search) { search.remember() }
                 .onChange(of: presentingSearch) {
-                    if !presentingSearch && selected == .search { selected = previousTab }
+                    if !presentingSearch && selected == .search {
+                        search.reset()
+                        selected = previousTab
+                    }
                 }
         }
     }
@@ -234,7 +237,10 @@ private struct CinemaWorkspace: View {
                 .toolbar {
                     if tab == .search, widthClass == .regular, !companion.legacy {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("取消", role: .cancel) { selected = previousTab }
+                            Button("取消", role: .cancel) {
+                                search.reset()
+                                selected = previousTab
+                            }
                                 .keyboardShortcut(.cancelAction)
                         }
                     }

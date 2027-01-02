@@ -251,7 +251,6 @@ struct ManualDownload: View {
             LabeledContent("添加后", value: preview.paused ? "暂停" : "开始下载")
             LabeledContent("本次", value: preview.size.map(diskSpace) ?? "等待元数据")
             if let disk = store.volume, let free = disk.free {
-                DownloadDiskUsage(disk: disk)
                 LabeledContent("当前可用", value: diskSpace(free))
                 if let size = preview.size, size <= free {
                     LabeledContent("下载后预计可用", value: diskSpace(free - size))

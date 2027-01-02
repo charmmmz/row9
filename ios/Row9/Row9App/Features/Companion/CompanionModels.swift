@@ -60,6 +60,14 @@ struct CompanionFilm: Decodable, Identifiable {
         guard let mid = tmdbid?.value, Int(mid).map({ $0 > 0 }) == true else { return nil }
         return mid
     }
+    var isDouban: Bool { catalogID?.hasPrefix("DB:") == true }
+
+    func detailPosters(library: String?, online: String?) -> (main: String?, fallback: String?) {
+        if isDouban, library == nil, let poster = online?.filmText {
+            return (poster, image?.filmText)
+        }
+        return (library ?? image?.filmText ?? online, online)
+    }
     var seasonNumber: Int {
         let value = season.flatMap { Int($0.value) } ?? subscriptions?.first?.number ?? 1
         return (1...999).contains(value) ? value : 1
@@ -219,7 +227,7 @@ struct CompanionPage: Decodable {
 
     var notice: String? {
         if fallback == true { return "多语言搜索暂不可用，已使用本地搜索" }
-        if partial == true { return "仅显示部分结果，请尝试更完整的片名" }
+        if partial == true { return "搜索结果不完整" }
         return unavailable?.isEmpty == false ? "部分状态暂时不可用" : nil
     }
 }
@@ -240,6 +248,7 @@ struct FilmCatalog: Decodable {
     private(set) var countries: [String]?
     let languages: [String]?
     private(set) var imdb_id: String?
+    let tmdbRating: HomeMediaRating?
     let vote: Double?
     private(set) var runtime_minutes: Int?
     private(set) var directors, cast: [String]?
@@ -261,6 +270,7 @@ struct FilmCatalog: Decodable {
     private enum CodingKeys: String, CodingKey {
         case title, year, image, logo, etag, library_rating
         case lastAired = "last_aired"
+        case tmdbRating = "tmdb_rating"
         case people, related, premiere, original_title, countries, languages
         case imdb_id, vote, runtime_minutes, directors, cast, seasons, backdrop, genres, overview
     }
@@ -280,6 +290,7 @@ struct FilmCatalog: Decodable {
         countries = try fields.decodeIfPresent([String].self, forKey: .countries)
         languages = try fields.decodeIfPresent([String].self, forKey: .languages)
         imdb_id = try fields.decodeIfPresent(String.self, forKey: .imdb_id)
+        tmdbRating = try? fields.decode(HomeMediaRating.self, forKey: .tmdbRating)
         vote = try fields.decodeFlexibleDoubleIfPresent(forKey: .vote)
         runtime_minutes = try fields.decodeFlexibleIntIfPresent(forKey: .runtime_minutes)
         directors = try fields.decodeIfPresent([String].self, forKey: .directors)
@@ -508,7 +519,28 @@ struct FilmHoldings: Decodable {
     }
 }
 
+struct MovieTicket: Decodable, Equatable, Sendable {
+    let stars, version: Int
+    let note: String
+    let sentStars, number, previousStars: Int?
+    let sentAt, previous: TimeInterval?
+    let logo: String?
+    let personalStars: Int?
+    let checkedAt: TimeInterval?
+    let imported, pullEnabled: Bool?
+
+    func needsRatingRead(now: TimeInterval) -> Bool {
+        pullEnabled == true && now - (checkedAt ?? 0) >= 6 * 3600
+    }
+
+    func doubanRating(confirmed: Bool, connection: String?) -> [String: any Sendable]? {
+        guard confirmed, let connection, !connection.isEmpty, (1...5).contains(stars), version > 0 else { return nil }
+        return ["version": version, "stars": stars, "connection": connection]
+    }
+}
+
 struct InboxItem: Decodable, Identifiable {
+    let ticket: MovieTicket?
     struct TorrentChoice: Decodable, Identifiable {
         let tmdbid, type, title, year: String
         var id: String { type + ":" + tmdbid }
@@ -653,6 +685,7 @@ struct ReleaseAlert: Identifiable, Decodable {
 }
 
 struct InboxPage: Decodable {
+    let ticketCount: Int?
     let items: [InboxItem]
     let releases: [ReleaseAlert]?
     let releaseUnread: [String]?
@@ -664,7 +697,7 @@ struct InboxPage: Decodable {
 
     var searchNotice: String? {
         if fallback == true { return "多语言搜索暂不可用，已按本地记录查找" }
-        if partial == true { return "部分别名未能匹配，请尝试更完整的片名" }
+        if partial == true { return "部分别名未能匹配" }
         return nil
     }
 }

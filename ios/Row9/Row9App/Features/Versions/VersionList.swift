@@ -3,7 +3,9 @@ import SwiftUI
 struct VersionList: View {
     @Bindable var store: VersionStore
     @Binding var full: Bool
+    let wide: Bool
     @Environment(\.dynamicTypeSize) private var size
+    @ScaledMetric(relativeTo: .body) private var checkWidth: CGFloat = 20
 
     var body: some View {
         let rows = store.ordered
@@ -36,27 +38,34 @@ struct VersionList: View {
                 .overlay {
                     if rows.isEmpty { ContentUnavailableView("没有匹配的资源", systemImage: "magnifyingglass") }
                 }
-            VersionDock {
-                if store.selected.isEmpty {
-                    Text("可选两个版本对照").font(.footnote).foregroundStyle(Cinema.quiet)
-                } else {
-                    HStack(spacing: 10) {
-                        ForEach(store.selected) { x in
-                            Button {
-                                store.toggle(x)
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Text(x.group).lineLimit(1)
-                                    Image(systemName: "xmark")
-                                }.font(.footnote.weight(.medium)).frame(minHeight: 44)
-                            }.accessibilityLabel("移除 \(x.group)")
-                        }
-                    }
-                }
-            } action: {
-                VersionAction(title: "比较版本", symbol: "arrow.right") { store.compare() }
-                    .disabled(!store.canCompare).accessibilityIdentifier("versions.compare")
+            if store.canCompare { selectionBar }
+        }
+    }
+
+    private var selectionBar: some View {
+        VersionDock {
+            if !wide {
+                HStack(spacing: 14) { selectedGroups }
+            } else {
+                Spacer(minLength: 0)
             }
+        } action: {
+            VersionAction(title: "比较版本", symbol: "arrow.right") { store.compare() }
+                .accessibilityIdentifier("versions.compare")
+        }
+    }
+
+    private var selectedGroups: some View {
+        ForEach(store.selected) { x in
+            Button {
+                store.toggle(x)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(x.group).lineLimit(1)
+                        .truncationMode(.middle)
+                    Image(systemName: "xmark").font(.caption).accessibilityHidden(true)
+                }.font(.subheadline.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+            }.accessibilityLabel("移除 \(x.group)")
         }
     }
 
@@ -64,7 +73,7 @@ struct VersionList: View {
         let active = store.selected.contains { $0.id == x.id }
         let layout =
             size.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 5))
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 5))
         return VStack(spacing: 0) {
             Divider()
             layout {
@@ -74,21 +83,24 @@ struct VersionList: View {
                     HStack(spacing: 10) {
                         Image(systemName: active ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(active ? Cinema.accent : Cinema.quiet)
-                        VStack(alignment: .leading, spacing: 4) {
+                            .frame(width: checkWidth)
+                        VStack(alignment: .leading, spacing: 6) {
                             if let media = filmLine(x.media, x.target.episode).filmText {
-                                Text(media).font(.caption.weight(.medium)).foregroundStyle(Cinema.accent)
+                                Text(media).font(.footnote.weight(.medium)).foregroundStyle(Cinema.quiet)
                             }
                             if let headline = full ? x.name : filmLine(x.sourceLabel, x.group).filmText {
-                                Text(headline).font(.subheadline.weight(.semibold))
+                                Text(headline).font(.headline).lineSpacing(2)
                             }
                             if !x.advertisedFormats.isEmpty { FilmListFormats(formats: x.advertisedFormats) }
                             Text(filmLine(x.specs[.site], x.specs[.size], x.seeds.map { "\($0) 做种" }, x.promotion))
-                                .font(.caption).foregroundStyle(Cinema.quiet)
+                                .font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.padding(.vertical, 12).contentShape(Rectangle())
+                    }.multilineTextAlignment(.leading).padding(.top, 12)
+                        .padding(.bottom, size.isAccessibilitySize ? 4 : 12).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("version.select.\(x.id)")
                     .accessibilityAddTraits(active ? .isSelected : [])
-                HStack(spacing: 0) {
+                    .accessibilityHint(active ? "移出对比" : "选择此版本进行比较")
+                HStack(spacing: size.isAccessibilitySize ? 16 : 4) {
                     VersionGrade(store: store, option: x)
                     if store.entry.upgrade == nil && store.session.can("下载管理") {
                         Button {
@@ -98,7 +110,8 @@ struct VersionList: View {
                         }.foregroundStyle(Cinema.quiet).accessibilityLabel("确认下载 \(x.group)")
                             .accessibilityIdentifier("version.direct.\(x.id)")
                     }
-                }
+                }.padding(.leading, size.isAccessibilitySize ? checkWidth + 10 : 0)
+                    .padding(.bottom, size.isAccessibilitySize ? 8 : 0)
             }
         }
     }
@@ -114,9 +127,9 @@ struct VersionGrade: View {
         } label: {
             HStack(spacing: 2) {
                 Text(score).font(.title3.weight(.semibold)).monospacedDigit()
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Cinema.quiet)
             }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(Cinema.accent)
+        }.buttonStyle(.plain).foregroundStyle(Cinema.ink)
             .accessibilityLabel("\(option.group) 推荐分 \(score)，查看明细")
             .accessibilityIdentifier("version.score.\(option.id)")
     }

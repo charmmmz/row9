@@ -72,6 +72,7 @@ struct FilmEditions: View {
     var filters: ShelfFilters?
     private var subtitleFilters: ShelfFilters? { filters?.chinese == .all ? nil : filters }
     var open: ((Int) -> Void)?
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var versions: [FilmHoldings.Version] { holdings.files(episode: episode) }
     private var movieFiles: Bool { episode == nil && (selection != nil || filters != nil) }
     @State private var expanded = false
@@ -145,28 +146,38 @@ struct FilmEditions: View {
 
     private func movieLabel(_ row: MovieRow, multiple: Bool) -> some View {
         let file = row.file
-        let title = file.cut?.label ?? (multiple ? "版本 \(row.index + 1)" : "电影文件")
+        let title = file.cut?.label.filmText ?? file.cut?.name.filmText ?? (multiple ? "版本 \(row.index + 1)" : "电影文件")
         let description = file.movieDescription(multiple: multiple)
-        return HStack(spacing: 10) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             VStack(alignment: .leading, spacing: 4) {
-                let name = HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    if let cut = file.cut {
-                        Text(cut.name).font(.system(.footnote, design: .serif).italic()).foregroundStyle(Cinema.quiet)
+                let name = Text(title).font(.subheadline.weight(.semibold))
+                let original = Group {
+                    if let other = file.cut?.name.filmText, other != title {
+                        Text(other).font(.system(.footnote, design: .serif).italic()).foregroundStyle(Cinema.quiet)
                     }
+                }
+                let details = Group {
+                    if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         name
+                        original
                         Spacer(minLength: 18)
-                        if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
+                        details
                     }
-                    .frame(minWidth: 360)
                     VStack(alignment: .leading, spacing: 3) {
-                        name
-                        if !description.isEmpty { Text(description).font(.caption).foregroundStyle(Cinema.quiet) }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 7) { name; original }
+                            VStack(alignment: .leading, spacing: 3) { name; original }
+                        }
+                        details
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 if let filters = subtitleFilters {
                     Text(subtitleStatus(file)).font(.caption)
                         .foregroundStyle(filters.matches(file) ? Cinema.accent : Cinema.quiet)

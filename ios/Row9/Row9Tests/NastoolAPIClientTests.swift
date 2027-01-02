@@ -959,6 +959,13 @@ final class NastoolAPIClientTests: XCTestCase {
             XCTAssertTrue(store.ready)
             XCTAssertEqual(store.entry(movie) != nil, included)
             XCTAssertNil(store.entry(tv))
+            MockURLProtocol.requestHandler = { _ in
+                XCTFail("A stale context menu must not invert a newer favorite state.")
+                throw URLError(.badServerResponse)
+            }
+            await store.toggle(movie, api: api, expectingSaved: !included)
+            XCTAssertTrue(store.ready)
+            XCTAssertEqual(store.entry(movie) != nil, included)
         }
     }
 
@@ -1170,6 +1177,95 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testSwitchingToDoubanOnlyReplacesTheOnlineSearchResults() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        let library = expectation(description: "local query stays cached")
+        library.assertForOverFulfill = true
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            if url.lastPathComponent == "capabilities" {
+                return try authReply(request, 200, #"{"permissions":["资源搜索","我的媒体库"],"unifiedSearch":true}"#)
+            }
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if query.contains(URLQueryItem(name: "scope", value: "library")) {
+                library.fulfill()
+                return try authReply(request, 200, #"{"items":[{"key":"local:1","title":"Local","type":"MOV"}]}"#)
+            }
+            let douban = query.contains(URLQueryItem(name: "source", value: "douban"))
+            let mid = douban ? "DB:26184352" : "327528"
+            return try authReply(request, 200, """
+                {"items":[{"key":"MOV:\(mid)","tmdbid":"\(mid)","title":"Born to Be Blue","type":"MOV"}]}
+                """)
+        }
+        let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                      session: transport, token: "personal")
+        let session = CompanionSession(api: client)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "test")
+        search.text = "born to be blue"
+        await search.search()
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:327528")])
+        search.provider = .douban
+        XCTAssertTrue(search.filtered(.online).isEmpty)
+        await search.search()
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:DB:26184352")])
+        XCTAssertEqual(search.filtered(.library).map(\.id), [.film("local:1")])
+        await fulfillment(of: [library], timeout: 1)
+    }
+
+    @MainActor
+    func testFullRecentSearchListScrollsBelowFixedActions() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        let suite = "Row9.Recents." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "capabilities")
+            return try authReply(request, 200, #"{"permissions":["资源搜索"]}"#)
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                   session: transport, token: "personal")
+        let session = CompanionSession(api: api)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "qa", defaults: defaults)
+        for index in 1...10 {
+            search.text = "Film \(index)"
+            search.remember()
+        }
+        search.reset()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        // Reserve room for the keyboard so even the four recent rows and disclosure need to scroll.
+        let host = UIHostingController(rootView: GlobalSearchView(store: search, hideKeyboard: {})
+            .frame(height: 240).frame(maxHeight: .infinity, alignment: .top))
+        window.rootViewController = host
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+
+        func firstScroll(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            for child in view.subviews {
+                if let scroll = firstScroll(in: child) { return scroll }
+            }
+            return nil
+        }
+        let list = try XCTUnwrap(firstScroll(in: host.view))
+        XCTAssertGreaterThan(list.contentSize.height, list.bounds.height)
+        // The title and both actions have a full tap target outside the scrolling rows.
+        XCTAssertGreaterThanOrEqual(list.convert(list.bounds, to: host.view).minY - host.view.safeAreaInsets.top, 44)
+    }
+
+    @MainActor
     func testGlobalSearchGroupsAndPagesPersonalTasksWithoutStartingResourceSearch() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
@@ -1260,6 +1356,115 @@ final class NastoolAPIClientTests: XCTestCase {
         search.text = ""
         await search.search()
         XCTAssertTrue(search.groups.isEmpty)
+    }
+
+    @MainActor
+    func testSearchMergesIdenticalFailuresAndRetriesOnlyThoseSources() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        MockURLProtocol.requestHandler = { request in
+            let url = try XCTUnwrap(request.url)
+            if url.lastPathComponent == "capabilities" {
+                return try authReply(request, 200, #"{"permissions":["资源搜索","我的媒体库","订阅管理"],"unifiedSearch":true}"#)
+            }
+            if url.query?.contains("scope=online") == true {
+                return try authReply(request, 200, #"{"items":[{"key":"MOV:1","type":"MOV","title":"Local"}]}"#)
+            }
+            throw URLError(.notConnectedToInternet)
+        }
+        let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                      session: transport, token: "personal")
+        let session = CompanionSession(api: client)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "test")
+        search.text = "Local"
+        await search.search()
+        XCTAssertEqual(search.feedback.count, 1)
+        let issue = try XCTUnwrap(search.feedback.first)
+        XCTAssertEqual(issue.sources, [.library, .activity])
+        XCTAssertEqual(issue.label(visibleCount: 3), "片库、动态 · 网络未连接")
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:1")])
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertFalse(request.url?.query?.contains("scope=online") == true)
+            return try authReply(request, 200, #"{"items":[],"revision":2,"more":false,"issues":0,"unread":0}"#)
+        }
+        await search.refresh(retrying: issue)
+        XCTAssertTrue(search.feedback.isEmpty)
+        XCTAssertTrue(search.groups.values.allSatisfy { $0.pages == 1 && $0.loading == nil })
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:1")])
+    }
+
+    @MainActor
+    func testSearchFailedAppendRetriesTheSamePageOnce() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.lastPathComponent == "capabilities" {
+                return try authReply(request, 200, #"{"permissions":["资源搜索"],"unifiedSearch":true}"#)
+            }
+            if request.url?.query?.contains("page=2") == true { throw URLError(.timedOut) }
+            return try authReply(request, 200, #"{"items":[{"key":"MOV:1","type":"MOV","title":"One"}],"more":true}"#)
+        }
+        let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                      session: transport, token: "personal")
+        let session = CompanionSession(api: client)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "test")
+        search.text = "Film"
+        await search.search()
+        await search.load(.online, more: true)
+        let issue = try XCTUnwrap(search.feedback.first)
+        XCTAssertEqual(issue.label(visibleCount: 1), "连接超时")
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:1")])
+        MockURLProtocol.requestHandler = { request in
+            XCTAssertTrue(request.url?.query?.contains("page=2") == true)
+            return try authReply(request, 200, #"{"items":[{"key":"MOV:2","type":"MOV","title":"Two"}],"more":false}"#)
+        }
+        await search.refresh(retrying: issue)
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:1"), .film("MOV:2")])
+        XCTAssertNil(search.groups[.online]?.cursor)
+        XCTAssertEqual(search.groups[.online]?.failedAppend, false)
+        XCTAssertTrue(search.feedback.isEmpty)
+    }
+
+    @MainActor
+    func testLateSearchFailureCannotReplaceTheNewQuery() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        let started = expectation(description: "First search is in flight")
+        let finish = DispatchSemaphore(value: 0)
+        MockURLProtocol.requestHandler = { request in
+            if request.url?.lastPathComponent == "capabilities" {
+                return try authReply(request, 200, #"{"permissions":["资源搜索"],"unifiedSearch":true}"#)
+            }
+            if request.url?.query?.contains("q=first") == true {
+                started.fulfill()
+                _ = finish.wait(timeout: .now() + 3)
+                throw URLError(.timedOut)
+            }
+            return try authReply(request, 200, #"{"items":[{"key":"MOV:2","type":"MOV","title":"Second"}]}"#)
+        }
+        let client = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://search.example.com")),
+                                      session: transport, token: "personal")
+        let session = CompanionSession(api: client)
+        await session.connect()
+        let search = GlobalSearchStore(session: session, username: "test")
+        search.text = "first"
+        let old = Task { await search.search() }
+        await fulfillment(of: [started], timeout: 2)
+        search.text = "second"
+        finish.signal()
+        await old.value
+        XCTAssertNil(search.groups[.online]?.error)
+        XCTAssertTrue(search.feedback.isEmpty)
+        await search.search()
+        XCTAssertEqual(search.filtered(.online).map(\.id), [.film("MOV:2")])
     }
 
     @MainActor
@@ -1631,6 +1836,108 @@ final class NastoolAPIClientTests: XCTestCase {
     }
 
     @MainActor
+    func testVersionSizeOrderKeepsUnreportedSizesLastAndSelectionIntact() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: config)
+        defer { transport.invalidateAndCancel(); MockURLProtocol.requestHandler = nil }
+        MockURLProtocol.requestHandler = { request in
+            try authReply(request, 200, """
+                {"running":false,"items":[{"id":1},{"id":2,"size":1024},{"id":3,"size":0},
+                 {"id":4,"size":4096},{"id":5,"size":1024}]}
+                """)
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://media.example")),
+                                   session: transport, token: "personal")
+        let store = VersionStore(session: CompanionSession(api: api), entry: VersionEntry(title: "Film", searchID: "sizes"))
+        await store.load()
+        store.toggle(try XCTUnwrap(store.releases.first { $0.id == 2 }))
+        store.order = .large
+        XCTAssertEqual(store.ordered.map(\.id), [4, 2, 5, 1, 3])
+        store.order = .small
+        XCTAssertEqual(store.ordered.map(\.id), [2, 5, 4, 1, 3])
+        XCTAssertEqual(store.selected.map(\.id), [2])
+    }
+
+    @MainActor
+    func testDownloadPickerSurvivesRebuildingTheVersionCover() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: configuration)
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://nas.example.com")),
+                                   session: transport, token: "personal")
+        let session = CompanionSession(api: api)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        MockURLProtocol.requestHandler = { request in
+            switch request.url?.lastPathComponent {
+            case "capabilities":
+                return try authReply(request, 200, #"{"permissions":["下载管理","我的媒体库"],"resourceReview":true}"#)
+            case "search-1":
+                return try authReply(request, 200, #"{"running":false,"items":[{"id":7,"kind":"MOV","tmdbid":"12"}]}"#)
+            case "resource-preferences":
+                return try authReply(request, 200, #"{"weight":15}"#)
+            case "library":
+                return try authReply(request, 200, #"{"local":false,"complete":true,"versions":[],"episodes":{}}"#)
+            case "preview":
+                return try authReply(request, 200, """
+                    {"reference":"r","size":12,"profiles":[{"id":"qb","label":"qBittorrent"}],"setting":"qb",
+                     "disks":[{"id":"d1","label":"media-01","free":30},{"id":"d4","label":"media-04","free":70}],
+                     "disk":"d1","method":"save","ticket":"ticket","rename":false}
+                    """)
+            default: throw NastoolAPIError.invalidResponse
+            }
+        }
+        await session.connect()
+        let entry = VersionEntry(title: "Film", searchID: "search-1")
+        let review = VersionStore(session: session, entry: entry)
+        await review.load()
+        await review.updatePreferences()
+        review.confirm(try XCTUnwrap(review.releases.first))
+        await review.refreshLibrary()
+        let plan = try XCTUnwrap(review.plan)
+        await plan.review()
+        XCTAssertTrue(plan.canSubmit)
+        MockURLProtocol.requestHandler = { request in
+            XCTFail("Rebuilding the cover repeated \(request.url?.path ?? "unknown")")
+            throw NastoolAPIError.invalidResponse
+        }
+
+        let appeared = (0...1).map { XCTestExpectation(description: "Version cover \($0)") }
+        func cover(_ generation: Int) -> some View {
+            VersionFlow(store: review).onAppear { appeared[generation].fulfill() }.id(generation)
+        }
+        review.sheet = .disk
+        let host = UIHostingController(rootView: cover(0))
+        window.rootViewController = host
+        window.isHidden = false
+        for generation in appeared.indices {
+            if generation > 0 { host.rootView = cover(generation) }
+            let result = await XCTWaiter.fulfillment(of: [appeared[generation]], timeout: 2)
+            XCTAssertEqual(result, .completed)
+            for _ in 0..<80 {
+                if let panel = host.presentedViewController, panel.viewIfLoaded?.window != nil,
+                   !panel.isBeingPresented, !panel.isBeingDismissed { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            XCTAssertNotNil(host.presentedViewController?.viewIfLoaded?.window)
+            XCTAssertEqual(review.sheet, .disk)
+            XCTAssertEqual(review.page, .confirm)
+            XCTAssertTrue(review.plan === plan)
+        }
+        review.sheet = nil
+        review.back()
+        XCTAssertEqual(review.page, .list)
+        XCTAssertNil(review.plan)
+    }
+
+    @MainActor
     func testResourceSearchReturnsReceiptWithoutWaitingAndReopensBySeason() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
@@ -1692,8 +1999,47 @@ final class NastoolAPIClientTests: XCTestCase {
         XCTAssertEqual(finished.map(\.id), [entry.id])
         let reopened = VersionStore(session: session, entry: entry)
         await reopened.load()
-        XCTAssertEqual(reopened.failure, "没有可用资源。")
+        XCTAssertNil(reopened.failure)
+        XCTAssertEqual(reopened.emptyTitle, "未找到资源")
+        XCTAssertFalse(reopened.canRetryLoad)
         XCTAssertTrue(searches.submitted.isEmpty)
+    }
+
+    @MainActor
+    func testResourceSearchOnlyOffersRetryForRecoverableFailures() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        let transport = URLSession(configuration: configuration)
+        defer {
+            transport.invalidateAndCancel()
+            MockURLProtocol.requestHandler = nil
+        }
+        let api = NastoolAPIClient(baseURL: try XCTUnwrap(URL(string: "https://nas.example.com")),
+                                   session: transport, token: "personal")
+        let store = VersionStore(session: CompanionSession(api: api), entry: VersionEntry(title: "Film", searchID: "film"))
+        for (flag, message, retry) in [
+            ("failed", "搜索未完成", true),
+            ("stopped", "搜索已停止。", false),
+            ("expired", "搜索记录已失效，请重新搜索。", false)
+        ] {
+            MockURLProtocol.requestHandler = { request in
+                try authReply(request, 200, #"{"running":false,"items":[],"\#(flag)":true}"#)
+            }
+            await store.load()
+            XCTAssertEqual(store.failure, message)
+            XCTAssertNil(store.emptyTitle)
+            XCTAssertEqual(store.canRetryLoad, retry)
+        }
+        MockURLProtocol.requestHandler = { _ in throw URLError(.notConnectedToInternet) }
+        await store.load()
+        XCTAssertNotNil(store.failure)
+        XCTAssertNil(store.emptyTitle)
+        XCTAssertTrue(store.canRetryLoad)
+        MockURLProtocol.requestHandler = { try authReply($0, 200, #"{"running":false,"items":[]}"#) }
+        await store.load()
+        XCTAssertNil(store.failure)
+        XCTAssertEqual(store.emptyTitle, "未找到资源")
+        XCTAssertFalse(store.canRetryLoad)
     }
 
     @MainActor

@@ -42,9 +42,11 @@ final class FilmFavorites {
         }
     }
 
-    func toggle(_ film: CompanionFilm, api: NastoolAPIClient) async {
+    func toggle(_ film: CompanionFilm, api: NastoolAPIClient, expectingSaved: Bool? = nil) async {
         guard ready, let revision = snapshot?.revision, let key = film.favoriteKey else { return }
         let existing = entry(film)
+        // A menu may outlive the snapshot used to label its action.
+        if let expectingSaved, expectingSaved != (existing != nil) { return }
         var body: [String: any Sendable] = [
             "action": existing == nil ? "save" : "unsave", "revision": revision, "key": existing?.key ?? key
         ]
@@ -69,6 +71,82 @@ final class FilmFavorites {
 }
 
 #if os(iOS)
+extension View {
+    func prepareListFavorites(_ session: CompanionSession, enabled: Bool = true) -> some View {
+        let allowed = enabled && session.canFavorite
+        return task(id: allowed) {
+            let store = session.favorites
+            guard allowed, !store.ready, !store.saving, !store.loading, store.error == nil else { return }
+            await store.reload(session.api)
+        }
+    }
+}
+
+struct FilmFavoriteShortcut: ViewModifier {
+    let session: CompanionSession
+    let film: CompanionFilm
+    var enabled = true
+    @State private var pending = false
+    @State private var failed = false
+    private var store: FilmFavorites { session.favorites }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled, session.canFavorite, film.favoriteKey != nil {
+            let saved = store.error == nil && store.entry(film) != nil
+            let action = menu(saved: saved)
+            content
+                .padding(.trailing, saved || pending ? 28 : 0)
+                .overlay(alignment: .trailing) {
+                    if pending {
+                        CinemaLoading("正在更新收藏", iconOnly: true).padding(.trailing, 8)
+                    } else if saved {
+                        Image(systemName: "heart.fill").font(.footnote).foregroundStyle(Cinema.favorite)
+                            .padding(.trailing, 10).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityValue(saved ? "已收藏" : "")
+                .contextMenu { action }
+                .accessibilityActions { action }
+                .onChange(of: store.error) { if store.error == nil { failed = false } }
+            if failed, let error = store.error {
+                Button { perform(saved: nil) } label: {
+                    Label(error, systemImage: "arrow.clockwise").font(.footnote).frame(minHeight: 44)
+                }
+                .foregroundStyle(Cinema.failure)
+                .disabled(pending || store.loading || store.saving)
+                .accessibilityHint("重新读取收藏")
+            }
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder private func menu(saved: Bool) -> some View {
+        if store.ready {
+            Button(saved ? "取消收藏" : "收藏", systemImage: saved ? "heart.slash" : "heart") {
+                perform(saved: saved)
+            }
+        } else if store.error != nil {
+            Button("刷新收藏", systemImage: "arrow.clockwise") { perform(saved: nil) }
+                .disabled(store.loading || store.saving)
+        }
+    }
+
+    private func perform(saved: Bool?) {
+        guard !pending, session.canFavorite else { return }
+        pending = true
+        Task {
+            if let saved {
+                await store.toggle(film, api: session.api, expectingSaved: saved)
+            } else {
+                await store.reload(session.api)
+            }
+            pending = false
+            failed = store.error != nil
+        }
+    }
+}
+
 struct FavoriteHeart: View {
     let session: CompanionSession
     let film: CompanionFilm
@@ -92,7 +170,8 @@ struct FavoriteHeart: View {
                     .background(.white.opacity(0.12), in: Circle())
                     .overlay { Circle().strokeBorder(.white.opacity(0.25)) }
             } else {
-                FilmControlLabel(title: selected ? "已收藏" : "收藏", symbol: symbol, selected: selected)
+                FilmControlLabel(title: store.error != nil ? "刷新收藏" : selected ? "已收藏" : "收藏",
+                                 symbol: symbol, selected: selected)
             }
         }
         .buttonStyle(.plain)

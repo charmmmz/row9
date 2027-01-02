@@ -77,6 +77,24 @@ struct PerforatedPaper: ViewModifier {
     }
 }
 
+struct PrintedBars: View {
+    let seed: Int
+    var body: some View {
+        Canvas { context, size in
+            var bars = Path()
+            var x: CGFloat = 0
+            var seed = UInt(truncatingIfNeeded: self.seed)
+            while x < size.width {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                let line = CGFloat(1 + (seed >> 11) % 4) * 0.6
+                bars.addRect(CGRect(x: x, y: 0, width: line, height: size.height))
+                x += line + ((seed >> 5).isMultiple(of: 3) ? 1.7 : 0.9)
+            }
+            context.fill(bars, with: .color(TicketInk.black))
+        }
+    }
+}
+
 private struct TicketStub: View {
     let seat: CinemaSeat
     let vertical: Bool
@@ -91,19 +109,8 @@ private struct TicketStub: View {
                 number("SEAT", seat.number, ink: TicketInk.red)
             }
             // A decorative print. The same seat keeps its pattern through the turn.
-            Canvas { context, size in
-                var bars = Path()
-                var x: CGFloat = 0
-                var seed = UInt(seat.rawValue)
-                while x < size.width {
-                    seed = seed &* 1_664_525 &+ 1_013_904_223
-                    let line = CGFloat(1 + (seed >> 11) % 4) * 0.6
-                    bars.addRect(CGRect(x: x, y: 0, width: line, height: size.height))
-                    x += line + ((seed >> 5).isMultiple(of: 3) ? 1.7 : 0.9)
-                }
-                context.fill(bars, with: .color(TicketInk.black))
-            }
-            .frame(width: width * (vertical ? 0.7 : 0.79), height: width * (vertical ? 0.27 : 0.102))
+            PrintedBars(seed: seat.rawValue)
+                .frame(width: width * (vertical ? 0.7 : 0.79), height: width * (vertical ? 0.27 : 0.102))
         }
         .frame(width: width)
         .accessibilityHidden(true)

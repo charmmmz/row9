@@ -62,7 +62,7 @@ struct HomeView: View {
     }
     private var lineupArtwork: LineupArtwork { forYouStore.artwork }
     @State private var sectionDetail: MediaDetailItem?
-    @State private var selectedDetailDetent: PresentationDetent = .medium
+    @State private var selectedDetailDetent: PresentationDetent = .large
     @State private var detailCache = HomeMediaDetailCache()
 
     private let detailAPI: any HomeDetailAPI
@@ -132,10 +132,7 @@ struct HomeView: View {
                             featuredStore.isCurrentInContinueWatching,
                         imageBaseURL: imageBaseURL,
                         imageAPI: authenticatedImageAPI,
-                        onShowDetails: { movie in
-                            selectedDetailDetent = .medium
-                            selectedItem = movie.mediaDetailItem
-                        },
+                        onShowDetails: { showDetail($0.mediaDetailItem) },
                         onOpenMediaServer: { url in
                             UIApplication.shared.open(url, options: [:])
                         },
@@ -443,7 +440,7 @@ struct HomeView: View {
     }
 
     private func showDetail(_ item: MediaDetailItem) {
-        selectedDetailDetent = .medium
+        selectedDetailDetent = .large
         if destination != nil { sectionDetail = item } else { selectedItem = item }
     }
 
@@ -461,8 +458,6 @@ enum HomeFeaturedHeroLayout {
 }
 
 private struct HomeFeaturedSection: View {
-    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
-
     let movie: LibraryFeaturedMovie?
     let personalized: Bool
     let isLoading: Bool
@@ -483,6 +478,7 @@ private struct HomeFeaturedSection: View {
                 HomeFeaturedHero(
                     movie: movie,
                     personalized: personalized,
+                    isSwitching: isSwitching,
                     canLoadNext: canLoadNext,
                     isAddingToContinue: isAddingToContinue,
                     isInContinueWatching: isInContinueWatching,
@@ -500,9 +496,7 @@ private struct HomeFeaturedSection: View {
                     onLoadNext: onLoadNext
                 )
                 .id(movie.id)
-                .transition(.opacity.combined(with: .scale(scale: 0.995)))
-                .opacity(isSwitching ? 0.46 : 1)
-                .scaleEffect(isSwitching ? 0.995 : 1)
+                .transition(.identity)
                 .allowsHitTesting(!isSwitching)
             } else {
                 HomeFeaturedSkeleton()
@@ -510,14 +504,6 @@ private struct HomeFeaturedSection: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: HomeFeaturedHeroLayout.height)
-        .animation(
-            accessibilityReduceMotion ? nil : .easeInOut(duration: 0.28),
-            value: movie?.id
-        )
-        .animation(
-            accessibilityReduceMotion ? nil : .easeInOut(duration: 0.2),
-            value: isSwitching
-        )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(movie == nil && isLoading ? "正在加载馆藏推荐" : "馆藏推荐")
     }
@@ -526,6 +512,7 @@ private struct HomeFeaturedSection: View {
 private struct HomeFeaturedHero: View {
     let movie: LibraryFeaturedMovie
     let personalized: Bool
+    let isSwitching: Bool
     let canLoadNext: Bool
     let isAddingToContinue: Bool
     let isInContinueWatching: Bool
@@ -690,10 +677,15 @@ private struct HomeFeaturedHero: View {
 
                     Button(action: onLoadNext) {
                         Label("Next", systemImage: "arrow.clockwise")
+                            .opacity(isSwitching ? 0 : 1)
                     }
                     .buttonStyle(.bordered)
                     .tint(.white)
                     .disabled(!canLoadNext)
+                    .overlay {
+                        if isSwitching { CinemaIndicator(tint: .white) }
+                    }
+                    .accessibilityLabel(isSwitching ? "正在切换推荐" : "Next")
                 }
                 .font(.subheadline.weight(.semibold))
             }
@@ -1395,6 +1387,8 @@ enum HomeImageURLResolver {
             return nil
         }
         components.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
+        // The proxy parses the outer query as form data. A literal + belongs to the CDN signature.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url
     }
 }

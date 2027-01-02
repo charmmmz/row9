@@ -94,6 +94,7 @@ struct FilmBrowser: View {
     @State private var managingSubtitles = false
     @State private var find = false
     @State private var reload = 0
+    @State private var displayedQuery: [String: String]?
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canFilter: Bool { library && session.unifiedSearch && session.streamSpecs }
@@ -109,6 +110,14 @@ struct FilmBrowser: View {
     }
     private var includeOwned: Bool { !library && session.unifiedSearch && session.can("我的媒体库") }
     private var includePrimary: Bool { library || session.can("资源搜索") }
+    private var sources: [SearchSource] {
+        if library { return [.library] }
+        return (includeOwned ? [.library] : []) + (includePrimary ? [.online] : [])
+    }
+
+    private func results(for source: SearchSource) -> FilmResults {
+        source == .library && !library ? owned : results
+    }
     private var groups: FilmGroups {
         FilmGroups(owned: owned.items, results: results.items, filter: library ? "all" : filter)
     }
@@ -117,7 +126,8 @@ struct FilmBrowser: View {
         VStack(spacing: 0) {
             header
             if !library || find {
-                CompanionField(text: $text, placeholder: library ? "筛选片库" : "搜索电影或剧集")
+                CompanionField(text: $text, placeholder: library ? "筛选片库" : "搜索电影或剧集",
+                               autofocus: find || onSubscribed != nil)
             }
             if library {
                 Divider().padding(.horizontal, 20).padding(.top, 7)
@@ -129,6 +139,7 @@ struct FilmBrowser: View {
     }
 
     var body: some View {
+        let request = options.merging(["q": query]) { _, value in value }
         Group {
             if let onSubscribed {
                 master(nil)
@@ -153,7 +164,14 @@ struct FilmBrowser: View {
                 }
             }
         }
-        .task(id: options.merging(["q": query]) { _, value in value }) {
+        .prepareListFavorites(session, enabled: onSubscribed == nil)
+        .task(id: request) {
+            // A tab or collection can cover this view without changing the user's query.
+            if displayedQuery == request, results.page > 0 || owned.page > 0 {
+                await refresh(preservingPages: true)
+                return
+            }
+            displayedQuery = request
             selected = nil
             results = FilmResults()
             owned = FilmResults()
@@ -232,7 +250,9 @@ struct FilmBrowser: View {
                             Text("HDR10").tag("hdr")
                             Text("SDR").tag("sdr")
                         }
-                        Button("清空筛选") { shelf = ShelfFilters() }.disabled(shelf.parameters.isEmpty)
+                        if !shelf.parameters.isEmpty {
+                            Button("清空筛选") { shelf = ShelfFilters() }
+                        }
                     } label: {
                         Image(systemName: shelf.parameters.isEmpty ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                             .frame(width: 44, height: 44)
@@ -250,14 +270,23 @@ struct FilmBrowser: View {
 
     private func catalog(_ current: String?) -> some View {
         let films = groups
-        let waiting = owned.loading == .initial || results.loading == .initial
+        let waiting = sources.contains { results(for: $0).loading == .initial }
+        let feedback = SearchFeedback.grouped(sources) { source in
+            let group = results(for: source)
+            return group.loading == nil ? (group.message, nil) : (nil, nil)
+        }
         return ScrollView {
-            if films.owned.isEmpty && films.results.isEmpty && owned.loading == nil && results.loading == nil
-                && results.message == nil && owned.message == nil {
-                if !library && query.isEmpty {
-                    ContentUnavailableView("输入片名开始搜索", systemImage: "magnifyingglass")
+            if (library || !query.isEmpty) && films.owned.isEmpty && films.results.isEmpty
+                && feedback.isEmpty && sources.allSatisfy({ results(for: $0).page > 0 && results(for: $0).loading == nil }) {
+                if canFilter && !shelf.parameters.isEmpty {
+                    ContentUnavailableView {
+                        Label("没有匹配影片", systemImage: "film")
+                    } actions: {
+                        Button("清空筛选") { shelf = ShelfFilters() }
+                            .frame(minHeight: 44).foregroundStyle(Cinema.accent)
+                    }
                 } else {
-                    ContentUnavailableView(library && text.isEmpty && options.isEmpty ? "暂无已同步的影片" : "没有匹配影片", systemImage: "film")
+                    ContentUnavailableView(query.isEmpty ? "暂无已同步的影片" : "没有匹配影片", systemImage: "film")
                 }
             }
             if includeOwned {
@@ -271,6 +300,12 @@ struct FilmBrowser: View {
             if waiting {
                 CinemaLoading(library ? "正在加载片库" : "正在搜索影片")
                     .frame(maxWidth: .infinity).padding()
+            } else {
+                ForEach(feedback) { issue in
+                    ServerNotice(message: issue.label(visibleCount: sources.count)) {
+                        await retry(issue)
+                    }.padding()
+                }
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -280,12 +315,9 @@ struct FilmBrowser: View {
     @ViewBuilder private func section(
         _ group: FilmResults, films: [CompanionFilm], current: String?, local: Bool, heading: String?
     ) -> some View {
-        if let heading, !films.isEmpty || group.message != nil {
-            Text(heading).font(.headline).accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
-        }
-        if let message = group.message {
-            ServerNotice(message: message) { await fetch(group, local: local) }.padding()
+        if let heading, !films.isEmpty {
+            Text(heading).font(Cinema.heading(21)).accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 20).padding(.top, 8)
         }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(films) { film in
@@ -301,15 +333,29 @@ struct FilmBrowser: View {
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("film." + film.id)
                     .disabled(onSubscribed != nil && film.mediaID == nil)
+                    .modifier(FilmFavoriteShortcut(session: session, film: film, enabled: onSubscribed == nil))
             }
-        }.padding(.horizontal, 10).padding(.top, films.isEmpty ? 0 : 16)
+        }.padding(.horizontal, 10).padding(.top, library && !films.isEmpty ? 6 : 0)
         if group.loading == .more {
             CinemaLoading("正在加载更多").padding()
-        } else if group.more {
+        } else if group.more && !group.failedAppend {
             Button(local && !library ? "载入更多馆藏" : "载入更多") {
                 Task { await fetch(group, local: local, next: true) }
             }.disabled(group.loading != nil).padding()
         }
+    }
+
+    private func retry(_ issue: SearchFeedback) async {
+        async let local: Void = retry(issue, source: .library)
+        await retry(issue, source: .online)
+        await local
+    }
+
+    private func retry(_ issue: SearchFeedback, source: SearchSource) async {
+        guard issue.sources.contains(source), sources.contains(source) else { return }
+        let group = results(for: source)
+        guard group.message == issue.message, group.loading == nil else { return }
+        await fetch(group, local: source == .library, next: group.failedAppend, preservingPages: true, retrying: true)
     }
 
     private func refresh(preservingPages: Bool = false, pulled: Bool = false) async {
@@ -324,14 +370,14 @@ struct FilmBrowser: View {
     }
 
     private func fetch(_ group: FilmResults, local: Bool, next: Bool = false,
-                       preservingPages: Bool = false, pulled: Bool = false) async {
+                       preservingPages: Bool = false, pulled: Bool = false, retrying: Bool = false) async {
         let id = UUID()
         group.requestID = id
-        group.loading = CinemaListLoad(next: next, refreshing: pulled || !group.items.isEmpty)
+        group.loading = CinemaListLoad(next: next, refreshing: pulled || (!retrying && group.page > 0))
         group.message = nil
         defer { if id == group.requestID { group.loading = nil } }
         let start = next ? group.page + 1 : 1
-        let end = preservingPages ? max(1, group.page) : start
+        let end = preservingPages && !next ? max(1, group.page) : start
         let term = query
         let selectedOptions = options
         do {
@@ -346,14 +392,16 @@ struct FilmBrowser: View {
                     group.items = items
                     group.page = index
                     group.more = hasMore
+                    group.failedAppend = false
                     if !next { reload += 1 }
                     group.message = response.notice
                     break
                 }
             }
         } catch {
-            if !Task.isCancelled, !error.isRequestCancellation, id == group.requestID, term == query {
-                group.message = error.displayMessage
+            if !Task.isCancelled, !error.isRequestCancellation, id == group.requestID, term == query, selectedOptions == options {
+                group.message = error.listMessage
+                group.failedAppend = next
             }
         }
     }
@@ -361,12 +409,13 @@ struct FilmBrowser: View {
 #endif
 
 extension CompanionSession {
-    func filmPage(_ term: String, library: Bool, page: Int, filters: [String: String] = [:]) async throws -> CompanionPage {
+    func filmPage(_ term: String, library: Bool, page: Int, filters: [String: String] = [:],
+                  provider: FilmSearchProvider = .tmdb) async throws -> CompanionPage {
         if unifiedSearch {
-            return try await api.searchFilms(term, library: library, page: page, filters: filters)
+            return try await api.searchFilms(term, library: library, page: page, filters: filters, provider: provider)
         }
         return try await api.companion(
-            library ? "library" : "films", query: ["q": term, "page": String(page), "source": "tmdb"])
+            library ? "library" : "films", query: ["q": term, "page": String(page), "source": library ? "tmdb" : provider.rawValue])
     }
 }
 
@@ -375,6 +424,7 @@ extension CompanionSession {
 private final class FilmResults {
     var items: [CompanionFilm] = []
     var more = false
+    var failedAppend = false
     var page = 0
     var loading: CinemaListLoad?
     var message: String?

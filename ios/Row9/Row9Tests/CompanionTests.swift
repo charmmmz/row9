@@ -43,6 +43,35 @@ struct CompanionTests {
         #expect(reduced.text == .identity)
     }
 
+    @Test @MainActor func statusTextKeepsContrastOnPaperAndSelectedRows() throws {
+        func luminance(_ color: Color, traits: UITraitCollection) throws -> CGFloat {
+            let resolved = UIColor(color).resolvedColor(with: traits)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+            try #require(resolved.getRed(&r, green: &g, blue: &b, alpha: &alpha))
+            #expect(alpha == 1)
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for contrast in [UIAccessibilityContrast.normal, .high] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = contrast
+                }
+                for background in [Cinema.paper, Cinema.wash] {
+                    let back = try luminance(background, traits: traits)
+                    for foreground in [Cinema.quiet, Cinema.failure, Cinema.accent] {
+                        let text = try luminance(foreground, traits: traits)
+                        let ratio = (max(back, text) + 0.05) / (min(back, text) + 0.05)
+                        #expect(ratio >= (contrast == .high ? 7 : 4.5))
+                    }
+                }
+            }
+        }
+    }
+
     @Test @MainActor func titleArtworkMakesOnlyOneDecisionPerOpening() {
         let start = ContinuousClock.now
         let image = UIImage()

@@ -226,6 +226,7 @@ struct FilmSummary: View {
     @State private var extraRatings: [HomeMediaRating] = []
     @State private var doubanRating: HomeMediaRating?
     @State private var scoreWidth: CGFloat = 0
+    @ScaledMetric(relativeTo: .footnote) private var actionWidth: CGFloat = 74
     @State private var firstBackdrop: String?
     @State private var failedBackdrops = Set<String>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -266,7 +267,7 @@ struct FilmSummary: View {
     @State private var season: Int?
     @State private var selected: InboxItem?
     @State private var resources = false
-    @State private var review: VersionEntry?
+    @State private var review: VersionStore?
     @State private var removal: VersionRemovalRequest?
     @State private var searchError: String?
     @State private var onlyMissing = false
@@ -476,11 +477,13 @@ struct FilmSummary: View {
 
     private var scores: FilmDetailScores {
         FilmDetailScores(film: film, home: home, vote: online?.vote, douban: doubanRating,
-                         external: extraRatings, libraryRating: libraryInfo?.library_rating)
+                         external: [online?.tmdbRating].compactMap { $0 } + extraRatings,
+                         libraryRating: libraryInfo?.library_rating)
     }
 
     private func fetchScores(douban: Bool) async -> [HomeMediaRating] {
         struct Response: Decodable { let ratings: [HomeMediaRating] }
+        if douban && film.isDouban { return [] }
         guard let id = info?.imdb_id, id.wholeMatch(of: /tt[0-9]{7,12}/) != nil else { return [] }
         let data: Response? = try? await session.api.companion(
             "films/\(film.type)/ratings/\(id)", query: douban ? ["source": "douban"] : [:])
@@ -534,8 +537,8 @@ struct FilmSummary: View {
         .fullScreenCover(isPresented: $resources) {
             ResourceWorkspace(session: session, film: film)
         }
-        .fullScreenCover(item: $review) { entry in
-            VersionFlow(session: session, entry: entry)
+        .fullScreenCover(item: $review) { review in
+            VersionFlow(store: review)
         }
         .alert("搜索未提交", isPresented: Binding(
             get: { searchError != nil }, set: { if !$0 { searchError = nil } }
@@ -632,7 +635,8 @@ struct FilmSummary: View {
 
     private var cover: some View {
         let art = backdrop
-        let poster = libraryInfo?.image ?? film.image?.filmText ?? online?.image ?? home?.posterPath
+        let posters = film.detailPosters(library: libraryInfo?.image, online: online?.image)
+        let poster = posters.main ?? home?.posterPath
         let genres = (info?.genres ?? detail?.genres ?? []).compactMap(\.filmText).prefix(2)
         return FilmDetailCover(
             api: session.api, image: waitingForArtwork ? nil : poster, backdrop: art,
@@ -641,7 +645,7 @@ struct FilmSummary: View {
             genres: genres.joined(separator: " / "), runtime: runtime,
             titleLogo: displayedLogo,
             waitingForLogo: !session.legacy && displayedLogo == nil && (logo?.key != logoKey || logo?.ready != true),
-            fallbackPoster: online?.image, onBackdropFailure: { if let art { failedBackdrops.insert(art) } })
+            fallbackPoster: posters.fallback, onBackdropFailure: { if let art { failedBackdrops.insert(art) } })
             .overlayPreferenceValue(DetailShadeKey.self) { shade in
                 if !typeSize.isAccessibilitySize {
                     actions(shade)
@@ -924,23 +928,13 @@ struct FilmSummary: View {
     }
 
     private func actions(_ shade: DetailShade? = nil) -> some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 4))
-        return layout {
-            if let playback {
-                FilmServerLink(url: playback, server: holdings?.media_server ?? film.media_server ?? holdings?.server)
-            }
-            if let legacyActions {
-                legacyActions
+        Group {
+            if !typeSize.isAccessibilitySize {
+                HStack(spacing: 4) { actionItems }
+            } else if legacyActions != nil {
+                VStack(spacing: 6) { actionItems }
             } else {
-                resourceButtons
-                if let target {
-                    WatchLaterButton(store: session.watchLater, target: target, season: number,
-                                     inProgress: home?.inProgress == true && !film.isTV)
-                        .id(target)
-                }
-                if session.canFavorite, film.favoriteKey != nil {
-                    FavoriteHeart(session: session, film: film)
-                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: actionWidth), spacing: 8)], spacing: 12) { actionItems }
             }
         }
         .buttonStyle(.plain)
@@ -957,18 +951,35 @@ struct FilmSummary: View {
         }
     }
 
+    @ViewBuilder private var actionItems: some View {
+        if let playback {
+            FilmServerLink(url: playback, server: holdings?.media_server ?? film.media_server ?? holdings?.server)
+        }
+        if let legacyActions {
+            legacyActions
+        } else {
+            resourceButtons
+            if let target {
+                WatchLaterButton(store: session.watchLater, target: target, season: number,
+                                 inProgress: home?.inProgress == true && !film.isTV)
+                    .id(target)
+            }
+            if session.canFavorite, film.favoriteKey != nil {
+                FavoriteHeart(session: session, film: film)
+            }
+        }
+    }
+
     @ViewBuilder private var feedback: some View {
         if subscriptionFailed && session.can("订阅管理") {
             Button("订阅读取失败，重试") { Task { await loadSubscriptions() } }
                 .font(.footnote).foregroundStyle(Cinema.accent).frame(minHeight: 44)
         }
-        if target != nil { WatchLaterError(store: session.watchLater) }
-        if session.canFavorite, film.favoriteKey != nil {
-            if let error = session.favorites.error {
-                Text(error).font(.footnote).foregroundStyle(Cinema.accent)
-            } else if session.favorites.entry(film)?.pending == true {
-                Text("已收藏，入库后同步到 Jellyfin").font(.footnote).foregroundStyle(Cinema.quiet)
-            }
+        if target != nil, let error = session.watchLater.error {
+            Text(error).font(.footnote).foregroundStyle(Cinema.failure)
+        }
+        if session.canFavorite, film.favoriteKey != nil, let error = session.favorites.error {
+            Text(error).font(.footnote).foregroundStyle(Cinema.failure)
         }
     }
 
@@ -1034,7 +1045,7 @@ struct FilmSummary: View {
                                 try await searches.submit(subject, film: film, backdrop: backdrop, api: session.api)
                                 guard var entry = searches.entry(for: subject) else { throw NastoolAPIError.invalidResponse }
                                 entry.upgrade = target
-                                review = entry
+                                review = VersionStore(session: session, entry: entry)
                             } catch { searchError = error.localizedDescription }
                         }
                     } label: {
@@ -1093,7 +1104,7 @@ struct FilmSummary: View {
             if !session.resourceReview {
                 resources = true
             } else if let submitted {
-                review = submitted
+                review = VersionStore(session: session, entry: submitted)
             } else {
                 Task { [backdrop] in
                     do { try await searches.submit(subject, film: film, backdrop: backdrop, api: session.api) }
@@ -1101,8 +1112,8 @@ struct FilmSummary: View {
                 }
             }
         } label: {
-            let action = subject.episode != nil ? "查找本集" : "查找资源"
-            let result = subject.episode != nil ? "本集结果" : "查看结果"
+            let action = subject.episode != nil ? "查找本集" : subject.season != nil ? "查找本季" : "查找资源"
+            let result = subject.episode != nil ? "本集结果" : subject.season != nil ? "本季结果" : "查看结果"
             let title = submitting ? "提交中…" : submitted == nil ? action : result
             let symbol = submitted == nil ? "magnifyingglass" : "list.bullet"
             if subject.episode != nil {
@@ -1290,8 +1301,8 @@ struct FilmTaskList: View {
                             if let episode = task.episode?.filmText { Text(episode).font(.headline) }
                             if let formats = task.listFormats { FilmListFormats(formats: formats) }
                             Text(task.summary).font(.caption).foregroundStyle(Cinema.quiet)
-                            Text(task.date, format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute())
-                                .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                            Text(task.date, format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                                .font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet)
                         }
                         Spacer(minLength: 0)
                         Text(isOrigin ? "返回任务" : "查看任务")

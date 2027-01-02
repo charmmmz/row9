@@ -4,14 +4,11 @@ struct VersionComparison: View {
     let store: VersionStore
     let option: ReleaseOption
     let wide: Bool
-    let movement: Namespace.ID
     @Binding var sheet: VersionSheet?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var detail: Bool { store.page == .score }
     private var choices: [ReleaseOption] { wide && !detail ? store.selected : [option] }
-    private var mark: Color { Cinema.accent.opacity(0.095) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,8 +65,6 @@ struct VersionComparison: View {
                             }
                         }.font(.footnote)
                     }
-                    Text("候选规格来自发布标注，入库后以媒体流为准。")
-                        .font(.caption).foregroundStyle(Cinema.quiet)
                     if let inferred = store.file?.inference_note?.filmText {
                         Text("库内推断项 · " + inferred).font(.caption).foregroundStyle(Cinema.quiet)
                     }
@@ -80,7 +75,7 @@ struct VersionComparison: View {
                         Button {
                             sheet = .device
                         } label: {
-                            Label("播放设备未勾选支持 " + issues.joined(separator: "、"), systemImage: "tv")
+                            Label("设备支持待确认 · " + issues.joined(separator: "、"), systemImage: "tv")
                         }.font(.footnote)
                     }
                     HStack {
@@ -98,13 +93,10 @@ struct VersionComparison: View {
                 }.padding(.bottom, 8)
             }
             .id(store.page)
-            .transition(.opacity)
             VersionDock {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(filmLine(option.group, option.title)).lineLimit(1).font(.caption).foregroundStyle(Cinema.quiet)
-                        .matchedGeometryEffect(id: "version", in: movement, properties: .position, anchor: .leading)
-                    Text(option.specs[.size]).font(.headline).monospacedDigit()
-                        .matchedGeometryEffect(id: "size", in: movement, properties: .position)
+                    Text(filmLine(option.group, option.title)).lineLimit(1).font(.footnote).foregroundStyle(Cinema.quiet)
+                    Text(option.specs[.size]).font(.title3.weight(.semibold)).monospacedDigit()
                 }
             } action: {
                 if store.session.can("下载管理") {
@@ -116,13 +108,13 @@ struct VersionComparison: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: option.id)
+        .animation(nil, value: option.id)
     }
 
     private var gradeHeader: some View {
         HStack(spacing: 10) {
             Text(store.score(option).label).font(.system(size: 46, weight: .semibold)).monospacedDigit()
-                .contentTransition(.opacity).foregroundStyle(Cinema.accent)
+                .foregroundStyle(Cinema.accent)
                 .accessibilityIdentifier("versions.scoreTotal")
             VStack(alignment: .leading, spacing: 4) {
                 Text(filmLine(option.group, option.title)).font(.subheadline.weight(.semibold))
@@ -170,17 +162,20 @@ struct VersionComparison: View {
                         Divider()
                         Text(k.rawValue).font(.headline)
                         if let shelf { Text("库内 · " + shelf[k]) }
-                        Text(option.group + " · " + option.specs[k]).foregroundStyle(Cinema.accent)
+                        Text(filmLine("发布标注", option.group, option.specs[k])).fontWeight(.semibold)
                         if detail { points(k) }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 tableRow(title: detail ? "项目" : "版本", shelf: shelf, field: nil, header: true)
                 if !detail { tableRow(title: "推荐分", shelf: shelf, field: nil) }
-                ForEach(rows) { k in tableRow(title: k.rawValue, shelf: shelf, field: k) }
+                ForEach(rows) { k in
+                    if k == (detail ? .subtitles : .size) { Divider().padding(.vertical, 4) }
+                    tableRow(title: k.rawValue, shelf: shelf, field: k)
+                }
             }
             if rows.isEmpty { Text("已知规格相同").font(.footnote).padding() }
-        }.font(wide ? .subheadline : .caption)
+        }.font(wide ? .subheadline : .footnote)
     }
 
     private func tableRow(title: String, shelf: VersionSpecs?, field: SpecField?, header: Bool = false) -> some View {
@@ -199,30 +194,34 @@ struct VersionComparison: View {
                 let active = x.id == option.id
                 Group {
                     if let field {
-                        Text(x.specs[field]).fontWeight(active ? .semibold : .regular)
+                        Text(x.specs[field]).monospacedDigit().fontWeight(active ? .semibold : .regular)
                     } else if !header {
                         VersionGrade(store: store, option: x)
                     } else if wide && !detail {
                         Button {
                             store.pick(x)
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                                VStack(alignment: .leading) {
-                                    Text(x.group).fontWeight(.semibold)
-                                    Text(x.title).font(.caption)
-                                }
-                            }.frame(minHeight: 44)
+                            VStack(alignment: .leading) {
+                                Text(x.group).fontWeight(.semibold)
+                                Text(x.title).font(.caption)
+                                Text("发布标注").font(.caption)
+                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     } else {
-                        Text(detail ? x.group : x.title).fontWeight(.semibold)
+                        VStack(alignment: .leading) {
+                            Text(detail ? x.group : x.title).fontWeight(.semibold)
+                            Text("发布标注").font(.caption)
+                        }
                     }
                 }
-                .foregroundStyle(active && header ? Cinema.accent : Cinema.ink)
-                .padding(.horizontal, 7).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(active ? mark : .clear)
-                .overlay(alignment: .top) {
-                    if active && header { Rectangle().fill(Cinema.vermilion).frame(height: 2) }
+                .foregroundStyle(active && header && candidates.count > 1 ? Cinema.accent : Cinema.ink)
+                .padding(.horizontal, 7).padding(.vertical, header ? 6 : 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) {
+                    if active && header && candidates.count > 1 {
+                        Rectangle().fill(Cinema.accent).frame(height: 2)
+                    }
                 }
             }
             if detail {
@@ -233,7 +232,7 @@ struct VersionComparison: View {
         }
         .frame(minHeight: wide ? 44 : detail ? 41 : 34)
         .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { if header && candidates.count == 1 { Divider() } }
         .accessibilityElement(children: field == nil ? .contain : .combine)
     }
 
@@ -242,7 +241,7 @@ struct VersionComparison: View {
         if let limit = score.limits[k], let points = score.points[k] {
             VStack(alignment: .trailing, spacing: 3) {
                 Text("\(points) / \(limit)").monospacedDigit().font(.caption)
-                ProgressView(value: Double(points), total: Double(limit)).tint(Cinema.vermilion)
+                ProgressView(value: Double(points), total: Double(limit)).tint(Cinema.mark)
                     .frame(width: wide ? 60 : 44).accessibilityHidden(true)
             }
         } else {
@@ -268,8 +267,7 @@ struct VersionComparison: View {
                     if !fields.isEmpty {
                         Text(fields.joined(separator: "，")).font(.caption).foregroundStyle(Cinema.quiet)
                     }
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Cinema.wash, in: RoundedRectangle(cornerRadius: 14))
+                }.padding(.top, 6)
             }
         }
     }

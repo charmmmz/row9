@@ -80,8 +80,6 @@ struct DoubanWishView: View {
                                 sample(edit)
                             }
                         }
-                        Label("预览使用示例资源，不会发起下载。实际选片还需满足站点和过滤规则。", systemImage: "info.circle")
-                            .font(.footnote).foregroundStyle(Cinema.quiet)
                     } else if busy {
                         CinemaLoading("正在读取想看偏好")
                     }
@@ -179,15 +177,13 @@ private struct WishConditions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             option("目标分辨率", $rule.target, [("2160", "4K"), ("1080", "1080p"), ("0", "不限")])
-            if rule.target == "0" {
-                LabeledContent("选择依据", value: "按下方偏好选择")
-            } else {
+            if rule.target != "0" {
                 option(rule.target == "2160" ? "没有 4K 时" : "没有 1080p 时", $rule.fallback,
                        [("wait", "继续等待"), ("lower", rule.target == "2160" ? "接受 1080p" : "接受 720p")])
             }
-            option("已入库作品", $rule.library, [("skip", "跳过"), ("upgrade", "允许洗版")])
+            option("已入库作品", $rule.library, [("skip", "跳过"), ("upgrade", "升级到更高分辨率")])
             if rule.library == "upgrade" {
-                Text("只升级到更高分辨率。无法确认原画质时跳过，剧集缺集时先补齐。")
+                Text("原画质未知时跳过，剧集优先补缺。")
                     .font(.footnote).foregroundStyle(Cinema.quiet)
             }
             Divider()
@@ -260,7 +256,7 @@ private struct WishPreview: View {
         let query = Query(preferences: preferences, film: film, scene: scene, retry: retry)
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("选片预览").font(Cinema.heading(22))
+                Text("匹配示例").font(Cinema.heading(22))
                 Spacer()
                 Picker("模拟资源情况", selection: $scene) {
                     Text("全部版本").tag("all")
@@ -270,7 +266,7 @@ private struct WishPreview: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(film ? "灯塔以南" : "海岸来信").font(Cinema.heading(26))
-                Text(film ? "电影 · 2025 · 示例资源" : "剧集 · 第 1 季第 1 集 · 示例资源").font(.caption)
+                Text(film ? "电影 · 2025" : "剧集 · 第 1 季第 1 集").font(.caption)
             }
             .foregroundStyle(.white).padding(16)
             .frame(maxWidth: .infinity, minHeight: 138, alignment: .bottomLeading)

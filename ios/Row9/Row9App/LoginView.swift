@@ -281,8 +281,6 @@ struct LoginView: View {
                     .submitLabel(.next).onSubmit(submitAddress)
             }
             primaryButton("继续", enabled: !address.isEmpty, action: submitAddress)
-            Text("不填协议时默认使用 HTTPS。局域网地址可填写 http:// 加 IP 和端口。")
-                .font(.footnote).foregroundStyle(Cinema.quiet).multilineTextAlignment(.center)
         }
     }
 
@@ -329,11 +327,11 @@ struct LoginView: View {
                 }
                 passwordRow
             }
-            Toggle("记住登录凭证", isOn: $remember)
+            Toggle("保持登录", isOn: $remember)
                 .font(.subheadline).tint(Cinema.vermilion)
             primaryButton("登录", enabled: canSubmit, action: signIn).accessibilityIdentifier("Sign In")
-            if field == nil && sessionStore.errorMessage == nil {
-                Text(remember ? "凭证存入本机钥匙串，连接支持的服务器时自动续期。" : "仅记住服务器和用户名，下次需要重新登录。")
+            if !remember && field == nil && sessionStore.errorMessage == nil {
+                Text("仍保留服务器地址和用户名。")
                     .foregroundStyle(Cinema.quiet).multilineTextAlignment(.center).font(.footnote)
             }
         }

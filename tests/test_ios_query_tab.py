@@ -32,6 +32,7 @@ class IOSQueryTabSourceTest(TestCase):
         self.assertIn("store.submitSearch()", search_view)
         self.assertIn("store.showHistory()", search_view)
         self.assertIn('ContentUnavailableView(emptyTitle, systemImage: "clock.arrow.circlepath")', search_view)
-        self.assertIn('VersionFlow(session: reviewSession, entry: entry)', search_view)
+        self.assertIn('review = VersionStore(session: reviewSession, entry: entry)', search_view)
+        self.assertIn('VersionFlow(store: review)', search_view)
         self.assertIn('store.openHistoryResultCard(history)', search_view)
         self.assertIn('return "暂无搜索记录"', search_view)

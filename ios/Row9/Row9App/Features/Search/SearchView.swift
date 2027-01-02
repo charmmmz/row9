@@ -3,7 +3,7 @@ import SwiftUI
 struct SearchView: View {
     @State private var store: SearchStore
     @State private var presentedResult: SearchMediaResult?
-    @State private var review: VersionEntry?
+    @State private var review: VersionStore?
     @State private var taskRefreshFailed = false
     private let reviewSession: CompanionSession?
     private let imageBaseURL: URL?
@@ -85,10 +85,10 @@ struct SearchView: View {
                 Text("暂时无法更新搜索进度，将自动重试。").font(.footnote).foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
             }
-            if !recent.isEmpty {
+            if let reviewSession, !recent.isEmpty {
                 Section("搜索任务") {
                     ForEach(recent) { entry in
-                        Button { review = entry } label: {
+                        Button { review = VersionStore(session: reviewSession, entry: entry) } label: {
                             HStack(spacing: 12) {
                                 Text(filmLine(entry.title, entry.season.map { "第 \($0) 季" }))
                                     .font(.headline).foregroundStyle(Cinema.ink).lineLimit(2)
@@ -105,9 +105,10 @@ struct SearchView: View {
                 Section {
                     ForEach(store.histories) { history in
                         Button {
-                            if reviewSession != nil {
-                                review = VersionEntry(title: history.title, backdrop: history.backdropPath,
-                                                      poster: history.posterPath, searchID: history.searchID)
+                            if let reviewSession {
+                                let entry = VersionEntry(title: history.title, backdrop: history.backdropPath,
+                                                         poster: history.posterPath, searchID: history.searchID)
+                                review = VersionStore(session: reviewSession, entry: entry)
                                 return
                             }
                             Task {
@@ -179,8 +180,8 @@ struct SearchView: View {
             guard showingHistory, let reviewSession else { return }
             await watchSearches(in: reviewSession)
         }
-        .fullScreenCover(item: $review, onDismiss: { Task { await store.loadHistory() } }) { entry in
-            if let reviewSession { VersionFlow(session: reviewSession, entry: entry) }
+        .fullScreenCover(item: $review, onDismiss: { Task { await store.loadHistory() } }) { review in
+            VersionFlow(store: review)
         }
         .sheet(item: $presentedResult) { result in
             SearchResourceResultCard(

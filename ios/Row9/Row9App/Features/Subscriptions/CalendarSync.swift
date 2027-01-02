@@ -104,11 +104,9 @@ struct CalendarSyncSheet: View {
                 if let settings = sync.settings {
                     Section {
                         Button { subscribe() } label: { Label("订阅到 Apple 日历", systemImage: "calendar.badge.plus") }
-                        Button { copyAddress() } label: { Label("复制链接", systemImage: "doc.on.doc") }
-                    } header: {
-                        Text("只需订阅一次。以后点「提醒我」即可同步，改档会随系统日历刷新。")
+                        Button { copyAddress() } label: { Label("复制私人链接", systemImage: "doc.on.doc") }
                     } footer: {
-                        Text("要在前一天 18:00 收到提醒，请在订阅详细信息中关闭「移除提醒」。持有链接的人可查看日程，请勿分享。")
+                        Text("持有链接的人可查看日程。")
                     }
                     if sync.saving {
                         CinemaLoading("正在更新个人日历")
@@ -122,11 +120,7 @@ struct CalendarSyncSheet: View {
                         }
                         if session.can("探索") { scope("全部公开排期", "public", settings.public) }
                     } header: {
-                        Text("自动加入")
-                    } footer: {
-                        if session.can("订阅管理") {
-                            Text("影视订阅由多个账号共享。以上选择只影响你的日历。")
-                        }
+                        Text("自动加入我的日历")
                     }
                     if !settings.items.isEmpty {
                         Section("个人提醒与例外") {

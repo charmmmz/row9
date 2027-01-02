@@ -15,7 +15,10 @@ class IOSAppearanceSourceTest(TestCase):
         for mode in ("system", "light", "dark"):
             self.assertIn(f'option("{mode}",', settings)
         self.assertIn('appearance == "system" ? nil : appearance == "dark" ? .dark : .light', root)
-        self.assertIn("traits.userInterfaceStyle == .dark ? dark : light", palette)
+        self.assertIn("traits.userInterfaceStyle == .dark", palette)
+        self.assertIn("isDark ? dark : light", palette)
+        self.assertIn("traits.accessibilityContrast == .high", palette)
+        self.assertIn("isDark ? increased.dark : increased.light", palette)
         self.assertIn(".background(Cinema.paper.ignoresSafeArea())", root)
 
     def test_native_tabs_keep_selection_and_personal_badge_on_both_platforms(self):

@@ -134,6 +134,8 @@ struct SubscriptionEditor: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
             if !value.readOnly || cancelling {
+                Text(cancelling ? "对所有账号生效，保留已有文件和下载任务。" : "对所有账号生效，匹配后按规则自动下载。")
+                    .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 6)
                 Button {
                     submit(value)
                 } label: {
@@ -226,12 +228,8 @@ struct SubscriptionFields: View {
             }
             Divider()
             if !draft.isTV, draft.settings.movieOwned == true || draft.entry?.upgrade == true {
-                Toggle(isOn: $draft.movieUpgrade) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("洗版").font(.subheadline.weight(.semibold))
-                        Text("继续寻找画质更好的版本").font(.caption).foregroundStyle(Cinema.quiet)
-                    }
-                }.tint(Cinema.vermilion).frame(minHeight: 72)
+                Toggle("寻找更高画质版本", isOn: $draft.movieUpgrade)
+                    .font(.subheadline.weight(.semibold)).tint(Cinema.vermilion).frame(minHeight: 50)
                 Divider()
             }
             CinemaDisclosureButton(expanded: $more, title: "更多条件", alignment: .trailing, iconOnly: true)

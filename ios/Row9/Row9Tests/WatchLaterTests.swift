@@ -170,6 +170,27 @@ final class WatchLaterTests: XCTestCase {
         XCTAssertFalse(repeated)
     }
 
+    @MainActor func testRemovingOneMovieEntryKeepsItsOtherDestinationAndRejectsStaleTaps() async throws {
+        let store = try makeSession().watchLater
+        store.setAccess(true)
+        let local = movie.replacingOccurrences(of: "plugin", with: "local")
+            .replacingOccurrences(of: "new", with: "personal")
+        respond(snapshot(items: movie + "," + local))
+        await store.reload()
+        let state = try XCTUnwrap(store.snapshot)
+        let title = try target()
+        let selected = try XCTUnwrap(state.entries(for: title).first { $0.mode == .local })
+        respond(snapshot(items: movie), body: ["action": "remove", "item_id": "m", "entry_id": "personal",
+                                             "mode": "local", "revision": state.revision])
+        let removed = await store.remove(selected, revision: state.revision)
+        XCTAssertTrue(removed)
+        XCTAssertEqual(store.snapshot?.entries(for: title).map(\.mode), [.plugin])
+        WatchProtocol.handler = nil
+        let stale = await store.remove(selected, revision: state.revision)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(store.snapshot?.entries(for: title).map(\.mode), [.plugin])
+    }
+
     @MainActor func testAddOnlyConfirmsTheRequestedItemAndMode() async throws {
         let store = try makeSession().watchLater
         store.setAccess(true)
@@ -207,6 +228,86 @@ final class WatchLaterTests: XCTestCase {
         await store.save(.local, revision: "new")
         XCTAssertNil(store.snapshot)
         XCTAssertEqual(store.error, "绑定已变更")
+    }
+
+    @MainActor func testFailedPreferenceKeepsOnlyTheLastChoiceAndRechecksBeforeRetrying() async throws {
+        let store = try makeSession().watchLater
+        store.setAccess(true)
+        let old = snapshot(items: movie)
+        let saved = snapshot("plugin", items: movie)
+        respond(old)
+        await store.reload()
+        let fields = ["revision": "rev", "action": "preference", "mode": "plugin"]
+        respond(#"{"msg":"暂时不可用"}"#, body: fields, status: 503)
+        await store.save(.plugin, revision: "rev")
+        XCTAssertNil(store.snapshot)
+        XCTAssertEqual(store.failedPreference?.previous, .local)
+        XCTAssertEqual(store.failedPreference?.requested, .plugin)
+        XCTAssertEqual(store.error, "暂时不可用")
+        var calls: [String] = []
+        WatchProtocol.handler = { request in
+            calls.append(try XCTUnwrap(request.httpMethod))
+            return (200, request.httpMethod == "GET" ? old : saved)
+        }
+        await store.retryPreference()
+        XCTAssertEqual(calls, ["GET", "POST"])
+        XCTAssertEqual(store.snapshot?.mode, .plugin)
+        XCTAssertNil(store.failedPreference)
+        XCTAssertNil(store.error)
+        WatchProtocol.handler = nil
+        await store.save(.plugin, revision: "rev")
+        await store.retryPreference()
+    }
+
+    @MainActor func testRetryDoesNotRewriteAppliedPreferencesOrCrossAccounts() async throws {
+        for latest in [snapshot("plugin"), snapshot(revision: "new"), snapshot(available: false)] {
+            let store = try makeSession().watchLater
+            store.setAccess(true)
+            respond(snapshot())
+            await store.reload()
+            WatchProtocol.handler = { _ in throw URLError(.timedOut) }
+            await store.save(.plugin, revision: "rev")
+            XCTAssertEqual(store.failedPreference?.previous, .local)
+            await store.retryPreference()
+            XCTAssertNotNil(store.failedPreference)
+            respond(latest) // Only a read is allowed for these responses.
+            await store.retryPreference()
+            XCTAssertNil(store.failedPreference)
+            XCTAssertNil(store.error)
+            XCTAssertNotNil(store.snapshot)
+        }
+    }
+
+    @MainActor func testLosingAccessClearsPendingPreference() async throws {
+        let store = try makeSession().watchLater
+        store.setAccess(true)
+        respond(snapshot())
+        await store.reload()
+        WatchProtocol.handler = { _ in throw URLError(.notConnectedToInternet) }
+        await store.save(.plugin, revision: "rev")
+        store.setAccess(false)
+        XCTAssertNil(store.failedPreference)
+        XCTAssertNil(store.snapshot)
+        XCTAssertNil(store.error)
+        WatchProtocol.handler = nil
+        store.setAccess(true)
+        await store.retryPreference()
+    }
+
+    func testOneTimeChoicesOnlyIncludeAvailableDestinationsAndAllowAnotherEpisode() throws {
+        func choices(_ body: String, _ target: WatchTarget) throws -> [WatchMode] {
+            let state = try JSONDecoder().decode(WatchSnapshot.self, from: Data(body.utf8))
+            return state.oneTimeModes(for: target)
+        }
+        let film = try target()
+        XCTAssertEqual(try choices(snapshot(), film), [.plugin, .local])
+        XCTAssertEqual(try choices(snapshot(available: false), film), [.local])
+        XCTAssertEqual(try choices(snapshot(items: movie), film), [.local])
+        let local = movie.replacingOccurrences(of: "plugin", with: "local")
+        XCTAssertEqual(try choices(snapshot(items: movie + "," + local), film), [])
+        let show = try JSONDecoder().decode(WatchEntry.self, from: Data(series.utf8))
+        let seriesTarget = try XCTUnwrap(WatchTarget(film: CompanionFilm(watchEntry: show), holdings: nil))
+        XCTAssertEqual(try choices(snapshot(items: series + "," + episode), seriesTarget), [.plugin])
     }
 
     @MainActor func testLocalQueueRemainsExplicitWhenPluginIsOffline() async throws {

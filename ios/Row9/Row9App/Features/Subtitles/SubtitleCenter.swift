@@ -361,7 +361,7 @@ private struct SubtitleBulkBar: View {
                             Text("Assrt").tag("assrt")
                             Text("OpenSubtitles").tag("opensubtitles")
                         }
-                        if store.engine { Toggle("下载后自动校准", isOn: $store.auto) }
+                        if store.engine { Toggle("自动校准", isOn: $store.auto) }
                     } label: {
                         Label(store.source.isEmpty ? "下载选项" : SubtitleCandidate.providerName(store.source),
                               systemImage: "slider.horizontal.3")
@@ -473,7 +473,7 @@ struct SubtitleAdjustment: View {
                 TextField("0", text: $value).keyboardType(.numbersAndPunctuation)
                     .textFieldStyle(.roundedBorder).frame(maxWidth: 110)
             }
-            Text("正数延后，负数提前。请先核对实际对白。").font(.caption).foregroundStyle(Cinema.quiet)
+            Text("正数延后，负数提前。").font(.caption).foregroundStyle(Cinema.quiet)
             if let cues = row.cue_ms, !cues.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 5) {
                     GridRow { Text("原字幕"); Text("调整后") }.foregroundStyle(Cinema.quiet)

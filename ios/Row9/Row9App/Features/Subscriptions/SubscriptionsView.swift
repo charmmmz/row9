@@ -17,7 +17,6 @@ struct SubscriptionsView: View {
         filter == "schedule" && snapshot && companion?.movieReleases == true && companion?.can("资源搜索") == true
     }
     private var region: String { companion?.tmdbRegion ?? "US" }
-    @State private var showFilters = false
     private var canFilterSubscriptions: Bool { enabled && canFollow && companion?.can("探索") == true }
     private var onlySubscribed: Bool { canFilterSubscriptions && filters.onlySubscribed }
     @State private var month: CalendarMonth?
@@ -78,7 +77,6 @@ struct SubscriptionsView: View {
             }
             .onChange(of: filter) { history = false }
             .onChange(of: filters) { filters.save(key: companion?.api.calendarFiltersKey) }
-            .sheet(isPresented: $showFilters) { filterSheet }
             .sheet(isPresented: $isShowingAddSheet) { addSheet }
             .sheet(item: $detail) { film in
                 if let companion {
@@ -313,13 +311,18 @@ struct SubscriptionsView: View {
                     .accessibilityAddTraits(onlySubscribed ? .isSelected : [])
                 }
                 if filters.kind != "TV" {
-                    Button { showFilters = true } label: {
+                    Menu {
+                        Picker("发行类型", selection: Binding(get: { filters.format }, set: { filters.selectFormat($0) })) {
+                            Text("全部发行").tag("")
+                            ForEach(CalendarEntry.formats, id: \.self) { Text($0).tag($0) }
+                        }.pickerStyle(.inline)
+                    } label: {
                         Image(systemName: "slider.horizontal.3")
-                        .font(.footnote).foregroundStyle(filters.format.isEmpty ? Cinema.quiet : Cinema.accent)
-                        .frame(minWidth: 44, minHeight: 44)
+                            .font(.footnote).foregroundStyle(filters.format.isEmpty ? Cinema.quiet : Cinema.accent)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .accessibilityLabel("筛选日程")
-                    .accessibilityValue(filters.format)
+                    .accessibilityValue(filters.format.isEmpty ? "全部发行" : filters.format)
                 }
             }.fixedSize(horizontal: true, vertical: false)
         } else if schedule && canFilterSubscriptions {
@@ -333,24 +336,6 @@ struct SubscriptionsView: View {
                     .font(.footnote).foregroundStyle(Cinema.quiet).frame(minHeight: 44)
             }
         }
-    }
-
-    private var filterSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("发行类型", selection: Binding(get: { filters.format }, set: { filters.selectFormat($0) })) {
-                        Text("全部发行").tag("")
-                        ForEach(CalendarEntry.formats, id: \.self) { Text($0).tag($0) }
-                    }
-                    if canFilterSubscriptions { Toggle("只看已订阅", isOn: $filters.onlySubscribed) }
-                }
-            }
-            .navigationTitle("筛选日程").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("完成") { showFilters = false } }
-        }
-        .tint(Cinema.accent)
-        .presentationDetents([.medium, .large])
     }
 
     private var historyList: some View {

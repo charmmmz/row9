@@ -9,6 +9,12 @@ private let mobileDownloadDebugLogger = Logger(
 
 enum SessionRenewalError: Error { case revoked }
 
+enum FilmSearchProvider: String, CaseIterable, Sendable {
+    case tmdb, douban
+
+    var title: String { self == .tmdb ? "TMDB" : "豆瓣" }
+}
+
 final class NastoolAPIClient: @unchecked Sendable {
     typealias TokenProvider = @MainActor @Sendable (_ rejected: String?) async throws -> String
     let baseURL: URL
@@ -67,9 +73,10 @@ final class NastoolAPIClient: @unchecked Sendable {
     }
 
     func searchFilms(
-        _ term: String, library: Bool, page: Int, filters: [String: String] = [:]
+        _ term: String, library: Bool, page: Int, filters: [String: String] = [:], provider: FilmSearchProvider = .tmdb
     ) async throws -> CompanionPage {
-        var query = ["q": term, "scope": library ? "library" : "online", "source": "tmdb", "page": String(page)]
+        var query = ["q": term, "scope": library ? "library" : "online",
+                     "source": library ? "tmdb" : provider.rawValue, "page": String(page)]
         if library {
             for key in ["lossless_surround", "resolution", "effect", "subtitles", "copies", "type", "sort"] {
                 query[key] = filters[key]

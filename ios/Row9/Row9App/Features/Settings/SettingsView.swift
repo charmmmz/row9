@@ -592,7 +592,7 @@ struct SettingsView: View {
             }
         }
         VStack(alignment: .leading, spacing: 0) {
-            Button("断开连接") {
+            Button("切换服务器") {
                 do { try sessionStore.disconnect() } catch { accountError = error.localizedDescription }
             }.settingsRow()
             Button("退出登录", role: .destructive) { confirmLogout = true }
@@ -605,8 +605,6 @@ struct SettingsView: View {
                     Button("取消", role: .cancel) {}
                 } message: { Text("清除当前服务器的登录凭证，保留服务器地址。") }
                 .settingsRow()
-            Text("断开后可选择其他服务器。退出登录会清除当前服务器的登录凭证。")
-                .font(.footnote).foregroundStyle(Cinema.quiet).padding(.top, 12)
             if let accountError { Text(accountError).foregroundStyle(Cinema.accent) }
         }
     }
@@ -907,7 +905,7 @@ private struct AppearanceOptions: View {
     }
 }
 
-private extension View {
+extension View {
     func settingsRow(verticalPadding: CGFloat = 9) -> some View {
         self.padding(.vertical, verticalPadding)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)

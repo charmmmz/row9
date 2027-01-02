@@ -55,6 +55,11 @@ enum ServerConnectionIssue: Equatable {
 }
 
 extension Error {
+    var listMessage: String {
+        guard let issue = ServerConnectionIssue(self), issue != .secureConnection else { return displayMessage }
+        return issue.title
+    }
+
     var isRequestCancellation: Bool {
         self is CancellationError || (self as? URLError)?.code == .cancelled
     }

@@ -87,9 +87,12 @@ final class LoginSmokeUITests: XCTestCase {
         let nearby = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "客厅影院")).firstMatch
         XCTAssertTrue(nearby.waitForExistence(timeout: 5))
         nearby.tap()
-        XCTAssertTrue(app.switches["记住登录凭证"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.switches["保持登录"].waitForExistence(timeout: 3))
+        let retained = app.staticTexts["仍保留服务器地址和用户名。"]
+        XCTAssertFalse(retained.exists)
         XCTAssertTrue(app.staticTexts["HTTP 连接未加密，仅在可信网络下登录。"].exists)
-        app.switches["记住登录凭证"].firstMatch.tap()
+        app.switches["保持登录"].firstMatch.tap()
+        XCTAssertTrue(retained.waitForExistence(timeout: 3))
         let user = app.textFields["Username"]
         user.tap()
         user.typeText("Charm")

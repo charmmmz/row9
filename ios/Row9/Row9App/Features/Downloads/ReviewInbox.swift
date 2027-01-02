@@ -89,10 +89,11 @@ struct ReviewFileSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    SectionHeading(title: "核对文件", eyebrow: "待确认", detail: file.syncMode ?? "")
-                    if !embedded { Button("完成") { dismiss() } }
+                    Text("待核对文件").font(Cinema.heading(28)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if !embedded { Button("关闭") { dismiss() } }
                 }
-                ForEach([("来源", file.path), ("目标目录", file.to?.nilIfEmpty ?? "由整理规则决定")], id: \.0) { label, path in
+                ForEach([("来源", file.path), (filmLine("目标目录", file.syncMode), file.to?.nilIfEmpty ?? "由整理规则决定")], id: \.0) { label, path in
                     Text(label).foregroundStyle(Cinema.quiet)
                     Text(path).font(.footnote.monospaced()).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,8 +108,6 @@ struct ReviewFileSheet: View {
                         }
                     }
                 }
-                Text("确认前请检查匹配的影片和整理方式。此页不会改动文件。")
-                    .font(.footnote).foregroundStyle(Cinema.quiet)
             }.padding(22)
         }
         .background(Cinema.paper)

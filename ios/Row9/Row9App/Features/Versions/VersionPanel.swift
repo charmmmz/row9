@@ -49,12 +49,11 @@ struct VersionPanel: View {
                 ForEach(["Infuse", "Native Player", "其他播放器"], id: \.self) { Text($0).tag($0) }
             }
         }
-        Section("手动标记支持的格式") {
+        Section("设备支持的格式") {
             Toggle("4K 杜比视界", isOn: $profile.dv)
             Toggle("Dolby TrueHD", isOn: $profile.truehd)
             Toggle("DTS:X", isOn: $profile.dtsx)
         }
-        Text("设备偏好只影响兼容性提示，不改变推荐分。").font(.footnote)
         if let error = store.preferenceError { Text(error).foregroundStyle(Cinema.accent) }
         Button("保存偏好") {
             Task {
@@ -81,7 +80,8 @@ struct VersionPanel: View {
                 let name = filmLine(disk.label, disk.free.map { "可用 " + diskSpace($0) })
                 let remaining = disk.free.map { $0 - preview.size }
                 let detail = remaining.map { $0 >= 0 ? "下载后剩余 " + diskSpace($0) : "还差 " + diskSpace(-$0) }
-                option(plan, "disk", disk.id, name, detail ?? "剩余空间未知", disk.id == preview.disk)
+                option(plan, "disk", disk.id, name, detail ?? "剩余空间未知", disk.id == preview.disk,
+                       disk: disk, insufficient: remaining.map { $0 < 0 } == true)
             }
         case .method:
             if preview.canOrganize == true {
@@ -103,16 +103,21 @@ struct VersionPanel: View {
     }
 
     private func option(
-        _ plan: DownloadPlan, _ field: String, _ value: String, _ text: String, _ note: String?, _ active: Bool
+        _ plan: DownloadPlan, _ field: String, _ value: String, _ text: String, _ note: String?, _ active: Bool,
+        disk: DownloadPreview.Disk? = nil, insufficient: Bool = false
     ) -> some View {
         Button {
             dismiss()
+            guard !active else { return }
             Task { await plan.review(changing: field, to: value) }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(text).foregroundStyle(Cinema.ink)
-                    if let note { Text(note).font(.footnote).foregroundStyle(Cinema.quiet) }
+                    if let note {
+                        Text(note).font(.footnote).foregroundStyle(insufficient ? Cinema.failure : Cinema.quiet)
+                    }
+                    if let disk { DownloadDiskUsage(disk: disk) }
                 }
                 Spacer()
                 if active { Image(systemName: "checkmark") }

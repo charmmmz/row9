@@ -98,12 +98,12 @@ struct TaskRecord: View {
             if operation == .refresh {
                 CinemaLoading("正在刷新任务").padding(.bottom, 8)
             } else if let message {
-                Text(message).font(.footnote).foregroundStyle(Cinema.accent).padding(.bottom, 8)
+                Text(message).font(.footnote).foregroundStyle(Cinema.failure).padding(.bottom, 8)
             }
             Divider()
             if item.state == "watched" {
                 WatchedRatings(session: session, id: item.id).id(item.id)
-            } else if files { fileDetails } else { ActivityTimeline(item: item) }
+            } else if files { fileDetails } else { ActivityTimeline(item: item).id(item.id) }
         }
     }
 
@@ -157,6 +157,7 @@ struct TaskRecord: View {
                 HStack {
                     StageMark(state: item.state, progress: item.progress).accessibilityHidden(true)
                     Text(item.statusTitle).font(.headline)
+                        .foregroundStyle(StageMark.isFailure(item.state) ? Cinema.failure : Cinema.ink)
                 }
                 if let formats = item.listFormats { FilmListFormats(formats: formats) }
                 if item.state != "watched", !item.summary.isEmpty {
@@ -371,7 +372,7 @@ struct ActivityTimeline: View {
                         .font(.caption).foregroundStyle(Cinema.quiet)
                 }.padding(.vertical, 16)
             }
-            ForEach(steps) { step in
+            CinemaHistoryRows(items: steps, id: \.id, preview: headingDate == nil ? nil : 2) { step in
                 let event = step.value
                 HStack(alignment: .top, spacing: 12) {
                     StageMark(state: event.kind).frame(height: 21)
@@ -382,8 +383,8 @@ struct ActivityTimeline: View {
                         )
                         .font(.subheadline)
                         if state == nil {
-                            Text(Date(timeIntervalSince1970: event.time), format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute())
-                                .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                            Text(Date(timeIntervalSince1970: event.time), format: .dateTime.year().month().day().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                                .font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet)
                         }
                         if let detail = event.detail?.filmText {
                             Text(detail).font(.caption).foregroundStyle(Cinema.quiet)
@@ -393,9 +394,9 @@ struct ActivityTimeline: View {
                     if state != nil {
                         Text(
                             Date(timeIntervalSince1970: event.time),
-                            format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute()
+                            format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
                         )
-                        .font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
+                        .font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet).fixedSize()
                     }
                 }
                 .padding(.bottom, 14).frame(minHeight: 52, alignment: .top)

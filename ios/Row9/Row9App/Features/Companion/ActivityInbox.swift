@@ -52,7 +52,11 @@ struct ActivityInbox: View {
     @State private var term = ""
     @State private var find = false
     @State private var undo: String?
-    @State private var error: String?
+    private struct Failure {
+        let message: String
+        var append = false
+    }
+    @State private var error: Failure?
     @State private var loading: CinemaListLoad?
     @State private var updating = false
     @State private var requestID = UUID()
@@ -194,9 +198,8 @@ struct ActivityInbox: View {
                     .id(section)
                     .scrollDismissesKeyboard(.interactively)
                     .refreshable { await refresh(pulled: true) }
-                    .transition(motion.panel)
+                    .transition(.identity)
                 }
-                .animation(motion.change, value: section)
                 .clipped()
             }
         } detail: { entry, wide in
@@ -435,7 +438,7 @@ struct ActivityInbox: View {
                 Spacer()
                 if queue.totalSpeed > 0 && searchTerm.isEmpty && queueFilter.state.isEmpty {
                     Label(QueueTransfer.speed(queue.totalSpeed), systemImage: "arrow.down")
-                        .font(.subheadline.monospacedDigit()).foregroundStyle(Cinema.accent)
+                        .font(.subheadline.monospacedDigit()).foregroundStyle(Cinema.mark)
                 }
             }.padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 5)
             if !queueFilter.state.isEmpty || queueFilter.sort != .original {
@@ -491,9 +494,14 @@ struct ActivityInbox: View {
                 }
             }
         }
-        if let error, loading == nil { retry(error) { await load() } }
         if loading == .more {
             CinemaLoading("正在加载更多").frame(maxWidth: .infinity).padding()
+        } else if let error {
+            if loading == nil {
+                retry(error.message) { await load(next: error.append, retrying: true) }
+            } else if loading == .initial && !items.isEmpty {
+                CinemaLoading("正在加载动态").frame(maxWidth: .infinity).padding()
+            }
         } else if page?.more == true && section != .downloads {
             Button("载入更多") { Task { await load(next: true) } }.padding().disabled(loading != nil)
         }
@@ -527,12 +535,13 @@ struct ActivityInbox: View {
     @ViewBuilder private var feedback: some View {
         let showQueue = section != .recent && downloads
         let showFiles = section == .issues && organize
-        let failed = error != nil || (showQueue && queue.error != nil) || (showFiles && review.error != nil)
+        let failed = (error != nil && loading == nil) || (showQueue && queue.error != nil) || (showFiles && review.error != nil)
         if !failed {
             if loading == .initial || (showQueue && !queue.loaded) || (showFiles && review.loading) {
                 CinemaLoading(section == .downloads ? "正在读取下载队列" : "正在加载动态")
                     .frame(maxWidth: .infinity).padding()
-            } else if loading == nil {
+            } else if loading == nil && (page != nil || (section == .downloads && !session.activityTools))
+                        && (searchTerm.isEmpty || page?.searchNotice == nil) {
                 let empty = section == .issues ? "没有待处理事项" : section == .downloads ? "暂无下载任务"
                     : filter == .watchable ? "暂无可观看的影片或剧集"
                     : filter == .watched ? "暂无已看完的电影" : "暂无相关动态"
@@ -576,7 +585,7 @@ struct ActivityInbox: View {
         guard alert.unread else { return }
         Task {
             do { _ = try await session.mark("release", releases: [alert.id]) }
-            catch { self.error = error.displayMessage }
+            catch { self.error = Failure(message: error.displayMessage) }
         }
     }
 
@@ -589,10 +598,10 @@ struct ActivityInbox: View {
                                           releases: undo == nil ? page.releaseUnread : nil)
             selected = nil
             await load()
-        } catch { self.error = error.displayMessage }
+        } catch { self.error = Failure(message: error.displayMessage) }
     }
 
-    private func load(next: Bool = false, keep: Bool = false, pulled: Bool = false) async {
+    private func load(next: Bool = false, keep: Bool = false, pulled: Bool = false, retrying: Bool = false) async {
         let id = UUID()
         requestID = id
         let key = query
@@ -601,7 +610,7 @@ struct ActivityInbox: View {
             fields["queue"] = "1"
         }
         if next, let last = items.last { fields["before"] = String(last.revision) }
-        loading = CinemaListLoad(next: next, refreshing: pulled || page != nil)
+        loading = CinemaListLoad(next: next, refreshing: pulled || (!retrying && page != nil))
         defer { if requestID == id { loading = nil } }
         if section == .downloads && (!session.activityTools || !downloads) { return }
         do {
@@ -621,7 +630,9 @@ struct ActivityInbox: View {
             session.observe(result)
             error = nil
         } catch {
-            if !Task.isCancelled, !error.isRequestCancellation, requestID == id { self.error = error.displayMessage }
+            if !Task.isCancelled, !error.isRequestCancellation, requestID == id, key == query {
+                self.error = Failure(message: error.listMessage, append: next)
+            }
         }
     }
 }
@@ -762,61 +773,73 @@ struct ActivityRow: View {
     let api: NastoolAPIClient
     let selected: Bool
     let completed: Bool
+    var inset: CGFloat = 14
+
     var body: some View {
-        HStack(spacing: 10) {
-            ActivityPoster(api: api, path: item.image, width: 42)
+        HStack(spacing: 13) {
+            ActivityPoster(api: api, path: item.image, width: 50)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.title).font(.body.weight(.semibold)).lineLimit(2)
-                    Text(item.episode?.filmText ?? item.year ?? "").font(.caption).foregroundStyle(Cinema.quiet)
-                }
-                if let formats = item.listFormats {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 9) {
-                            status
-                            FilmListFormats(formats: formats)
-                        }.fixedSize(horizontal: true, vertical: false)
-                        VStack(alignment: .leading, spacing: 3) {
-                            status
-                            FilmListFormats(formats: formats)
-                        }
-                    }
-                } else {
-                    status
-                }
-            }
-            Spacer(minLength: 0)
-            Group {
-                if completed && !Calendar.current.isDateInToday(item.date) {
-                    Text(item.date, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN")))
-                } else {
-                    Text(item.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-                }
-            }.font(.caption.monospacedDigit()).foregroundStyle(Cinema.quiet)
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Cinema.quiet)
-        }.padding(.vertical, 10).padding(.horizontal, 14)
-            .background {
-                RoundedRectangle(cornerRadius: 12).fill(Cinema.accent.opacity(selected ? 0.09 : 0))
-                    .animation(motion.change, value: selected)
-            }
+                MediaRowTitle(title: item.title)
+                metadata
+                if let formats = item.listFormats { FilmListFormats(formats: formats) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Cinema.quiet).accessibilityHidden(true)
+        }.padding(.vertical, 10).padding(.horizontal, inset)
+            .background { MediaRowSelection(selected: selected) }
             .overlay(alignment: .leading) {
                 Circle().fill(Cinema.vermilion).frame(width: 6, height: 6).padding(.leading, 2)
-                    .scaleEffect(item.unread || motion.reduced ? 1 : 0.5)
                     .opacity(item.unread ? 1 : 0)
                     .animation(motion.change, value: item.unread)
                     .accessibilityHidden(true)
             }
             .contentShape(Rectangle()).accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityValue(item.unread ? "未读" : "已读")
+    }
+
+    private var metadata: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                reference
+                status
+                Spacer(minLength: 0)
+                timestamp
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    reference
+                    Spacer(minLength: 6)
+                    timestamp
+                }
+                status
+            }
+        }.font(.footnote.monospacedDigit()).foregroundStyle(Cinema.quiet)
+    }
+
+    @ViewBuilder private var reference: some View {
+        if let reference = item.episode?.filmText ?? item.year?.filmText { Text(reference) }
+    }
+
+    @ViewBuilder private var timestamp: some View {
+        if item.ticket != nil {
+            Text("查看票根").foregroundStyle(Cinema.accent)
+        } else if completed && !Calendar.current.isDateInToday(item.date) {
+            Text(item.date, format: .dateTime.month().day().locale(Locale(identifier: "zh_CN")))
+        } else {
+            Text(item.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        }
     }
 
     private var status: some View {
         HStack(spacing: 5) {
             StageMark(state: item.state, progress: item.progress).accessibilityHidden(true)
             Text(filmLine(item.statusTitle, item.torrentChoices != nil ? "下载识别" : item.shared == true ? "共享订阅" : nil))
-                .font(.caption).foregroundStyle(Cinema.quiet)
+                .foregroundStyle(StageMark.isFailure(item.state) ? Cinema.failure : Cinema.quiet)
                 .contentTransition(motion.text)
                 .animation(motion.change, value: item.statusTitle)
+            if item.ticket != nil {
+                Text(item.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            }
         }
     }
 }

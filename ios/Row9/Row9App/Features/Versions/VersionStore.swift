@@ -101,7 +101,7 @@ private struct ReleasePage: Decodable {
 }
 
 @MainActor @Observable
-final class VersionStore {
+final class VersionStore: Identifiable {
     enum Page: String {
         case list = "选择版本"
         case compare = "版本比较"
@@ -112,6 +112,7 @@ final class VersionStore {
         case score = "推荐优先"
         case seeds = "做种最多"
         case small = "体积最小"
+        case large = "体积最大"
         case original = "原始顺序"
     }
     let entry: VersionEntry
@@ -129,8 +130,13 @@ final class VersionStore {
     }
     private(set) var page = Page.list
     private(set) var plan: DownloadPlan?
+    #if os(iOS)
+    var sheet: VersionSheet?
+    #endif
     private(set) var loading = false
     private(set) var failure: String?
+    private(set) var canRetryLoad = false
+    private(set) var emptyTitle: String?
     private(set) var preferences = ScorePreferences()
     private(set) var saving = false
     private(set) var preferencesReady = false
@@ -183,7 +189,13 @@ final class VersionStore {
             }
         switch order {
         case .original: return rows
-        case .small: return rows.sorted { ($0.bytes ?? .infinity) < ($1.bytes ?? .infinity) }
+        case .small, .large:
+            let ascending = order == .small
+            return rows.sorted { lhs, rhs in
+                guard let a = lhs.bytes, a > 0 else { return false }
+                guard let b = rhs.bytes, b > 0 else { return true }
+                return ascending ? a < b : a > b
+            }
         case .seeds: return rows.sorted { ($0.seeds ?? -1) > ($1.seeds ?? -1) }
         case .score:
             return rows.map { ($0, $0.recommendationOrder(weight: preferences.weight)) }
@@ -256,6 +268,8 @@ final class VersionStore {
         guard !loading, releases.isEmpty else { return }
         loading = true
         failure = nil
+        canRetryLoad = false
+        emptyTitle = nil
         defer { loading = false }
         do {
             guard entry.validID else {
@@ -280,8 +294,12 @@ final class VersionStore {
                 if result.stopped == true { failure = "搜索已停止。" }
                 else if result.expired == true { failure = "搜索记录已失效，请重新搜索。" }
                 else if releases.isEmpty {
-                    failure = result.failed == true ? "搜索未完成，请重试。" :
-                        (entry.upgrade?.kind == "TV" ? "没有匹配本集的单集资源。" : "没有可用资源。")
+                    if result.failed == true {
+                        failure = "搜索未完成"
+                        canRetryLoad = true
+                    } else {
+                        emptyTitle = entry.upgrade?.kind == "TV" ? "未找到本集的单集资源" : "未找到资源"
+                    }
                 } else if entry.upgrade != nil {
                     selected = Array(ordered.prefix(2))
                     current = selected.first
@@ -289,18 +307,22 @@ final class VersionStore {
                 }
                 return
             }
+            canRetryLoad = true
             #if os(tvOS)
-            failure = "资源仍在搜索，请稍后重新核对。"
+            failure = "仍在搜索"
             #else
             failure = "仍在搜索，可稍后从搜索历史查看。"
             #endif
         } catch {
-            if !Task.isCancelled { failure = error.localizedDescription }
+            if !Task.isCancelled {
+                failure = error.localizedDescription
+                canRetryLoad = true
+            }
         }
     }
 
-    func refreshLibrary() async {
-        guard let target else { return }
+    func refreshLibrary(ifNeeded: Bool = false) async {
+        guard let target, !ifNeeded || library == nil else { return }
         library = nil
         fileIndex = 0
         guard session.can("我的媒体库") else {

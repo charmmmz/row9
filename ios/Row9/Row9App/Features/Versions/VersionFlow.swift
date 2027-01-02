@@ -11,19 +11,34 @@ enum VersionSheet: String, Identifiable {
 }
 
 struct VersionFlow: View {
+    enum Tool: String {
+        case device = "播放设备", names = "完整发布名", close = "关闭"
+
+        var symbol: String {
+            switch self {
+            case .device: "tv"
+            case .names: "doc.text"
+            case .close: "xmark"
+            }
+        }
+
+        static func available(page: VersionStore.Page, hasSelection: Bool, playerVisible: Bool) -> [Tool] {
+            var tools: [Tool] = []
+            if !playerVisible { tools.append(.device) }
+            if hasSelection && (page == .list || page == .confirm) { tools.append(.names) }
+            if page != .list { tools.append(.close) }
+            return tools
+        }
+    }
+
+    // The presenting screen owns one review, including its picker, across cover rebuilds.
+    @Bindable var store: VersionStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var verticalClass
     @AppStorage("companion.resource.full") private var full = false
-    @State private var store: VersionStore
-    @State private var sheet: VersionSheet?
-    @Namespace private var movement
-
-    init(session: CompanionSession, entry: VersionEntry) {
-        _store = State(initialValue: VersionStore(session: session, entry: entry))
-    }
 
     var body: some View {
         GeometryReader { viewport in
@@ -44,7 +59,6 @@ struct VersionFlow: View {
                     pages(wide: wide)
                         .padding(.horizontal, wide ? 24 : 16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .animation(reduceMotion ? nil : .snappy(duration: 0.4), value: store.page)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -52,9 +66,9 @@ struct VersionFlow: View {
         .background(Cinema.paper.ignoresSafeArea())
         .foregroundStyle(Cinema.ink).tint(Cinema.accent)
         .task { await store.load() }
-        .task { await store.updatePreferences() }
-        .task(id: store.target) { await store.refreshLibrary() }
-        .sheet(item: $sheet) { panel in
+        .task { if !store.preferencesReady { await store.updatePreferences() } }
+        .task(id: store.target) { await store.refreshLibrary(ifNeeded: true) }
+        .sheet(item: $store.sheet) { panel in
             VersionPanel(store: store, panel: panel)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -79,26 +93,44 @@ struct VersionFlow: View {
             if !wide { Spacer(minLength: 0) }
             Text(store.stage).font(wide ? Cinema.heading(26) : .headline)
                 .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
-                .contentTransition(.opacity)
             Spacer(minLength: 0)
+            navigationTools(playerVisible: wide || showsCoverPlayer)
+                .disabled(store.plan?.busy == true)
+        }.buttonStyle(.plain).font(.body.weight(.semibold))
+    }
+
+    private var showsCoverPlayer: Bool { verticalClass != .compact && !typeSize.isAccessibilitySize }
+
+    @ViewBuilder private func navigationTools(playerVisible: Bool) -> some View {
+        let tools = Tool.available(page: store.page, hasSelection: store.current != nil, playerVisible: playerVisible)
+        if tools.count > 1 {
             Menu {
-                Button("播放设备", systemImage: "tv") { sheet = .device }
-                if store.current != nil {
-                    Button("完整发布名", systemImage: "doc.text") { sheet = .names }
-                }
-                if store.page != .list {
-                    Button("关闭", systemImage: "xmark") { dismiss() }
+                ForEach(tools, id: \.self) { tool in
+                    Button(tool.rawValue, systemImage: tool.symbol) { perform(tool) }
                 }
             } label: {
                 Image(systemName: "ellipsis").frame(width: 44, height: 44).versionGlass()
             }
-            .disabled(store.plan?.busy == true)
             .accessibilityLabel("更多选项")
-        }.buttonStyle(.plain).font(.body.weight(.semibold))
+        } else if let tool = tools.first {
+            Button { perform(tool) } label: {
+                Image(systemName: tool.symbol).frame(width: 44, height: 44).versionGlass()
+            }.accessibilityLabel(tool.rawValue)
+        } else {
+            Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+        }
+    }
+
+    private func perform(_ tool: Tool) {
+        switch tool {
+        case .device: store.sheet = .device
+        case .names: store.sheet = .names
+        case .close: dismiss()
+        }
     }
 
     private func cover(wide: Bool, height: CGFloat) -> some View {
-        // Keep the image, crop and title outside the page switch and its animation transaction.
+        // Keep the image, crop and title stable across pages.
         ZStack {
             HomeAuthenticatedRemoteImage(
                 path: store.backdrop ?? store.entry.poster, baseURL: store.session.api.baseURL,
@@ -107,9 +139,15 @@ struct VersionFlow: View {
             .blur(radius: store.backdrop == nil ? 16 : 0)
             .scaleEffect(store.backdrop != nil || wide || height < 100 ? 1 : 1.32, anchor: .topLeading)
             .accessibilityHidden(true)
-            LinearGradient(
-                colors: [.black.opacity(0.55), .black.opacity(0.1), .black.opacity(0.8)],
-                startPoint: .top, endPoint: .bottom)
+            // On short covers, the controls and title occupy nearly the entire image.
+            let shade = contrast == .increased ? 0.71 : 0.58
+            LinearGradient(stops: [
+                .init(color: .black.opacity(shade + 0.1), location: 0),
+                .init(color: .black.opacity(shade), location: 0.22),
+                .init(color: .black.opacity(wide && height > 320 ? 0.32 : shade), location: 0.36),
+                .init(color: .black.opacity(shade), location: 0.52),
+                .init(color: .black.opacity(0.8), location: 1),
+            ], startPoint: .top, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 0) {
                 if wide {
                     CinemaWordmark().environment(\.colorScheme, .dark).padding(20)
@@ -129,11 +167,11 @@ struct VersionFlow: View {
                                     store.entry.year, store.entry.season.map { "第 \($0) 季" },
                                     store.entry.episode.map { "第 \($0) 集" })
                             )
-                            .italic().font(.subheadline).lineLimit(1).opacity(0.88)
+                            .italic().font(.subheadline).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
-                    if !wide && height >= 100 && !typeSize.isAccessibilitySize { player(wide: false) }
+                    if !wide && showsCoverPlayer { player(wide: false) }
                 }.padding(.horizontal, 18).padding(.bottom, height < 100 ? 5 : 14)
             }
         }
@@ -145,7 +183,7 @@ struct VersionFlow: View {
     private func player(wide: Bool) -> some View {
         let profile = store.preferences.profile
         return Button {
-            sheet = .device
+            store.sheet = .device
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "tv")
@@ -158,6 +196,8 @@ struct VersionFlow: View {
             }.font(.footnote.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 36)
                 .versionGlass().frame(minHeight: 44)
         }.buttonStyle(.plain)
+        .accessibilityLabel("播放设备")
+        .accessibilityValue(filmLine(profile?.device, profile?.player))
     }
 
     private func rail(height: CGFloat) -> some View {
@@ -165,45 +205,50 @@ struct VersionFlow: View {
             cover(wide: true, height: height)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(store.page == .confirm ? "本次下载" : "候选版本").font(.headline)
-                        Spacer()
-                        if store.canPick {
-                            Button("换选") { store.pageToList() }.frame(minHeight: 44)
+                    if store.page != .list || !store.selected.isEmpty {
+                        HStack {
+                            Text(store.page == .confirm ? "本次下载" : "候选版本").font(.headline)
+                            Spacer()
+                            if store.canPick {
+                                Button("换选") { store.pageToList() }.frame(minHeight: 44)
+                            }
                         }
                     }
                     if store.page == .confirm || store.scoreFromList {
-                        if let current = store.current { label(current, active: true) }
+                        if let current = store.current { label(current, active: true, selectable: false) }
                     } else {
                         ForEach(store.selected) { option in
+                            let active = option.id == store.current?.id
                             Button {
                                 if store.page == .list { store.toggle(option) } else { store.pick(option) }
                             } label: {
-                                label(option, active: option.id == store.current?.id)
+                                label(option, active: active, selectable: true)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(store.page == .list ? "移除 \(option.group)" : "选择 \(option.group)")
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
-                        if store.selected.isEmpty { Text("从右侧选择最多两个版本").foregroundStyle(Cinema.quiet) }
                     }
                 }.padding(16)
             }
             player(wide: true).padding(16)
-        }.background(Cinema.wash)
+        }
     }
 
-    private func label(_ x: ReleaseOption, active: Bool) -> some View {
+    private func label(_ x: ReleaseOption, active: Bool, selectable: Bool) -> some View {
         HStack(spacing: 9) {
-            Image(systemName: active ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(active ? Cinema.accent : Cinema.quiet)
+            if selectable {
+                Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(active ? Cinema.accent : Cinema.quiet).accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 4) {
-                Text(x.group).font(.headline)
+                Text(x.group).font(.headline).foregroundStyle(Cinema.ink)
                 Text(filmLine(x.sourceLabel, x.specs[.size])).font(.caption).foregroundStyle(Cinema.quiet)
                 if !x.advertisedFormats.isEmpty { FilmListFormats(formats: x.advertisedFormats) }
             }
             Spacer(minLength: 0)
-            Text(store.score(x).label).font(.headline).foregroundStyle(active ? Cinema.accent : Cinema.quiet)
-        }.padding(12).background(active ? Cinema.surface : .clear, in: RoundedRectangle(cornerRadius: 16))
+            Text(store.score(x).label).font(.headline).foregroundStyle(Cinema.quiet)
+        }.padding(.vertical, 10).frame(minHeight: 44).contentShape(Rectangle())
     }
 
     @ViewBuilder private func pages(wide: Bool) -> some View {
@@ -212,42 +257,32 @@ struct VersionFlow: View {
             if store.loading {
                 VStack(spacing: 14) {
                     CinemaLoading("正在读取搜索结果")
-                    Button("返回，搜索将在后台继续") { dismiss() }
+                    Button("返回") { dismiss() }
                         .font(.subheadline).foregroundStyle(Cinema.accent)
+                        .accessibilityHint("搜索将在后台继续")
                 }.padding(.top, 44)
+            } else if let emptyTitle = store.emptyTitle {
+                ContentUnavailableView(emptyTitle, systemImage: "magnifyingglass")
             } else if let failure = store.failure {
                 ContentUnavailableView {
-                    Label("资源暂不可用", systemImage: "film")
-                } description: {
-                    Text(failure)
+                    Label(failure, systemImage: "film")
                 } actions: {
-                    Button("重新读取") { Task { await store.load() } }
+                    if store.canRetryLoad {
+                        Button("重试") { Task { await store.load() } }
+                    }
                 }
             } else {
-                VersionList(store: store, full: $full)
+                VersionList(store: store, full: $full, wide: wide)
             }
         case .compare, .score:
             if let x = store.current {
-                VersionComparison(store: store, option: x, wide: wide, movement: movement, sheet: $sheet)
+                VersionComparison(store: store, option: x, wide: wide, sheet: $store.sheet)
             }
         case .confirm:
             if let plan = store.plan {
-                VersionConfirmation(store: store, plan: plan, movement: movement, sheet: $sheet)
+                VersionConfirmation(store: store, plan: plan, sheet: $store.sheet)
             }
         }
-    }
-}
-
-// Let shared elements clear the page before the new labels fade in.
-struct VersionReveal: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var visible = false
-
-    func body(content: Content) -> some View {
-        content.opacity(reduced || visible ? 1 : 0)
-            .onAppear {
-                withAnimation(reduced ? nil : .easeOut(duration: 0.16).delay(0.18)) { visible = true }
-            }
     }
 }
 
@@ -269,23 +304,36 @@ struct VersionAction: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Text(title).lineLimit(1).minimumScaleFactor(0.78)
-                Image(systemName: symbol)
-            }.font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 46)
-                .foregroundStyle(Cinema.paper).background(Cinema.ink, in: Capsule())
-        }.buttonStyle(.plain)
+                Image(systemName: symbol).accessibilityHidden(true)
+            }.font(.body.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 48)
+        }.buttonStyle(VersionActionStyle())
+    }
+}
+
+private struct VersionActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(enabled ? Cinema.paper : Cinema.quiet)
+            .background(enabled ? (configuration.isPressed ? Cinema.mark : Cinema.ink) : Cinema.wash, in: Capsule())
     }
 }
 
 struct VersionDock<Info: View, Action: View>: View {
     @ViewBuilder let info: () -> Info
     @ViewBuilder let action: () -> Action
-    @Environment(\.dynamicTypeSize) private var size
     var body: some View {
         Divider()
-        let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-        layout {
-            info().frame(maxWidth: .infinity, alignment: .leading)
-            action().layoutPriority(1)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                info().frame(maxWidth: .infinity, alignment: .leading)
+                action().layoutPriority(1)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                info()
+                action()
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 10).background(Cinema.paper)
     }
 }

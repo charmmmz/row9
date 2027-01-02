@@ -34,7 +34,7 @@ final class ScaffoldTests: XCTestCase {
         XCTAssertTrue(list.contains("store.needsHistoryRefresh"))
         XCTAssertTrue(list.contains("刷新搜索记录"))
         XCTAssertTrue(list.contains("await store.loadHistory()"))
-        XCTAssertTrue(list.contains("Button { review = entry }"))
+        XCTAssertTrue(list.contains("Button { review = VersionStore(session: reviewSession, entry: entry) }"))
         XCTAssertFalse(source.contains("statusToast"))
         XCTAssertFalse(source.contains("SearchStatusBanner"))
     }

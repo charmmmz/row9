@@ -369,7 +369,7 @@ struct DiscoveryCharts: View {
             // A page can consist entirely of repeats, so the previous last row need not reappear.
             Button("加载更多") { next(request) }.frame(maxWidth: .infinity, minHeight: 44).tint(Cinema.quiet)
         } else if films.isEmpty && store.loading == nil {
-            Text(selection.chart.id == "trakt" ? "暂无推荐，请核对 Trakt 授权。" : "暂无内容")
+            Text(selection.chart.id == "trakt" ? "暂无推荐" : "暂无内容")
                 .foregroundStyle(Cinema.quiet).frame(maxWidth: .infinity).padding(.vertical, 40)
         }
     }

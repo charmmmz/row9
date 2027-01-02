@@ -47,6 +47,27 @@ struct VersionTests {
         #expect(try read(#","used":-1,"total":100"#).usage == nil)
     }
 
+    @Test func downloadSettingsKeepAlternativesAndCapacityAccessible() throws {
+        func read(_ selection: String, usage: String = "") throws -> DownloadPreview {
+            try JSONDecoder().decode(DownloadPreview.self, from: Data("""
+                {"reference":"r","size":30,"profiles":[{"id":"p","label":"Client"}],"setting":"\(selection)",
+                 "disks":[{"id":"p","label":"Media","free":20\(usage)}],"disk":"\(selection)"}
+                """.utf8))
+        }
+        let fixed = try read("p")
+        #expect(!fixed.canChangeClient && !fixed.canChangeDisk && fixed.fixedDiskWithUsage == nil)
+        #expect(fixed.remaining == -10 && !fixed.permitted)
+        let reported = try read("p", usage: #","used":75,"total":100"#)
+        #expect(!reported.canChangeDisk && reported.fixedDiskWithUsage?.usage?.used == 75)
+        let unselected = try read("")
+        #expect(unselected.canChangeClient && unselected.canChangeDisk && unselected.fixedDiskWithUsage == nil)
+        let multiple = try JSONDecoder().decode(DownloadPreview.self, from: Data("""
+            {"reference":"r","size":30,"disk":"a","disks":[
+              {"id":"a","label":"NAS","used":75,"total":100},{"id":"b","label":"Backup"}]}
+            """.utf8))
+        #expect(multiple.canChangeDisk && multiple.fixedDiskWithUsage == nil)
+    }
+
     @Test func streamDisclosuresFollowDisplayedRolesAcrossTitles() throws {
         let first = try JSONDecoder().decode(FilmHoldings.Version.self, from: Data("""
             {"file_key":"a","audio_tracks":[
@@ -106,6 +127,35 @@ struct VersionTests {
     @Test(arguments: ["S01", "S01E01E02", "S01E01-E04", "S00E4", "S01E0", ""])
     func packsHaveNoSingleFile(_ ep: String) throws {
         #expect(try option(1, episode: ep, kind: "TV").target.lookup == nil)
+    }
+
+    @MainActor @Test func toolbarKeepsOnlyActionsMissingFromTheCurrentPage() {
+        typealias Tool = VersionFlow.Tool
+        #expect(Tool.available(page: .list, hasSelection: false, playerVisible: true).isEmpty)
+        #expect(Tool.available(page: .list, hasSelection: true, playerVisible: true) == [.names])
+        #expect(Tool.available(page: .list, hasSelection: false, playerVisible: false) == [.device])
+        #expect(Tool.available(page: .list, hasSelection: true, playerVisible: false) == [.device, .names])
+        for page in [VersionStore.Page.compare, .score] {
+            #expect(Tool.available(page: page, hasSelection: true, playerVisible: true) == [.close])
+            #expect(Tool.available(page: page, hasSelection: true, playerVisible: false) == [.device, .close])
+        }
+        #expect(Tool.available(page: .confirm, hasSelection: true, playerVisible: true) == [.names, .close])
+        #expect(Tool.available(page: .confirm, hasSelection: true, playerVisible: false) == [.device, .names, .close])
+    }
+
+    @MainActor @Test func comparisonAppearsOnFirstSelectionAndSurvivesFiltering() throws {
+        let session = CompanionSession(api: NastoolAPIClient(baseURL: URL(fileURLWithPath: "/")))
+        let store = VersionStore(session: session, entry: VersionEntry(title: "Film", searchID: "selection"))
+        let a = try option(1)
+        #expect(!store.canCompare)
+        store.toggle(a)
+        store.filter = "no-match"
+        #expect(store.canCompare)
+        store.compare()
+        #expect(store.page == .compare && store.current?.id == a.id)
+        store.back()
+        store.toggle(a)
+        #expect(!store.canCompare && store.current == nil)
     }
 
     @MainActor @Test func selectionIsBoundToOneTitleAndEpisode() throws {
