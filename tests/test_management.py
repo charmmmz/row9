@@ -190,6 +190,9 @@ class ManagementTest(TestCase):
     @patch.object(settings, "WebAction")
     def test_device_code_stays_on_server_and_expires(self, web):
         self.login()
+        client = patch.object(settings, "_config", return_value={"client_id": "test-client"})
+        client.start()
+        self.addCleanup(client.stop)
         action = web.return_value.action
         action.return_value = {"code": 0, "data": {"user_code": "show", "device_code": "private", "expires_in": 10}}
         with patch.object(settings.time, "monotonic", return_value=420):

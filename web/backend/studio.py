@@ -466,6 +466,9 @@ def config_changes(section, card, body):
     return patch
 
 
+RELOAD_WARNING = "已保存。服务重载失败，请检查连接并在合适时重启。"
+
+
 def save_config(section, card, body):
     from app.downloader import Downloader
     from app.indexer import Indexer
@@ -514,7 +517,7 @@ def save_config(section, card, body):
                 client.refresh_client(ModuleConf.DOWNLOADER_DICT[card["id"]])
             client.init_config()
         except Exception:
-            return "已保存。服务重载失败，请检查连接并在合适时重启。"
+            return RELOAD_WARNING
     if section == "mediaserver" and set(patch) == {card["id"] + ".web_host"}:
         return "影片网页链接已更新。后台连接和观看账号绑定未变。"
     if section == "mediaserver" and card["id"] == "clouddrive":

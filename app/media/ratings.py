@@ -313,13 +313,17 @@ def fetch_douban_ratings(imdb_id, kind):
                          url=f"https://movie.douban.com/subject/{subject}/")]
 
 
+def mdblist_key(config):
+    return (_nested_config_value(config, ("ratings", "mdblist_api_key"))
+            or _nested_config_value(config, ("mdblist", "api_key"))
+            or _nested_config_value(config, ("app", "mdblist_api_key")))
+
+
 def fetch_external_ratings(imdbid, media_type=None, config=None, request=None):
     if not imdbid:
         return []
     config = config if config is not None else _load_config()
-    mdblist_api_key = _nested_config_value(config, ("ratings", "mdblist_api_key")) \
-        or _nested_config_value(config, ("mdblist", "api_key")) \
-        or _nested_config_value(config, ("app", "mdblist_api_key"))
+    mdblist_api_key = mdblist_key(config)
     if not mdblist_api_key:
         return []
     return fetch_mdblist_ratings(imdbid=imdbid,

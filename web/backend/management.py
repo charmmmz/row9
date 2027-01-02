@@ -10,7 +10,7 @@ import time
 from threading import Lock
 from urllib.parse import urlsplit
 
-from flask import request
+from flask import g, request
 from flask import session as browser_session
 from flask_login import current_user
 from sqlalchemy import text
@@ -31,7 +31,7 @@ from app.utils.types import IndexerType
 from app.viewing_profiles import ViewingProfiles
 from config import Config, PT_TRANSFER_INTERVAL
 from web.action import WebAction
-from web.security import is_admin
+from web.security import account_key, is_admin, request_user
 from version import APP_VERSION
 
 # A dashboard role isn't sufficient to access another group's data.
@@ -343,9 +343,9 @@ def _read(section):
         return {"rows": [_row(m.NAME, m.TYPE, "已启用" if m.ENABLED else "已停用", id=m.ID)
                          for m in DbHelper().get_message_client()]}
     if section == "trakt":
-        cfg = _config("trakt")
-        return {"rows": [_row("Trakt", "设备授权", "已授权" if cfg.get("access_token") else "未授权")],
-                "connected": bool(cfg.get("access_token")), "configured": bool(cfg.get("client_id"))}
+        state = trakt_status()
+        label = "已授权" if state["connected"] else "需重新授权" if state["partial"] else "未授权"
+        return {"rows": [_row("Trakt", "设备授权", label)], **state}
     if section == "subtitle":
         cfg = _config("subtitle")
         return {"rows": [_row("字幕服务", "当前渠道", cfg.get("server") or "未设置"),
@@ -354,7 +354,9 @@ def _read(section):
         value = _config("douban").get("interval")
         return {"rows": [_row("豆瓣同步", "检查间隔", f"{value} 小时" if value else "未设置")]}
     if section == "mdblist":
-        return {"rows": [_row("MDBList", "评分来源", "已配置" if _config("ratings").get("mdblist_api_key") else "未配置")]}
+        from app.media.ratings import mdblist_key
+        configured = mdblist_key({key: _config(key) for key in ("ratings", "mdblist", "app")})
+        return {"rows": [_row("MDBList", "评分来源", "已配置" if configured else "未配置")]}
     return {"rows": []}
 
 
@@ -502,22 +504,40 @@ def _test(section, data):
     raise ManagementError()
 
 
-def _trakt(action):
+def trakt_status():
+    value = _config("trakt")
+    access, refresh = bool(value.get("access_token")), bool(value.get("refresh_token"))
+    return dict(configured=bool(value.get("client_id")), connected=access and refresh, partial=access != refresh)
+
+
+def trakt_authorization(action):
     # Only the short user verification code belongs in the browser. The
     # device credential stays in this process for the lifetime of the request flow.
-    key = browser_session["_ui_csrf"]
+    if hasattr(g, "api_user"):
+        # Bind the flow to the authenticated native session, including after token renewal.
+        scope = getattr(request_user(), "mobile_session_id", None) or request.headers.get("Authorization")
+        channel = "mobile"
+    else:
+        scope = browser_session.get("_ui_csrf")
+        channel = "web"
+    if not is_admin() or not scope or not account_key():
+        raise ManagementError("仅管理员可管理 Trakt 授权", 403)
+    key = (channel, account_key(), hashlib.sha256(scope.encode()).digest())
     if action == "authorize":
+        client = _config("trakt").get("client_id")
+        if not client:
+            raise ManagementError("请先在 Web 管理与设置中配置 Trakt 客户端")
         response = WebAction().action("trakt_device_code", {})
         _assert_done(response)
         auth = response["data"]
         with _settings_lock:
             _trakt_sessions.clear()
-            _trakt_sessions[key] = (auth["device_code"], time.monotonic() + int(auth.get("expires_in") or 600))
+            _trakt_sessions[key] = (auth["device_code"], time.monotonic() + int(auth.get("expires_in") or 600), client)
         return {"message": "请在 Trakt 输入设备码，然后返回此处确认", "code": auth["user_code"]}
     if action == "verify":
         with _settings_lock:
-            code, expiry = _trakt_sessions.get(key, (None, 0))
-            if not code or time.monotonic() >= expiry:
+            code, expiry, client = _trakt_sessions.get(key, (None, 0, None))
+            if not code or time.monotonic() >= expiry or client != _config("trakt").get("client_id"):
                 _trakt_sessions.pop(key, None)
                 raise ManagementError("请重新获取设备码")
             result = WebAction().action("trakt_device_token", {"device_code": code})
@@ -627,7 +647,7 @@ def _operate(section, data):
             raise ManagementError("清理未完成，请检查缓存目录", 503)
         return {"message": "已清理 TMDB 缓存"}
     if section == "trakt":
-        return _trakt(action)
+        return trakt_authorization(action)
     if section == "backups":
         from web.backend.management_backup import create, download, verify
 

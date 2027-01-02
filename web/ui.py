@@ -39,7 +39,7 @@ from web.action import WebAction, download_feed
 from web.backend import following as follow, subscriptions, resource_actions, web_home, studio, douban_wish
 from web.backend.account_options import LANGUAGES, TMDB_OPTIONS, localized, tmdb_preferences, tmdb_settings
 from web.backend import activity_review, subtitles, download_manager, discover_pages, file_manager, management, watch_later
-from web.backend import calendar_feed, personal_calendar, release_alerts, subscription_settings
+from web.backend import account_links, calendar_feed, personal_calendar, release_alerts, subscription_settings
 from web.backend.library import library_poster, search_shelf, shelf
 from app.media.ratings import fetch_douban_ratings, fetch_external_ratings
 from web.backend.film_detail import catalog, holdings, inspect_streams, search_release_movies
@@ -47,7 +47,6 @@ from web.backend.logo_warmup import ready_logos
 from web.backend.film_search import add_library, add_subscriptions, add_task_identity, search_films
 from app.viewing_profiles import ViewingProfiles
 from app.mobile_playback import playback_sessions
-from app.watch_later import REVOKE_PENDING, revoke_stale
 from web.security import account_key, is_admin, login_required as token_required, request_user
 from web.backend.companion import download_locations, enrich_results, shelf_spec
 from web.backend.download_confirmation import Confirmation, ReviewError, status as download_status
@@ -160,6 +159,7 @@ def index(resource_id=None):
             "watchedActivity": _watched_access(allowed),
             "movieTickets": _watched_access(allowed),
             "personalDouban": _watched_access(allowed),
+            "accountLinks": account_links.available(),
             "releasePreferences": SEARCH in allowed,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
@@ -228,6 +228,7 @@ douban_wish.register(ui, access)
 file_manager.register(ui, access)
 subscriptions.register(ui, access, permissions)
 management.register(ui, access)
+account_links.register(ui, access)
 
 
 @ui.get("/api/web/account-version")
@@ -264,13 +265,11 @@ def viewing():
     owner = account_key()
     if request.method == "POST":
         try:
-            profiles.set_enabled(owner, request.json.get("enabled"))
+            previous = profiles.set_enabled(owner, request.json.get("enabled"))
         except ValueError as error:
             return {"msg": str(error)}, 400
-    result = profiles.resolve(owner, show_name=True).public()
-    if request.method == "POST" and not revoke_stale(profiles, target=owner):
-        result["warning"] = REVOKE_PENDING
-    return result
+    notices = account_links.after_change(profiles, owner, previous) if request.method == "POST" else {}
+    return {**profiles.resolve(owner, show_name=True).public(), **notices}
 
 
 @ui.post("/api/web/viewing/assign")
@@ -287,12 +286,10 @@ def assign_viewing():
     ):
         return {"msg": "用户已变更，请刷新页面"}, 409
     try:
-        profiles.assign(target, request.json.get("media_user"))
+        previous = profiles.assign(target, request.json.get("media_user"))
     except ValueError as error:
         return {"msg": str(error)}, 409
-    if not revoke_stale(profiles, target=target):
-        return {"saved": True, "warning": REVOKE_PENDING}
-    return {"saved": True}
+    return {"saved": True, **account_links.after_change(profiles, target, previous)}
 
 
 @ui.get("/api/web/discover")
@@ -697,6 +694,7 @@ def companion_capabilities():
             "watchedActivity": _watched_access(allowed),
             "movieTickets": _watched_access(allowed),
             "personalDouban": _watched_access(allowed),
+            "accountLinks": account_links.available(),
             "releasePreferences": SEARCH in allowed,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}

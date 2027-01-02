@@ -161,12 +161,14 @@ def _build_mobile_push(mobile_push):
 
 
 def _build_external_services(config):
+    from app.media.ratings import mdblist_key
+
     trakt = config.get("trakt") or {}
     douban = config.get("douban") or {}
     users = douban.get("users") or []
     if not isinstance(users, list):
         users = [users]
-    ratings = config.get("ratings") or {}
+    ratings = bool(mdblist_key(config))
     return [
         {
             "id": "trakt",
@@ -183,8 +185,8 @@ def _build_external_services(config):
         {
             "id": "mdblist",
             "name": "MDBList",
-            "configured": bool(ratings.get("mdblist_api_key")),
-            "authorized": bool(ratings.get("mdblist_api_key")),
+            "configured": ratings,
+            "authorized": ratings,
         },
     ]
 

@@ -1373,20 +1373,19 @@ class MobileViewing(ClientResource):
         if not owner:
             return {"code": 403, "success": False, "message": "请使用个人账号登录"}
         profiles = ViewingProfiles()
+        notices = {}
         if "enabled" in request.form:
             enabled = request.form.get("enabled")
             if enabled not in ("0", "1"):
                 return {"code": 1, "success": False, "message": "无效的开关值"}
             try:
-                profiles.set_enabled(owner, enabled == "1")
+                previous = profiles.set_enabled(owner, enabled == "1")
             except ValueError as error:
                 return {"code": 1, "success": False, "message": str(error)}
+            from web.backend.account_links import after_change
+            notices = after_change(profiles, owner, previous)
         viewer = profiles.resolve(owner, show_name=True)
-        data = {**viewer.public(), "version": viewer.scope}
-        if "enabled" in request.form:
-            from app.watch_later import REVOKE_PENDING, revoke_stale
-            if not revoke_stale(profiles, target=owner):
-                data["warning"] = REVOKE_PENDING
+        data = {**viewer.public(), "version": viewer.scope, **notices}
         return {"code": 0, "success": True, "data": data}
 
 
