@@ -1,10 +1,14 @@
 """Run the actual file lookup and destination logic with offline TMDB responses."""
+import inspect
+import pickle
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from app.filetransfer import FileTransfer
+from app.helper.meta_helper import CACHE_EXPIRE_TIMESTAMP_STR, MetaHelper
 from app.media import Media
 from app.media.meta import MetaInfo
 from app.movie_cut import movie_cut
@@ -49,6 +53,51 @@ class MovieRecognitionTest(TestCase):
     def movies(self, query):
         return [self.details(MediaType.MOVIE, mid) for mid, row in self.entries.items()
                 if not query.get("year") or str(row[0]) == str(query["year"])]
+
+    def test_expired_rush_entry_is_a_miss_on_the_first_lookup(self):
+        self.entries[96721] = (2013, "Rush", "Rush", [])
+        cache = self.media.meta = object.__new__(inspect.getclosurevars(MetaHelper).nonlocals["cls"])
+        cache._tmdb_cache_expire = True
+        key = "[电影]Rush-2013-None"
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "Rush 2013 2160p UHD Blu-ray Remux HEVC DV TrueHD 7.1 Atmos-HDT.mkv"
+            source.touch()
+            for file in (True, False):
+                cache._meta_data = {key: {"id": 96721, "type": MediaType.MOVIE, CACHE_EXPIRE_TIMESTAMP_STR: 1}}
+                self.media.search.movies.reset_mock()
+                def lookup():
+                    if file:
+                        return self.media.get_media_info_on_files([str(source)])[str(source)]
+                    return self.media.get_media_info(source.name)
+
+                self.assertEqual(lookup().tmdb_id, 96721)
+                self.assertEqual(lookup().tmdb_id, 96721)
+                self.media.search.movies.assert_called_once_with({"query": "Rush", "year": "2013"})
+
+    def test_cache_save_prunes_expired_records_and_preserves_current_values(self):
+        cache = object.__new__(inspect.getclosurevars(MetaHelper).nonlocals["cls"])
+        cache._tmdb_cache_expire = True
+        cache._meta_data = {str(i): {"id": i, CACHE_EXPIRE_TIMESTAMP_STR: 1} for i in range(80)}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tmdb.dat"
+            cache._meta_path = str(path)
+            cache.update_meta_data({"missing": {"id": 0}, "film": {"id": 42}})
+            cache.save_meta_data()
+            self.assertEqual(list(pickle.loads(path.read_bytes())), ["film"])
+            self.assertEqual(cache.get_meta_data_by_key("missing")["id"], 0)
+            self.assertNotIn("12", cache._meta_data)
+            cache.modify_meta_data("film", "Renamed")
+            cache.save_meta_data()
+            original = path.read_bytes()
+            self.assertEqual(pickle.loads(original)["film"]["title"], "Renamed")
+            with patch("app.helper.meta_helper.pickle.dump", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    cache.save_meta_data(force=True)
+            self.assertEqual(path.read_bytes(), original)
+            cache._tmdb_cache_expire = False
+            cache._meta_data["old"] = {"id": 3, CACHE_EXPIRE_TIMESTAMP_STR: 1}
+            self.assertEqual(cache.get_meta_data_by_key("old")["id"], 3)
+            self.assertGreater(cache._meta_data["old"][CACHE_EXPIRE_TIMESTAMP_STR], time.time())
 
     def test_actual_files_from_review_resolve_to_the_correct_movies(self):
         with TemporaryDirectory() as tmp:

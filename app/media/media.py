@@ -677,7 +677,8 @@ class Media:
         if mtype:
             meta_info.type = mtype
         media_key = self.__make_cache_key(meta_info)
-        if not cache or not self.meta.get_meta_data_by_key(media_key):
+        cache_info = self.meta.get_meta_data_by_key(media_key) if cache else None
+        if not cache_info:
             # 缓存没有或者强制不使用缓存
             if meta_info.type != MediaType.TV and not meta_info.year:
                 file_media_info = self.__search_multi_tmdb(file_media_name=meta_info.get_name())
@@ -738,7 +739,6 @@ class Media:
                                           file_media_info=file_media_info)
         else:
             # 使用缓存信息
-            cache_info = self.meta.get_meta_data_by_key(media_key)
             if cache_info.get("id"):
                 file_media_info = self.get_tmdb_info(mtype=cache_info.get("type"),
                                                      tmdbid=cache_info.get("id"),
@@ -850,7 +850,8 @@ class Media:
                         continue
                     # 区配缓存及TMDB
                     media_key = self.__make_cache_key(meta_info)
-                    if not self.meta.get_meta_data_by_key(media_key):
+                    cache_info = self.meta.get_meta_data_by_key(media_key)
+                    if not cache_info:
                         # 没有缓存数据
                         file_media_info = self.__search_tmdb(file_media_name=meta_info.get_name(),
                                                              first_media_year=meta_info.year,
@@ -891,7 +892,6 @@ class Media:
                                                       file_media_info=file_media_info)
                     else:
                         # 使用缓存信息
-                        cache_info = self.meta.get_meta_data_by_key(media_key)
                         if cache_info.get("id"):
                             file_media_info = self.get_tmdb_info(mtype=cache_info.get("type"),
                                                                  tmdbid=cache_info.get("id"),

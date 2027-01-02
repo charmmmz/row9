@@ -1,6 +1,6 @@
 import os
 import pickle
-import random
+import tempfile
 import time
 from enum import Enum
 from threading import RLock
@@ -58,15 +58,19 @@ class MetaHelper(object):
         根据KEY值获取缓存值
         """
         with lock:
-            info: dict = self._meta_data.get(key)
-            if info:
-                expire = info.get(CACHE_EXPIRE_TIMESTAMP_STR)
-                if not expire or int(time.time()) < expire:
-                    info[CACHE_EXPIRE_TIMESTAMP_STR] = int(time.time()) + EXPIRE_TIMESTAMP
-                    self.update_meta_data({key: info})
-                elif expire and self._tmdb_cache_expire:
-                    self.delete_meta_data(key)
-            return info or {}
+            info = self._meta_data.get(key)
+            if not info:
+                return {}
+            now = int(time.time())
+            if self._expired(info, now):
+                self._meta_data.pop(key)
+                return {}
+            info[CACHE_EXPIRE_TIMESTAMP_STR] = now + EXPIRE_TIMESTAMP
+            return info.copy()
+
+    def _expired(self, info, now):
+        expire = info.get(CACHE_EXPIRE_TIMESTAMP_STR)
+        return self._tmdb_cache_expire and expire and now >= expire
 
     def dump_meta_data(self, search, page, num):
         """
@@ -164,48 +168,23 @@ class MetaHelper(object):
         """
         保存缓存数据到文件
         """
-        meta_data = self.__load_meta_data(self._meta_path)
-        new_meta_data = {k: v for k, v in self._meta_data.items() if str(v.get("id")) != '0'}
-
-        if not force \
-                and not self._random_sample(new_meta_data) \
-                and meta_data.keys() == new_meta_data.keys():
-            return
-
-        with open(self._meta_path, 'wb') as f:
-            pickle.dump(new_meta_data, f, pickle.HIGHEST_PROTOCOL)
-
-    def _random_sample(self, new_meta_data):
-        """
-        采样分析是否需要保存
-        """
-        ret = False
-        if len(new_meta_data) < 25:
-            keys = list(new_meta_data.keys())
-            for k in keys:
-                info = new_meta_data.get(k)
-                expire = info.get(CACHE_EXPIRE_TIMESTAMP_STR)
-                if not expire:
-                    ret = True
-                    info[CACHE_EXPIRE_TIMESTAMP_STR] = int(time.time()) + EXPIRE_TIMESTAMP
-                elif int(time.time()) >= expire:
-                    ret = True
-                    if self._tmdb_cache_expire:
-                        new_meta_data.pop(k)
-        else:
-            count = 0
-            keys = random.sample(new_meta_data.keys(), 25)
-            for k in keys:
-                info = new_meta_data.get(k)
-                expire = info.get(CACHE_EXPIRE_TIMESTAMP_STR)
-                if not expire:
-                    ret = True
-                    info[CACHE_EXPIRE_TIMESTAMP_STR] = int(time.time()) + EXPIRE_TIMESTAMP
-                elif int(time.time()) >= expire:
-                    ret = True
-                    if self._tmdb_cache_expire:
-                        new_meta_data.pop(k)
-                        count += 1
-            if count >= 5:
-                ret |= self._random_sample(new_meta_data)
-        return ret
+        # Saving already visits every entry. Prune expired IDs in the same
+        # pass and persist refreshed timestamps even if the keys did not change.
+        with lock:
+            now = int(time.time())
+            saved = {}
+            for key, info in list(self._meta_data.items()):
+                if self._expired(info, now):
+                    self._meta_data.pop(key)
+                    continue
+                if not info.get(CACHE_EXPIRE_TIMESTAMP_STR):
+                    info[CACHE_EXPIRE_TIMESTAMP_STR] = now + EXPIRE_TIMESTAMP
+                if str(info.get("id")) != "0":
+                    saved[key] = info
+            if not force and self.__load_meta_data(self._meta_path) == saved:
+                return
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(self._meta_path), prefix=".tmdb-") as staging:
+                path = os.path.join(staging, "tmdb.dat")
+                with open(path, "wb") as tmp:
+                    pickle.dump(saved, tmp, pickle.HIGHEST_PROTOCOL)
+                os.replace(path, self._meta_path)
