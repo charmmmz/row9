@@ -112,8 +112,11 @@ struct TVFileInspector: View {
 
     private var identity: some View {
         VStack(alignment: .leading, spacing: 22) {
+            // Some older libraries only identify the audio format at file level.
+            let fileOnly = model.audio.sections.isEmpty && model.formats.hasSound
             TVCover(title: film.title, path: film.art ?? film.image,
-                    note: filmLine(film.released, episodeLabel), formats: model.formats, height: 425, film: film)
+                    note: filmLine(film.released, episodeLabel), formats: fileOnly ? model.formats : nil,
+                    height: 425, film: film)
             let description = filmLine(file.cut?.label, file.sourceLabel, file.containerLabel, file.size)
             if !description.isEmpty { Text(description).font(.system(size: 31, weight: .medium)) }
             Text(file.file?.filmText ?? "未提供文件名")
@@ -150,7 +153,7 @@ struct TVFileInspector: View {
         let picture = file.videoFormats
         let fields = file.videoFields(details)
         return TVStreamRow(identifier: "inspector.video", preference: "video", fields: fields) {
-            Label("视频", systemImage: "viewfinder")
+            Text("视频")
             Spacer()
             if let codec = file.codec?.filmText { Text(codec).foregroundStyle(Cinema.quiet) }
             if picture.hasPicture { FilmListFormats(formats: picture, detail: true) }
@@ -269,7 +272,7 @@ private struct TVStreamRow<Label: View>: View {
                 Button {
                     withAnimation(CinemaDisclosure.motion(reduceMotion: reduced)) { expanded.toggle() }
                 } label: { header }
-                .buttonStyle(TVButton(tile: true, zoom: false))
+                .buttonStyle(TVButton(tile: true, zoom: false, restingFill: .clear))
                 .tvPageButton()
                 .accessibilityIdentifier(identifier)
                 .accessibilityValue(expanded ? "已展开" : "已收起")
@@ -281,7 +284,6 @@ private struct TVStreamRow<Label: View>: View {
                 .cinemaReveal(expanded)
             } else {
                 header.font(.system(size: 28, weight: .medium))
-                    .overlay(alignment: .bottom) { Divider().padding(.horizontal, 28) }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier)
             }

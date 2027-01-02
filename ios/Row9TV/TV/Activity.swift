@@ -330,7 +330,7 @@ struct TVActivity: View {
             }
             if archive && (searching || items.isEmpty) {
                 archiveHeader(count: items.count)
-            } else if target == nil, section == .recent, !waiting, issue == nil, filter != .all || !word.isEmpty {
+            } else if target == nil, section == .recent, !items.isEmpty, issue == nil, filter != .all || !word.isEmpty {
                 Text("已加载 \(items.count) 条匹配记录").font(.system(size: 25)).foregroundStyle(Cinema.quiet)
             }
             if items.isEmpty {
@@ -370,17 +370,14 @@ struct TVActivity: View {
                         // A held frame cannot accept a command for the newly focused row.
                         let identity = frame.value.group?.id ?? frame.value.entry.id
                         let holding = frame.value.entry.id != chosen.id
-                        ZStack {
-                            TVActivityDetail(frame: frame, queue: liveQueue, mark: mark, marking: marking != nil,
-                                             open: open, listFocus: $focus, episodeFocus: $episodeFocus, entering: $enteringPreview,
-                                             solo: target != nil)
-                                .disabled(holding)
-                                .accessibilityHidden(holding)
-                                .id(identity)
-                                .transition(.opacity)
-                        }
-                        .animation(reduced ? nil : .easeInOut(duration: 0.18), value: identity)
-                        .focused($focus, equals: "preview")
+                        TVActivityDetail(frame: frame, queue: liveQueue, mark: mark, marking: marking != nil,
+                                         open: open, listFocus: $focus, episodeFocus: $episodeFocus, entering: $enteringPreview,
+                                         solo: target != nil)
+                            .disabled(holding)
+                            .accessibilityHidden(holding)
+                            .id(identity)
+                            .transition(.identity)
+                            .focused($focus, equals: "preview")
                     } else {
                         TVMessage(text: "这条任务的状态已更新，请重新选择。")
                     }
@@ -660,9 +657,10 @@ private extension TVActivity {
                                         .contentTransition(reduced ? .identity : .numericText())
                                         .animation(TVMotion.change(reduced), value: number)
                                 }
-                            }
+                            }.font(.system(size: 29, weight: .medium))
+                                .padding(.horizontal, 25).frame(height: 60)
                         }
-                        .buttonStyle(TVActivityTab(active: section == option))
+                        .buttonStyle(TVSegmentButton(selected: section == option))
                         .focused($focus, equals: "section.\(option)")
                         .accessibilityIdentifier("activity.section.\(option)")
                         .accessibilityValue(option == .downloads && archive ? download.rawValue
@@ -789,8 +787,8 @@ private extension TVActivity {
                     .font(.system(size: 27)).frame(width: 340)
                     .focused($focus, equals: "search").accessibilityIdentifier("activity.term")
             }
-            if !waiting && issue == nil {
-                Text(filmLine(archiveSummary, word.isEmpty ? nil : "匹配 \(count) 条"))
+            if !waiting && issue == nil && (count > 0 || hasMore) {
+                Text(filmLine(archiveSummary, word.isEmpty || count == 0 ? nil : "匹配 \(count) 条"))
                     .font(.system(size: 26, weight: .medium)).foregroundStyle(Cinema.quiet)
                     .accessibilityIdentifier("activity.archive.count")
             }
@@ -915,6 +913,7 @@ private extension TVActivity {
             } label: {
                 if archive ? history.loading && !fetching : feed.appending && feed.loading {
                     CinemaLoading("正在加载更多")
+                        .environment(\.colorScheme, focus == "more" ? .light : .dark)
                 } else {
                     Text(!archive && feed.pageError != nil ? "加载失败，重试本页" : "更早的记录")
                 }

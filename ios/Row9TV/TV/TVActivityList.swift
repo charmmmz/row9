@@ -40,33 +40,33 @@ struct TVActivityRow: View {
     private var content: some View {
         HStack(spacing: 22) {
             artwork
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(spacing: 14) {
-                    Text(title).font(.system(size: 32, weight: .semibold)).minimumScaleFactor(0.82)
+            VStack(alignment: .leading, spacing: compact ? 7 : 9) {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(title).font(.system(size: 34, weight: .semibold)).minimumScaleFactor(0.82)
                     Spacer(minLength: 0)
                     trailingValue
                 }
                 HStack(spacing: 14) {
                     if !context.isEmpty {
-                        Text(context).opacity(0.77)
+                        Text(context).monospacedDigit().opacity(0.83)
                         Text("·").opacity(0.55).accessibilityHidden(true)
                     }
-                    Text(entry.status).foregroundStyle(focused ? Cinema.paper : Cinema.quiet)
+                    Text(entry.status)
+                        .foregroundStyle(entry.needsAttention ? Cinema.accent : focused ? Cinema.paper : Cinema.quiet)
+                        .environment(\.colorScheme, focused && entry.needsAttention ? .light : .dark)
                         .layoutPriority(1)
                     if group.isSeason {
                         Image(systemName: "chevron.right").font(.system(size: 19, weight: .semibold))
                             .accessibilityHidden(true)
                     }
-                }.font(.system(size: 25, weight: .medium))
+                }.font(.system(size: 27, weight: .medium))
                 if let progress {
                     TVTransferBar(progress: progress)
                         .environment(\.colorScheme, focused ? .light : .dark)
                 }
             }.lineLimit(1)
             if case .file = entry {
-                Text("手机或网页处理").font(.system(size: 23, weight: .medium)).fixedSize()
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background((focused ? Cinema.paper : Cinema.ink).opacity(0.1), in: .capsule)
+                Image(systemName: "lock").font(.system(size: 23)).accessibilityLabel("手机或网页处理")
             }
         }
         .padding(.horizontal, 23)
@@ -80,7 +80,7 @@ struct TVActivityRow: View {
         Group {
             if compact {
                 Image(systemName: symbol)
-                    .font(.system(size: 34)).frame(width: 48)
+                    .font(.system(size: 34)).frame(width: 71)
                     .foregroundStyle(focused ? Cinema.paper : Cinema.quiet)
             } else {
                 TVArtwork(path: entry.poster, size: .thumbnail, initials: String(title.prefix(1)),
@@ -101,42 +101,12 @@ struct TVActivityRow: View {
     @ViewBuilder private var trailingValue: some View {
         if let percent = progress {
             Text(percent / 100, format: .percent.precision(.fractionLength(1)))
-                .font(.system(size: 27, weight: .medium)).monospacedDigit().fixedSize()
+                .font(.system(size: 30, weight: .semibold)).monospacedDigit().fixedSize()
                 .contentTransition(reduced ? .identity : .numericText(value: percent))
                 .animation(TVMotion.change(reduced), value: percent)
         } else if case .record(let record) = entry, record.date.timeIntervalSince1970 > 0 {
             Text(record.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
-                .font(.system(size: 25, weight: .medium)).monospacedDigit().fixedSize().opacity(0.7)
-        }
-    }
-}
-
-struct TVActivityTab: ButtonStyle {
-    let active: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        Face(active: active, configuration: configuration)
-    }
-
-    private struct Face: View {
-        let active: Bool
-        let configuration: ButtonStyle.Configuration
-        @Environment(\.isFocused) private var focused
-        @Environment(\.accessibilityReduceMotion) private var reduced
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 29, weight: .medium))
-                .foregroundStyle(active ? Cinema.paper : Cinema.ink)
-                .padding(.horizontal, 25).frame(height: 60)
-                .background(active ? Cinema.ink : .clear, in: .capsule)
-                .contentShape(Capsule())
-                .overlay(Capsule().stroke(Cinema.accent, lineWidth: 5).padding(-4).opacity(focused ? 1 : 0))
-                .scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
-                .opacity(configuration.isPressed ? 0.75 : 1)
-                .animation(TVMotion.focus(reduced), value: focused)
-                .animation(TVMotion.press(reduced), value: configuration.isPressed)
-                .accessibilityAddTraits(active ? .isSelected : [])
+                .font(.system(size: 27, weight: .medium)).monospacedDigit().fixedSize().opacity(0.82)
         }
     }
 }

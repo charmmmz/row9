@@ -59,6 +59,8 @@ struct TVWatchLaterTests {
          "series_id":"library","season":2,"episode":3}
         """)
         #expect(series.entries(in: plugin).isEmpty)
+        #expect(series.queuedTitle(in: plugin) == nil)
+        #expect(current.queuedTitle(in: plugin) == "已待播")
         #expect(series.request(in: plugin) == nil)
         #expect(series.request(in: plugin, once: .local)?.target.id == "library")
         #expect(current.entries(in: plugin).count == 1)
@@ -71,6 +73,7 @@ struct TVWatchLaterTests {
         {"mode":"local","type":"TV","title":"午夜来信","entry_id":"series","item_id":"library"}
         """)
         #expect(series.entries(in: local).count == 1)
+        #expect(current.queuedTitle(in: local) == "整剧已待播")
         #expect(current.entries(in: local).count == 1)
         #expect(next.request(in: local) == nil)
         #expect(next.request(in: local, once: .plugin)?.needsEpisode == true)

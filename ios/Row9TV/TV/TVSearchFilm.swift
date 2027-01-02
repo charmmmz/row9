@@ -1,12 +1,6 @@
 import SwiftUI
 
 private extension TVListFilm {
-    var searchTitle: String {
-        film.title.trimmingCharacters(in: .whitespacesAndNewlines).filmText
-            ?? original?.trimmingCharacters(in: .whitespacesAndNewlines).filmText
-            ?? "未命名作品"
-    }
-
     var searchFacts: String { filmLine(film.released, film.kind, season) }
 }
 
@@ -35,9 +29,9 @@ struct TVSearchFilm: View {
         let dark = Color(white: 0.05)
         return HStack(spacing: 24) {
             artwork.frame(width: 72, height: 108).clipShape(.rect(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 12) {
-                Text(item.searchTitle).font(.system(size: 33, weight: .semibold))
-                Text(item.searchFacts).font(.system(size: 26)).opacity(0.76)
+            VStack(alignment: .leading, spacing: 9) {
+                Text(item.displayTitle).font(.system(size: 34, weight: .semibold)).truncationMode(.middle)
+                Text(item.searchFacts).font(.system(size: 27, weight: .medium)).monospacedDigit().opacity(0.83)
             }
             .lineLimit(1).minimumScaleFactor(0.82)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -55,21 +49,18 @@ struct TVSearchFilm: View {
 
     private var poster: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 0) {
             artwork.frame(width: 274, height: 411).clipShape(shape)
                 .overlay(shape.strokeBorder(focused ? Color.white : Cinema.line, lineWidth: focused ? 6 : 1))
                 .tvCardTilt(focused: focused)
                 .scaleEffect(focused && !reduced ? 1.028 : 1)
                 .animation(TVMotion.focus(reduced), value: focused)
-            Text(item.searchTitle).font(.system(size: 29, weight: .semibold))
-                .minimumScaleFactor(0.85)
-                .foregroundStyle(focused ? Cinema.accent : Cinema.ink)
-                .padding(.top, 8)
-            HStack(spacing: 12) {
-                if source == .online { TVOnlineMark() }
-                Text(filmLine(item.film.released, item.film.kind))
+            TVResultCaption(title: item.displayTitle, focused: focused) {
+                HStack(spacing: 12) {
+                    if source == .online { TVOnlineMark() }
+                    Text(filmLine(item.film.released, item.film.kind))
+                }
             }
-            .font(.system(size: 24)).foregroundStyle(Cinema.quiet)
         }
         .frame(width: 274, alignment: .leading).lineLimit(1)
     }
@@ -83,8 +74,8 @@ struct TVSearchPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: list ? 23 : 22) {
-            Text(item.searchTitle).font(Cinema.heading(list ? 68 : 83))
-                .lineLimit(1).minimumScaleFactor(0.63)
+            Text(item.displayTitle).font(Cinema.heading(list ? 68 : 83))
+                .lineLimit(list ? 2 : 1).minimumScaleFactor(0.63).truncationMode(.middle)
                 .foregroundStyle(.white).shadow(color: .black.opacity(0.52), radius: 6, y: 2)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("search.preview.title")
@@ -116,8 +107,7 @@ struct TVSearchPreview: View {
             TVDiscoveryScore(item: item, size: compact ? 24 : 28)
             // The card marks the search source. An online result can already be in the library.
             if source == .library || item.film.local == true {
-                Label("已入库", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Cinema.accent).fixedSize()
+                Label("已入库", systemImage: "checkmark.circle.fill").fixedSize()
             } else if source == .online {
                 TVOnlineMark().foregroundStyle(Cinema.accent)
                     .accessibilityIdentifier("search.preview.online")

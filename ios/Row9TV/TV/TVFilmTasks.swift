@@ -216,7 +216,7 @@ struct TVFilmTasks: View {
                     reload(scope, more: true)
                 } label: {
                     if busy && records.appending { CinemaLoading("正在加载更多") }
-                    else { Text(retryPage ? "加载失败，重试本页" : "更早的任务") }
+                    else { Text(retryPage ? "加载失败，重试本页" : "更早的记录") }
                 }
                 .focused($focused, equals: .more)
                 .accessibilityIdentifier("task.more")
@@ -240,6 +240,7 @@ struct TVFilmTasks: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 ForEach(page.history.indices, id: \.self) { index in
                     TVTaskNote(event: page.history[index])
+                        .accessibilityIdentifier("task.history.\(index)")
                 }
             }
         }
@@ -275,8 +276,7 @@ private struct TVTaskNote: View {
             if !note.isEmpty { Text(note).font(.system(size: 25)).foregroundStyle(Cinema.quiet) }
         }
         .padding(22).frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(focused ? Cinema.ink : Cinema.line,
-                                                                 lineWidth: focused ? 5 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(focused ? Cinema.ink : .clear, lineWidth: 5))
         .accessibilityElement(children: .combine)
         .focusable(canFocus).focused($focused)
     }

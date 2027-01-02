@@ -20,7 +20,6 @@ struct TVVersions: View {
     @State private var pinned: ReleaseOption?
     @State private var returnTo: Int?
     @Environment(TVNavigation.self) private var nav
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @FocusState private var focusedID: Int?
     @FocusState private var focusedSort: VersionStore.Sort?
     @FocusState private var comparisonFocused: Bool
@@ -44,7 +43,7 @@ struct TVVersions: View {
                         self.pinned = nil
                         if !rows.isEmpty { focusedID = active?.id }
                     }
-                } else {
+                } else if store.file != nil || !store.shelfNote.isEmpty {
                     library
                 }
             }
@@ -53,14 +52,16 @@ struct TVVersions: View {
             .focusSection()
             .focused($comparisonFocused)
             VStack(alignment: .leading, spacing: 20) {
-                TVHeading(title: "选择资源", note: store.loading ? nil : note)
                 if store.loading {
                     CinemaLoading("正在搜索资源")
                 } else if store.releases.isEmpty {
-                    if let failure = store.failure {
+                    if let failure = store.failure, store.canRetryLoad {
                         TVMessage(text: failure, action: "重新核对") { Task { await store.load() } }
+                    } else if let message = store.failure ?? store.emptyTitle {
+                        TVMessage(text: message)
                     }
                 } else {
+                    TVHeading(title: "选择资源", note: note)
                     controls
                     if let issue = store.preferenceError {
                         Button(issue) { Task { await store.updatePreferences() } }.buttonStyle(TVButton())
@@ -143,17 +144,26 @@ struct TVVersions: View {
                     }
                 }
             }
-            TVFileLabel(file: file)
+            TVFileLabel(file: file, showInference: true)
         }
     }
 
     private var controls: some View {
         HStack(spacing: 14) {
-            ForEach(VersionStore.Sort.allCases, id: \.self) { sort in
-                Button(sort.rawValue) { store.order = sort }.buttonStyle(TVButton(selected: sort == store.order))
+            HStack(spacing: 0) {
+                ForEach(VersionStore.Sort.allCases, id: \.self) { sort in
+                    Button { store.order = sort } label: {
+                        Text(sort.rawValue).font(.system(size: 28, weight: .medium))
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                            .frame(maxWidth: .infinity, minHeight: 59)
+                    }
+                    .buttonStyle(TVSegmentButton(selected: sort == store.order))
                     .focused($focusedSort, equals: sort)
+                }
             }
+            .padding(6).background(Cinema.surface, in: .capsule)
             TVResourceFilterMenu(releases: store.releases, filters: $filters)
+                .fixedSize()
         }
     }
 
@@ -185,14 +195,14 @@ struct TVVersions: View {
             returnTo = option.id
             nav.push(.confirm(plan, TVResourceContext(store)))
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                TVResourceRow(option: option, episode: option.target.episode, score: store.score(option).label, pinned: fixed)
-                releaseDetails(option).cinemaReveal(active?.id == option.id)
-            }
-            .animation(CinemaDisclosure.motion(reduceMotion: reduced), value: active?.id == option.id)
+            let current = active?.id == option.id
+            TVResourceRow(option: option, episode: option.target.episode, score: store.score(option).label,
+                          pinned: fixed, showName: current,
+                          cautions: current ? option.unsupported(by: store.preferences.profile) : [])
+                .padding(29)
         }
         .focused($focusedID, equals: option.id)
-        .buttonStyle(TVButton(tile: true))
+        .buttonStyle(TVButton(tile: true, zoom: false, restingFill: .clear))
         .accessibilityIdentifier("resource.\(option.id)")
         .contextMenu {
             if !fixed {
@@ -205,26 +215,6 @@ struct TVVersions: View {
         }
     }
 
-    @ViewBuilder
-    private func releaseDetails(_ option: ReleaseOption) -> some View {
-        let cautions = option.unsupported(by: store.preferences.profile)
-        if option.name.filmText != nil || !cautions.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Divider().padding(.bottom, 5)
-                if let name = option.name.filmText {
-                    Text("发布原名").font(.system(size: 23, weight: .semibold)).foregroundStyle(Cinema.accent)
-                    Text(name).font(.system(size: 26, weight: .medium)).lineLimit(4).truncationMode(.middle)
-                }
-                if !cautions.isEmpty {
-                    Text("当前播放偏好未启用 " + cautions.joined(separator: "、"))
-                        .font(.system(size: 25)).foregroundStyle(Cinema.accent)
-                }
-            }
-            .padding(.horizontal, 29)
-            .padding(.bottom, 24)
-        }
-    }
-
     private func inspect(_ option: ReleaseOption) {
         guard active?.id != option.id else { return }
         // Select the new row first so moving within a title keeps the chosen library file.
@@ -233,12 +223,25 @@ struct TVVersions: View {
     }
 }
 
+extension ReleaseOption {
+    var tvReleaseHeading: String {
+        // The picture mark already identifies these resolutions. SD alone
+        // cannot distinguish 480p from 576p, so keep the exact title there.
+        guard let mark = advertisedFormats.resolutionMark, mark != .sd, !sourceLabel.isEmpty else { return title }
+        let prefix = (specs[.resolution] == "2160p" ? "4K" : specs[.resolution]) + " "
+        return title.hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+    }
+}
+
 private struct TVResourceRow: View {
     let option: ReleaseOption
     var episode: String?
     var score: String?
     var pinned = false
+    var showName = false
+    var cautions: [String] = []
     var confirmedSize: Int64?
+    var showsSize = true
 
     private var size: String {
         if let confirmedSize, confirmedSize > 0 { return diskSpace(confirmedSize) }
@@ -247,25 +250,53 @@ private struct TVResourceRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 17) {
-            HStack(spacing: 20) {
-                Text(option.title).font(.system(size: 32, weight: .semibold)).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 20) {
+                Text(option.tvReleaseHeading).font(.system(size: 32, weight: .semibold)).lineLimit(1)
+                    .truncationMode(.middle).accessibilityLabel(option.title)
+                if showName, let name = option.name.filmText, name != option.title {
+                    Text(name).font(.system(size: 26, weight: .medium)).foregroundStyle(Cinema.ink.opacity(0.80))
+                        .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+                        .accessibilityLabel("发布原名 · \(name)")
+                }
                 Spacer()
+                if !cautions.isEmpty {
+                    Text("播放待确认 · " + cautions.joined(separator: "、"))
+                        .font(.system(size: 25)).foregroundStyle(Cinema.accent).layoutPriority(1)
+                }
                 if pinned {
                     Image(systemName: "pin.fill").font(.system(size: 25)).foregroundStyle(Cinema.accent)
                         .accessibilityLabel("已固定")
                 }
-                Text(size).monospacedDigit().fixedSize()
+                if showsSize {
+                    Text(size).font(.system(size: 30, weight: .semibold)).monospacedDigit().fixedSize()
+                }
             }
-            HStack {
-                FilmListFormats(formats: option.advertisedFormats, detail: true)
-                Spacer()
-                if let score { Text("推荐分 " + score).foregroundStyle(Cinema.accent) }
+            let formats = FilmListFormats(formats: option.advertisedFormats, detail: true)
+            let source = Text(filmLine(option.available == false ? "不可用" : nil, episode,
+                                       option.group == option.specs[.site] ? nil : option.group,
+                                       option.specs[.site], option.seeds.map { "做种 \($0)" }, option.promotion))
+                .font(.system(size: 26, weight: .medium)).monospacedDigit().foregroundStyle(Cinema.ink.opacity(0.80))
+            let rating = score.map {
+                Text("推荐分 " + $0).font(.system(size: 27, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(showName ? Cinema.ink : Cinema.quiet)
             }
-            Text(filmLine(option.available == false ? "不可用" : nil, episode,
-                          option.group == option.specs[.site] ? nil : option.group,
-                          option.specs[.site], option.seeds.map { "做种 \($0)" }, option.promotion))
-                .lineLimit(1).foregroundStyle(Cinema.quiet).font(.system(size: 25))
-        }.padding(29)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 25) {
+                    formats.fixedSize()
+                    source.fixedSize()
+                    Spacer()
+                    rating?.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 17) {
+                    HStack {
+                        formats
+                        Spacer()
+                        rating
+                    }
+                    source
+                }
+            }
+        }
     }
 }
 
@@ -284,19 +315,37 @@ struct TVReceiptProgress {
     }
 }
 
+enum TVDownloadField: Hashable {
+    case downloader, disk, link, save, back
+}
+
+extension DownloadPreview {
+    var tvCanChooseDownloader: Bool { profiles?.contains { $0.id != setting } == true }
+    var tvCanChooseDisk: Bool { disks?.contains { $0.id != disk } == true }
+
+    // Never land on Submit when an option disappears or a conflict is resolved.
+    var tvInitialField: TVDownloadField {
+        if tvCanChooseDownloader { return .downloader }
+        if tvCanChooseDisk { return .disk }
+        if canOrganize == true { return method == "save" ? .save : .link }
+        return .back
+    }
+}
+
 struct TVConfirmation: View {
     let plan: DownloadPlan
     let context: TVResourceContext
     @Environment(TVNavigation.self) private var nav
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var downloaderFocused: Bool
+    @FocusState private var field: TVDownloadField?
 
     private var episode: String {
         plan.preview?.episode?.filmText?.uppercased().filter { !$0.isWhitespace } ?? plan.option.target.episode
     }
 
     var body: some View {
+        let progress = plan.receipt.flatMap { TVReceiptProgress($0, size: receiptSize) }
         HStack(alignment: .top, spacing: 65) {
             VStack(alignment: .leading, spacing: 22) {
                 TVCover(title: plan.preview?.title?.filmText ?? context.title,
@@ -304,20 +353,18 @@ struct TVConfirmation: View {
                         note: filmLine(plan.preview?.released?.filmText ?? context.year, episode), height: 208)
                 TVPagedScrollView(label: "滚动查看资源和片库文件", inset: 4) {
                     VStack(alignment: .leading, spacing: 22) {
-                        TVResourceRow(option: plan.option, confirmedSize: plan.preview?.size)
-                            .background(Cinema.surface, in: .rect(cornerRadius: 22))
+                        Text("发布标注").font(Cinema.heading(34))
+                        TVResourceRow(option: plan.option, confirmedSize: plan.preview?.size,
+                                      showsSize: progress == nil || receiptSize == nil)
+                            .padding(.trailing, 14)
                         if let name = plan.option.name.filmText {
                             Text(name).font(.system(size: 26)).foregroundStyle(Cinema.quiet).padding(.trailing, 14)
                         }
-                        if plan.step == .preview {
-                            Text("画质与音轨来自发布信息，实际规格以入库后检查为准。")
-                                .font(.system(size: 25)).foregroundStyle(Cinema.quiet)
-                            if let file = context.file, episode == plan.option.target.episode {
-                                Divider()
-                                Text("片库对照").font(Cinema.heading(34))
-                                TVFileLabel(file: file, filenameLineLimit: nil)
-                                    .padding(.trailing, 12)
-                            }
+                        if plan.step == .preview, let file = context.file, episode == plan.option.target.episode {
+                            Divider()
+                            Text("片库对照").font(Cinema.heading(34))
+                            TVFileLabel(file: file, filenameLineLimit: nil, showInference: true)
+                                .padding(.trailing, 12)
                         }
                     }
                 }
@@ -325,19 +372,19 @@ struct TVConfirmation: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if plan.step == .pending {
-                        Text("尚未确认提交结果").font(Cinema.heading(44))
-                        Text("下载器可能已接受请求。请先核对任务，避免重复添加。")
+                        Text("可能已提交，请勿重复添加").font(Cinema.heading(44))
                         verification
                     } else if let receipt = plan.receipt {
-                        TVHeading(title: InboxItem.label(receipt.state), note: receipt.client)
+                        let status = filmLine(plan.preview?.task == nil ? nil : "已有任务", InboxItem.label(receipt.state))
+                        TVHeading(title: status, note: receipt.client)
                         let disk = plan.preview?.disks?.first { $0.id == receipt.options.disk }
                         Text(filmLine(disk?.label ?? receipt.options.disk, receipt.options.methodTitle))
                             .foregroundStyle(Cinema.quiet)
-                        if let progress = TVReceiptProgress(receipt, size: receiptSize) {
+                        if let progress {
                             TVTransferMeter(value: progress.value, note: progress.note, prominent: true)
                                 .padding(.vertical, 14)
                         } else if receipt.monitoring, receipt.state != "paused", !plan.busy, plan.error == nil {
-                            Label("已创建任务，等待下载器更新进度", systemImage: "clock").foregroundStyle(Cinema.quiet)
+                            Label("等待下载器更新", systemImage: "clock").foregroundStyle(Cinema.quiet)
                         }
                         if plan.session.hasInbox {
                             Button("查看任务详情", systemImage: "arrow.down.circle") { nav.push(.activity(receipt.id)) }
@@ -360,6 +407,7 @@ struct TVConfirmation: View {
                         }
                         if plan.preview != nil {
                             Button("返回选版") { dismiss() }.disabled(plan.busy)
+                                .focused($field, equals: .back)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .focusSection()
                         }
@@ -371,12 +419,12 @@ struct TVConfirmation: View {
                 }.buttonStyle(TVButton()).padding(17)
             }
         }.padding(.top, 60)
-        .onChange(of: plan.preview?.reference) { previous, current in
-            if previous == nil, current != nil, plan.step == .preview { downloaderFocused = true }
+        .onChange(of: plan.preview?.tvInitialField) { _, current in
+            if let current, plan.step == .preview { field = current }
         }
         .onChange(of: plan.preview?.rename) { _, renamed in
             // Keep the next press away from Submit when the conflict button disappears.
-            if renamed == true, plan.step == .preview { downloaderFocused = true }
+            if renamed == true, plan.step == .preview { field = plan.preview?.tvInitialField }
         }
         .task { if plan.preview == nil && plan.step == .preview { await plan.review() } }
         .task(id: phase == .active && plan.step == .task) {
@@ -401,20 +449,36 @@ struct TVConfirmation: View {
     }
 
     @ViewBuilder private func settings(_ preview: DownloadPreview) -> some View {
-        HStack(spacing: 24) {
-            Menu(preview.downloader ?? "选择下载器") {
-                ForEach(preview.profiles ?? []) { profile in
-                    Button(profile.label) { Task { await plan.review(changing: "setting", to: profile.id) } }
+        if preview.tvCanChooseDownloader || preview.tvCanChooseDisk {
+            HStack(spacing: 24) {
+                if preview.tvCanChooseDownloader {
+                    Menu(preview.downloader ?? "选择下载器") {
+                        ForEach(preview.profiles ?? []) { profile in
+                            Button(profile.label) { Task { await plan.review(changing: "setting", to: profile.id) } }
+                        }
+                    }.focused($field, equals: .downloader)
+                        .accessibilityLabel("下载器").accessibilityValue(preview.downloader ?? "")
+                        .accessibilityIdentifier("download.downloader")
+                } else if let downloader = preview.downloader {
+                    Text(downloader)
                 }
-            }.focused($downloaderFocused)
-            Menu(preview.volume?.label ?? "选择下载盘") {
-                ForEach(preview.disks ?? []) { disk in
-                    Button(filmLine(disk.label, disk.free.map(diskSpace))) {
-                        Task { await plan.review(changing: "disk", to: disk.id) }
-                    }
+                if preview.tvCanChooseDisk {
+                    Menu(preview.volume?.label ?? "选择下载盘") {
+                        ForEach(preview.disks ?? []) { disk in
+                            Button(filmLine(disk.label, disk.free.map(diskSpace))) {
+                                Task { await plan.review(changing: "disk", to: disk.id) }
+                            }
+                        }
+                    }.focused($field, equals: .disk)
+                        .accessibilityLabel("下载盘").accessibilityValue(preview.volume?.label ?? "")
+                        .accessibilityIdentifier("download.disk")
+                } else if let disk = preview.volume {
+                    Text(disk.label)
                 }
-            }
-        }.disabled(plan.busy)
+            }.disabled(plan.busy)
+        } else if let summary = filmLine(preview.downloader, preview.volume?.label).filmText {
+            Text(summary)
+        }
         if let disk = preview.volume {
             if let usage = disk.usage { ProgressView(value: usage.fraction) }
             if let free = disk.free, let remaining = preview.remaining {
@@ -422,15 +486,20 @@ struct TVConfirmation: View {
                     .foregroundStyle(remaining >= 0 ? Cinema.quiet : Cinema.accent)
             } else { Text("无法确认可用空间").foregroundStyle(Cinema.accent) }
         }
-        HStack(spacing: 22) {
-            if preview.canOrganize == true {
+        if preview.canOrganize == true {
+            HStack(spacing: 22) {
                 Button(DownloadPreview.methodTitle("link", episodePack: preview.episodePack)) {
                     Task { await plan.review(changing: "method", to: "link") }
                 }.buttonStyle(TVButton(selected: preview.method == "link"))
-            }
-            Button("仅下载") { Task { await plan.review(changing: "method", to: "save") } }
-                .buttonStyle(TVButton(selected: preview.method == "save"))
-        }.disabled(plan.busy)
+                    .focused($field, equals: .link)
+                Button("仅下载") {
+                    Task { await plan.review(changing: "method", to: "save") }
+                }.buttonStyle(TVButton(selected: preview.method == "save"))
+                    .focused($field, equals: .save)
+            }.disabled(plan.busy)
+        } else if preview.method == "save" {
+            Text("仅下载，不自动入库")
+        }
         if preview.paused == true { Text("该任务将以暂停状态添加。") }
         if let issue = preview.issue?.filmText ?? (preview.method == "link" ? preview.conflict?.filmText : nil) {
             Text(issue).foregroundStyle(Cinema.accent)
@@ -454,8 +523,10 @@ struct TVConfirmation: View {
             if let path = preview.method == "link" ? preview.destination ?? preview.libraryRoot : preview.download {
                 Text(path).font(.system(size: 24)).lineLimit(3).truncationMode(.middle)
             }
-            Text(preview.method == "link" ? "保留现有版本和做种文件，完成后硬链接入库。" : "下载完成后不自动整理入库。")
-                .foregroundStyle(Cinema.quiet)
+            if preview.canOrganize == true {
+                Text(preview.method == "link" ? "保留现有版本和做种文件，完成后硬链接入库。" : "下载完成后不自动整理入库。")
+                    .foregroundStyle(Cinema.quiet)
+            }
         }
     }
 }

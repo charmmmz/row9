@@ -75,7 +75,7 @@ private struct TVPairLogin: View {
                         switch step {
                         case .preparing, .scan: instructions
                         case let .confirm(_, offer): review(offer)
-                        case .expired: retry("二维码已过期", message: "刷新后，用手机重新扫码。")
+                        case .expired: retry("二维码已过期")
                         case .failed(let message): retry("扫码登录失败", message: message)
                         }
                     }
@@ -125,9 +125,9 @@ private struct TVPairLogin: View {
         HStack(spacing: 22) { useManual; renew }.padding(.top, 59)
     }
 
-    @ViewBuilder private func retry(_ title: String, message: String) -> some View {
+    @ViewBuilder private func retry(_ title: String, message: String? = nil) -> some View {
         Text(title).font(Cinema.heading(77)).accessibilityIdentifier("login.error")
-        Text(message).font(.system(size: 35, weight: .medium)).padding(.top, 35)
+        if let message { Text(message).font(.system(size: 35, weight: .medium)).padding(.top, 35) }
         HStack(spacing: 20) { renew; useManual }.padding(.top, 64)
     }
 

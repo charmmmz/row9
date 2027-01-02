@@ -17,6 +17,7 @@ extension CompanionFilm {
 struct TVFileLabel: View {
     let file: FilmHoldings.Version
     var filenameLineLimit: Int? = 2
+    var showInference = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
@@ -27,10 +28,23 @@ struct TVFileLabel: View {
                 Spacer()
                 Text(file.size ?? "").monospacedDigit()
             }
-            Text(filmLine(file.cut?.label, file.sourceLabel, file.codec, file.chinese == true ? "有中文" : nil))
-                .font(.system(size: 25)).foregroundStyle(Cinema.quiet).lineLimit(1)
-            if let name = file.file {
-                Text(name).font(.system(size: 23)).foregroundStyle(Cinema.quiet).lineLimit(filenameLineLimit)
+            let description = filmLine(file.cut?.label, file.sourceLabel, file.codec, file.chinese == true ? "有中文" : nil)
+            let facts = description.filmText.map { Text($0).font(.system(size: 25)).foregroundStyle(Cinema.quiet) }
+            let name = file.file?.filmText.map { Text($0).font(.system(size: 23)).foregroundStyle(Cinema.quiet) }
+            if let facts, let name {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 25) { facts; name }.fixedSize()
+                    VStack(alignment: .leading, spacing: 13) {
+                        facts
+                        name.lineLimit(filenameLineLimit)
+                    }
+                }
+            } else {
+                facts
+                name?.lineLimit(filenameLineLimit)
+            }
+            if showInference, let note = file.inference_note?.filmText {
+                Text("推断信息 · " + note).font(.system(size: 24)).foregroundStyle(Cinema.quiet)
             }
         }
     }
@@ -84,7 +98,7 @@ struct TVDetail: View {
         var label: String {
             switch self {
             case .about: "概览"
-            case .episodes: "选集"
+            case .episodes: "季集"
             case .files: "版本与文件"
             case .tasks: "任务记录"
             }
@@ -381,7 +395,9 @@ struct TVDetail: View {
         if direction == .down {
             if focused.isAction { return currentTask == nil ? .tab(section) : .currentTask }
             if focused == .currentTask { return .tab(section) }
-            if case .tab = focused, section == .files, !files.isEmpty { return .file(0) }
+            if case .tab = focused, section == .files, !files.isEmpty {
+                return .file(viewedIndex ?? matchingFile ?? 0)
+            }
             if focused == .episodeTools, let lastEpisodeFocus,
                episodes.visible(onlyMissing: onlyMissing).contains(where: { $0.id == lastEpisodeFocus }) {
                 return .episode(lastEpisodeFocus)
@@ -474,21 +490,26 @@ struct TVDetail: View {
         let wide = !filtering && list.hasStills(in: holdings, excluding: failedStills)
         return VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 22) {
-                Menu {
-                    ForEach(seasons, id: \.self) { n in
-                        Button("第 \(n) 季") { if season != n { choose(n, episode: nil) } }
+                let seasonTitle = Text("第 \(season) 季").font(Cinema.heading(36))
+                if seasons.count > 1 {
+                    Menu {
+                        ForEach(seasons, id: \.self) { n in
+                            Button("第 \(n) 季") { if season != n { choose(n, episode: nil) } }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            seasonTitle
+                            Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold))
+                        }
+                        // Match the adjacent buttons so Down goes to the episodes after switching seasons.
+                        .padding(.horizontal, 15).frame(height: 68)
                     }
-                } label: {
-                    HStack(spacing: 12) {
-                        Text("第 \(season) 季").font(Cinema.heading(36))
-                        Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold))
-                    }
-                    // Match the adjacent buttons so Down goes to the episodes after switching seasons.
-                    .padding(.horizontal, 15).frame(height: 68)
+                    .buttonStyle(TVDetailLink())
+                    .accessibilityLabel("第 \(season) 季")
+                    .accessibilityIdentifier("episode.picker")
+                } else {
+                    seasonTitle.accessibilityIdentifier("episode.seasonLabel")
                 }
-                .buttonStyle(TVDetailLink())
-                .accessibilityLabel("第 \(season) 季")
-                .accessibilityIdentifier("episode.picker")
                 Button("整季") { choose(season, episode: nil) }
                     .buttonStyle(TVButton(selected: episode == nil))
                     .accessibilityIdentifier("episode.season")
@@ -586,7 +607,7 @@ struct TVDetail: View {
         let state = row.tvState(season: season, lastAired: catalog?.lastAired)
         let subject = selected && !loading && files.isEmpty && row.transfer == nil && !state.upcoming ? searchSubject : nil
         let pending = subject.map { session.resourceSearches.submitting.contains($0) } ?? false
-        let action = selected && !files.isEmpty ? "看文件" : subject != nil ? (pending ? "查找中…" : "查找本集") : nil
+        let action = selected && !files.isEmpty ? "查看文件" : subject != nil ? (pending ? "查找中…" : "查找本集") : nil
         return Button {
             if let dialTarget, dialTarget != row.id {
                 // A click during a long jump commits the preview, never the previous card's file action.
@@ -683,7 +704,8 @@ struct TVDetail: View {
             }
             if let subject = searchSubject {
                 let pending = session.resourceSearches.submitting.contains(subject)
-                Button(pending ? "正在查找…" : (episode == nil ? "查找资源" : "查找本集"), systemImage: "magnifyingglass") {
+                let title = subject.episode != nil ? "查找本集" : subject.season != nil ? "查找本季" : "查找资源"
+                Button(pending ? "正在查找…" : title, systemImage: "magnifyingglass") {
                     guard !pending else { return }
                     Task { await find(subject) }
                 }.focused($focused, equals: .find).accessibilityIdentifier("detail.find")
@@ -759,7 +781,7 @@ struct TVDetail: View {
                                     Text("符合片库筛选").font(.system(size: 25)).foregroundStyle(Cinema.accent)
                                 }
                                 Spacer()
-                                Label("文件详情", systemImage: "chevron.forward").labelStyle(.titleAndIcon)
+                                Image(systemName: "chevron.forward").accessibilityLabel("文件详情")
                                     .font(.system(size: 24))
                             }
                             TVFileLabel(file: file)
@@ -792,7 +814,7 @@ struct TVDetail: View {
             if loading {
                 CinemaLoading("正在核对片库")
             } else if error == nil {
-                TVMessage(text: "片库信息不完整，请稍后重新核对。", action: "重新核对") {
+                TVMessage(text: "片库信息不完整", action: "重新核对") {
                     Task { await load(season) }
                 }
             }

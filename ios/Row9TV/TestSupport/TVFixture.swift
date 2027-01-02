@@ -85,6 +85,7 @@ final class TVFixture: URLProtocol {
         var secondPageAttempts = 0
         var libraryPageAttempts = 0
         var failedLibrarySearch = false
+        var failedAgenda = false
         var failedChartPage = false
         var failedPersonPage = false
         var playerChecks = 0
@@ -124,6 +125,10 @@ final class TVFixture: URLProtocol {
         }
         if downloadMode == "delayed", url.path.contains("/downloads/confirm/") {
             Thread.sleep(forTimeInterval: 2.4)
+        }
+        if url.path.hasSuffix("/following/agenda"),
+           ProcessInfo.processInfo.environment["ROW9_TV_SLOW_CALENDAR"] == "1" {
+            Thread.sleep(forTimeInterval: 1.6)
         }
         if url.path.hasSuffix("/watch-later"), request.httpMethod == "POST",
            ProcessInfo.processInfo.environment["ROW9_TV_WATCH_DELAY"] == "1" {
@@ -475,7 +480,12 @@ final class TVFixture: URLProtocol {
             total = 3
             switch page {
             case 1:
-                if scenario == "refresh" {
+                if scenario == "partial" {
+                    Self.state.libraryPageAttempts += 1
+                    if Self.state.libraryPageAttempts == 1 {
+                        return #"{"items":[],"more":false,"partial":true}"#
+                    }
+                } else if scenario == "refresh" {
                     Self.state.libraryPageAttempts += 1
                     if Self.state.libraryPageAttempts == 2 { return nil }
                 } else {
@@ -707,6 +717,7 @@ final class TVFixture: URLProtocol {
             return #"{"code":0,"data":{"personalized":true,"sections":[{"id":"recent","title":"最近入库","items":[\#(films)]}]}}"#
         case "/api/v1/search/films" where !shelf && query["q"] == "Mixed":
             guard query["page"] == "1", query["source"] == "tmdb" else { return nil }
+            if ProcessInfo.processInfo.environment["ROW9_TV_SEARCH"] == "unavailable" { return nil }
             if ProcessInfo.processInfo.environment["ROW9_TV_SEARCH"] == "retry",
                query["scope"] == "library", !Self.state.failedLibrarySearch {
                 Self.state.failedLibrarySearch = true
@@ -745,6 +756,14 @@ final class TVFixture: URLProtocol {
                 return #"{"items":[{"key":"MOV:901","type":"MOV","tmdbid":"901","title":"春日环线","year":2025,"local":true,"item_id":"spring","backdrop":"/stills/901"}],"more":true}"#
             }
             var catalog = films
+            if ProcessInfo.processInfo.environment["ROW9_TV_EDGE_FILMS"] == "1" {
+                catalog = """
+                {"key":"MOV:901","type":"MOV","title":"在世界尽头等待一列永远不会准时抵达的火车：穿越山谷与暴雨后回到故乡的最后一个夏天","year":2025,"version_count":12,"resolution":"4K","effect":"DV","local":true},
+                {"key":"TV:902","type":"TV","title":"   ","original_title":"Rain Letters","season":125,"spec_episode":998,"version_count":12,"local":true},
+                {"key":"MOV:903","type":"MOV","title":"","local":true},
+                {"key":"MOV:904","type":"MOV","title":"在世界尽头等待一列永远不会准时抵达的火车：被冬天遗忘的车站","year":2026,"local":true}
+                """
+            }
             if ProcessInfo.processInfo.environment["ROW9_TV_LONG_LIST"] == "1" {
                 let others = (907...922).map { id in
                     #"{"key":"MOV:\#(id)","type":"MOV","tmdbid":"\#(id)","title":"无海报电影 \#(id)","year":\#(2025 - (id - 907) % 6),"local":true}"#
@@ -784,7 +803,8 @@ final class TVFixture: URLProtocol {
             }
             let metadata = titleMode == nil ? "" :
                 #""metadata":{"logo":"/mediaserver/image?image_type=Logo&item_id=spring&tag=demo"},"#
-            return #"{\#(metadata)"local":true,"complete":true,"media_server":"jellyfin","item_id":"spring","versions":[\#(uhd),\#(hd)],"episodes":{}}"#
+            let versions = ProcessInfo.processInfo.environment["ROW9_TV_HD_FIRST"] == "1" ? [hd, uhd] : [uhd, hd]
+            return #"{\#(metadata)"local":true,"complete":true,"media_server":"jellyfin","item_id":"spring","versions":[\#(versions.joined(separator: ","))],"episodes":{}}"#
         case "films/MOV/903/library":
             return #"{"local":true,"complete":true,"versions":[{"file":"The.Last.Meridian.mkv","item_id":"night","file_key":"\#(key)","resolution":"1080p","size":"7.2 GB"}],"episodes":{}}"#
         case "films/TV/902/library" where longSeason:
@@ -798,6 +818,8 @@ final class TVFixture: URLProtocol {
             return #"{"local":true,"complete":true,"media_server":"jellyfin","item_id":"letters","versions":[],"episodes":{"3":[{"file":"Last.Letter.S02E03.mkv","item_id":"e3","file_key":"\#(key)","resolution":"4K"}]}}"#
         case "films/TV/902/info" where longSeason:
             return #"{"seasons":[{"number":2,"total":24}],"last_aired":{"season":2,"episode":20},"vote":8.8,"backdrop":"/stills/902"}"#
+        case "films/TV/902/info" where ProcessInfo.processInfo.environment["ROW9_TV_MULTI_SEASON"] == "1":
+            return #"{"seasons":[{"number":1,"total":6},{"number":2,"total":4}],"backdrop":"/stills/902"}"#
         case "films/TV/902/info":
             let total = episodeMode == nil ? 4 : Self.episodeTitles.count
             return #"{"seasons":[{"number":2,"total":\#(total)}],"vote":8.8,"overview":"深夜电车上，一封迟到了十年的信把她带回故乡。","backdrop":"/stills/902"}"#
@@ -841,6 +863,13 @@ final class TVFixture: URLProtocol {
         case "following/agenda":
             let mode = ProcessInfo.processInfo.environment["ROW9_TV_CALENDAR"]
             if mode == "failed" { return nil }
+            if mode == "recover", !Self.state.failedAgenda {
+                Self.state.failedAgenda = true
+                return nil
+            }
+            if mode == "pending" {
+                return #"{"today":"2026-12-25","pending":true,"partial":false,"searches":[],"history":[],"events":[]}"#
+            }
             if mode == "busy" {
                 let films = (1...7).map { index in
                     #"{"date":"2026-12-26","key":"MOV:80\#(index)","type":"MOV","tmdbid":"80\#(index)","title":"Film \#(index)","region":"US","name":"数字发行"}"#
@@ -879,7 +908,15 @@ final class TVFixture: URLProtocol {
             return #"{"items":[],"revision":0,"issues":0,"unread":0,"more":false}"#
         case "activity" where activitySample: return activityPage()
         case "activity":
-            let recent = #"{"id":12,"revision":2,"state":"ready","watchable":true,"title":"春日环线","tmdbid":"901","type":"MOV","unread":false,"events":[{"kind":"ready","time":1798353600,"detail":"Spring.Line.2160p.mkv"}]}"#
+            let eventCount = Int(ProcessInfo.processInfo.environment["ROW9_TV_TASK_EVENTS"] ?? "") ?? 1
+            let events = [
+                #"{"kind":"ready","time":1798353600,"detail":"Spring.Line.2160p.mkv"}"#,
+                #"{"kind":"sorted","time":1798353300,"detail":"已硬链接到电影目录"}"#,
+                #"{"kind":"complete","time":1798353200}"#,
+                #"{"kind":"running","time":1798350100}"#,
+                #"{"kind":"submitted","time":1798350050,"detail":"已添加到下载器"}"#
+            ].prefix(max(0, eventCount)).joined(separator: ",")
+            let recent = #"{"id":12,"revision":2,"state":"ready","watchable":true,"title":"春日环线","tmdbid":"901","type":"MOV","unread":false,"events":[\#(events)]}"#
             let earlier = #"{"id":11,"revision":1,"state":"complete","delivery":"save","title":"春日环线","tmdbid":"901","type":"MOV","unread":false,"events":[{"kind":"submitted","time":1796735310,"detail":"Spring.Line.1080p.mkv"}]}"#
             if let film = query["film"] {
                 if film == "TV:902" {
@@ -940,6 +977,8 @@ final class TVFixture: URLProtocol {
             guard let fields = postedFields(), fields["season"] as? Int == 2, fields["episode"] as? Int == 17 else { return nil }
             return #"{"search_id":"lookup"}"#
         case "searches": return #"{"search_id":"lookup"}"#
+        case "searches/lookup" where downloadMode == "empty" || downloadMode == "failed":
+            return #"{"running":false,"failed":\#(downloadMode == "failed"),"items":[]}"#
         case "searches/lookup" where longSeason:
             return #"{"running":false,"items":[{"id":4,"kind":"TV","tmdbid":"902","episode":"S02E17","torrent_name":"Night.Letter.2026.S02E17.2160p.WEB-DL","respix":"2160p","restype":"WEB-DL","size":5400000000,"seeders":19,"site":"光影社","available":true}]}"#
         case "resource-preferences" where ProcessInfo.processInfo.environment["ROW9_TV_MANY_RELEASES"] == "1":
@@ -953,7 +992,12 @@ final class TVFixture: URLProtocol {
             }
             return #"{"running":false,"items":[\#(rows.joined(separator: ","))]}"#
         case "searches/lookup" where downloadMode == "long":
-            let name = "Spring.Line.2025.Directors.Cut.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.Atmos.7.1.Original.Mandarin.Cantonese.English.French.Japanese.Multi.Subtitles.Simplified.Chinese.Traditional.Chinese.English.Commentary.Special.Edition-Group4"
+            let name = "Spring.Line.2025.Directors.Cut.2160p.UHD.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.Atmos.7.1."
+                + "Original.Theatrical.Mix.DTS.HD.Master.Audio.5.1.Audio.Description.Directors.Commentary."
+                + "Isolated.Orchestral.Score.LPCM.2.0.Restored.Stereo.Soundtrack."
+                + "Original.Mandarin.Cantonese.English.French.Japanese.Multi.Subtitles.Simplified.Chinese."
+                + "Traditional.Chinese.English.French.German.Spanish.Portuguese.Italian.Korean.Japanese.Thai."
+                + "Swedish.Danish.Norwegian.Finnish.Polish.Czech.Greek.Turkish.Arabic.Commentary.Special.Edition-Group4"
             return #"{"running":false,"items":[{"id":4,"kind":"MOV","tmdbid":"901","torrent_name":"\#(name)","respix":"2160p","restype":"UHD Blu-ray","reseffect":"DV","audio_tags":["TrueHD Atmos"],"size":67000000000,"seeders":21,"site":"试映厅","available":true}]}"#
         case "searches/lookup" where downloadMode == "episode":
             return #"{"running":false,"items":[{"id":4,"kind":"TV","tmdbid":"902","episode":"S02E03","torrent_name":"Night.Letter.2026.S02E03.2160p.WEB-DL.HDR10.DDP5.1","respix":"2160p","restype":"WEB-DL","reseffect":"HDR10","audio_tags":["DD+"],"size":5200000000,"seeders":21,"site":"试映厅","available":true}]}"#
@@ -965,8 +1009,23 @@ final class TVFixture: URLProtocol {
             ]}
             """
         case "downloads/confirm/preview":
+            if downloadMode == "existing" {
+                return """
+                {"reference":"ref","size":67000000000,"task":{"id":88,"revision":1,"state":"running",
+                 "client":"qBittorrent","options":{"setting":"qb","disk":"A","method":"link","rename":false}}}
+                """
+            }
             let fields = postedFields()
             let method = fields?["method"] as? String == "save" ? "save" : "link"
+            if downloadMode == "fixed" || downloadMode == "disks" {
+                let disk = fields?["disk"] as? String ?? "A"
+                let second = downloadMode == "disks" ? #",{"id":"B","label":"磁盘 B","free":240000000000}"# : ""
+                return """
+                {"reference":"ref","size":67000000000,"profiles":[{"id":"qb","label":"qBittorrent"}],
+                 "disks":[{"id":"A","label":"磁盘 A","free":190000000000}\(second)],
+                 "disk":"\(disk)","setting":"qb","method":"save","canOrganize":false,"rename":false,"ticket":"order"}
+                """
+            }
             if method == "link", downloadMode == "conflict" || downloadMode == "occupied" {
                 let renamed = fields?["rename"] as? Bool == true
                 let stem = "/Movies/Spring Line" + (renamed ? " - 2160p" : "")

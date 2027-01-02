@@ -69,11 +69,20 @@ struct TVBrowsingTests {
         #expect(!routes.allows(.down, repeating: true))
     }
 
+    @Test func reducedMotionSkipsFocusPressAndSelectionAnimation() {
+        #expect(TVMotion.focus(true) == nil)
+        #expect(TVMotion.press(true) == nil)
+        #expect(TVMotion.change(true) == nil)
+        #expect(TVMotion.focus(false) != nil)
+    }
+
     @Test func repeatedShelfMovesPreserveVelocityAndSettleOnTheNewRow() {
         let first = TVShelfMotion(from: 50, to: 620, velocity: 0)
+        #expect(first.duration <= 0.26)
         let midway = first.sample(at: 0.20)
         #expect(midway.velocity > 0)
         let next = TVShelfMotion(from: midway.y, to: 1190, velocity: midway.velocity)
+        #expect(next.duration <= 0.26)
         let join = next.sample(at: 0)
         #expect(join.y == midway.y)
         #expect(join.velocity == midway.velocity)
@@ -301,6 +310,24 @@ struct TVBrowsingTests {
         #expect(!personal.shared && personal.taskID == 9 && personal.infoPath == nil)
         #expect(personal.speed == nil && personal.uploaded == nil && personal.ratio == nil)
         #expect(personal.trailing == "已暂停")
+    }
+
+    @Test func confirmationFocusSkipsFixedChoicesAndNeverDefaultsToSubmit() throws {
+        func preview(_ option: String) throws -> DownloadPreview {
+            try decode(DownloadPreview.self, """
+            {"reference":"ref","size":2000,"setting":"qb","disk":"A",\(option)}
+            """)
+        }
+        let profile = #""profiles":[{"id":"qb","label":"qBittorrent"}]"#
+        let disk = #""disks":[{"id":"A","label":"A"}]"#
+        let fixed = try preview("\(profile),\(disk),\"canOrganize\":false,\"method\":\"save\"")
+        #expect(!fixed.tvCanChooseDownloader && !fixed.tvCanChooseDisk)
+        #expect(fixed.tvInitialField == .back)
+        #expect(try preview(#""canOrganize":true,"method":"link""#).tvInitialField == .link)
+        #expect(try preview(#""canOrganize":true,"method":"save""#).tvInitialField == .save)
+        #expect(try preview(#""profiles":[{"id":"qb","label":"qB"},{"id":"tr","label":"TR"}]"#).tvInitialField == .downloader)
+        #expect(try preview(#""disks":[{"id":"A","label":"A"},{"id":"B","label":"B"}]"#).tvInitialField == .disk)
+        #expect(try preview(#""disks":[{"id":"B","label":"B"}]"#).tvInitialField == .disk)
     }
 
     @Test func receiptShowsOnlyCurrentDownloadInformation() throws {
@@ -663,6 +690,19 @@ extension TVBrowsingTests {
         ])
         #expect(query.secondary == "1080p · 多版本 · 无损环绕声 · 缺中文字幕")
         #expect(query.conditions == "「Line」 · 剧集 · 缺中文字幕 · 1080p · 多版本 · 无损环绕声")
+    }
+
+    @Test func missingTitlesMatchThePosterAndAccessibilityLabel() throws {
+        for (original, expected) in [(" Rain Letters ", "Rain Letters"), ("", "未命名作品")] {
+            let film = try decode(CompanionFilm.self, """
+            {"key":"TV:9","type":"TV","title":" ","original_title":"\(original)","season":125,"spec_episode":998,"version_count":12}
+            """)
+            let item = TVListFilm(film: film, showsLibraryStatus: false)
+            #expect(item.displayTitle == expected)
+            #expect(item.coverTitle == expected)
+            #expect(item.original == nil)
+            #expect(item.accessibilityTitle == "\(expected) · 剧集 · S125E998 · 12 个版本")
+        }
     }
 
     @Test func versionCountsHaveToComeFromTheLibrary() throws {

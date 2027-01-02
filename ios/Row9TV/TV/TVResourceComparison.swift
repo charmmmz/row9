@@ -150,8 +150,9 @@ struct TVResourceDifferences: View {
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
                         Text(field.rawValue).foregroundStyle(Cinema.quiet).frame(width: 116, alignment: .leading)
                         Text(left).frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(Cinema.ink.opacity(0.80))
                         Text(right).frame(maxWidth: .infinity, alignment: .leading)
-                            .foregroundStyle(right == "未知" ? Cinema.quiet : Cinema.accent)
+                            .foregroundStyle(right == "未知" ? Cinema.quiet : Cinema.ink)
                     }
                     .font(.system(size: 26, weight: .medium)).monospacedDigit()
                     .padding(.vertical, 9)

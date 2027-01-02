@@ -124,12 +124,17 @@ extension View {
             guard active, let request, let value, pixels > 0 else { return }
             let hit = request.assets(baseURL: session.api.baseURL).first.flatMap(session.covers.cached)
             if awaitingBackdrop {
+                stage.releasePrevious(for: request.source)
                 // A confirmed title without a still is being resolved. Give that lookup
                 // one bounded chance before enlarging its poster; a new path cancels this wait.
                 do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             } else if hit == nil, stage.shown != nil, stage.shown?.source.identity != source?.identity {
                 // A sweep across the remote should not start a full-size request per row.
                 do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
+                // Once the row settles, present its own text and actions even if the
+                // still is slow. The image can arrive later without replaying the title.
+                guard !Task.isCancelled else { return }
+                stage.releasePrevious(for: request.source)
             }
             await stage.present(value, request: request, session: session, progressive: true)
         }
@@ -293,10 +298,9 @@ struct TVSpotlight<Heading: View>: View {
 
     private func feature(_ item: TVListFilm) -> some View {
         let frame = cover.frame(item, source: source(item))
+        let focused = navigation.focus.wrappedValue == .feature
         return VStack(alignment: .leading, spacing: 0) {
-            CoverLayers(identity: frame.source.identity) {
-                TVSpotlightTitle(item: frame.value, logo: frame.logo ?? logo(frame.value))
-            }
+            TVSpotlightTitle(item: frame.value, logo: frame.logo ?? logo(frame.value))
             Button {
                 returnTo = .feature
                 nav.push(.detail(item.film))
@@ -304,7 +308,8 @@ struct TVSpotlight<Heading: View>: View {
                 Label("查看详情", systemImage: "info.circle")
                     .font(.system(size: 29, weight: .semibold))
                     .padding(.horizontal, 33).frame(height: 74)
-                    .foregroundStyle(Cinema.paper).background(Cinema.ink, in: .capsule)
+                    .foregroundStyle(focused ? Cinema.paper : Cinema.ink)
+                    .background(focused ? Cinema.ink : .black.opacity(0.60), in: .capsule)
             }
             .buttonStyle(TVMastButton())
             .focused(navigation.focus, equals: .feature)
@@ -312,6 +317,7 @@ struct TVSpotlight<Heading: View>: View {
             .tvFilmMenu(item.film, shelf: navigation.shelf)
             .accessibilityIdentifier("home.featured")
             .accessibilityLabel(filmLine(title, item.accessibilityTitle, "查看详情"))
+            .accessibilityHint(navigation.hint(for: item.film))
             .padding(.top, 41)
         }
     }
@@ -327,7 +333,6 @@ struct TVSpotlight<Heading: View>: View {
         .tvCardTilt(focused: navigation.focus.wrappedValue == .item(navigation.shelf, item.id), radius: 24)
         .tvShelfItem(item, in: navigation)
         .accessibilityLabel(item.accessibilityTitle)
-        .accessibilityHint("按确定查看作品详情")
         .accessibilityIdentifier("poster." + navigation.shelf + "." + item.id)
     }
 }
@@ -339,17 +344,17 @@ struct TVSpotlightTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TVTitleMark(logo: logo, alignment: .bottomLeading) {
-                Text(item.film.title).font(Cinema.heading(83)).lineLimit(2).minimumScaleFactor(0.54)
+                Text(item.displayTitle).font(Cinema.heading(83)).lineLimit(2).minimumScaleFactor(0.54)
                     .frame(width: 645, height: 172, alignment: .bottomLeading)
             }
             .shadow(color: .black.opacity(0.58), radius: 8, y: 4)
             .accessibilityHidden(true)
             Text(item.spotlightFacts)
-                .font(.system(size: 28, weight: .medium))
+                .font(.system(size: 30, weight: .medium)).monospacedDigit()
                 .foregroundStyle(.white.opacity(0.9)).lineLimit(1).minimumScaleFactor(0.8)
                 .frame(width: 730, alignment: .leading)
                 .shadow(color: .black.opacity(0.7), radius: 6)
-                .padding(.top, 29)
+                .padding(.top, 22)
                 .accessibilityHidden(true)
         }
     }
@@ -362,15 +367,19 @@ struct TVSpotlightTile: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TVArtwork(path: item.backdrop ?? item.poster, previewPath: item.poster, backdropFallback: item)
-            LinearGradient(colors: [.clear, .black.opacity(0.08), .black.opacity(0.76)],
-                           startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.25),
+                .init(color: .black.opacity(0.26), location: 0.54),
+                .init(color: .black.opacity(0.76), location: 0.84),
+                .init(color: .black.opacity(0.84), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
             TVTitleMark(logo: logo, alignment: .bottom) {
-                Text(item.film.title).font(Cinema.heading(31)).multilineTextAlignment(.center)
-                    .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.66)
-                    .frame(maxWidth: .infinity, maxHeight: 68, alignment: .bottom)
+                Text(item.displayTitle).font(.system(size: 32, weight: .semibold)).multilineTextAlignment(.center)
+                    .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity, maxHeight: 80, alignment: .bottom)
             }
             .shadow(color: .black.opacity(0.85), radius: 5, y: 2)
-            .padding(.horizontal, 22).padding(.bottom, 17)
+            .padding(.horizontal, 22).padding(.bottom, 23)
         }
         .aspectRatio(1.7, contentMode: .fit)
     }

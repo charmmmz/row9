@@ -49,9 +49,7 @@ struct TVCharts: View {
                 .frame(width: 785, alignment: .topLeading)
                 if let preview {
                     let frame = cover.frame(preview, source: preview.pageCover)
-                    CoverLayers(identity: frame.source.identity) {
-                        TVDiscoveryInfo(item: frame.value, chart: true)
-                    }
+                    TVDiscoveryInfo(item: frame.value, chart: true)
                     .padding(.bottom, 32)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
@@ -202,7 +200,7 @@ struct TVCharts: View {
             if let failure = store.failure {
                 Text(failure).foregroundStyle(Cinema.quiet)
             } else if empty && !next && store.loading == nil {
-                Text(request["source"] == "trakt" ? "暂无推荐，请核对 Trakt 授权。" : "暂无内容")
+                Text(request["source"] == "trakt" ? "暂无推荐" : "暂无内容")
                     .foregroundStyle(Cinema.quiet)
             }
             Button {
@@ -249,7 +247,7 @@ struct TVCharts: View {
                     .frame(width: 76, height: 114)
                     .clipShape(.rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(film.title).font(.system(size: 31, weight: .semibold)).lineLimit(1)
+                    Text(item.displayTitle).font(.system(size: 31, weight: .semibold)).lineLimit(1)
                     HStack(spacing: 18) {
                         if let date = film.weekday?.filmText ?? film.released?.filmText { Text(date) }
                         TVDiscoveryScore(item: item, size: 24)

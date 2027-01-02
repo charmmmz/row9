@@ -64,6 +64,7 @@ struct TVPlayer: View {
     @Environment(\.scenePhase) private var phase
     @State private var message: String?
     @State private var opening = false
+    @State private var opened = false
     @FocusState private var detailFocus: Bool
 
     var body: some View {
@@ -72,14 +73,14 @@ struct TVPlayer: View {
                 .frame(width: 680)
             TVPagedScrollView(label: "滚动核对片库版本", inset: 14) {
                 VStack(alignment: .leading, spacing: 30) {
-                    TVHeading(title: "在播放器中打开", note: "Infuse")
                     if target.link(play: false) == nil {
                         Text("缺少可靠的 TMDB 编号，请先在媒体库中核对作品匹配。")
                     } else {
-                        Text(explanation).foregroundStyle(Cinema.quiet)
-                        Button("打开 Infuse 详情", systemImage: "arrow.up.forward.app") { open(play: false) }
+                        Button(target.files.count > 1 ? target.actionTitle : "打开 Infuse 详情",
+                               systemImage: "arrow.up.forward.app") { open(play: false) }
                             .tvPageButton()
                             .focused($detailFocus).accessibilityIdentifier("player.detail")
+                            .accessibilityHint(explanation)
                         if target.link(play: true) != nil {
                             Button("开始播放", systemImage: "play.fill") { open(play: true) }
                                 .tvPageButton()
@@ -87,15 +88,17 @@ struct TVPlayer: View {
                         }
                         if opening { CinemaLoading("正在核对片库") }
                         else if let message { Text(message).foregroundStyle(Cinema.accent) }
-                        Button("没有找到影片？") {
-                            message = "请确认 Infuse 已同步这个媒体库，核对片名、年份和季集。只看到资料页可能表示它尚未匹配本片。"
+                        if opened {
+                            Button("没有找到影片？") {
+                                message = "请确认 Infuse 已同步这个媒体库，核对片名、年份和季集。"
+                            }
+                            .tvPageButton()
                         }
-                        .tvPageButton()
                     }
                     Button("返回作品详情") { dismiss() }
                         .tvPageButton()
                     if !target.files.isEmpty {
-                        Text("片库版本 · 仅供核对").font(Cinema.heading(34))
+                        Text("片库版本").font(Cinema.heading(34))
                         ForEach(Array(target.files.enumerated()), id: \.offset) { index, file in
                             HStack(alignment: .top, spacing: 14) {
                                 if target.files.count > 1 {
@@ -134,6 +137,7 @@ struct TVPlayer: View {
     private func open(play: Bool) {
         guard !opening, let origin = nav.path.last?.id,
               session.can("我的媒体库"), let url = target.link(play: play) else { return }
+        opened = false
         guard available(url) else {
             message = "无法打开 Infuse，请检查是否已安装支持媒体库跳转的版本。"
             return
@@ -156,10 +160,18 @@ struct TVPlayer: View {
                 #if DEBUG && targetEnvironment(simulator)
                 if TVFixture.enabled { return }
                 #endif
-                let accepted = await UIApplication.shared.open(url)
-                message = accepted ? "已发送打开请求，请在 Infuse 中确认匹配结果。" : "系统未能打开 Infuse，请重试。"
+                opened = await UIApplication.shared.open(url)
+                if !opened { message = "系统未能打开 Infuse，请重试。" }
             } catch { message = error.displayMessage }
         }
+    }
+}
+
+extension CompanionFilm {
+    var tvMovieShortcut: Bool {
+        guard type == "MOV", local != false else { return false }
+        // Older library cards can offer edition selection without a specific item ID.
+        return (version_count ?? 0) > 1 || (local == true && mediaID != nil && item_id?.filmText != nil)
     }
 }
 
@@ -169,7 +181,8 @@ extension TVPlayerTarget {
         if film.isTV && (film.specSeason == nil || film.spec_episode == nil) { return nil }
         guard let target = TVPlayerTarget(film: film, season: film.seasonNumber, episode: film.spec_episode, library: library) else { return nil }
         let sameEdition = film.item_id?.filmText.map { id in target.singleFile?.item == id } ?? true
-        return target.link(play: sameEdition && target.singleFile != nil)
+        let multipleEditions = !film.isTV && (film.version_count ?? 0) > 1
+        return target.link(play: !multipleEditions && sameEdition && target.singleFile != nil)
     }
 }
 

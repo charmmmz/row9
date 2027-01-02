@@ -299,10 +299,9 @@ struct TVWorkspace: View {
                                     if nav.tab != tab { path = nil }
                                 }
                                 .onAppear { opened.insert(tab) }
-                                .transition(.opacity)
+                                .transition(.identity)
                             }
                         }
-                        .animation(TVMotion.change(reduced), value: nav.tab)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -424,13 +423,6 @@ struct TVWorkspace: View {
                         Label(tab.rawValue, systemImage: tab.icon)
                             .font(.system(size: 29, weight: .medium))
                             .frame(width: 168, height: 70)
-                            .foregroundStyle(selected ? Cinema.paper : focused == tab ? Cinema.ink : Cinema.ink.opacity(0.86))
-                            .background {
-                                if selected {
-                                    Capsule().fill(Cinema.ink)
-                                        .matchedGeometryEffect(id: "page", in: tabCapsule)
-                                }
-                            }
                             .overlay(alignment: .topTrailing) {
                                 if unread > 0 {
                                     Circle().fill(Cinema.vermilion).frame(width: 13, height: 13)
@@ -439,9 +431,8 @@ struct TVWorkspace: View {
                                 }
                             }
                     }
-                    .buttonStyle(TVMastButton())
+                    .buttonStyle(TVSegmentButton(selected: selected, selectionAnimation: tabCapsule))
                     .focused($focused, equals: tab)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityValue(unread > 0 ? "\(unread) 条未读" : "")
                     .accessibilityIdentifier("tab." + tab.rawValue)
                 }
@@ -496,7 +487,7 @@ struct TVWorkspace: View {
     }
 }
 
-// Keep the active page filled while the remote's focus ring travels independently.
+// Standalone actions have no persistent selection.
 struct TVMastButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration)

@@ -30,6 +30,14 @@ struct TVResourceComparisonTests {
         #expect(filters.apply(to: rows).isEmpty)
     }
 
+    @Test func releaseHeadingLeavesOnlyUnambiguousResolutionToThePictureMark() throws {
+        #expect(try release(1).tvReleaseHeading == "蓝光")
+        #expect(try release(2, resolution: "1080p", source: "WEB-DL").tvReleaseHeading == "WEB-DL")
+        #expect(try release(3, resolution: "576p", source: "DVD").tvReleaseHeading == "576p DVD")
+        #expect(try release(4, source: "").tvReleaseHeading == "4K")
+        #expect(try release(5, resolution: "1440p", source: "WEB-DL").tvReleaseHeading == "1440p WEB-DL")
+    }
+
     @Test func missingValuesRemainUnknown() throws {
         let row = try JSONDecoder().decode(ReleaseOption.self, from: Data(#"{"id":7,"kind":"MOV","tmdbid":"901"}"#.utf8))
         #expect(TVResourceFilters(size: .small).apply(to: [row]).isEmpty)

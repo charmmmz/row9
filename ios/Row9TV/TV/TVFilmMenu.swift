@@ -53,7 +53,7 @@ private struct TVFilmMenu: ViewModifier {
     func body(content: Content) -> some View {
         let favorite = session.canFavorite && film.favoriteKey != nil
         let saved = favorite && favorites.entry(film) != nil
-        let queued = canQueue && isQueued(selection)
+        let queued = canQueue ? selection.flatMap { queue.snapshot.flatMap($0.queuedTitle) } : nil
         let topic = nav.filmTopics.match(film, shelf: shelf)
         content
             .contextMenu {
@@ -65,10 +65,10 @@ private struct TVFilmMenu: ViewModifier {
                     .accessibilityIdentifier("film.quick.favorite")
                 }
                 if canQueue {
-                    Button(queued ? "已加入待播" : "加入待播", systemImage: queued ? "checkmark" : "bookmark") {
+                    Button(queued ?? "加入待播", systemImage: queued == nil ? "text.badge.plus" : "checkmark.circle.fill") {
                         run { await enqueue() }
                     }
-                    .disabled(queued || pending || queue.busy)
+                    .disabled(queued != nil || pending || queue.busy)
                     .accessibilityIdentifier("film.quick.queue")
                 }
                 if let topic {
@@ -80,12 +80,12 @@ private struct TVFilmMenu: ViewModifier {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if pending || saved || queued {
+                if pending || saved || queued != nil {
                     HStack(spacing: 8) {
                         if pending { ProgressView().controlSize(.small) }
                         else {
                             if saved { Image(systemName: "heart.fill").accessibilityLabel("已收藏") }
-                            if queued { Image(systemName: "bookmark.fill").accessibilityLabel("已待播") }
+                            if let queued { Image(systemName: "checkmark.circle.fill").accessibilityLabel(queued) }
                         }
                     }
                     .font(.system(size: 22, weight: .medium))
@@ -119,11 +119,6 @@ private struct TVFilmMenu: ViewModifier {
         if active { issue = favorites.error }
     }
 
-    private func isQueued(_ choice: TVWatchSelection?) -> Bool {
-        guard let choice, let snapshot = queue.snapshot else { return false }
-        return !choice.entries(in: snapshot).isEmpty
-    }
-
     private func enqueue() async {
         guard active, session.canWatchLater, !queue.busy else { return }
         do {
@@ -143,7 +138,7 @@ private struct TVFilmMenu: ViewModifier {
                 issue = queue.error ?? "无法读取待播。"
                 return
             }
-            if isQueued(choice) { return }
+            if choice.queuedTitle(in: snapshot) != nil { return }
             guard let request = choice.request(in: snapshot) else {
                 if film.isTV, snapshot.mode == .plugin, film.spec_episode == nil {
                     nav.push(.detail(film))

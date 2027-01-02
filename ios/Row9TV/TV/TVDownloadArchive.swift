@@ -189,7 +189,7 @@ struct TVArchiveCaption: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 13) {
                 Label(filmLine(item.status, job.queueLabel, item.shared ? "共享任务" : nil), systemImage: symbol)
-                    .foregroundStyle(Cinema.accent)
+                    .foregroundStyle(job.tvNeedsAttention ? Cinema.accent : Cinema.ink)
                 if item.view == .seed && readOnly {
                     Image(systemName: "lock").accessibilityLabel("只读")
                         .foregroundStyle(Cinema.quiet)

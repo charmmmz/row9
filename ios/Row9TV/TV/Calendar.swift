@@ -27,7 +27,10 @@ final class TVAgenda {
     private(set) var feed: CalendarMonth?
     private(set) var issue: String?
     private var refreshID: UUID?
+    private var keepingRetry = false
     var loading: Bool { refreshID != nil }
+    var awaitingUpdate: Bool { issue == nil && subscriptions.errorMessage == nil && feed?.pending == true }
+    var canRetry: Bool { loading ? keepingRetry : note != nil && !awaitingUpdate }
     var canFollow: Bool { session.can("订阅管理") }
     var canExplore: Bool { session.can("探索") }
 
@@ -98,6 +101,9 @@ final class TVAgenda {
         guard !Task.isCancelled, session.calendarSnapshot else { return }
         // A new visit may start before the cancelled request has unwound.
         let id = UUID()
+        // Both the agenda and subscriptions clear their errors before awaiting.
+        // Keep the same retry control in the focus tree throughout both requests.
+        keepingRetry = canRetry
         refreshID = id
         issue = nil
         defer { if refreshID == id { refreshID = nil } }
@@ -164,8 +170,7 @@ struct TVCalendar: View {
             guard active else { return }
             while !Task.isCancelled {
                 await agenda.refresh()
-                let pending = agenda.issue == nil && agenda.subscriptions.errorMessage == nil && agenda.feed?.pending == true
-                do { try await Task.sleep(for: .seconds(pending ? 15 : 600)) }
+                do { try await Task.sleep(for: .seconds(agenda.awaitingUpdate ? 15 : 600)) }
                 catch { return }
             }
         }
@@ -239,9 +244,7 @@ private struct TVCalendarWeek: View {
                 let frame = cover.frame(preview, source: source)
                 HStack(alignment: .bottom, spacing: 66) {
                     events(rows, preview: preview.id)
-                    CoverLayers(identity: frame.source.identity) {
-                        TVCalendarPreview(entry: frame.value)
-                    }.padding(.bottom, 31)
+                    TVCalendarPreview(entry: frame.value).padding(.bottom, 31)
                 }
                 .padding(.top, 30).focusSection()
             } else {
@@ -257,7 +260,7 @@ private struct TVCalendarWeek: View {
                 if headerFocused || inControls { return { dayFocus = agenda.selected.weekColumn } }
                 guard inWeek else { return nil }
                 if let preview { return { eventFocus = preview.id } }
-                if agenda.note != nil { return { actionFocus = .retry } }
+                if agenda.canRetry { return { actionFocus = .retry } }
                 if days.next(after: agenda.selected) != nil { return { actionFocus = .next } }
                 if filtered { return { actionFocus = .reset } }
             } else {
@@ -281,6 +284,11 @@ private struct TVCalendarWeek: View {
         .onChange(of: selection) { _, selection in
             lastEvent = nil
             if active, dayFocus != nil, dayFocus != selection.date.weekColumn { dayFocus = selection.date.weekColumn }
+        }
+        .onChange(of: agenda.loading) { _, loading in
+            guard active, !loading, actionFocus == .retry else { return }
+            if let preview { eventFocus = preview.id }
+            else if !agenda.canRetry { dayFocus = agenda.selected.weekColumn }
         }
         .onChange(of: eventFocus) { previous, id in
             guard active, let id else { return }
@@ -326,19 +334,34 @@ private struct TVCalendarWeek: View {
 
     private var empty: some View {
         VStack(spacing: 24) {
-            if agenda.loading && agenda.feed == nil {
+            if agenda.loading && agenda.feed == nil && !agenda.canRetry {
                 CinemaLoading("正在读取日历")
             } else {
-                TVMessage(text: agenda.note ?? "当天没有符合条件的日程")
+                Text(agenda.loading ? "" : (agenda.note ?? "当天没有符合条件的日程"))
+                    .font(.system(size: 35, weight: .medium)).multilineTextAlignment(.center)
+                    .foregroundStyle(Cinema.quiet)
+                    .frame(minHeight: 52).accessibilityHidden(agenda.loading)
                 HStack(spacing: 24) {
-                    if agenda.note != nil {
+                    if agenda.canRetry {
                         Button(action: refresh) {
-                            if agenda.loading { CinemaLoading("正在重试") }
-                            else { Label("重试", systemImage: "arrow.clockwise") }
-                        }.focused($actionFocus, equals: .retry).accessibilityIdentifier("calendar.retry")
+                            Label {
+                                Text("重试")
+                            } icon: {
+                                Group {
+                                    if agenda.loading {
+                                        CinemaIndicator(tint: actionFocus == .retry ? Cinema.paper : Cinema.accent)
+                                    } else {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                }.frame(width: 32, height: 32)
+                            }
+                        }
+                        .focused($actionFocus, equals: .retry)
+                        .accessibilityLabel(agenda.loading ? "正在重试" : "重试")
+                        .accessibilityIdentifier("calendar.retry")
                     }
                     if let later = days.next(after: agenda.selected) {
-                        Button("下一次更新") { agenda.selected = later; dayFocus = later.weekColumn }
+                        Button("下一项日程") { agenda.selected = later; dayFocus = later.weekColumn }
                             .focused($actionFocus, equals: .next)
                     }
                     if filtered {
@@ -354,6 +377,8 @@ private struct TVCalendarWeek: View {
 
     private func controls(dates: [Date], showNote: Bool) -> some View {
         let note = agenda.note
+        let retry = agenda.canRetry
+        let refreshing = agenda.loading && (showNote || agenda.feed != nil)
         return HStack(spacing: 16) {
             if let first = dates.first, let last = dates.last {
                 Text([first, last].map { BroadcastDay.label($0).replacingOccurrences(of: " ", with: "") }
@@ -364,7 +389,7 @@ private struct TVCalendarWeek: View {
                 .buttonStyle(TVButton()).fixedSize().accessibilityIdentifier("calendar.today")
             Spacer(minLength: 0)
             if showNote, let note, !agenda.loading {
-                Label(note, systemImage: agenda.feed?.pending == true ? "clock" : "exclamationmark.circle")
+                Label(note, systemImage: agenda.awaitingUpdate ? "clock" : "exclamationmark.circle")
                     .font(.system(size: 24, weight: .medium)).foregroundStyle(.white.opacity(0.9))
                     .lineLimit(2).minimumScaleFactor(0.85).shadow(color: .black, radius: 5)
             }
@@ -383,10 +408,10 @@ private struct TVCalendarWeek: View {
                 .accessibilityAddTraits(subscribed ? .isSelected : [])
                 .accessibilityIdentifier("calendar.subscribed")
             }
-            if showNote || note == nil {
+            if showNote || !retry {
                 Button(action: refresh) {
                     Group {
-                        if agenda.loading && (showNote || agenda.feed != nil) {
+                        if refreshing {
                             CinemaLoading("正在刷新日历", iconOnly: true)
                         } else {
                             Image(systemName: "arrow.clockwise").font(.system(size: 29, weight: .medium))
@@ -395,8 +420,8 @@ private struct TVCalendarWeek: View {
                         .background(.thinMaterial, in: .circle)
                 }
                 .buttonStyle(TVMastButton())
-                .accessibilityLabel(agenda.loading ? "正在刷新日历" : note == nil ? "刷新日历" : "重试")
-                .accessibilityIdentifier(note == nil ? "calendar.refresh" : "calendar.retry")
+                .accessibilityLabel(refreshing ? "正在刷新日历" : retry ? "重试" : "刷新日历")
+                .accessibilityIdentifier(retry ? "calendar.retry" : "calendar.refresh")
             }
         }
         .frame(height: 73)
@@ -409,12 +434,9 @@ private struct TVCalendarWeek: View {
                 Button { agenda.filters.selectKind(kind) } label: {
                     Text(kind == "all" ? "全部" : kind == "MOV" ? "电影" : "剧集")
                         .font(.system(size: 29, weight: .medium)).frame(width: 105, height: 59)
-                        .foregroundStyle(selected ? Cinema.paper : Cinema.ink)
-                        .background(selected ? Cinema.ink : .clear, in: .capsule)
                 }
-                .buttonStyle(TVMastButton())
+                .buttonStyle(TVSegmentButton(selected: selected))
                 .focused($kindFocus, equals: kind)
-                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("calendar.kind." + kind)
             }
         }.padding(6).background(.black.opacity(0.52), in: .capsule).background(.thinMaterial, in: .capsule)

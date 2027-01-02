@@ -75,7 +75,7 @@ struct TVDiscoveryInfo: View {
         let synopsis = item.program?.overview?.filmText ?? film.overview?.filmText
             ?? item.original ?? item.program?.reason?.filmText
         VStack(alignment: .leading, spacing: chart ? 23 : 19) {
-            Text(film.title).font(Cinema.heading(chart ? 71 : 84))
+            Text(item.displayTitle).font(Cinema.heading(chart ? 71 : 84))
                 .lineLimit(chart ? 2 : 1).minimumScaleFactor(0.52)
                 .frame(height: chart ? nil : 118, alignment: .bottomLeading)
                 .shadow(color: .black.opacity(0.6), radius: 8)

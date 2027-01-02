@@ -37,28 +37,10 @@ enum TVLayoutChoice: Hashable, Identifiable {
         case .library: TVTab.library.rawValue
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .custom: "slider.horizontal.3"
-        case .search: TVTab.search.icon
-        case .library: TVTab.library.icon
-        default: TVTab.home.icon
-        }
-    }
 }
 
 enum TVLayoutMode: String {
     case strip = "横排", grid = "网格", list = "列表", mixed = "分别设置"
-
-    var symbol: String {
-        switch self {
-        case .strip: "rectangle.split.3x1"
-        case .grid: "square.grid.2x2"
-        case .list: "list.bullet"
-        case .mixed: "slider.horizontal.3"
-        }
-    }
 }
 
 struct TVLayoutOptions: Equatable {
@@ -136,7 +118,7 @@ struct TVSettings: View {
             .onExitCommand(perform: exit)
             .onAppear { focused = entry }
             .tvVerticalMove { direction in
-                guard let last = choices.last?.id else { return nil }
+                guard !custom, let last = choices.last?.id else { return nil }
                 if direction == .down, focused == last { return { focused = "back" } }
                 if direction == .up, focused == "back" || focused == "logout" { return { focused = last } }
                 return nil
@@ -171,7 +153,7 @@ struct TVSettings: View {
                     }
                     .frame(height: 680)
                     Spacer()
-                    footer
+                    if !custom { footer }
                 }
                 .frame(width: 1690, height: 890)
             } else {
@@ -253,7 +235,8 @@ struct TVSettings: View {
     private func controls(_ options: TVLayoutOptions, choices: [TVLayoutChoice]) -> some View {
         VStack(alignment: .leading, spacing: 23) {
             if custom {
-                Button("发现栏目", systemImage: "chevron.left", action: back)
+                Button("显示方式", systemImage: "chevron.left", action: back)
+                    .accessibilityLabel("返回显示方式")
                     .accessibilityIdentifier("layout.back")
             } else {
                 Text("显示方式").font(Cinema.heading(48)).padding(.bottom, 11)
@@ -284,13 +267,11 @@ struct TVSettings: View {
         let alternative = item == .library ? "网格" : "横排"
         return Button(action: action) {
             HStack(spacing: custom ? 15 : 19) {
-                if !custom { Image(systemName: item.symbol).font(.system(size: 29, weight: .medium)).frame(width: 42) }
                 Text(item.name).font(.system(size: custom ? 28 : 31, weight: .medium))
                 Spacer()
                 if link {
                     Image(systemName: "chevron.right").font(.system(size: 24, weight: .medium)).opacity(0.65)
                 } else {
-                    Image(systemName: mode.symbol).font(.system(size: custom ? 22 : 25))
                     Text(mode.rawValue).font(.system(size: custom ? 25 : 27, weight: .medium)).opacity(0.81)
                 }
             }
@@ -298,7 +279,6 @@ struct TVSettings: View {
             .padding(.horizontal, custom ? 24 : 26).frame(height: custom ? 62 : 86)
         }
         .buttonStyle(TVDetailLink())
-        .background(.white.opacity(link ? 0.062 : 0.088), in: .rect(cornerRadius: 15))
         .focused($focused, equals: item.id)
         .accessibilityLabel(item.name)
         .accessibilityValue(link ? "" : mode.rawValue)

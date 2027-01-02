@@ -12,11 +12,16 @@ struct TVSearch: View {
     @State private var input = ""
     @AppStorage private var list: Bool
     @State private var clearingRecent = false
-    @State private var selection: SearchHit.ID?
+    @State private var selections: [SelectionKey: SearchHit.ID] = [:]
     @State private var returning: SearchHit.ID?
     @State private var enterAfter: ContinuousClock.Instant?
     @State private var summaries: [String: String] = [:]
     @FocusState private var focus: Stop?
+
+    private struct SelectionKey: Hashable {
+        let source: SearchSource?
+        let mediaType: String
+    }
 
     fileprivate enum Stop: Hashable {
         case query, clear, submit, recent(String), clearRecent, scope(SearchSource?), type
@@ -66,6 +71,11 @@ struct TVSearch: View {
             return nil
         }
 
+        var playMovie: CompanionFilm? {
+            guard source == .library, let film, film.tvMovieShortcut else { return nil }
+            return film
+        }
+
         var artwork: CoverSource {
             switch hit {
             case .film(let film): TVListFilm(film: film).pageCover
@@ -89,13 +99,15 @@ struct TVSearch: View {
         let visit = active ? TVVisit(query: request, revision: nav.libraryRevision) : nil
         let sections = groups
         let matches = sections.flatMap { group in group.hits.map { Match(source: group.source, hit: $0) } }
+        let key = SelectionKey(source: request.scope, mediaType: store.mediaType)
+        let selection = selections[key]
         let index = matches.firstIndex { $0.id == selection } ?? 0
         let current = matches.isEmpty ? nil : matches[index]
         let neighbours = [index + 1, index - 1, index + 2].compactMap { i in
             matches.indices.contains(i) ? matches[i].artwork : nil
         }
         // A retry clears the error immediately. Keep its focus target until the response arrives.
-        let actions = sections.filter { $0.hasAction || ($0.waiting && focus == .action($0.source)) }
+        let actions = sections.filter { $0.waiting ? focus == .action($0.source) : $0.hasAction }
         let firstAction = actions.first.map { Stop.action($0.source) }
         let destination = current.map { Stop.result($0.id) } ?? firstAction
         let first = matches.first.map { Stop.result($0.id) }
@@ -142,6 +154,7 @@ struct TVSearch: View {
             }
             return nil
         }
+        .tvQuickPlay(current.flatMap { active && focus == .result($0.id) ? $0.playMovie : nil })
         .tvCover(cover, value: current, source: current?.artwork, neighbours: active ? neighbours : [],
                  pixels: nav.coverPixels(activity: false, scale: scale), session: session,
                  active: nav.tab == .search && phase == .active, shadeBottom: !list)
@@ -157,8 +170,9 @@ struct TVSearch: View {
         }
         .onChange(of: headerFocused) { if headerFocused { enterAfter = nil } }
         .onChange(of: focus) { _, next in
-            if case .result(let id) = next, returning == nil, active {
-                selection = id
+            if case .result(let id) = next, returning == nil, active,
+               matches.contains(where: { $0.id == id }) {
+                selections[key] = id
             }
             if let next, next != .query { enterAfter = nil }
         }
@@ -201,7 +215,7 @@ struct TVSearch: View {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { clear(); return }
         enterAfter = keyboard ? .now + .milliseconds(850) : .now
-        selection = nil
+        selections.removeAll()
         if text == store.term {
             Task { await store.refresh() }
         } else {
@@ -215,17 +229,15 @@ struct TVSearch: View {
         input = ""
         store.reset()
         enterAfter = nil
-        selection = nil
+        selections.removeAll()
         summaries.removeAll()
-        focus = .submit
+        focus = .query
     }
 
     @ViewBuilder private var history: some View {
-        if store.recent.isEmpty {
-            TVMessage(text: "输入中文译名或原名")
-        } else {
+        if !store.recent.isEmpty {
             VStack(alignment: .leading, spacing: 25) {
-                TVHeading(title: "最近搜索", note: historyHint)
+                TVHeading(title: "最近搜索")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 3), spacing: 18) {
                     ForEach(store.recent, id: \.self) { word in
                         Button {
@@ -248,7 +260,7 @@ struct TVSearch: View {
                     .confirmationDialog("清除最近搜索？", isPresented: $clearingRecent, titleVisibility: .visible) {
                         Button("清除最近搜索", role: .destructive) {
                             store.clearRecent()
-                            focus = .submit
+                            focus = .query
                         }
                         Button("取消", role: .cancel) {}
                     }
@@ -256,19 +268,17 @@ struct TVSearch: View {
         }
     }
 
-    private var historyHint: String? {
-        if case .recent = focus { return "长按删除这条记录" }
-        return nil
-    }
-
     private func controls(_ request: GlobalSearchStore.Request) -> some View {
         let empty = request.term.isEmpty
+        let editing = focus == .query
         return HStack(spacing: 32) {
             HStack(spacing: 18) {
-                Image(systemName: "magnifyingglass").accessibilityHidden(true)
-                TextField(store.prompt, text: $input)
+                TextField(store.prompt, text: $input, prompt: Text(store.prompt)
+                    .foregroundStyle(editing ? Cinema.paper.opacity(0.74) : Cinema.ink.opacity(0.85)))
                     .textFieldStyle(.plain)
                     .font(.system(size: 36, weight: .medium))
+                    .foregroundStyle(editing ? Cinema.paper : Cinema.ink)
+                    .background(.black.opacity(editing ? 0 : 0.60), in: .capsule)
                     .submitLabel(.search)
                     .onSubmit {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
@@ -287,15 +297,14 @@ struct TVSearch: View {
                     .accessibilityIdentifier("search.clear")
                 }
             }
-            .font(.system(size: 29, weight: .medium))
-            .foregroundStyle(focus == .query ? Cinema.paper : Cinema.ink)
-            .padding(.horizontal, 29).frame(maxWidth: empty ? .infinity : 703, minHeight: 78)
-            .background(focus == .query ? Cinema.ink : .black.opacity(0.60), in: .capsule)
-            .overlay(Capsule().strokeBorder(focus == .query ? Cinema.accent : .white.opacity(0.23),
-                                            lineWidth: focus == .query ? 4 : 1))
+            .font(.system(size: 29, weight: .medium)).foregroundStyle(Cinema.ink)
+            .frame(maxWidth: empty ? .infinity : 703, minHeight: 78)
             if empty {
-                Button("搜索", systemImage: "magnifyingglass") { submit() }
-                    .buttonStyle(TVButton()).focused($focus, equals: .submit)
+                if !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("搜索", systemImage: "magnifyingglass") { submit() }
+                        .buttonStyle(TVButton()).focused($focus, equals: .submit)
+                        .accessibilityIdentifier("search.submit")
+                }
             } else {
                 Spacer(minLength: 0)
                 if request.sources.count > 1 {
@@ -315,20 +324,16 @@ struct TVSearch: View {
         let selected = store.scope == source
         return Button {
             if !selected {
-                selection = nil
                 enterAfter = nil
                 store.scope = source
             }
         } label: {
             Text(source?.rawValue ?? "全部")
                 .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(selected ? Cinema.paper : Cinema.ink)
                 .padding(.horizontal, 32).frame(height: 62)
-                .background(selected ? Cinema.ink : .clear, in: .capsule)
         }
-        .buttonStyle(TVMastButton())
+        .buttonStyle(TVSegmentButton(selected: selected))
         .focused($focus, equals: .scope(source))
-        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("search.scope." + (source?.rawValue ?? "all"))
     }
 
@@ -338,7 +343,7 @@ struct TVSearch: View {
         return Menu {
             ForEach(choices, id: \.self) { type in
                 Button {
-                    if store.mediaType != type { selection = nil; store.mediaType = type }
+                    if store.mediaType != type { store.mediaType = type }
                 } label: {
                     if type == store.mediaType { Label(title(type), systemImage: "checkmark") }
                     else { Text(title(type)) }
@@ -364,7 +369,7 @@ struct TVSearch: View {
 private extension TVSearch {
     @ViewBuilder func results(_ matches: [Match], current: Match) -> some View {
         let frame = cover.frame(current, source: current.artwork)
-        let caption = CoverLayers(identity: frame.source.identity) { preview(frame.value) }
+        let caption = preview(frame.value)
         if list {
             HStack(alignment: .bottom, spacing: 83) {
                 ScrollView {
@@ -448,15 +453,13 @@ private extension TVSearch {
         .tvFilmMenu(match.film)
         .accessibilityIdentifier(match.identifier)
         .accessibilityLabel(match.label)
+        .accessibilityHint(match.playMovie == nil ? "" : "按播放键在 Infuse 打开")
     }
 
     @ViewBuilder func footer(_ sections: [ResultGroup], actions: [ResultGroup], hasResults: Bool) -> some View {
         let loading = store.pending || sections.contains(where: \.waiting)
-        let messages = sections.compactMap { section -> String? in
-            guard let text = section.group?.error ?? section.group?.notice else { return nil }
-            return filmLine(section.source.rawValue, text)
-        }
-        if !hasResults && !loading && sections.allSatisfy(\.empty) {
+        let messages = store.feedback.map { $0.label(visibleCount: sections.count) }
+        if !hasResults && !loading && messages.isEmpty && sections.allSatisfy(\.empty) {
             TVMessage(text: "没有找到相关内容")
         }
         if loading || !actions.isEmpty || !messages.isEmpty {
@@ -471,6 +474,7 @@ private extension TVSearch {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 70)
+            .padding(.top, hasResults ? 0 : 32)
             .focusSection()
         }
     }
@@ -483,7 +487,6 @@ private extension TVSearch {
         let identifier = retry ? "retry" : showAll ? "all" : "more"
         return Button {
             if showAll {
-                selection = nil
                 store.scope = source
                 focus = .scope(source)
             } else {
@@ -503,11 +506,12 @@ private extension TVSearch {
                 }
             }
         } label: {
-            if section.waiting { CinemaLoading("正在搜索" + name) }
-            else if retry { Text("重试" + name) }
+            if section.waiting || section.group?.loading == .more {
+                CinemaLoading(section.waiting ? "正在搜索" + name : "正在加载更多")
+                    .environment(\.colorScheme, focus == .action(source) ? .light : .dark)
+            } else if retry { Text("重试" + name) }
             else if showAll { Label("查看全部\(name)结果", systemImage: "chevron.right") }
-            else if section.group?.loading == .more { CinemaLoading("正在加载更多") }
-            else { Text(section.group?.error == nil ? "更多\(name)结果" : "加载失败，重试本页") }
+            else { Text(section.group?.error == nil ? "更多\(name)结果" : "重试本页") }
         }
         .buttonStyle(TVButton())
         .fixedSize()
@@ -564,20 +568,23 @@ private struct TVSearchTask: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        let layout = list ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 18))
+        let layout = list ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        let status = Label(filmLine(task.episode, task.statusTitle), systemImage: "clock.arrow.circlepath")
         layout {
             TVArtwork(path: task.image?.filmText ?? task.backdrop, size: list ? .thumbnail : .card,
                       initials: String(task.title.prefix(1)), alternatePath: task.backdrop)
                 .frame(width: list ? 72 : 274, height: list ? 108 : 411)
                 .clipShape(shape)
                 .overlay { if !list && focused { shape.strokeBorder(Cinema.ink, lineWidth: 6) } }
-            VStack(alignment: .leading, spacing: 10) {
-                Text(task.title).font(.system(size: list ? 33 : 29, weight: .semibold))
-                    .foregroundStyle(!list && focused ? Cinema.accent : list && focused ? Cinema.paper : Cinema.ink)
-                Label(filmLine(task.episode, task.statusTitle), systemImage: "clock.arrow.circlepath")
-                    .font(.system(size: 24)).opacity(0.8)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if list { Text("动态").font(.system(size: 25)).opacity(0.8) }
+            if list {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(task.title).font(.system(size: 34, weight: .semibold))
+                    status.font(.system(size: 27, weight: .medium)).monospacedDigit().opacity(0.83)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Text("动态").font(.system(size: 25)).opacity(0.8)
+            } else {
+                TVResultCaption(title: task.title, focused: focused) { status }
+            }
         }
         .lineLimit(1)
         .frame(width: list ? nil : 274)

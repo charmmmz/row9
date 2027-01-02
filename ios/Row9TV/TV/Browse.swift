@@ -41,7 +41,7 @@ struct TVShelfMotion {
         self.start = start
         self.end = end
         let distance = end - start
-        duration = min(0.36, 0.20 + abs(distance) / 3_500)
+        duration = min(0.26, 0.15 + abs(distance) / 4_400)
         // Brake on reversal. Limit the incoming slope so the curve never overshoots.
         self.velocity = distance > 0
             ? min(max(0, velocity), 3 * distance / duration)
@@ -356,9 +356,22 @@ private struct TVHomeRows: View {
     @State private var returnToSection: TVShelfNavigation.Stop?
     @State private var savedSelection: (id: String, index: Int)?
 
-    private var resumeFilm: CompanionFilm? {
-        guard case let .item(shelf, id) = focus, shelf == HomeShelf.resume.rawValue else { return nil }
-        return rows.first(where: { $0.shelf == .resume })?.items.first(where: { $0.id == id })?.film
+    private var playTarget: CompanionFilm? {
+        // The hero can hold a previous preview while its image settles.
+        // Only the button currently owning focus may choose the playback target.
+        let film: CompanionFilm
+        switch focus {
+        case .feature:
+            guard let row = rows.first, row.featured, let lead = row.items.first else { return nil }
+            film = lead.film
+        case let .item(shelf, id):
+            guard let row = rows.first(where: { $0.id == shelf }),
+                  let item = row.items.first(where: { $0.id == id }) else { return nil }
+            if row.shelf == .resume { return item.film }
+            film = item.film
+        default: return nil
+        }
+        return film.local == true && film.tvMovieShortcut ? film : nil
     }
 
     var body: some View {
@@ -438,7 +451,7 @@ private struct TVHomeRows: View {
                 }
             }
         }
-        .tvQuickPlay(resumeFilm)
+        .tvQuickPlay(playTarget)
         .onChange(of: headerFocused) { _, entered in
             // The header has its own focus binding. A transient nil inside a lazy row
             // must not be mistaken for a completed move to the header.
@@ -619,7 +632,7 @@ private struct TVHomeRows: View {
     }
 
     private func shelfView(_ row: Shelf) -> some View {
-        let navigation = TVShelfNavigation(shelf: row.id, focus: $focus, viewport: { viewport in
+        let navigation = TVShelfNavigation(shelf: row.id, focus: $focus, libraryAccess: session.can("我的媒体库"), viewport: { viewport in
             cursor.viewports[row.id] = viewport
         }) { id, direction in
             move(direction, from: id, in: row)
@@ -649,7 +662,7 @@ private struct TVHomeRows: View {
             returnToSection = .charts
             nav.push(.charts)
         } label: {
-            Label("排行榜", systemImage: "chart.line.uptrend.xyaxis")
+            Label("榜单", systemImage: "chart.line.uptrend.xyaxis")
                 .font(.system(size: 29, weight: .semibold))
                 .padding(.horizontal, 18).frame(height: 54)
         }

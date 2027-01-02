@@ -15,9 +15,7 @@ struct TVTopic: View {
             if let current {
                 Spacer(minLength: 14)
                 let frame = cover.frame(current, source: current.pageCover)
-                CoverLayers(identity: frame.source.identity) {
-                    TVDiscoveryInfo(item: frame.value, chart: false)
-                }
+                TVDiscoveryInfo(item: frame.value, chart: false)
                 Spacer(minLength: 32)
                 posters.defaultFocus($focus, current.id)
             } else {

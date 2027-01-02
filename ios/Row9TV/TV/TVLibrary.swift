@@ -124,14 +124,6 @@ struct TVLibrary: View {
         let neighbours = current?.neighbours(in: items) ?? []
         VStack(alignment: .leading, spacing: 0) {
             controls
-            if let refreshIssue {
-                Text(refreshIssue).font(.system(size: 25)).foregroundStyle(Cinema.accent).lineLimit(2)
-                    .padding(.top, 14)
-                    .accessibilityIdentifier("library.refresh.error")
-            } else if let notice, issue == nil {
-                Text(notice).font(.system(size: 25)).foregroundStyle(Cinema.quiet).lineLimit(2)
-                    .padding(.top, 14)
-            }
             if let current {
                 results(current)
             } else {
@@ -141,7 +133,7 @@ struct TVLibrary: View {
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .tvQuickPlay(current.flatMap { item in
-            focus == .film(item.id) && !item.film.isTV && (item.film.version_count ?? 0) > 1 ? item.film : nil
+            active && focus == .film(item.id) && item.film.tvMovieShortcut ? item.film : nil
         })
         .tvDial(active: canDial, steps: byYear ? 10 : 7, interrupt: cancelDial) { turn($0) }
         .task(id: dial) {
@@ -223,12 +215,15 @@ struct TVLibrary: View {
     private var empty: some View {
         VStack(spacing: 24) {
             if hasFooter {
+                if let notice, footerIssue == nil, loadingPage == nil {
+                    Text(notice).font(.system(size: 25)).foregroundStyle(Cinema.quiet)
+                }
                 footer
             } else if loadingPage != nil || applied != query {
                 CinemaLoading("正在读取片库")
             } else if canReset {
-                Text("暂无符合条件的作品").font(Cinema.heading(39))
-                Text(query.conditions).foregroundStyle(Cinema.quiet).lineLimit(2)
+                Text(notice ?? "暂无符合条件的作品").font(Cinema.heading(39))
+                    .accessibilityValue(query.conditions)
                 Button("清空筛选", systemImage: "xmark.circle") {
                     query.filter = ShelfFilters()
                     clearSearch()
@@ -237,7 +232,7 @@ struct TVLibrary: View {
                 .buttonStyle(TVButton()).focused($focus, equals: .reset)
                 .accessibilityIdentifier("library.reset")
             } else {
-                TVMessage(text: "片库暂无作品")
+                TVMessage(text: notice ?? "片库暂无作品")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -254,6 +249,7 @@ struct TVLibrary: View {
             } label: {
                 if loadingPage != nil && !refreshing && !loadingBefore && !locating {
                     CinemaLoading(loadingPage == 1 ? "正在重试" : "正在加载更多")
+                        .environment(\.colorScheme, focus == .footer ? .light : .dark)
                 } else {
                     Text(footerIssue == nil ? "加载更多" : "重试")
                 }
@@ -273,19 +269,36 @@ extension TVLibrary {
 }
 
 private extension TVLibrary {
+    @ViewBuilder var feedback: some View {
+        if let message = refreshIssue ?? notice {
+            Text(message).font(.system(size: 25, weight: .medium))
+                .foregroundStyle(refreshIssue == nil ? Cinema.ink : Cinema.accent).lineLimit(4)
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(.black.opacity(0.68), in: .rect(cornerRadius: 16))
+                .accessibilityIdentifier(refreshIssue == nil ? "library.notice" : "library.refresh.error")
+        }
+    }
+
     @ViewBuilder func results(_ item: TVListFilm) -> some View {
         let frame = cover.frame(item, source: item.pageCover)
-        let preview = CoverLayers(identity: frame.source.identity) {
-            TVLibraryPreview(item: frame.value, list: list)
-        }
+        let preview = TVLibraryPreview(item: frame.value, list: list)
         if list {
             HStack(alignment: .bottom, spacing: 68) {
                 scroll.frame(width: 777)
-                preview.padding(.bottom, 52)
+                VStack(alignment: .leading) {
+                    feedback
+                    Spacer(minLength: 0)
+                    preview.padding(.bottom, 52)
+                }
             }.padding(.top, 33).focusSection()
         } else {
-            preview
-                .frame(width: 1040, height: 222, alignment: .leading)
+            // Reuse the preview's existing height so neither the grid nor the
+            // current selection moves when a background refresh fails.
+            HStack(spacing: 36) {
+                preview.frame(width: 1040, alignment: .leading)
+                Spacer(minLength: 0)
+                feedback
+            }.frame(height: 222)
             scroll.focusSection()
         }
     }
@@ -300,8 +313,10 @@ private extension TVLibrary {
                             guard loadingPage == nil else { return }
                             Task { await load(page: firstPage - 1, before: true) }
                         } label: {
-                            if loadingBefore { CinemaLoading("正在加载上一页") }
-                            else { Text(beforeIssue == nil ? "加载上一页" : "重试") }
+                            if loadingBefore {
+                                CinemaLoading("正在加载上一页")
+                                    .environment(\.colorScheme, focus == .previous ? .light : .dark)
+                            } else { Text(beforeIssue == nil ? "加载上一页" : "重试") }
                         }
                         .buttonStyle(TVButton()).focused($focus, equals: .previous)
                         .accessibilityIdentifier("library.previous")
@@ -349,7 +364,7 @@ private extension TVLibrary {
         .focused($focus, equals: .film(item.id))
         .accessibilityIdentifier("library." + item.id)
         .accessibilityLabel(item.accessibilityTitle)
-        .accessibilityHint("按确定查看作品详情")
+        .accessibilityHint(item.film.tvMovieShortcut ? "按确定查看作品详情，按播放键在 Infuse 打开" : "按确定查看作品详情")
         .tvFilmMenu(item.film)
         .tvAlignRow(when: focus == .film(item.id))
         .onMoveCommand { direction in
@@ -519,11 +534,12 @@ private extension TVLibrary {
     var search: some View {
         let focused = focus == .term
         return HStack(spacing: 18) {
-            Image(systemName: "magnifyingglass").font(.system(size: 27, weight: .medium)).accessibilityHidden(true)
             TextField("搜索片库", text: $input, prompt: Text("搜索片库")
                 .foregroundStyle(focused ? Cinema.paper.opacity(0.74) : Cinema.ink.opacity(0.85)))
                 .textFieldStyle(.plain).submitLabel(.search)
                 .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(focused ? Cinema.paper : Cinema.ink)
+                .background(.black.opacity(focused ? 0 : 0.60), in: .capsule)
                 .focused($focus, equals: .term).accessibilityIdentifier("library.term")
                 .onSubmit {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
@@ -545,11 +561,8 @@ private extension TVLibrary {
                 .accessibilityLabel("清空搜索").accessibilityIdentifier("library.clear")
             }
         }
-        .padding(.horizontal, 28).frame(width: query.term.isEmpty && input.isEmpty ? 360 : 480, height: 72)
-        .foregroundStyle(focused ? Cinema.paper : Cinema.ink.opacity(0.84))
-        .background(focused ? Cinema.ink : .black.opacity(0.48), in: .capsule)
-        .background(.thinMaterial, in: .capsule)
-        .overlay(Capsule().strokeBorder(focused ? Cinema.accent : .clear, lineWidth: 4))
+        .frame(width: query.term.isEmpty && input.isEmpty ? 360 : 480, height: 72)
+        .foregroundStyle(Cinema.ink)
     }
 
     func clearSearch() {
@@ -565,11 +578,8 @@ private extension TVLibrary {
                 Button { query.kind = kind } label: {
                     Text(kind.title)
                         .font(.system(size: 29, weight: .medium)).frame(width: 105, height: 59)
-                        .foregroundStyle(selected ? Cinema.paper : Cinema.ink)
-                        .background(selected ? Cinema.ink : .clear, in: .capsule)
                 }
-                .buttonStyle(TVMastButton()).focused($focus, equals: .kind(kind))
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .buttonStyle(TVSegmentButton(selected: selected)).focused($focus, equals: .kind(kind))
                 .accessibilityIdentifier("library.kind." + kind.rawValue)
             }
         }

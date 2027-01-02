@@ -1,8 +1,8 @@
 import SwiftUI
 
 enum TVMotion {
-    static func focus(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.17) }
-    static func press(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.10) }
+    static func focus(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.10) }
+    static func press(_ reduced: Bool) -> Animation? { reduced ? nil : .easeOut(duration: 0.07) }
     static func change(_ reduced: Bool) -> Animation? { reduced ? nil : .easeInOut(duration: 0.20) }
 }
 
@@ -25,21 +25,79 @@ struct TVBrand: View {
     }
 }
 
+// Keep the selected value visible when the remote is focused elsewhere.
+private struct TVSelectionMark: View {
+    let focused: Bool
+
+    var body: some View {
+        Capsule().fill(Cinema.accent)
+            .environment(\.colorScheme, focused ? .light : .dark)
+            .frame(width: 32, height: 5).padding(.bottom, 5)
+            .accessibilityHidden(true)
+    }
+}
+
+struct TVSegmentButton: ButtonStyle {
+    let selected: Bool
+    var selectionAnimation: Namespace.ID?
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(selected: selected, selectionAnimation: selectionAnimation, configuration: configuration)
+    }
+
+    private struct Face: View {
+        let selected: Bool
+        let selectionAnimation: Namespace.ID?
+        let configuration: ButtonStyle.Configuration
+        @Environment(\.isFocused) private var focused
+        @Environment(\.accessibilityReduceMotion) private var reduced
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(focused ? Cinema.paper : Cinema.ink)
+                .background(focused ? Cinema.ink : selected ? Cinema.wash : .clear, in: .capsule)
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        if let selectionAnimation {
+                            TVSelectionMark(focused: focused).matchedGeometryEffect(id: "page", in: selectionAnimation)
+                        } else {
+                            TVSelectionMark(focused: focused)
+                        }
+                    }
+                }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1)
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .animation(TVMotion.focus(reduced), value: focused)
+                .animation(TVMotion.press(reduced), value: configuration.isPressed)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+    }
+}
+
 struct TVButton: ButtonStyle {
     var selected = false
     var tile = false
     var zoom = true
+    var restingFill = Cinema.surface
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(selected: selected, tile: tile, zoom: zoom, configuration: configuration)
+        Face(selected: selected, tile: tile, zoom: zoom, restingFill: restingFill, configuration: configuration)
     }
 
     private struct Face: View {
         let selected, tile, zoom: Bool
+        let restingFill: Color
         let configuration: ButtonStyle.Configuration
         @Environment(\.isFocused) private var focused
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var fill: Color {
+            if focused && !tile { return Cinema.ink }
+            if selected { return Cinema.wash }
+            return focused ? Cinema.surface : restingFill
+        }
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: tile ? 24 : 50, style: .continuous)
@@ -48,21 +106,19 @@ struct TVButton: ButtonStyle {
                 .font(.system(size: 28, weight: .medium))
                 .padding(.horizontal, tile ? 0 : 27)
                 .padding(.vertical, tile ? 0 : 17)
-                .foregroundStyle(focused && !tile ? Cinema.paper : (selected ? Cinema.accent : Cinema.ink))
-                .background(focused && !tile ? Cinema.ink : (selected ? Cinema.wash : Cinema.surface), in: shape)
+                .foregroundStyle(focused && !tile ? Cinema.paper : (tile && selected ? Cinema.accent : Cinema.ink))
+                .background(fill, in: shape)
                 .clipShape(shape)
                 .contentShape(shape)
                 .overlay {
                     if tile {
                         shape.strokeBorder(focused ? Cinema.paper.opacity(0.8) : .clear, lineWidth: 7)
                     }
-                    shape.strokeBorder(focused ? Cinema.ink : (selected ? Cinema.accent : .clear),
+                    shape.strokeBorder(focused ? Cinema.ink : (tile && selected ? Cinema.accent : .clear),
                                        lineWidth: focused ? 5 : 2)
                 }
                 .overlay(alignment: .bottom) {
-                    if focused && selected && !tile {
-                        Capsule().fill(Cinema.vermilion).frame(width: 24, height: 5).padding(.bottom, 6)
-                    }
+                    if selected && !tile { TVSelectionMark(focused: focused) }
                 }
                 .shadow(color: .black.opacity(focused && zoom ? 0.17 : 0), radius: 12, y: 6)
                 .scaleEffect(!zoom || reduceMotion ? 1 : pressed ? 0.985 : focused ? 1.025 : 1)
@@ -288,7 +344,7 @@ struct TVArtwork: View {
                 } else if let initials {
                     ZStack {
                         Cinema.wash
-                        Text(initials).font(Cinema.heading(box.size.width * 0.38)).foregroundStyle(Cinema.accent)
+                        Text(initials).font(Cinema.heading(box.size.width * 0.38)).foregroundStyle(Cinema.ink.opacity(0.80))
                     }
                 } else {
                     Image("Row9Horizon").resizable().scaledToFill()
@@ -446,7 +502,8 @@ struct TVPoster: View {
                     .tvCardTilt(focused: focused)
                     .scaleEffect(focused && !reduced ? 1.036 : 1)
                     .animation(TVMotion.focus(reduced), value: focused)
-                Text(film.title).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                Text(item.displayTitle).font(.system(size: 29, weight: .semibold)).lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundStyle(focused ? Cinema.accent : Cinema.ink).padding(.top, 18)
                 if caption != .summary {
                     let role = caption == .filmography ? film.role?.components(separatedBy: " / ").first : nil
@@ -471,7 +528,7 @@ struct TVPoster: View {
         .onAppear {
             if returning { focused = true; returning = false }
         }
-        .accessibilityLabel(caption == .filmography ? filmLine(film.title, film.released, film.role) : item.accessibilityTitle)
+        .accessibilityLabel(caption == .filmography ? filmLine(item.displayTitle, film.released, film.role) : item.accessibilityTitle)
         .accessibilityHint("按确定查看作品详情")
     }
 }

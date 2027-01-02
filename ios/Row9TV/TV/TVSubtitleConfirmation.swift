@@ -23,13 +23,13 @@ struct TVSubtitleConfirmation: View {
                         HStack(spacing: 18) {
                             saveButton
                             if option.can_sync == true {
-                                Button(store.autoSync ? "自动校准 · 开" : "自动校准 · 关",
-                                       systemImage: store.autoSync ? "checkmark.circle.fill" : "circle") {
+                                Button("自动校准", systemImage: store.autoSync ? "checkmark.circle.fill" : "circle") {
                                     store.autoSync.toggle()
                                 }
-                                .buttonStyle(TVButton(selected: store.autoSync, zoom: false))
+                                .buttonStyle(TVButton(zoom: false))
                                 .disabled(store.busy != nil)
                                 .focused(focus, equals: "autoSync")
+                                .accessibilityValue(store.autoSync ? "开" : "关")
                                 .accessibilityIdentifier("subtitle.autoSync")
                             }
                         }
@@ -39,7 +39,7 @@ struct TVSubtitleConfirmation: View {
                             if direction == .up, canEnterFiles { focus.wrappedValue = "files" }
                         }
                         if option.can_sync == true && store.autoSync {
-                            Text("需要调整时另存校时版，保留原字幕。")
+                            Text("需要时另存，保留原字幕")
                                 .font(.system(size: 26)).foregroundStyle(Cinema.quiet)
                         }
                     }.padding(.vertical, 6)

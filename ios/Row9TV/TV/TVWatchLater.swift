@@ -13,6 +13,12 @@ struct TVWatchSelection: Equatable {
         }
     }
 
+    func queuedTitle(in snapshot: WatchSnapshot) -> String? {
+        let matches = entries(in: snapshot)
+        guard !matches.isEmpty else { return nil }
+        return target.type == "TV" && matches.allSatisfy { $0.mode == .local } ? "整剧已待播" : "已待播"
+    }
+
     func removals(in snapshot: WatchSnapshot) -> [TVWatchRemoval] {
         entries(in: snapshot).compactMap { entry in
             guard snapshot.allows(entry.mode), entry.entry_id.filmText != nil, entry.item_id.filmText != nil else { return nil }
@@ -67,7 +73,6 @@ struct TVWatchLater: View {
     @Environment(CompanionSession.self) private var session
     @Environment(\.scenePhase) private var phase
     @State private var showing = false
-    @State private var removal: TVWatchRemoval?
     @State private var operation: Operation?
     @State private var active: TVWatchSelection?
     @FocusState private var focused: Bool
@@ -93,13 +98,11 @@ struct TVWatchLater: View {
         .onChange(of: selection, initial: true) { _, value in
             active = value
             showing = false
-            removal = nil
             operation = nil
             issue = nil
         }
         .onDisappear {
             active = nil
-            removal = nil
             operation = nil
             showing = false
             issue = nil
@@ -107,12 +110,11 @@ struct TVWatchLater: View {
     }
 
     private func button(_ selection: TVWatchSelection, snapshot: WatchSnapshot?) -> some View {
-        let entries = snapshot.map(selection.entries) ?? []
-        let added = !entries.isEmpty
+        let queued = snapshot.flatMap(selection.queuedTitle)
+        let added = queued != nil
         let retry = store.error != nil
         let busy = operation != nil || store.busy
-        let seriesOnly = film.isTV && added && entries.allSatisfy { $0.mode == .local }
-        let title = retry ? "重试待播" : seriesOnly ? "整剧已待播" : added ? "已待播" : "加入待播"
+        let title = retry ? "重试待播" : queued ?? "加入待播"
         return Button {
             // Disabling the button during a request sends focus to the first action.
             guard !busy else { return }
@@ -134,7 +136,7 @@ struct TVWatchLater: View {
         .focused($focused)
         // Restore at dismissal. A later response must not pull focus away from
         // an action the viewer has already moved to.
-        .onChange(of: removal != nil) { _, presented in
+        .onChange(of: showing) { _, presented in
             if !presented, active == selection { focused = true }
         }
         .accessibilityIdentifier("detail.watchLater")
@@ -147,17 +149,8 @@ struct TVWatchLater: View {
             Button("取消", role: .cancel) {}
         } message: {
             if let snapshot {
-                Text(summary(selection, snapshot: snapshot, entries: entries))
+                Text(summary(selection, snapshot: snapshot, entries: selection.entries(in: snapshot)))
             }
-        }
-        .alert("确认移出待播？", isPresented: Binding(
-            get: { removal != nil }, set: { if !$0 { removal = nil } }
-        ), presenting: removal) { request in
-            Button("取消", role: .cancel) {}
-            Button("确认移出", role: .destructive) { remove(request, from: selection) }
-        } message: { request in
-            let episode = request.entry.mode == .plugin && film.isTV ? " " + request.entry.label : ""
-            Text("《\(film.title)》\(episode)\n\(request.title)")
         }
     }
 
@@ -177,7 +170,7 @@ struct TVWatchLater: View {
         }.accessibilityIdentifier("watchLater.refresh")
         if let snapshot {
             ForEach(selection.removals(in: snapshot), id: \.entry.id) { request in
-                Button(request.title, role: .destructive) { removal = request }
+                Button(request.title, role: .destructive) { remove(request, from: selection) }
                     .accessibilityIdentifier("watchLater.remove." + request.entry.mode.rawValue)
             }
         }
@@ -205,7 +198,7 @@ struct TVWatchLater: View {
     }
 
     private func remove(_ request: TVWatchRemoval, from selection: TVWatchSelection) {
-        guard active == selection, session.canWatchLater, operation == nil else { return }
+        guard active == selection, session.canWatchLater, operation == nil, !store.busy else { return }
         let token = Operation(removing: true)
         operation = token
         issue = nil

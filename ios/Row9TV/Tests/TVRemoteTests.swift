@@ -61,7 +61,9 @@ struct TVRemoteTests {
         func read<T: Decodable>(_ json: String) throws -> T {
             try JSONDecoder().decode(T.self, from: Data(json.utf8))
         }
-        let movie: CompanionFilm = try read(#"{"type":"MOV","key":"MOV:11","tmdbid":11,"item_id":"m","title":"Movie"}"#)
+        let movie: CompanionFilm = try read(#"{"type":"MOV","key":"MOV:11","tmdbid":11,"item_id":"m","title":"Movie","local":true}"#)
+        let incomplete: CompanionFilm = try read(#"{"type":"MOV","key":"MOV:11","tmdbid":11,"title":"Movie","local":true}"#)
+        let online: CompanionFilm = try read(#"{"type":"MOV","key":"MOV:11","tmdbid":11,"item_id":"m","title":"Movie","local":false}"#)
         let episode: CompanionFilm = try read(#"{"type":"TV","key":"TV:21","tmdbid":21,"season":2,"spec_episode":5,"item_id":"m","title":"Series"}"#)
         let series: CompanionFilm = try read(#"{"type":"TV","key":"TV:21","tmdbid":21,"title":"Series"}"#)
         func link(_ f: CompanionFilm, complete: Bool = true, count: Int = 1, owner: String = "m") throws -> String? {
@@ -70,7 +72,14 @@ struct TVRemoteTests {
             let lib: FilmHoldings = try read(#"{"local":true,"complete":\#(complete),"versions":[\#(files)],"episodes":{"5":[\#(files)]}}"#)
             return TVPlayerTarget.shortcut(f, library: lib)?.absoluteString
         }
+        #expect(movie.tvMovieShortcut)
+        #expect(!incomplete.tvMovieShortcut)
+        #expect(!online.tvMovieShortcut)
+        #expect(!episode.tvMovieShortcut)
         #expect(try link(movie) == "infuse://movie/11?play")
+        var previouslyMultiple = movie
+        previouslyMultiple.version_count = 2
+        #expect(try link(previouslyMultiple) == "infuse://movie/11")
         #expect(try link(movie, count: 2) == "infuse://movie/11")
         #expect(try link(movie, complete: false) == "infuse://movie/11")
         #expect(try link(movie, owner: "other") == "infuse://movie/11")

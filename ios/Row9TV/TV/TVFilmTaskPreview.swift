@@ -74,7 +74,7 @@ struct TVFilmTaskRow: View {
     var body: some View {
         HStack(spacing: 19) {
             Image(systemName: entry.symbol).font(.system(size: 34, weight: .medium))
-                .frame(width: 46).foregroundStyle(focused ? Cinema.paper : Cinema.accent)
+                .frame(width: 46).foregroundStyle(focused ? Cinema.paper : entry.needsAttention ? Cinema.accent : Cinema.quiet)
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 14) {
                     Text(title).font(.system(size: 32, weight: .semibold))
@@ -134,7 +134,8 @@ struct TVFilmTaskPreview: View {
 
     var body: some View {
         let note = entry.note(canOrganize: session.can("媒体整理"))
-        let limit = group.isSeason ? 4 - (note == nil ? 0 : 1) - (entry.progress == nil ? 0 : 1) : 4
+        let capacity = group.isSeason ? 4 - (note == nil ? 0 : 1) - (entry.progress == nil ? 0 : 1) : 4
+        let limit = events.count > 3 ? 2 : capacity
         VStack(alignment: .leading, spacing: 17) {
             if group.isSeason {
                 TVActivityEpisodes(group: group, entry: entry, episodeFocus: episodeFocus, inFilm: true, open: open)
@@ -196,6 +197,7 @@ struct TVFilmTaskPreview: View {
                     }.frame(width: 28)
                     Text(items[index].title).font(.system(size: 28, weight: .medium))
                         .foregroundStyle(index == 0 ? Cinema.ink : Cinema.ink.opacity(0.8))
+                        .accessibilityIdentifier("task.preview.event.\(index)")
                     Spacer()
                     if let time = moments[index], index == 0 || time != moments[index - 1] {
                         Text(time).monospacedDigit().font(.system(size: 25)).foregroundStyle(Cinema.quiet)

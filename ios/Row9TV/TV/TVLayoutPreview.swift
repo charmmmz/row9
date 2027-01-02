@@ -58,42 +58,38 @@ struct TVLayoutPreview: View {
         let featured = tab == .home && !list && films.count > 1 && shelf != .shelf(.resume)
             && shelf == options.home.first(where: { !items(for: $0).isEmpty })
         let shape = RoundedRectangle(cornerRadius: 25)
-        VStack(spacing: 22) {
-            // Render the TV composition at the same logical dimensions as a full screen.
-            // All cards here are passive, so the remote stays with the settings controls.
-            VStack(alignment: .leading, spacing: 45) {
-                masthead
-                if let lead = films.first {
-                    if tab == .home {
-                        discovery(shelf, films: films, lead: lead, list: list, featured: featured)
-                    } else {
-                        results(films, lead: lead, list: list, source: source)
-                    }
+        // Render the TV composition at the same logical dimensions as a full screen.
+        // All cards here are passive, so the remote stays with the settings controls.
+        VStack(alignment: .leading, spacing: 45) {
+            masthead
+            if let lead = films.first {
+                if tab == .home {
+                    discovery(shelf, films: films, lead: lead, list: list, featured: featured)
                 } else {
-                    emptyLayout(list: list)
+                    results(films, lead: lead, list: list, source: source)
                 }
+            } else {
+                emptyLayout(list: list)
             }
-            .frame(width: 1712, height: 930, alignment: .topLeading)
-            .frame(width: 1920, height: 1080)
-            .background {
-                Color(red: 0.04, green: 0.043, blue: 0.05)
-                if featured || tab != .home, let lead = films.first {
-                    TVPageBackdrop(source: lead.pageCover)
-                }
-            }
-            .clipped()
-            .scaleEffect(1010.0 / 1920.0)
-            .frame(width: 1010, height: 1010 * 9 / 16)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.21), lineWidth: 2))
-            .shadow(color: .black.opacity(0.6), radius: 34, y: 16)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-            Text(filmLine(name, mode.rawValue))
-                .font(.system(size: 27, weight: .medium)).foregroundStyle(Cinema.quiet)
-                .accessibilityIdentifier("layout.preview")
         }
-        .frame(width: 1010)
+        .frame(width: 1712, height: 930, alignment: .topLeading)
+        .frame(width: 1920, height: 1080)
+        .background {
+            Color(red: 0.04, green: 0.043, blue: 0.05)
+            if featured || tab != .home, let lead = films.first {
+                TVPageBackdrop(source: lead.pageCover)
+            }
+        }
+        .clipped()
+        .scaleEffect(1010.0 / 1920.0)
+        .frame(width: 1010, height: 1010 * 9 / 16)
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.6), radius: 34, y: 16)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(filmLine(name, mode.rawValue))
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityIdentifier("layout.preview")
         .animation(TVMotion.change(reduced), value: mode)
     }
 
@@ -105,8 +101,7 @@ struct TVLayoutPreview: View {
                 ForEach(TVTab.available(in: session)) { link in
                     Label(link.rawValue, systemImage: link.icon)
                         .font(.system(size: 29, weight: .medium)).frame(width: 168, height: 70)
-                        .foregroundStyle(tab == link ? Cinema.paper : Cinema.ink)
-                        .background(tab == link ? Cinema.ink : .clear, in: .capsule)
+                        .foregroundStyle(tab == link ? Cinema.ink : Cinema.quiet)
                 }
             }.padding(9).background(.black.opacity(0.48), in: .capsule)
             Spacer()
@@ -126,7 +121,6 @@ struct TVLayoutPreview: View {
                 ForEach(Array(films.prefix(5).enumerated()), id: \.element.id) { i, film in
                     TVFilmBand(item: film, index: i + 1, expanded: i == 0)
                         .clipShape(.rect(cornerRadius: 24))
-                        .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(i == 0 ? Cinema.ink : .clear, lineWidth: 5))
                 }
             }
         } else if !featured {
@@ -148,7 +142,7 @@ struct TVLayoutPreview: View {
                     Label("查看详情", systemImage: "info.circle")
                         .font(.system(size: 29, weight: .semibold))
                         .padding(.horizontal, 33).frame(height: 74)
-                        .foregroundStyle(Cinema.paper).background(Cinema.ink, in: .capsule)
+                        .foregroundStyle(Cinema.ink).background(.black.opacity(0.5), in: .capsule)
                 }.frame(height: 480)
                 Text(shelf.name).font(Cinema.heading(38))
                 HStack(spacing: 30) {
@@ -163,20 +157,18 @@ struct TVLayoutPreview: View {
 
     @ViewBuilder private func results(_ films: [TVListFilm], lead: TVListFilm, list: Bool, source: SearchSource) -> some View {
         let search = tab == .search
-        HStack(spacing: 23) {
-            Image(systemName: "magnifyingglass")
-            Text(search ? "搜索" : "搜索片库").frame(width: 230, alignment: .leading)
-        }
-        .font(.system(size: 28)).foregroundStyle(Cinema.quiet)
-        .padding(.horizontal, 30).frame(height: 71).background(.black.opacity(0.55), in: .capsule)
+        Text(search ? "搜索" : "搜索片库")
+            .font(.system(size: 28)).foregroundStyle(Cinema.quiet)
+            .padding(.horizontal, 24).frame(width: 360, height: 71, alignment: .leading)
+            .background(.black.opacity(0.60), in: .capsule)
         if list {
             HStack(alignment: .bottom, spacing: 68) {
                 VStack(spacing: 11) {
                     ForEach(films.prefix(5)) { item in
                         if search {
-                            TVSearchFilm(item: item, source: source, list: true, focused: lead.id == item.id)
+                            TVSearchFilm(item: item, source: source, list: true, focused: false)
                         } else {
-                            TVLibraryFilm(item: item, list: true, focused: lead.id == item.id)
+                            TVLibraryFilm(item: item, list: true, focused: false)
                         }
                     }
                     Spacer(minLength: 0)
@@ -191,14 +183,14 @@ struct TVLayoutPreview: View {
             TVSearchPreview(item: lead, source: source, list: false, overview: nil).frame(width: 980)
             HStack(spacing: 40) {
                 ForEach(films.prefix(6)) { item in
-                    TVSearchFilm(item: item, source: source, list: false, focused: lead.id == item.id)
+                    TVSearchFilm(item: item, source: source, list: false, focused: false)
                 }
             }.fixedSize(horizontal: true, vertical: false)
         } else {
             TVLibraryPreview(item: lead, list: false).frame(width: 1040)
             LazyVGrid(columns: TVLibrary.columns, spacing: 30) {
                 ForEach(films) { item in
-                    TVLibraryFilm(item: item, list: false, focused: lead.id == item.id)
+                    TVLibraryFilm(item: item, list: false, focused: false)
                 }
             }.fixedSize(horizontal: false, vertical: true)
         }
@@ -211,11 +203,10 @@ struct TVLayoutPreview: View {
         return VStack(alignment: .leading, spacing: 38) {
             Text(name).font(Cinema.heading(64))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 30), count: count), spacing: 25) {
-                ForEach(0..<(list ? 4 : grid ? 14 : 5), id: \.self) { index in
+                ForEach(0..<(list ? 4 : grid ? 14 : 5), id: \.self) { _ in
                     RoundedRectangle(cornerRadius: 20)
-                        .fill(Cinema.ink.opacity(index == 0 ? 0.24 : 0.09))
+                        .fill(Cinema.ink.opacity(0.09))
                         .frame(height: list ? 133 : grid ? 322 : tab == .search ? 460 : 185)
-                        .overlay { Image(systemName: "film").font(.system(size: 49)).foregroundStyle(Cinema.quiet) }
                 }
             }
         }.frame(width: list && tab != .home ? 777 : 1712, alignment: .leading)

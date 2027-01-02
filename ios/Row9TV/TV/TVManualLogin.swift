@@ -157,13 +157,7 @@ struct TVManualLogin: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if !session.servers.isEmpty {
-                    HStack {
-                        Text("已保存").font(Cinema.heading(43))
-                        Spacer()
-                        if savedFocus != nil {
-                            Text("长按管理").font(.system(size: 24)).foregroundStyle(Cinema.quiet)
-                        }
-                    }.padding(.bottom, 9)
+                    Text("已保存").font(Cinema.heading(43)).padding(.bottom, 9)
                     ForEach(Array(session.servers.enumerated()), id: \.element.id) { index, server in
                         serverButton(server.name, url: server.url, user: server.username) {
                             check = nil

@@ -3,14 +3,26 @@ import SwiftUI
 extension InboxItem {
     var tvClient: String? { client == "Qbittorrent" ? "qBittorrent" : client }
 
+    static func tvNeedsAttention(_ state: String) -> Bool {
+        ["download_error", "transfer_error", "identify", "conflict", "missing", "unlinked"].contains(state)
+    }
+
     var tvIssueReason: String? {
-        guard ["download_error", "transfer_error", "identify", "conflict", "missing", "unlinked"].contains(state)
-        else { return nil }
+        guard Self.tvNeedsAttention(state) else { return nil }
         return timeline.first(where: { $0.kind == state })?.detail?.filmText
     }
 }
 
 extension TVActivityEntry {
+    var needsAttention: Bool {
+        switch self {
+        case .file: true
+        case .release: false
+        case .record(let item): InboxItem.tvNeedsAttention(item.state)
+        case .transfer(let row), .history(let row): row.tvNeedsAttention
+        }
+    }
+
     @MainActor func coverSource(session: CompanionSession) -> CoverSource {
         switch self {
         case .record(let item): .record(item, session: session)
@@ -50,14 +62,13 @@ extension TVActivityEntry {
             if row.paused { return "pause.circle" }
             return row.seeding ? "arrow.up.circle" : "arrow.down.circle"
         case .record(let item):
+            if InboxItem.tvNeedsAttention(item.state) { return "exclamationmark.circle" }
             switch item.state {
             case "ready": return item.watchable == true ? "play.circle.fill" : "checkmark.circle"
             case "sorted", "copying": return "folder"
             case "paused": return "pause.circle"
             case "running", "complete": return "arrow.down.circle"
             case "match": return "calendar"
-            case "identify", "conflict", "download_error", "transfer_error", "missing", "unlinked":
-                return "exclamationmark.circle"
             default: return "clock"
             }
         }
@@ -100,6 +111,11 @@ struct TVTransferBar: View {
 }
 
 extension QueueTransfer {
+    var tvNeedsAttention: Bool {
+        failed || info?.issue == true || info?.failure?.filmText != nil
+            || info?.stage.map(InboxItem.tvNeedsAttention) == true
+    }
+
     var tvAmount: String? {
         Self.tvAmount(size: info?.size, progress: seeding ? nil : progress)
     }
@@ -120,13 +136,13 @@ struct TVTransferMeter: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
                 Text("\(value, specifier: "%.1f")%").font(.system(size: prominent ? 52 : 34, weight: .semibold))
-                    .foregroundStyle(Cinema.accent).monospacedDigit()
+                    .foregroundStyle(Cinema.ink).monospacedDigit()
                     .contentTransition(reduced ? .identity : .numericText(value: value))
                     .animation(TVMotion.change(reduced), value: value)
                 Spacer()
-                Text(note).font(.system(size: prominent ? 28 : 25, weight: prominent ? .medium : .regular))
+                Text(note).font(.system(size: prominent ? 28 : 27, weight: .medium))
                     .monospacedDigit().foregroundStyle(prominent ? Cinema.ink : Cinema.quiet)
             }
             TVTransferBar(progress: value)
@@ -190,10 +206,8 @@ struct TVActivityDetail: View {
     @State private var timelineHeight: CGFloat = 590
     @FocusState private var timelineFocused: Bool
     @Environment(TVActivityStore.self) private var activity
-    @State private var presented = false
     @Environment(CompanionSession.self) private var session
     @Environment(TVNavigation.self) private var nav
-    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         GeometryReader { bounds in
@@ -301,14 +315,15 @@ struct TVActivityDetail: View {
                 Text("目标目录").font(Cinema.heading(32))
                 textBlock(path)
             }
-            Text("在手机或网页打开「动态 → 待处理」，选择同名文件核对。").foregroundStyle(Cinema.quiet)
+            Text("手机或网页 · 动态 → 待处理").foregroundStyle(Cinema.quiet)
         }
     }
 
     private func caption(_ entry: TVActivityEntry, note: String, formats: FilmFormats?) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 14) {
-                Label(entry.status, systemImage: entry.symbol).foregroundStyle(Cinema.accent)
+                Label(entry.status, systemImage: entry.symbol)
+                    .foregroundStyle(entry.needsAttention ? Cinema.accent : Cinema.ink)
                 if case .record(let item) = entry, item.date.timeIntervalSince1970 > 0 {
                     Text(item.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
                         .monospacedDigit().foregroundStyle(Cinema.ink.opacity(0.88))
@@ -348,7 +363,7 @@ struct TVActivityDetail: View {
                 HStack(spacing: 12) {
                     Image(systemName: entry.symbol)
                     Text(entry.status).font(.system(size: 27, weight: .medium))
-                }.foregroundStyle(Color(red: 1, green: 0.67, blue: 0.52))
+                }.foregroundStyle(entry.needsAttention ? Cinema.accent : Cinema.ink)
                 TVActivityTitle(title: entry.title, logo: frame.logo, size: 55)
                 if !note.isEmpty { Text(note).font(.system(size: 26)).lineLimit(2) }
                 if let formats, !formats.isEmpty { FilmListFormats(formats: formats, detail: true) }
@@ -357,9 +372,6 @@ struct TVActivityDetail: View {
         }
         .frame(height: 425)
         .clipShape(.rect(cornerRadius: 28))
-        .opacity(presented || reduced ? 1 : 0.72)
-        .offset(y: presented || reduced ? 0 : 9)
-        .onAppear { withAnimation(TVMotion.focus(reduced)) { presented = true } }
     }
 
     private func speed(_ item: InboxItem) -> String {
@@ -441,10 +453,7 @@ struct TVActivityDetail: View {
     }
 
     private func failure(_ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Label(reason, systemImage: "exclamationmark.circle").lineLimit(2).foregroundStyle(Cinema.accent)
-            Text("可在手机或网页的「动态 → 待处理」中核对。").font(.system(size: 24)).foregroundStyle(Cinema.quiet)
-        }
+        Label(reason, systemImage: "exclamationmark.circle").lineLimit(2).foregroundStyle(Cinema.accent)
     }
 
     @ViewBuilder private var queueButton: some View {

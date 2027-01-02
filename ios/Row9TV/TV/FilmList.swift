@@ -9,6 +9,27 @@ enum TVListPage: String {
     }
 }
 
+/// Keep the caption baselines together when a search mixes films and tasks.
+struct TVResultCaption<Detail: View>: View {
+    let title: String
+    let focused: Bool
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 31, weight: .semibold))
+                .truncationMode(.middle)
+                .foregroundStyle(focused ? Cinema.accent : Cinema.ink)
+                .frame(height: 37)
+            detail().font(.system(size: 26, weight: .medium)).monospacedDigit()
+                .foregroundStyle(Cinema.ink.opacity(0.80))
+                .frame(height: 32)
+        }
+        .lineLimit(1).minimumScaleFactor(0.86)
+        .padding(.top, 16)
+    }
+}
+
 struct TVListFilm: Identifiable {
     let film: CompanionFilm
     var program: ForYouItem?
@@ -17,15 +38,25 @@ struct TVListFilm: Identifiable {
     var poster: String? { program?.imagePath?.filmText ?? film.image?.filmText }
     var backdrop: String? { program?.heroPath?.filmText ?? film.art }
 
+    private var originalName: String? {
+        program?.secondTitle?.trimmingCharacters(in: .whitespacesAndNewlines).filmText
+            ?? film.original_title?.trimmingCharacters(in: .whitespacesAndNewlines).filmText
+    }
+
+    var displayTitle: String {
+        film.title.trimmingCharacters(in: .whitespacesAndNewlines).filmText ?? originalName ?? "未命名作品"
+    }
+
     var coverTitle: String {
-        let title = film.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.count <= 10 ? title : String(title.prefix(4)) + "…" + String(title.suffix(3))
+        let title = displayTitle
+        return title.count <= 10 || (title.count <= 16 && title.allSatisfy(\.isASCII))
+            ? title : String(title.prefix(4)) + "…" + String(title.suffix(3))
     }
 
     var accessibilityTitle: String {
         let formats = film.listFormats
         let marks = formats?.marks.map(\.label).joined(separator: " ")
-        return filmLine(film.title, original, facts, status, formats?.text, marks, formats?.codec, formats?.channels)
+        return filmLine(displayTitle, original, facts, status, formats?.text, marks, formats?.codec, formats?.channels)
     }
 
     var season: String? {
@@ -58,8 +89,8 @@ struct TVListFilm: Identifiable {
     }
 
     var original: String? {
-        let name = program?.secondTitle ?? film.original_title?.filmText
-        return name == film.title ? nil : name
+        guard let name = originalName, name != displayTitle else { return nil }
+        return name
     }
 }
 
@@ -146,8 +177,14 @@ struct TVShelfNavigation {
     }
     let shelf: String
     let focus: FocusState<Stop?>.Binding
+    var libraryAccess = false
     var viewport: ((TVShelfViewport) -> Void)? = nil
     let move: (String, MoveCommandDirection) -> Void
+
+    func hint(for film: CompanionFilm) -> String {
+        let playable = shelf == HomeShelf.resume.rawValue || (film.local == true && film.tvMovieShortcut)
+        return libraryAccess && playable ? "按确定查看作品详情，按播放键在 Infuse 打开" : "按确定查看作品详情"
+    }
 }
 
 extension View {
@@ -170,6 +207,7 @@ extension View {
             self.focused(navigation.focus, equals: .item(navigation.shelf, item.id))
                 .onMoveCommand { navigation.move(item.id, $0) }
                 .tvFilmMenu(navigation.shelf == "related" ? nil : item.film, shelf: navigation.shelf)
+                .accessibilityHint(navigation.hint(for: item.film))
         } else { self }
     }
 }
@@ -214,7 +252,6 @@ struct TVFilmRows: View {
             .focused($focused, equals: item.id)
             .tvShelfItem(item, in: navigation)
             .accessibilityLabel(filmLine(String(index + 1), item.accessibilityTitle))
-            .accessibilityHint("按确定查看作品详情")
             .accessibilityIdentifier(identifier + "." + item.id)
         }
     }
@@ -254,30 +291,32 @@ struct TVFilmBand: View {
     var body: some View {
         HStack(spacing: 28) {
             Text(String(format: "%02d", index))
-                .font(.custom("Baskerville-Italic", fixedSize: expanded ? 56 : 41))
+                .font(.system(size: expanded ? 46 : 30, weight: expanded ? .semibold : .medium, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(expanded ? Cinema.accent : Cinema.quiet)
                 .lineLimit(1).minimumScaleFactor(0.6).frame(width: 79)
             if expanded {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(film.title).font(Cinema.heading(47)).lineLimit(item.original == nil ? 2 : 1)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(item.displayTitle).font(Cinema.heading(47)).lineLimit(item.original == nil ? 2 : 1)
                         .minimumScaleFactor(0.72)
                     if let original = item.original {
                         Text(original).font(.custom("Baskerville-Italic", fixedSize: 30)).lineLimit(1)
                     }
-                    Text(item.facts).font(.system(size: 27)).foregroundStyle(Cinema.quiet).lineLimit(1)
+                    Text(item.facts).font(.system(size: 28, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(Cinema.ink.opacity(0.8)).lineLimit(1)
                     information
                 }.frame(maxWidth: hasBackdrop ? 760 : .infinity, alignment: .leading)
             } else {
                 TVArtwork(path: item.poster ?? item.backdrop, size: .thumbnail, posterFallback: item)
                     .frame(width: 66, height: 90).clipShape(.rect(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(film.title).font(.system(size: 33, weight: .semibold)).lineLimit(1)
+                    Text(item.displayTitle).font(.system(size: 33, weight: .semibold)).lineLimit(1)
                     Text(filmLine(film.kind, item.season, item.original))
-                        .font(.system(size: 25)).foregroundStyle(Cinema.quiet).lineLimit(1)
+                        .font(.system(size: 26, weight: .medium)).foregroundStyle(Cinema.ink.opacity(0.80)).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 information
-                Text(film.released ?? "").font(.custom("Baskerville", fixedSize: 34)).monospacedDigit()
-                    .foregroundStyle(Cinema.quiet).frame(width: 95)
+                Text(film.released ?? "").font(.system(size: 29, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(Cinema.ink.opacity(0.82)).frame(width: 95, alignment: .trailing)
             }
             if expanded && hasBackdrop { Spacer(minLength: 0) }
             Image(systemName: expanded ? "arrow.up.right" : "chevron.right")

@@ -13,6 +13,17 @@ struct TVActivityDialTests {
         return .record(try JSONDecoder().decode(InboxItem.self, from: Data(json.utf8)))
     }
 
+    @Test func attentionDoesNotDependOnUnreadOrErrorDescription() throws {
+        for state in ["ready", "complete", "running", "queued", "paused"] {
+            let item = try task(1, "S01E01", state: state, unread: true)
+            #expect(!item.needsAttention)
+        }
+        for state in ["download_error", "transfer_error", "identify", "conflict", "missing", "unlinked"] {
+            let item = try task(1, "S01E01", state: state)
+            #expect(item.needsAttention)
+        }
+    }
+
     @Test func turnsUseExistingEpisodesAndStopWithoutMarking() throws {
         let entries = try [task(3, "S01E03", unread: true), task(2, "S01E02"), task(9, "S01E09"),
                            task(4, "S01E04"), task(1, "S01E01"), task(5, "S01E05", state: "paused")]

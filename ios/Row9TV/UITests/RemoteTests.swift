@@ -146,6 +146,35 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(choice.waitForNonExistence(timeout: 3))
     }
 
+    func testSparseLibraryKeepsTitleAndVersion() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_EDGE_FILMS"] = "1"
+        start()
+        press(.right, .right, .right, .select, .down, .down)
+        check("library.MOV:901")
+        let title = app.staticTexts["library.preview.title"]
+        let first = app.buttons["library.MOV:901"]
+        XCTAssertTrue(title.label.hasSuffix("最后一个夏天"))
+        XCTAssertTrue(first.label.contains(title.label))
+        XCTAssertTrue(first.label.contains("12 个版本"))
+        XCTAssertLessThan(title.frame.maxY, first.frame.minY)
+        let top = first.frame.midY
+        capture("library-long-title")
+        press(.right)
+        check("library.TV:902")
+        XCTAssertEqual(title.label, "Rain Letters")
+        let series = app.buttons["library.TV:902"]
+        XCTAssertTrue(series.label.contains("S125E998"))
+        XCTAssertTrue(series.label.contains("12 个版本"))
+        XCTAssertEqual(series.frame.midY, top, accuracy: 2)
+        capture("library-original")
+        press(.right)
+        check("library.MOV:903")
+        XCTAssertEqual(title.label, "未命名作品")
+        XCTAssertTrue(app.buttons["library.MOV:903"].label.contains(title.label))
+        capture("library-unnamed")
+    }
+
     func testLibraryCombinedFiltersKeepType() {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         start()
@@ -205,6 +234,35 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 4))
         XCTAssertLessThan(first.frame.width, first.frame.height)
         checkLibraryMenu("filters", "4K")
+    }
+
+    func testSelectedTabAndRemoteFocusStayDistinct() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        check("tab.发现")
+        capture("selected-home")
+        press(.right)
+        check("tab.搜索")
+        XCTAssertTrue(app.buttons["tab.发现"].isSelected)
+        XCTAssertFalse(app.buttons["tab.搜索"].isSelected)
+        capture("tab-focus")
+        press(.right, .right, .select, .down)
+        check("library.kind.all")
+        capture("selected-filter")
+        press(.right)
+        check("library.kind.movie")
+        XCTAssertTrue(app.buttons["tab.片库"].isSelected)
+        XCTAssertTrue(app.buttons["library.kind.all"].isSelected)
+        XCTAssertFalse(app.buttons["library.kind.movie"].isSelected)
+        capture("filter-focus")
+        press(.select, .down)
+        check("library.MOV:901")
+        XCTAssertTrue(app.buttons["library.kind.movie"].isSelected)
+        capture("filter-result")
+        press(.menu)
+        check("tab.片库")
+        XCTAssertTrue(app.buttons["library.kind.movie"].isSelected)
+        capture("filter-return")
     }
 
     func testLibraryTypeFiltersAndPreview() {
@@ -274,27 +332,65 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(app.buttons["library.more"].exists)
     }
 
+    func testLibraryIncompleteResponseIsNotAnEmptyLibrary() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "partial"
+        start()
+        press(.right, .right, .right, .select)
+        let partial = app.staticTexts["搜索结果不完整"]
+        XCTAssertTrue(partial.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["片库暂无作品"].exists)
+        press(.down)
+        moveRight(to: "library.refresh")
+        press(.select)
+        XCTAssertTrue(app.buttons["library.TV:902"].waitForExistence(timeout: 4))
+        XCTAssertFalse(partial.exists)
+        check("library.refresh")
+    }
+
     func testLibraryRefreshFailureKeepsPreview() {
+        checkRefreshFailure(list: false)
+    }
+
+    func testLibraryRefreshFailureKeepsListPosition() {
+        checkRefreshFailure(list: true)
+    }
+
+    private func checkRefreshFailure(list: Bool) {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         app.launchEnvironment["ROW9_TV_LIBRARY_PAGES"] = "refresh"
         start()
         press(.right, .right, .right, .select)
-        XCTAssertTrue(app.buttons["library.TV:902"].waitForExistence(timeout: 4))
-        press(.down, .down, .right)
-        check("library.TV:902")
+        let target = list ? "library.MOV:901" : "library.TV:902"
+        let prefix = list ? "library-list-refresh" : "library-refresh"
+        XCTAssertTrue(app.buttons[target].waitForExistence(timeout: 4))
+        if list { switchLayout("library", from: "片库", to: "列表") }
+        press(.down, .down)
+        if !list { press(.right) }
+        check(target)
         press(.up)
         moveRight(to: "library.refresh")
+        let poster = app.buttons[target]
+        let preview = app.staticTexts["library.preview.title"]
+        let posterY = poster.frame.minY
+        let previewY = preview.frame.minY
+        capture(prefix + "-before")
         press(.select)
         let error = app.staticTexts["library.refresh.error"]
         XCTAssertTrue(error.waitForExistence(timeout: 4))
-        XCTAssertEqual(app.staticTexts["library.preview.title"].label, "末班来信")
+        XCTAssertEqual(preview.label, list ? "春日环线" : "末班来信")
         XCTAssertTrue(app.buttons["library.more"].exists)
         XCTAssertFalse(app.buttons["library.retry"].exists)
         check("library.refresh")
+        XCTAssertEqual(poster.frame.minY, posterY, accuracy: 1)
+        XCTAssertEqual(preview.frame.minY, previewY, accuracy: 1)
+        capture(prefix + "-error")
         press(.select)
         XCTAssertTrue(error.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(poster.frame.minY, posterY, accuracy: 1)
+        XCTAssertEqual(preview.frame.minY, previewY, accuracy: 1)
         press(.down)
-        check("library.TV:902")
+        check(target)
     }
 
     func testLibrarySearchSortAndReset() {
@@ -308,6 +404,7 @@ final class RemoteTests: XCTestCase {
         press(.right, .select, .left, .left)
         let field = app.textFields["library.term"]
         XCTAssertTrue(field.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
+        capture("library-query")
         press(.select)
         app.typeText("Spring\n")
         if app.keyboards.firstMatch.exists { press(.menu) }
@@ -328,6 +425,9 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["1080p"].waitForExistence(timeout: 4))
         press(.down, .select)
         XCTAssertTrue(app.buttons["library.reset"].waitForExistence(timeout: 4))
+        let conditions = "「Spring」 · 电影 · 1080p"
+        XCTAssertEqual(app.staticTexts["暂无符合条件的作品"].value as? String, conditions)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", conditions)).firstMatch.exists)
         capture("library-empty")
         press(.down)
         check("library.reset")
@@ -336,6 +436,32 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["library.MOV:903"].waitForExistence(timeout: 4))
         checkLibraryMenu("sort", "最近入库")
         XCTAssertFalse(app.buttons["library.clear"].exists)
+    }
+
+    func testLibraryClearingReturnsToSearchField() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .right, .right, .select, .down)
+        check("library.kind.all")
+        press(.left)
+        let field = app.textFields["library.term"]
+        XCTAssertTrue(field.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        press(.select)
+        app.typeText("Spring\n")
+        if app.keyboards.firstMatch.exists { press(.menu) }
+        XCTAssertTrue(app.buttons["library.MOV:903"].waitForNonExistence(timeout: 4))
+        check("library.MOV:901")
+        press(.up)
+        check("library.kind.all")
+        press(.left)
+        check("library.clear")
+        capture("library-clear-focus")
+        press(.select)
+        XCTAssertTrue(field.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.buttons["library.clear"].exists)
+        XCTAssertTrue(app.buttons["library.MOV:903"].waitForExistence(timeout: 4))
+        capture("library-cleared")
     }
 
     func testLibraryPicksOmitLibraryStatus() {
@@ -397,11 +523,19 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(app.buttons["layout.search"].value as? String, "横排")
         XCTAssertEqual(app.buttons["layout.library"].value as? String, "网格")
         openShelfLayouts()
+        XCTAssertTrue(app.buttons["layout.back"].exists)
+        XCTAssertFalse(app.buttons["account.back"].exists)
+        XCTAssertFalse(app.buttons["logout"].exists)
         capture("account-shelves")
         for shelf in ["picks", "recent", "saved"] {
             XCTAssertEqual(app.buttons["layout.home." + shelf].value as? String, "列表")
         }
-        closeShelfLayouts()
+        press(.up)
+        check("layout.back")
+        press(.select)
+        check("layout.custom")
+        XCTAssertTrue(app.buttons["logout"].exists)
+        capture("account-return")
         press(.up, .select)
         check("layout.home.all")
         XCTAssertEqual(app.staticTexts["layout.preview"].label, "发现 · 横排")
@@ -514,6 +648,8 @@ final class RemoteTests: XCTestCase {
         if charts {
             press(.right)
             check("home.charts")
+            XCTAssertEqual(app.buttons["home.charts"].label, "榜单")
+            capture("charts-link")
         }
         press(.select)
     }
@@ -1069,8 +1205,10 @@ final class RemoteTests: XCTestCase {
         check("account.back")
         press(.right)
         check("logout")
+        capture("account-logout-focus")
         press(.up)
         check("layout.library")
+        capture("account-library")
         press(.down)
         check("account.back")
     }
@@ -1195,6 +1333,14 @@ final class RemoteTests: XCTestCase {
         check("library.MOV:914")
         press(.down, .down)
         check("library.MOV:922")
+        let last = app.buttons["library.MOV:922"]
+        let viewport = app.scrollViews.matching(identifier: "films.scroll")
+            .containing(.button, identifier: "library.MOV:922").firstMatch
+        // The focus transition starts the animated scroll to the last row.
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            last.hasFocus && last.frame.minY >= viewport.frame.minY - 1 && last.frame.maxY <= viewport.frame.maxY + 1
+        }, object: nil)], timeout: 3)
+        capture("library-last-row")
         press(.up)
         check("library.MOV:921")
         press(.left, .down, .up)
@@ -1393,6 +1539,34 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(app.textFields["query"].value as? String, "Mixed")
     }
 
+    func testSearchScopeReturnKeepsSelection() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .select, .down)
+        submitSearch("Mixed")
+        press(.right, .right)
+        check("result.在线.MOV:903")
+        checkPreview("长夜尽头")
+        press(.select)
+        XCTAssertTrue(app.descendants(matching: .any)["detail.title.text"].waitForExistence(timeout: 4))
+        press(.menu)
+        check("result.在线.MOV:903")
+        capture("search-detail-return")
+        press(.up, .right, .right, .select)
+        check("search.scope.在线")
+        press(.down)
+        check("result.在线.MOV:901")
+        press(.up, .left, .left, .select)
+        check("search.scope.all")
+        press(.down)
+        check("result.在线.MOV:903")
+        checkPreview("长夜尽头")
+        capture("search-scope-return")
+        press(.up, .right, .right, .select, .down)
+        check("result.在线.MOV:901")
+        checkPreview("春日环线")
+    }
+
     func testSearchOnlineDeduplicationAndReturn() {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         start()
@@ -1428,6 +1602,12 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["result.在线.MOV:901"].waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["result.片库.MOV:901"].exists)
         XCTAssertTrue(app.buttons["search.scope.在线"].isSelected)
+        // Even an online result with a matching library ID is not a library playback target.
+        press(.down)
+        check("result.在线.MOV:901")
+        press(.playPause, .up)
+        check("search.scope.在线")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
     }
 
     func testLibraryAndSubtitles() {
@@ -1594,6 +1774,8 @@ final class RemoteTests: XCTestCase {
         press(.select)
         check("subtitle.save")
         XCTAssertTrue(app.staticTexts["Spring.zh.1.ass"].exists)
+        XCTAssertEqual(app.buttons["subtitle.autoSync"].label, "自动校准")
+        XCTAssertEqual(app.buttons["subtitle.autoSync"].value as? String, "开")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "播放时可能逐渐不同步")).firstMatch.exists)
         capture("sub-archive")
         press(.right)
@@ -1620,7 +1802,9 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Spring.Line.2160p.zh.1.srt"].exists)
         press(.right, .select, .left)
         check("subtitle.save")
-        XCTAssertTrue(app.buttons["subtitle.autoSync"].label.contains("关"))
+        XCTAssertEqual(app.buttons["subtitle.autoSync"].value as? String, "关")
+        XCTAssertFalse(app.staticTexts["需要时另存，保留原字幕"].exists)
+        capture("sub-sync-off")
         press(.select)
         XCTAssertTrue(app.staticTexts["已保存，等待媒体库更新"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["Spring.Line.2160p.zh.2.srt"].exists)
@@ -1788,7 +1972,8 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(title.exists)
         press(.left, .select)
         check("detail.find")
-        XCTAssertEqual(app.buttons["episode.picker"].label, "第 2 季")
+        XCTAssertFalse(app.buttons["episode.picker"].exists)
+        XCTAssertEqual(app.staticTexts["episode.seasonLabel"].label, "第 2 季")
         XCTAssertTrue(app.buttons["episode.1"].isSelected)
         press(.menu)
         XCTAssertTrue(app.buttons["activity.episode.a:201"].waitForExistence(timeout: 4))
@@ -1844,6 +2029,24 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["activity.episode.a:209"].isSelected)
         XCTAssertEqual(app.buttons["activity.episode.a:209"].value as? String, "未读")
         XCTAssertTrue(app.buttons["activity.a:903"].exists)
+    }
+
+    func testActivityFocusUpdatesTitleBeforeDelayedStill() {
+        app.launchEnvironment["ROW9_TV_SLOW_ARTWORK"] = "1"
+        openInbox()
+        press(.down, .down)
+        check("activity.r:MOV:905:0")
+        press(.down)
+        check("activity.a:12")
+        XCTAssertEqual(app.staticTexts["activity.preview.title"].label, "春日环线")
+        XCTAssertTrue(app.buttons["activity.mark"].isEnabled)
+        capture("pending-still")
+        press(.down, .down, .up)
+        check("activity.a:88")
+        XCTAssertEqual(app.staticTexts["activity.preview.title"].label, "长夜尽头")
+        press(.right)
+        check("activity.film")
+        XCTAssertEqual(app.staticTexts["activity.preview.title"].label, "长夜尽头")
     }
 
     func testEnterActivityActionsWhileStillIsLoading() {
@@ -1933,11 +2136,15 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(app.buttons["transfer.toggle"].exists)
         XCTAssertTrue(app.staticTexts["目标目录空间不足"].exists)
         capture("activity-issues")
-        press(.down, .down)
+        press(.down)
+        check("activity.a:18")
+        XCTAssertTrue(app.buttons["activity.a:18"].label.contains("整理失败"))
+        capture("activity-issue-focus")
+        press(.down)
         XCTAssertTrue(file.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
         let source = app.staticTexts["/movies/Rising.Tide.2024.mkv"]
         XCTAssertTrue(source.exists)
-        XCTAssertTrue(app.staticTexts["在手机或网页打开「动态 → 待处理」，选择同名文件核对。"].exists)
+        XCTAssertTrue(app.staticTexts["手机或网页 · 动态 → 待处理"].exists)
         capture("issue-readonly")
         press(.select)
         XCTAssertTrue(file.hasFocus)
@@ -1968,6 +2175,28 @@ final class RemoteTests: XCTestCase {
         check("transfer.toggle")
         press(.left)
         XCTAssertTrue(row.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+    }
+
+    func testActivitySearchWithoutMatches() {
+        openInbox()
+        press(.down)
+        check("activity.section.recent")
+        moveRight(to: "activity.search")
+        press(.select)
+        let term = app.textFields["activity.term"]
+        XCTAssertTrue(term.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        press(.select)
+        app.typeText("NoMatch")
+        press(.menu)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["没有匹配的结果"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["已加载 0 条匹配记录"].exists)
+        capture("activity-no-hits")
+        press(.down)
+        check("activity.clear")
+        press(.select)
+        XCTAssertTrue(term.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        XCTAssertTrue(app.buttons["activity.a:12"].waitForExistence(timeout: 4))
     }
 
     func testIssueFileRefreshKeepsSearch() {
@@ -2378,12 +2607,61 @@ final class RemoteTests: XCTestCase {
         checkLibraryRow("library.MOV:901")
     }
 
+    func testRemoteHomeMovieChecksVersionAndReturnsToPoster() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.down)
+        check("home.featured")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/901"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["infuse://movie/901?play"].exists)
+        press(.select)
+        check("home.featured")
+        press(.down)
+        check("poster.recent.TV:902")
+        press(.playPause, .right)
+        check("poster.recent.MOV:903")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/903?play"].waitForExistence(timeout: 4))
+        capture("home-play")
+        press(.select)
+        check("poster.recent.MOV:903")
+        press(.select)
+        check("detail.player")
+        press(.menu)
+        check("poster.recent.MOV:903")
+    }
+
+    func testRemoteLibrarySingleMoviePlay() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start(readOnly: true)
+        press(.down, .down, .right)
+        check("library.TV:902")
+        press(.playPause, .right)
+        check("library.MOV:903")
+        capture("quick-library")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/903?play"].waitForExistence(timeout: 4), app.debugDescription)
+        capture("quick-library-play")
+        press(.select)
+        check("library.MOV:903")
+        press(.select)
+        check("detail.player")
+    }
+
     func testRemoteMenuFromSearchAndLibrary() {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         app.launchEnvironment["ROW9_TV_WATCH"] = "1"
         start()
         press(.right, .select, .down)
         submitSearch("Spring")
+        check("result.片库.MOV:901")
+        capture("quick-search")
+        press(.playPause)
+        XCTAssertTrue(app.staticTexts["infuse://movie/901"].waitForExistence(timeout: 4), app.debugDescription)
+        capture("quick-search-play")
+        press(.select)
         check("result.片库.MOV:901")
         XCUIRemote.shared.press(.select, forDuration: 1.1)
         XCTAssertTrue(app.descendants(matching: .any)["查看专题"].firstMatch.waitForExistence(timeout: 3), app.debugDescription)
@@ -2570,6 +2848,9 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["calendar.reset"].waitForExistence(timeout: 4))
         press(.right)
         check("calendar.kind.TV")
+        XCTAssertTrue(app.buttons["calendar.kind.MOV"].isSelected)
+        XCTAssertFalse(app.buttons["calendar.kind.TV"].isSelected)
+        capture("calendar-filter-focus")
         press(.right)
         let format = app.descendants(matching: .any)["calendar.format"]
         press(.select)
@@ -2583,7 +2864,7 @@ final class RemoteTests: XCTestCase {
         check("day.2026-12-26")
         press(.down)
         if app.buttons["calendar.reset"].hasFocus { press(.left) }
-        check("下一次更新")
+        check("下一项日程")
         press(.select)
         check("day.2026-12-27")
         press(.down)
@@ -2595,13 +2876,54 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(format.value as? String, "数字发行")
         XCTAssertTrue(app.buttons["day.2026-12-26"].isSelected)
         press(.down, .down)
-        if app.buttons["下一次更新"].hasFocus { press(.right) }
+        if app.buttons["下一项日程"].hasFocus { press(.right) }
         check("calendar.reset")
         press(.select)
         check("day.2026-12-26")
         XCTAssertTrue(app.buttons["calendar.kind.all"].isSelected)
         XCTAssertFalse(format.exists)
         XCTAssertTrue(app.buttons["event.TV:902"].exists)
+    }
+
+    func testCalendarPendingKeepsRefreshWithoutRetry() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_CALENDAR"] = "pending"
+        start()
+        press(.right, .right, .select)
+        XCTAssertTrue(app.staticTexts["服务器正在更新日程"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["calendar.refresh"].exists)
+        XCTAssertFalse(app.buttons["calendar.retry"].exists)
+        XCTAssertFalse(app.staticTexts["当天没有符合条件的日程"].exists)
+        capture("calendar-pending")
+    }
+
+    func testCalendarRetryKeepsFocusAndNextEvent() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_SLOW_CALENDAR"] = "1"
+        app.launchEnvironment["ROW9_TV_CALENDAR"] = "partial"
+        start()
+        press(.right, .right, .select)
+        let retry = app.buttons["calendar.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        press(.down, .down)
+        check("calendar.retry")
+        let frame = retry.frame
+        capture("calendar-before-retry")
+        press(.select)
+        check("calendar.retry")
+        XCTAssertEqual(retry.label, "正在重试")
+        XCTAssertEqual(retry.frame.midX, frame.midX, accuracy: 1)
+        XCTAssertEqual(retry.frame.midY, frame.midY, accuracy: 1)
+        XCTAssertFalse(app.staticTexts["部分日期暂时不可用"].exists)
+        XCTAssertFalse(app.staticTexts["当天没有符合条件的日程"].exists)
+        XCTAssertFalse(app.buttons["calendar.refresh"].exists)
+        capture("calendar-retrying")
+        XCTAssertTrue(retry.wait(for: \.label, toEqual: "重试", timeout: 5))
+        check("calendar.retry")
+        press(.right)
+        check("下一项日程")
+        press(.select)
+        check("day.2026-12-26")
     }
 
     func testCalendarRecoveryStates() {
@@ -2613,7 +2935,7 @@ final class RemoteTests: XCTestCase {
             XCTAssertTrue(app.buttons["calendar.retry"].waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertFalse(app.staticTexts["当天没有符合条件的日程"].exists)
             if mode == "partial" {
-                XCTAssertTrue(app.buttons["下一次更新"].exists)
+                XCTAssertTrue(app.buttons["下一项日程"].exists)
                 XCTAssertTrue(app.buttons["day.2026-12-25"].label.contains("日程数未知"))
                 XCTAssertTrue(app.buttons["day.2026-12-26"].label.contains("1 项日程"))
             } else if mode == "stale" {
@@ -2626,6 +2948,25 @@ final class RemoteTests: XCTestCase {
             capture("calendar-" + mode)
             app.terminate()
         }
+    }
+
+    func testCalendarInitialRetryEntersRecoveredEvent() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        app.launchEnvironment["ROW9_TV_SLOW_CALENDAR"] = "1"
+        app.launchEnvironment["ROW9_TV_CALENDAR"] = "recover"
+        start()
+        press(.right, .right, .select)
+        let retry = app.buttons["calendar.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        press(.down, .down)
+        check("calendar.retry")
+        press(.select)
+        check("calendar.retry")
+        XCTAssertEqual(retry.label, "正在重试")
+        XCTAssertFalse(app.buttons["calendar.refresh"].exists)
+        XCTAssertTrue(app.buttons["event.TV:902"].waitForExistence(timeout: 5))
+        check("event.TV:902")
+        XCTAssertFalse(retry.exists)
     }
 
     func testCalendarEpisodeAndBack() {
@@ -2662,8 +3003,11 @@ final class RemoteTests: XCTestCase {
         check("search.scope.all")
         press(.left)
         check("search.clear")
+        capture("search-clear-focus")
         press(.select)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.textFields["query"].wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        XCTAssertFalse(app.buttons["search.submit"].exists)
         XCTAssertTrue(app.buttons[word].waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["result.片库.MOV:901"].exists)
     }
@@ -2672,14 +3016,15 @@ final class RemoteTests: XCTestCase {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         start()
         press(.right, .select, .down)
+        XCTAssertFalse(app.staticTexts["输入中文译名或原名"].exists)
         for word in ["Line", "Spring"] {
             submitSearch(word)
             clearSearch(word)
-            if word == "Line" { press(.left) }
+            if word == "Line" { capture("search-cleared") }
         }
         press(.down)
         check("Spring")
-        XCTAssertTrue(app.staticTexts["长按删除这条记录"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts["长按删除这条记录"].exists)
         XCUIRemote.shared.press(.select, forDuration: 1)
         let delete = app.descendants(matching: .any)["删除这条记录"]
         XCTAssertTrue(delete.waitForExistence(timeout: 4), app.debugDescription)
@@ -2693,8 +3038,10 @@ final class RemoteTests: XCTestCase {
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
         start()
         press(.right, .select, .down)
+        capture("search-input")
         submitSearch("Spring")
         clearSearch("Spring")
+        capture("search-cleared")
         press(.down)
         check("Spring")
         capture("search-history")
@@ -2712,6 +3059,7 @@ final class RemoteTests: XCTestCase {
         check("清除最近搜索")
         press(.select)
         XCTAssertTrue(app.buttons["Spring"].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(app.textFields["query"].wait(for: \.hasFocus, toEqual: true, timeout: 3))
     }
 
     func testKeyboardSearch() {
@@ -2724,6 +3072,13 @@ final class RemoteTests: XCTestCase {
         check("search.scope.all")
         press(.down)
         check("result.片库.MOV:901")
+        let film = app.buttons["result.片库.MOV:901"]
+        let task = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "result.动态.")).firstMatch
+        XCTAssertTrue(task.waitForExistence(timeout: 3))
+        XCTAssertEqual(film.frame.maxY, task.frame.maxY, accuracy: 3)
+        let strip = app.scrollViews.matching(identifier: "films.scroll")
+            .containing(.button, identifier: "result.片库.MOV:901").firstMatch
+        XCTAssertLessThanOrEqual(task.frame.maxY, strip.frame.maxY + 1)
         capture("12-search")
         press(.select)
         check("detail.player")
@@ -2782,9 +3137,9 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["calendar.format"].waitForExistence(timeout: 4))
         capture("42-calendar")
         press(.up)
-        for _ in 0..<6 where !app.buttons["tab.搜索"].hasFocus { press(.left) }
-        check("tab.搜索")
-        press(.select)
+        check("tab.日历")
+        press(.left, .select)
+        XCTAssertTrue(app.buttons["tab.搜索"].isSelected)
         XCTAssertEqual(app.textFields["query"].value as? String, "Line")
         let type = app.buttons["search.type"]
         XCTAssertTrue(type.label.contains("剧集") || type.value as? String == "剧集" || type.staticTexts["剧集"].exists)
@@ -2823,6 +3178,23 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["result.在线.MOV:903"].exists)
     }
 
+    func testSearchSharedFailureKeepsSeparateRetries() {
+        app.launchEnvironment["ROW9_TV_SEARCH"] = "unavailable"
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .select, .down, .select)
+        app.typeText("Mixed\n")
+        XCTAssertTrue(app.buttons["search.retry.在线"].waitForExistence(timeout: 6))
+        check("search.retry.片库")
+        capture("search-shared-error")
+        let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "找不到服务")).firstMatch
+        XCTAssertTrue(message.label.hasPrefix("片库、在线 · "))
+        XCTAssertEqual(message.label.components(separatedBy: "找不到服务").count, 2)
+        XCTAssertFalse(app.staticTexts["没有找到相关内容"].exists)
+        press(.right)
+        check("search.retry.在线")
+    }
+
     func testSearchSlowReplyKeepsTabFocus() {
         app.launchEnvironment["ROW9_TV_SEARCH"] = "slow"
         app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
@@ -2851,9 +3223,11 @@ final class RemoteTests: XCTestCase {
         check("search.more.片库")
         press(.select)
         let more = app.buttons["search.more.片库"]
-        XCTAssertTrue(more.wait(for: \.label, toEqual: "加载失败，重试本页", timeout: 4), app.debugDescription)
+        XCTAssertTrue(more.wait(for: \.label, toEqual: "重试本页", timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "找不到服务")).firstMatch.exists)
         check("search.more.片库")
         XCTAssertTrue(app.buttons["result.片库.MOV:901"].exists)
+        capture("search-page-error")
         press(.select)
         XCTAssertTrue(app.buttons["result.片库.MOV:903"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["result.片库.MOV:901"].exists)
@@ -2988,6 +3362,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(original.isExpired)
         XCTAssertTrue(app.buttons["login.manual"].exists)
         XCTAssertEqual(app.staticTexts["login.error"].label, "二维码已过期")
+        XCTAssertFalse(app.staticTexts["刷新后，用手机重新扫码。"].exists)
         XCTAssertFalse(app.staticTexts["login.code"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["login.qr"].exists)
         capture("login-expired")
@@ -3001,6 +3376,7 @@ final class RemoteTests: XCTestCase {
         launchSignedOut()
         press(.select)
         check("login.saved.0")
+        XCTAssertFalse(app.staticTexts["长按管理"].exists)
         XCUIRemote.shared.press(.select, forDuration: 1)
         XCTAssertTrue(app.descendants(matching: .any)["忘记此服务器"].waitForExistence(timeout: 4))
         press(.select)
@@ -3135,6 +3511,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["detail.cover.version"].label, "版本 \(number)")
         for index in 0...1 {
             let row = app.buttons["detail.file.\(index)"]
+            XCTAssertTrue(row.label.contains("文件详情"))
             XCTAssertEqual(row.isSelected, index + 1 == number)
             XCTAssertEqual(row.label.contains("当前查看"), index + 1 == number)
         }
@@ -3155,6 +3532,9 @@ final class RemoteTests: XCTestCase {
         checkViewedVersion(2)
         press(.select)
         check("player.detail")
+        XCTAssertEqual(app.buttons["player.detail"].label, "在 Infuse 选版")
+        XCTAssertFalse(app.buttons["没有找到影片？"].exists)
+        capture("player-choice")
         XCTAssertFalse(app.buttons["player.play"].exists)
         press(.select)
         XCTAssertTrue(app.staticTexts["无法打开 Infuse，请检查是否已安装支持媒体库跳转的版本。"].waitForExistence(timeout: 3))
@@ -3213,7 +3593,7 @@ final class RemoteTests: XCTestCase {
         let last = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "Group08.mkv")).firstMatch
         XCTAssertGreaterThan(last.frame.maxY, viewport.maxY)
         capture("player-list")
-        press(.down, .down)
+        press(.down)
         check("返回作品详情")
         for _ in 0..<6 {
             if last.frame.maxY <= viewport.maxY + 1 { break }
@@ -3285,6 +3665,7 @@ final class RemoteTests: XCTestCase {
         press(.select)
         check("inspector.subtitles")
         XCTAssertEqual(app.staticTexts["inspector.filename"].label, "Spring.Line.2160p.mkv")
+        capture("inspector-overview")
         press(.down)
         check("inspector.video")
         press(.select, .down)
@@ -3427,11 +3808,17 @@ final class RemoteTests: XCTestCase {
         check("detail.tab.files")
         XCTAssertTrue(app.buttons["detail.tab.files"].isSelected)
         checkViewedVersion(2)
-        press(.down, .right)
-        check("detail.subtitles")
+        press(.down)
+        check("detail.file.1")
+        press(.right)
+        check("detail.subtitles.1")
         checkViewedVersion(2)
         capture("viewed-subs")
-        press(.down)
+        press(.select)
+        check("subtitle.search")
+        XCTAssertTrue(app.staticTexts["Spring.Line.1080p.mkv"].waitForExistence(timeout: 4))
+        capture("viewed-file")
+        press(.menu)
         check("detail.subtitles.1")
         press(.left)
         check("detail.file.1")
@@ -3440,6 +3827,27 @@ final class RemoteTests: XCTestCase {
         press(.menu)
         check("detail.subtitles")
         checkViewedVersion(1)
+    }
+
+    func testFocusMatchesFilteredVersionBeforeFirstInspection() {
+        app.launchEnvironment["ROW9_TV_HD_FIRST"] = "1"
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        start()
+        press(.right, .right, .right, .select, .down)
+        check("library.kind.all")
+        press(.right, .right, .right, .right)
+        chooseLibraryFilter("4K")
+        press(.down)
+        check("library.MOV:901")
+        press(.select)
+        check("detail.player")
+        press(.down, .down)
+        check("detail.tab.files")
+        press(.down)
+        check("detail.file.1")
+        XCTAssertTrue(app.buttons["detail.file.1"].label.contains("Spring.Line.2160p.mkv"))
+        XCTAssertFalse(app.staticTexts["detail.cover.version"].exists)
+        capture("filtered-version")
     }
 
     func testBackFromSubtitleReviewPopsOneLevelAtATime() {
@@ -3514,7 +3922,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(heading.label, "末班来信")
         XCTAssertLessThan(heading.frame.maxY, app.buttons["detail.player"].frame.minY)
         let tab = app.buttons["detail.tab.episodes"]
-        XCTAssertEqual(tab.label, "选集")
+        XCTAssertEqual(tab.label, "季集")
         XCTAssertTrue(tab.isSelected)
         let third = app.buttons["episode.3"]
         XCTAssertTrue(third.waitForExistence(timeout: 4))
@@ -3531,6 +3939,15 @@ final class RemoteTests: XCTestCase {
         check("episode.1")
         XCTAssertTrue(third.isSelected)
         XCTAssertFalse(app.buttons["episode.1"].isSelected)
+    }
+
+    func testEpisodeNamesPreview() {
+        app.launchEnvironment["ROW9_TV_TEST_ACCOUNT"] = UUID().uuidString
+        openSeriesEpisodes(stills: true)
+        press(.right, .right)
+        check("episode.3")
+        XCTAssertTrue(app.buttons["episode.3"].label.contains("查看文件"))
+        capture("episode-actions")
     }
 
     func testSeriesEpisodeStillsAndSelection() {
@@ -3606,6 +4023,23 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["episode.3"].isSelected)
     }
 
+    func testSeveralSeasonsKeepPicker() {
+        app.launchEnvironment["ROW9_TV_MULTI_SEASON"] = "1"
+        start()
+        press(.right, .right, .select)
+        XCTAssertTrue(app.buttons["event.TV:902"].waitForExistence(timeout: 4))
+        press(.down, .down, .select)
+        check("detail.player")
+        let picker = app.buttons["episode.picker"]
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "第 2 季", timeout: 4))
+        press(.down, .down, .select)
+        XCTAssertTrue(app.descendants(matching: .any)["第 1 季"].waitForExistence(timeout: 3))
+        capture("season-picker")
+        press(.select)
+        XCTAssertTrue(picker.wait(for: \.label, toEqual: "第 1 季", timeout: 4))
+        XCTAssertTrue(app.buttons["episode.6"].waitForExistence(timeout: 4))
+    }
+
     func testLongSeasonKeepsSelectionAcrossGapsAndShortcuts() {
         app.launchEnvironment["ROW9_TV_LONG_SEASON"] = "1"
         start()
@@ -3616,8 +4050,13 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.buttons["episode.missing"].waitForExistence(timeout: 4))
         capture("detail-season")
         press(.down, .down)
-        for _ in 0..<2 where !app.buttons["episode.missing"].hasFocus { press(.right) }
+        check("episode.season")
+        XCTAssertFalse(app.buttons["episode.picker"].exists)
+        XCTAssertEqual(app.staticTexts["episode.seasonLabel"].label, "第 2 季")
+        capture("season-start")
+        press(.right)
         check("episode.missing")
+        capture("season-filter")
         press(.select, .down)
         if app.buttons["episode.20"].hasFocus { press(.left) }
         check("episode.17")
@@ -3643,7 +4082,7 @@ final class RemoteTests: XCTestCase {
         check("episode.18")
         XCTAssertTrue(app.buttons["episode.17"].isSelected)
         press(.select)
-        XCTAssertTrue(app.buttons["episode.18"].label.contains("看文件"))
+        XCTAssertTrue(app.buttons["episode.18"].label.contains("查看文件"))
         capture("detail-late")
         press(.select)
         XCTAssertTrue(app.staticTexts["inspector.filename"].waitForExistence(timeout: 4))
@@ -3962,7 +4401,7 @@ final class RemoteTests: XCTestCase {
         press(.down, .down, .down, .down)
         if refresh.hasFocus { press(.left) }
         check("task.more")
-        XCTAssertEqual(app.buttons["task.more"].label, "更早的任务")
+        XCTAssertEqual(app.buttons["task.more"].label, "更早的记录")
         press(.select)
         check("task.203")
         XCTAssertTrue(app.buttons["task.203"].label.contains("3 集"))
@@ -3987,6 +4426,51 @@ final class RemoteTests: XCTestCase {
         check("task.episode.a:209")
         press(.menu)
         check("task.203")
+    }
+
+    private func openTaskPreview(eventCount: Int) {
+        app.launchEnvironment["ROW9_TV_TASK_EVENTS"] = String(eventCount)
+        openFeatured()
+        press(.down, .down, .right, .right)
+        check("detail.tab.tasks")
+        press(.select)
+        XCTAssertTrue(app.buttons["task.12"].waitForExistence(timeout: 4))
+        press(.down)
+        check("task.12")
+        XCTAssertTrue(app.staticTexts["task.preview.event.0"].exists)
+        XCTAssertTrue(app.staticTexts["task.preview.event.1"].exists)
+    }
+
+    func testTaskPreviewKeepsFullHistory() {
+        openTaskPreview(eventCount: 5)
+        XCTAssertFalse(app.staticTexts["task.preview.event.2"].exists)
+        // Once acknowledged, the timeline omits the redundant submission event.
+        XCTAssertTrue(app.buttons["task.preview.open"].label.contains("全部 4 条"))
+        capture("task-preview")
+        press(.down, .down)
+        let history = app.descendants(matching: .any)["task.history.0"]
+        XCTAssertTrue(history.wait(for: \.hasFocus, toEqual: true, timeout: 3), app.debugDescription)
+        capture("task-history-focus")
+        press(.up, .up)
+        check("task.12")
+        press(.right)
+        check("task.preview.open")
+        press(.select)
+        check("task.back")
+        XCTAssertTrue(app.staticTexts["已硬链接到电影目录"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["下载完成"].exists)
+        XCTAssertTrue(app.staticTexts["下载中"].exists)
+        XCTAssertFalse(app.staticTexts["已添加到下载器"].exists)
+        capture("task-full")
+        press(.menu)
+        check("task.preview.open")
+    }
+
+    func testShortTaskPreviewShowsAllEvents() {
+        openTaskPreview(eventCount: 3)
+        XCTAssertTrue(app.staticTexts["task.preview.event.2"].exists)
+        XCTAssertFalse(app.buttons["task.preview.open"].label.contains("全部"))
+        capture("task-short")
     }
 
     func testFilmTasks() {
@@ -4097,27 +4581,25 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(watch.wait(for: \.label, toEqual: "已待播", timeout: 4))
         check("detail.watchLater")
 
-        func requestEpisodeRemoval(capturing: Bool) {
+        func focusEpisodeRemoval() {
             press(.select)
             check("刷新待播")
             XCTAssertTrue(actions["watchLater.remove.local"].exists)
             XCTAssertTrue(actions["watchLater.remove.plugin"].exists)
-            if capturing { capture("watch-both") }
+            XCTAssertTrue(actions.matching(NSPredicate(format: "label CONTAINS %@", "S02 E03")).firstMatch.exists)
             press(.down)
             if app.buttons.matching(identifier: "从 Row 9 移出整剧").firstMatch.hasFocus { press(.down) }
             check("移出本集的跨端待播")
-            press(.select)
-            check("取消")
-            XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "S02 E03")).firstMatch.exists)
-            if capturing { capture("watch-confirm") }
         }
-        requestEpisodeRemoval(capturing: true)
-        press(.select)
+        focusEpisodeRemoval()
+        capture("watch-option")
+        press(.menu)
         check("detail.watchLater")
         XCTAssertEqual(watch.label, "已待播")
-        requestEpisodeRemoval(capturing: false)
-        press(.right)
-        check("确认移出")
+        focusEpisodeRemoval()
+        press(.select)
+        XCTAssertTrue(watch.wait(for: \.label, toEqual: "移出中…", timeout: 2))
+        check("detail.watchLater")
         press(.select)
         XCTAssertTrue(watch.wait(for: \.label, toEqual: "整剧已待播", timeout: 4))
         check("detail.watchLater")
@@ -4127,12 +4609,11 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(actions["watchLater.remove.plugin"].exists)
         press(.down, .down)
         check("从 Row 9 移出整剧")
-        press(.select)
-        check("取消")
         capture("watch-whole")
-        press(.right, .select)
+        press(.select)
         XCTAssertTrue(watch.wait(for: \.label, toEqual: "加入待播", timeout: 4))
         check("detail.watchLater")
+        capture("watch-removed")
     }
 
     func testRejectedMovieRemovalCanRefreshWithoutLosingEntry() {
@@ -4149,12 +4630,27 @@ final class RemoteTests: XCTestCase {
         press(.down, .down)
         check("从 Row 9 移出电影")
         press(.select)
-        check("取消")
-        press(.right, .select)
         XCTAssertTrue(watch.wait(for: \.label, toEqual: "重试待播", timeout: 4))
         check("detail.watchLater")
         press(.select)
         XCTAssertTrue(watch.wait(for: \.label, toEqual: "已待播", timeout: 4))
+    }
+
+    func testWatchContextMenuRemovesOnlyOnExplicitChoice() {
+        app.launchEnvironment["ROW9_TV_WATCH"] = "1"
+        openFeatured()
+        press(.right, .right)
+        check("detail.watchLater")
+        let watch = app.buttons["detail.watchLater"]
+        press(.select)
+        XCTAssertTrue(watch.wait(for: \.label, toEqual: "已待播", timeout: 4))
+        XCUIRemote.shared.press(.select, forDuration: 1)
+        let remove = app.descendants(matching: .any)["watchLater.remove.local"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 3))
+        capture("watch-context")
+        press(.down, .down, .select)
+        XCTAssertTrue(watch.wait(for: \.label, toEqual: "加入待播", timeout: 4))
+        check("detail.watchLater")
     }
 
     func testMissingSubtitlesRefreshOnReturn() {
@@ -4201,11 +4697,11 @@ final class RemoteTests: XCTestCase {
         check("detail.tab.files")
         press(.select)
         XCTAssertTrue(app.staticTexts["尚未入库"].waitForExistence(timeout: 4))
-        XCTAssertFalse(app.staticTexts["片库信息不完整，请稍后重新核对。"].exists)
+        XCTAssertFalse(app.staticTexts["片库信息不完整"].exists)
         XCTAssertFalse(app.buttons["detail.subtitles"].exists)
     }
 
-    private func openResources() {
+    private func startResourceSearch() {
         start()
         press(.down)
         check("home.featured")
@@ -4214,7 +4710,36 @@ final class RemoteTests: XCTestCase {
         press(.right)
         check("detail.find")
         press(.select)
+    }
+
+    private func openResources() {
+        startResourceSearch()
         check("resource.4")
+    }
+
+    func testResourceEmptyAndFailureAreDistinct() {
+        for failed in [false, true] {
+            app.launchEnvironment["ROW9_TV_DOWNLOAD"] = failed ? "failed" : "empty"
+            startResourceSearch()
+            let message = failed ? "搜索未完成" : "未找到资源"
+            XCTAssertTrue(app.staticTexts[message].waitForExistence(timeout: 4))
+            XCTAssertEqual(app.buttons["重新核对"].exists, failed)
+            XCTAssertFalse(app.staticTexts["选择资源"].exists)
+            XCTAssertFalse(app.staticTexts["片库对照"].exists)
+            XCTAssertFalse(app.staticTexts["0 个结果"].exists)
+            capture(failed ? "resource-failure" : "resource-empty")
+            app.terminate()
+        }
+    }
+
+    func testExistingDownloadShowsStatusWithoutSubmit() {
+        app.launchEnvironment["ROW9_TV_DOWNLOAD"] = "existing"
+        openResources()
+        press(.select)
+        XCTAssertTrue(app.staticTexts["已有任务 · 下载中"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["download.submit"].exists)
+        XCTAssertTrue(app.buttons["download.activity"].exists)
+        capture("download-existing")
     }
 
     private func pinResource() {
@@ -4261,12 +4786,34 @@ final class RemoteTests: XCTestCase {
         capture("compare-return")
     }
 
+    func testResourceLargestSortRetainsFilterAccess() {
+        openResources()
+        press(.up)
+        check("推荐优先")
+        capture("resource-sorts")
+        press(.right, .right, .right, .select)
+        check("体积最大")
+        let large = app.buttons["体积最大"]
+        XCTAssertTrue(large.isSelected)
+        XCTAssertLessThan(app.buttons["resource.4"].frame.minY, app.buttons["resource.5"].frame.minY)
+        press(.right)
+        check("原始顺序")
+        press(.right)
+        let filter = app.buttons["resource.filter"]
+        checkMenu("resource.filter")
+        XCTAssertLessThan(filter.frame.maxX, app.frame.maxX)
+        XCTAssertEqual(filter.frame.midY, large.frame.midY, accuracy: 3)
+        capture("resource-largest")
+        press(.select)
+        XCTAssertTrue(app.descendants(matching: .any)["分辨率"].waitForExistence(timeout: 3))
+    }
+
     func testResourceFilters() {
         openResources()
         pinResource()
         press(.up)
         check("推荐优先")
-        press(.right, .right, .right, .right)
+        press(.right, .right, .right, .right, .right)
         XCTAssertTrue(app.buttons["resource.filter"].exists)
         press(.select)
         XCTAssertTrue(app.descendants(matching: .any)["分辨率"].waitForExistence(timeout: 3))
@@ -4283,7 +4830,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["resource.diff.分辨率"].exists)
         press(.up, .right, .right, .select)
         check("体积最小")
-        press(.right, .right)
+        press(.right, .right, .right)
         press(.select, .down, .down, .select, .down, .down, .select)
         XCTAssertTrue(app.buttons["清空筛选"].waitForExistence(timeout: 3), app.debugDescription)
         press(.down)
@@ -4293,7 +4840,7 @@ final class RemoteTests: XCTestCase {
         check("resource.5")
         XCTAssertTrue(app.buttons["resource.4"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["resource.diff.分辨率"].exists)
-        press(.up, .right, .right, .select, .down, .select, .down, .select)
+        press(.up, .right, .right, .right, .select, .down, .select, .down, .select)
         XCTAssertTrue(app.staticTexts["1 / 2 个结果 · UHD Blu-ray"].waitForExistence(timeout: 3), app.debugDescription)
         press(.down)
         check("resource.4")
@@ -4326,13 +4873,56 @@ final class RemoteTests: XCTestCase {
         capture(name)
     }
 
+    func testFixedDownloadSettingsStartOnBack() {
+        app.launchEnvironment["ROW9_TV_DOWNLOAD"] = "fixed"
+        openResources()
+        press(.select)
+        check("返回选版")
+        XCTAssertTrue(app.staticTexts["qBittorrent · 磁盘 A"].exists)
+        XCTAssertTrue(app.staticTexts["仅下载，不自动入库"].exists)
+        XCTAssertFalse(app.buttons["仅下载"].exists)
+        XCTAssertFalse(app.buttons["硬链接到片库"].exists)
+        XCTAssertFalse(app.buttons["download.downloader"].exists)
+        XCTAssertFalse(app.buttons["download.disk"].exists)
+        capture("download-fixed")
+        press(.up)
+        check("download.submit")
+        press(.menu)
+        check("resource.4")
+    }
+
+    func testDownloadOnlyDiskIsSelectable() {
+        app.launchEnvironment["ROW9_TV_DOWNLOAD"] = "disks"
+        openResources()
+        press(.select)
+        XCTAssertTrue(app.buttons["download.disk"].waitForExistence(timeout: 4))
+        checkMenu("download.disk")
+        XCTAssertTrue(app.staticTexts["qBittorrent"].exists)
+        XCTAssertFalse(app.buttons["download.downloader"].exists)
+        press(.select)
+        let second = app.cells.containing(NSPredicate(format: "label BEGINSWITH %@", "磁盘 B")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 3))
+        if !second.hasFocus { press(.down) }
+        XCTAssertTrue(second.wait(for: \.hasFocus, toEqual: true, timeout: 3))
+        press(.select)
+        XCTAssertTrue(second.waitForNonExistence(timeout: 3))
+        let disk = app.buttons["download.disk"]
+        XCTAssertEqual(disk.value as? String, "磁盘 B", app.debugDescription)
+        XCTAssertTrue(app.staticTexts["可用 223.5 GB，下载后剩余 161.1 GB"].exists)
+        checkMenu("download.disk")
+        capture("download-disk")
+        press(.menu)
+        check("resource.4")
+    }
+
     func testDownloadFeedbackAndRecovery() {
         app.launchEnvironment["ROW9_TV_DOWNLOAD"] = "delayed"
         openResources()
         press(.select)
         checkDownloadStatus("正在核对磁盘空间", capture: "download-initial")
         XCTAssertTrue(app.buttons["download.submit"].waitForExistence(timeout: 4))
-        press(.down, .right)
+        check("硬链接到片库")
+        press(.right)
         check("仅下载")
         press(.select)
         checkDownloadStatus("正在核对磁盘空间", capture: "download-space")
@@ -4342,6 +4932,7 @@ final class RemoteTests: XCTestCase {
         press(.select, .select)
         checkDownloadStatus("正在添加下载", capture: "download-submit")
         check("download.verify")
+        XCTAssertTrue(app.staticTexts["可能已提交，请勿重复添加"].exists)
         capture("download-pending")
         press(.select, .select)
         checkDownloadStatus("正在核对任务", capture: "download-verify")
@@ -4355,7 +4946,7 @@ final class RemoteTests: XCTestCase {
         XCTAssertFalse(missing.exists)
         check("download.activity")
         XCTAssertTrue(app.staticTexts["磁盘 A · 仅下载"].exists)
-        XCTAssertTrue(app.staticTexts["已创建任务，等待下载器更新进度"].exists)
+        XCTAssertTrue(app.staticTexts["等待下载器更新"].exists)
         XCTAssertFalse(app.buttons["download.submit"].exists)
         capture("download-receipt")
         press(.down)
@@ -4399,10 +4990,11 @@ final class RemoteTests: XCTestCase {
         let title = app.staticTexts["春日环线"]
         let viewport = app.scrollViews.containing(.staticText, identifier: "Spring.Line.2160p.mkv").firstMatch
         let frame = title.frame
+        XCTAssertGreaterThan(file.frame.maxY, viewport.frame.maxY)
         capture("download-long")
-        press(.down)
         check("硬链接到片库")
         press(.left, .down)
+        XCTAssertFalse(app.buttons["download.submit"].hasFocus)
         XCTAssertLessThanOrEqual(file.frame.maxY, viewport.frame.maxY + 1)
         XCTAssertEqual(title.frame, frame)
         capture("download-last")
@@ -4419,7 +5011,8 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(rename.label.contains("2160p"))
         XCTAssertTrue(app.staticTexts["Spring Line.mkv"].exists)
         XCTAssertFalse(app.buttons["download.submit"].isEnabled)
-        press(.down, .down)
+        check("硬链接到片库")
+        press(.down)
         check("download.rename")
         press(.select)
         XCTAssertTrue(rename.waitForNonExistence(timeout: 4))
@@ -4469,7 +5062,8 @@ final class RemoteTests: XCTestCase {
         openResources()
         press(.select)
         XCTAssertTrue(app.buttons["download.submit"].waitForExistence(timeout: 4))
-        press(.down, .down, .select)
+        check("硬链接到片库")
+        press(.down, .select)
         check("download.verify")
         XCTAssertFalse(app.buttons["download.submit"].exists)
         capture("16-pending")
@@ -4485,7 +5079,7 @@ final class RemoteTests: XCTestCase {
             check("resource.\(id)")
             let row = app.buttons["resource.\(id)"]
             XCTAssertTrue(row.label.contains("Group\(id)"))
-            XCTAssertTrue(row.label.contains("当前播放偏好未启用 杜比视界、TrueHD"))
+            XCTAssertTrue(row.label.contains("播放待确认 · 杜比视界、TrueHD"))
             if id == 8 || id == 13 {
                 let viewport = app.scrollViews.containing(.button, identifier: "resource.\(id)").firstMatch.frame
                 XCTAssertGreaterThanOrEqual(row.frame.minY, viewport.minY - 1)
@@ -4509,7 +5103,8 @@ final class RemoteTests: XCTestCase {
         let hdName = "Spring.Line.2025.1080p.WEB-DL"
         XCTAssertTrue(uhd.label.contains(uhdName))
         XCTAssertFalse(hd.label.contains(hdName))
-        XCTAssertGreaterThan(uhd.frame.height, hd.frame.height)
+        let uhdHeight = uhd.frame.height
+        let hdHeight = hd.frame.height
         capture("09-release")
         press(.up)
         check("推荐优先")
@@ -4522,7 +5117,10 @@ final class RemoteTests: XCTestCase {
         check("resource.5")
         XCTAssertTrue(hd.label.contains(hdName))
         XCTAssertFalse(uhd.label.contains(uhdName))
-        XCTAssertGreaterThan(hd.frame.height, uhd.frame.height)
+        // The highlight must not shift the size and score columns.
+        XCTAssertEqual(hd.frame.height, hdHeight, accuracy: 1)
+        XCTAssertEqual(uhd.frame.height, uhdHeight, accuracy: 1)
+        XCTAssertEqual(hd.frame.maxX, uhd.frame.maxX, accuracy: 1)
         XCTAssertTrue(app.staticTexts["Spring.Line.2160p.mkv"].exists)
         capture("release-hd")
         press(.up)
@@ -4534,16 +5132,30 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["2025"].exists)
         XCTAssertEqual(app.staticTexts.matching(identifier: "62.4 GB").count, 1)
         XCTAssertTrue(app.staticTexts["34.8 GB"].exists)
+        XCTAssertTrue(app.staticTexts["发布标注"].exists)
+        // The shorter visual heading retains the full spoken description.
+        XCTAssertTrue(app.staticTexts["4K 蓝光"].exists)
         XCTAssertTrue(app.staticTexts[uhdName].exists)
         XCTAssertTrue(app.staticTexts["Spring.Line.2160p.mkv"].exists, app.debugDescription)
+        check("硬链接到片库")
+        XCTAssertTrue(app.staticTexts["qBittorrent · 磁盘 A"].exists)
         capture("10-confirmation")
-        press(.down, .down)
+        press(.right)
+        check("仅下载")
+        XCTAssertTrue(app.buttons["硬链接到片库"].isSelected)
+        XCTAssertFalse(app.buttons["仅下载"].isSelected)
+        capture("download-mode-focus")
+        press(.left)
+        check("硬链接到片库")
+        press(.down)
         check("download.submit")
         press(.select)
         check("download.activity")
         let amount = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "39.1 GB / 62.4 GB")).firstMatch
         XCTAssertTrue(amount.exists)
         XCTAssertTrue(app.staticTexts["62.7%"].exists)
+        XCTAssertFalse(app.staticTexts["62.4 GB"].exists)
+        XCTAssertTrue(app.staticTexts[uhdName].exists)
         capture("download-live")
         press(.select)
         check("task.back")
