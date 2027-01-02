@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import LoadingStatus from './LoadingStatus.vue'
 import ProviderMark from './ProviderMark.vue'
-import { computed, inject, onMounted, ref } from 'vue'
-import { ChevronRight, ListVideo } from '@lucide/vue'
-import SettingRow from './SettingRow.vue'
-import { settingsGroup } from './settingsRows'
+import { computed, onMounted, ref } from 'vue'
+import { ChevronRight } from '@lucide/vue'
 import { request, session } from './api'
 import { canUseWatchLater, useWatchLater } from './watchLater'
-import { modes } from './watchLaterModel'
-import WatchLaterDialog from './WatchLaterDialog.vue'
+import { modes, type WatchMode } from './watchLaterModel'
 import { reloadViewing, takeViewingWarning } from './viewingNotices'
 
 type Profile = { name: string; server: string; bound: boolean; enabled: boolean; warning?: string }
@@ -20,11 +17,21 @@ const jellyfin = computed(
   () =>
     canUseWatchLater && profile.value?.server === 'jellyfin' && profile.value.bound && profile.value.enabled,
 )
-const { state, readError, refresh, loading, busy } = useWatchLater(jellyfin)
-const editing = ref('')
-const { mobile, expanded } = inject(settingsGroup)!
-function edit() {
-  if (state.value?.enabled) editing.value = state.value.revision
+const { state, readError, refresh, loading, busy, submit, error: saveError } = useWatchLater(jellyfin)
+const saving = ref(false)
+const issue = computed(() => readError.value?.message || saveError.value ||
+  (state.value && (!state.value.enabled || !state.value.available)
+    ? state.value.reason || '跨端待播暂不可用。' : ''))
+async function chooseMode(mode: WatchMode) {
+  const current = state.value
+  if (pending.value || busy.value || !current?.enabled || mode === current.mode ||
+    (mode === 'plugin' && !current.available)) return
+  saving.value = true
+  try {
+    await submit({ action: 'preference', mode }, current.revision)
+  } finally {
+    saving.value = false
+  }
 }
 async function update(enabled?: boolean) {
   if (pending.value) return
@@ -49,80 +56,61 @@ onMounted(() => update())
 
 <template>
   <section class="viewing" aria-label="观看与推荐">
-    <div v-if="profile" class="r9-entry">
+    <RouterLink v-if="profile && session.accountLinks" class="r9-entry" to="/settings?section=connections">
+      观看账号<small>{{ profile.name || (profile.bound ? '账号不可用' : '未绑定') }}</small><ChevronRight />
+    </RouterLink>
+    <div v-else-if="profile" class="r9-entry">
       <ProviderMark :name="profile.server" />
       {{ profile.server === 'jellyfin' ? 'Jellyfin' : profile.server === 'emby' ? 'Emby' : profile.server }}
-      <small>{{ profile.name || (profile.bound ? '绑定暂不可用' : '未绑定') }}</small>
+      <small>{{ state?.name || profile.name || (profile.bound ? '绑定暂不可用' : '未绑定') }}</small>
     </div>
     <button
-      v-if="profile?.bound"
+      v-if="profile?.bound && !session.accountLinks"
       class="r9-entry"
       type="button"
       role="switch"
       :aria-checked="profile.enabled"
-      :disabled="pending || (!profile.name && !profile.enabled)"
+      :disabled="pending || saving || (!profile.name && !profile.enabled)"
       @click="update(!profile.enabled)"
     >
       使用我的观看历史<span class="switch"></span>
     </button>
     <template v-if="jellyfin">
-      <SettingRow
-        v-if="mobile"
-        name="later"
-        label="待播方式"
-        :icon="ListVideo"
-        :summary="state?.enabled ? modes[state.mode] : loading ? '读取中…' : '暂不可用'"
-        :disabled="!state?.enabled || pending || busy"
-        @toggle="(show) => (show ? edit() : (editing = ''))"
-      >
-        <WatchLaterDialog
-          v-if="editing"
-          inline
-          start="preference"
-          :revision="editing"
-          @close="expanded = ''"
-        />
-      </SettingRow>
-      <button
-        v-else
-        class="r9-entry"
-        type="button"
-        aria-haspopup="dialog"
-        :disabled="!state?.enabled || pending"
-        @click="edit"
-      >
-        待播方式
-        <small>{{ state?.enabled ? modes[state.mode] : loading ? '读取中…' : '暂不可用' }}</small>
-        <ChevronRight />
-      </button>
-      <p v-if="readError" role="alert">{{ readError.message }} <button @click="refresh">重试</button></p>
-      <p v-else-if="state && (!state.enabled || (state.mode === 'plugin' && !state.available))">
-        {{ state.reason || '跨端待播暂不可用。' }} <button @click="refresh">重试</button>
+      <div class="r9-entry watch-mode">
+        <span>默认待播方式</span>
+        <small v-if="saving" role="status">保存中…</small>
+        <div v-if="state" :key="state.revision" class="segments" role="group" aria-label="默认待播方式">
+          <button v-for="(label, mode) in modes" :key="mode" type="button"
+            :aria-pressed="state.mode === mode"
+            :disabled="!state.enabled || (mode === 'plugin' && !state.available)"
+            :aria-disabled="pending || busy || undefined" @click="chooseMode(mode)">
+            {{ label }}
+          </button>
+        </div>
+        <LoadingStatus v-else-if="loading" label="正在读取待播方式" />
+      </div>
+      <p v-if="issue && !saving && !loading" role="alert">
+        {{ issue }}
+        <button v-if="readError || !state?.enabled || !state.available" type="button" @click="refresh">重试</button>
       </p>
-      <WatchLaterDialog
-        v-if="editing && !mobile"
-        start="preference"
-        :revision="editing"
-        @close="editing = ''"
-      />
     </template>
     <p v-if="warning" role="alert">{{ warning }}</p>
-    <RouterLink v-if="profile && session.admin" to="/manage?item=users" class="r9-entry"
+    <RouterLink v-if="profile && session.admin && !session.accountLinks" to="/manage?item=users" class="r9-entry"
       >分配账号 <ChevronRight
     /></RouterLink>
     <p v-if="error" role="alert">{{ error }} <button @click="update()">重试</button></p>
-    <p v-else-if="profile?.name">
-      {{
-        profile.enabled
-          ? '已开启续播和个性化推荐，已看电影会从热门榜中排除。'
-          : '未使用观看历史。开启后可继续观看并过滤已看影片。'
-      }}
+    <p v-else-if="!profile"><LoadingStatus label="正在读取个人设置" /></p>
+    <p v-else-if="!profile.name && !session.accountLinks">
+      {{ profile.bound ? '请检查媒体账号是否仍然可用。' : '由管理员在用户管理中分配观看账号。' }}
     </p>
-    <p v-else-if="profile">
-      当前不使用观看历史。{{
-        profile.bound ? '请检查媒体账号是否仍然可用。' : '由管理员在用户管理中分配观看账号。'
-      }}
-    </p>
-    <p v-else><LoadingStatus label="正在读取个人设置" /></p>
   </section>
 </template>
+
+<style scoped>
+.watch-mode { flex-wrap: wrap; }
+.watch-mode .segments button { min-height: 40px; padding-inline: 12px; }
+@media (max-width: 480px) {
+  .watch-mode .segments { width: 100%; }
+  .watch-mode .segments button { flex: auto; min-height: 44px; padding-inline: 6px; }
+}
+</style>

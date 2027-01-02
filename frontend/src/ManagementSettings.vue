@@ -159,8 +159,7 @@ const assign = ref<Entry>(),
   media = ref(''),
   sample = ref(''),
   group = ref(''),
-  size = ref(0),
-  activation = ref('')
+  size = ref(0)
 watch(rows, () => {
   checked.value = []
 })
@@ -228,20 +227,19 @@ function bind() {
   const user = assign.value
   confirm.value = {
     title: media.value ? '分配观看账号' : '解除绑定',
-    description: media.value
+    description: (media.value
       ? user.name + ' 将能看到 ' + choices.value[media.value] + ' 的续播进度、观看记录与推荐。'
-      : user.name + ' 将恢复片库精选，媒体服务器上的观看记录不受影响。',
+      : user.name + ' 将恢复片库精选，媒体服务器上的观看记录不受影响。') +
+      (user.value && user.value !== media.value ? '原绑定的票根不会转移，个人豆瓣连接将断开。' : ''),
     action: 'assign',
     body: { account: user.id, server: data.value?.server, media_user: media.value },
   }
 }
 async function apply() {
-  const action = confirm.value?.action
   const reply = await run()
   if (!reply) return
   edit.value = []
   assign.value = undefined
-  if (key === 'trakt') activation.value = action === 'authorize' ? reply.code || '' : ''
 }
 function test(row?: Entry) {
   const body = row ? { id: row.id } : { title: sample.value, group: group.value, size: size.value }
@@ -627,54 +625,7 @@ const notes: Record<string, string> = {
         </div>
       </template>
       <div v-if="key === 'trakt'" class="mg-tools">
-        <button
-          v-if="data.connected"
-          class="alternate"
-          :disabled="pending"
-          @click="
-            confirm = {
-              title: '解除授权',
-              description: '全站将停止使用当前 Trakt 账号的推荐。',
-              action: 'disconnect',
-            }
-          "
-        >
-          解除授权
-        </button>
-        <template v-else-if="activation">
-          <a class="link" href="https://trakt.tv/activate" target="_blank" rel="noopener noreferrer"
-            >打开 Trakt ↗</a
-          ><strong>{{ activation }}</strong>
-          <button
-            class="primary"
-            :disabled="pending"
-            @click="
-              confirm = {
-                title: '完成授权',
-                description: '连接的 Trakt 账号将供全站使用。',
-                action: 'verify',
-              }
-            "
-          >
-            已输入设备码
-          </button>
-          <button class="link" @click="activation = ''">重新获取</button>
-        </template>
-        <button
-          v-else-if="data.configured"
-          class="primary"
-          :disabled="pending"
-          @click="
-            confirm = {
-              title: '获取设备码',
-              description: '将向 Trakt 申请设备码。返回这里确认后才会完成连接。',
-              action: 'authorize',
-            }
-          "
-        >
-          连接 Trakt
-        </button>
-        <small v-else>请先配置 Trakt 客户端。</small>
+        <RouterLink class="alternate" to="/settings?section=connections">管理 Trakt 授权<ChevronRight /></RouterLink>
       </div>
       <div class="mg-tools">
         <button

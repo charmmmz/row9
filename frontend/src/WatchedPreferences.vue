@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { request } from './api'
+import { request, session } from './api'
+import DoubanConnection from './DoubanConnection.vue'
 import LoadingStatus from './LoadingStatus.vue'
 
 type Preferences = { bound: boolean; enabled: boolean }
@@ -43,6 +44,13 @@ async function toggle() {
     <p v-if="data.bound">仅记录开启后看完的电影。关闭后保留已有动态。</p>
     <p v-else>请先绑定并启用观看账号。</p>
     <p v-if="error" role="alert">{{ error }}</p>
+    <RouterLink v-if="data.bound && session.personalDouban" class="link" to="/settings?section=connections">
+      豆瓣想看与个人评分
+    </RouterLink>
+    <template v-else-if="data.bound && session.movieTickets">
+      <h3>豆瓣评分</h3>
+      <DoubanConnection settings />
+    </template>
   </template>
   <button v-else class="link" @click="refetch()">观影设置读取失败，重试</button>
 </template>

@@ -161,11 +161,14 @@ function onKey(event: KeyboardEvent) {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) fit-content(51%) 15px;
 }
+.setting-trigger:has(> .setting-label:first-child + .setting-summary) {
+  grid-template-columns: minmax(0, 1fr) fit-content(51%) 15px;
+}
 .setting-trigger:has(.setting-summary) .setting-label {
   max-width: 100%;
 }
 .setting-trigger:has(.setting-summary) > .lucide-chevron-down {
-  grid-area: 1 / 4;
+  grid-area: 1 / -2;
   margin: 0;
 }
 .setting-summary {
@@ -178,6 +181,9 @@ function onKey(event: KeyboardEvent) {
   grid-area: 2 / 2 / 3 / -1;
   margin-left: 0;
   text-align: left;
+}
+.setting-label:first-child + .setting-summary.stacked {
+  grid-column-start: 1;
 }
 .setting-trigger > .lucide-chevron-down {
   width: 15px;

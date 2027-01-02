@@ -5,6 +5,7 @@ import SettingRow from './SettingRow.vue'
 import { useSettingsRows } from './settingsRows'
 import {
   fieldSummary,
+  needsCredential,
   secret,
   type SettingValue as Value,
   type SettingField as Field,
@@ -300,7 +301,7 @@ function fieldIcon(f: Field) {
 }
 function summary(f: Field) {
   if (f.key === media.value?.web && !draft.value[f.key]) return '沿用服务器'
-  if (f.key === media.value?.key && media.value?.missingKey) return '需重新填写'
+  if (needsCredential(props.section, f, diff.value)) return '地址已变更，需重新填写'
   if (f.key === 'douban.types')
     return (
       Object.entries(purposes)
@@ -555,7 +556,7 @@ function ask() {
         预览最多检查最近 100 条 RSS，不发起下载。时段限制新增任务。刷流清理条件命中后会移除任务及文件。
       </p>
       <p v-else-if="risky">先核对匹配范围。启用后将自动执行，停用不会删除已有任务。</p>
-      <p v-else-if="section === 'trakt'">更换 Client ID 后需重新授权。</p>
+      <p v-else-if="section === 'trakt'">更换 Client ID 后，请在<RouterLink to="/settings?section=connections">「关联账号」</RouterLink>重新授权。</p>
       <p v-else-if="section === 'library' && selected === 'paths'">
         每行一个容器内绝对路径。移除目录设置不会删除文件。
       </p>
@@ -637,8 +638,8 @@ function ask() {
                 :min="type(f) === 'number' ? 0 : undefined"
                 :autocomplete="secret(f) ? 'new-password' : 'off'"
                 :placeholder="
-                  f.key === media?.key && media.missingKey
-                    ? '更换服务器需重新填写'
+                  needsCredential(section, f, diff)
+                    ? '地址已变更，需重新填写'
                     : f.configured
                       ? '已配置 · 留空保留'
                       : f.key === 'password'
@@ -662,7 +663,6 @@ function ask() {
                     : '浏览器打开影片时使用，留空沿用服务器地址。'
                 }}
               </small>
-              <small v-if="mobile && secret(f)">已保存的凭据不会显示。更换服务地址后需重新填写。</small>
               <button
                 type="button"
                 v-if="f.kind === 'proxy' && f.configured"
@@ -803,21 +803,17 @@ function ask() {
             <small v-if="media.canMove && draft[media.key]"
               >改填会恢复原服务器地址，并清除本次输入的 API Key。</small
             >
-            <small v-if="media.missingKey">更换服务器需重新填写 API Key。</small>
           </template>
           <template v-else-if="!media.blocked">
             {{
               media.hasWeb
                 ? '后台测试只连接服务器地址。打开网页不会附带 API Key。'
-                : '仅检查 Plex 直连，不登录云账号。更换地址时请重新填写凭据。'
+                : '仅检查 Plex 直连，不登录云账号。'
             }}
           </template>
         </div>
       </div>
       <p class="studio-note" v-else-if="previewPath && !sample"><Folder />{{ previewPath }}</p>
-      <p class="studio-note" v-else-if="!mobile && item.fields.some(secret)">
-        <ShieldCheck />已保存的凭据不会回传。更换服务地址时，请重新填写凭据。
-      </p>
       <p v-if="sample && section === 'directorysync'" class="studio-note">{{ sample.message }}</p>
       <p v-else-if="sample && risky" class="studio-note">
         命中 {{ sample.count }} 个任务　{{ sample.hits?.join('、') }}

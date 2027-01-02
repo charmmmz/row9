@@ -7,32 +7,13 @@ import {
   ChevronRight,
   ArrowUpRight,
   LogOut,
-  Settings,
-  SlidersHorizontal,
-  Activity,
-  History,
-  Folder,
-  Download,
   RotateCcw,
-  Compass,
   ChevronLeft,
-  Sun,
-  Clapperboard,
-  Film,
-  Bell,
-  Radio,
-  Captions,
-  ArrowDown,
-  LayoutGrid,
   Check,
-  House,
-  Palette,
-  TvMinimal,
-  Type,
 } from '@lucide/vue'
 import SettingRow from './SettingRow.vue'
 import { useSettingsRows } from './settingsRows'
-import { session, allowed, request } from './api'
+import { session, allowed, request, type Film as FilmInfo } from './api'
 import { canManage, destinations, homeKey, pages } from './pages'
 import { appearance, motion, setTheme, preset, density, families, resetAppearance } from './appearance'
 import { usePreferences } from './resourceData'
@@ -46,7 +27,9 @@ import { tmdbSummary } from './tmdbPreferences'
 import TMDBSettings from './TMDBSettings.vue'
 import ReleasePreferences from './ReleasePreferences.vue'
 import WatchedPreferences from './WatchedPreferences.vue'
+import AccountLinks from './AccountLinks.vue'
 const AppearancePreview = defineAsyncComponent(() => import('./AppearancePreview.vue'))
+const emit = defineEmits<{ details: [film: FilmInfo] }>()
 const preview = ref(false)
 const undoAppearance = ref<() => void>()
 function restoreDefaults() {
@@ -75,7 +58,7 @@ async function saveHome() {
   try {
     const data = await request<{ home: string }>('home', undefined, { home: home.value })
     session.home = savedHome.value = home.value = data.home
-    homeStatus.value = '个人首页已保存。已有书签仍会直达原页面。'
+    homeStatus.value = '个人首页已保存'
   } catch (e) {
     homeStatus.value = (e as Error).message
   } finally {
@@ -157,15 +140,15 @@ const route = useRoute()
 const origin = window.location.origin
 const canCheck = session.admin || allowed('服务')
 const sections = [
-  { id: 'appearance', label: '外观与交互', icon: Sun },
-  { id: 'viewing', label: '观看与推荐', icon: Clapperboard },
-  { id: 'tmdb', label: 'TMDB', icon: Film, hidden: !session.tmdbPreferences },
-  { id: 'notifications', label: '通知', icon: Bell, hidden: !session.releaseAlerts && !session.watchedActivity },
-  { id: 'subtitles', label: '字幕偏好', icon: Captions, hidden: !allowed('我的媒体库') },
+  { id: 'appearance', label: '外观与交互' },
+  { id: 'viewing', label: '观看与推荐' },
+  { id: 'connections', label: '关联账号', hidden: !session.accountLinks && !session.personalDouban },
+  { id: 'tmdb', label: 'TMDB', hidden: !session.tmdbPreferences },
+  { id: 'notifications', label: '通知', hidden: !session.releaseAlerts && !session.watchedActivity },
+  { id: 'subtitles', label: '字幕偏好', hidden: !allowed('我的媒体库') },
   {
     id: 'downloads',
     label: '下载偏好',
-    icon: ArrowDown,
     hidden:
       !allowed('资源搜索') &&
       !allowed('下载管理') &&
@@ -173,7 +156,7 @@ const sections = [
       !allowed('系统设置') &&
       !session.admin,
   },
-  { id: 'status', label: '连接状态', icon: Radio },
+  { id: 'status', label: '连接状态' },
 ].filter((page) => !page.hidden)
 const account = { id: 'account', label: '账号与服务器' }
 const current = computed(
@@ -216,7 +199,7 @@ const {
       <h1>设置</h1>
       <RouterLink
         :to="link('account')"
-        class="ticket"
+        class="account-link"
         :aria-current="current.id === 'account' ? 'page' : undefined"
         title="账号与服务器"
       >
@@ -225,7 +208,7 @@ const {
           ><strong>{{ session.username }}</strong
           ><small>{{ session.admin ? '管理员' : '个人账号' }}</small></span
         >
-        <span class="stub" aria-hidden="true">ROW<i>9</i></span>
+        <ChevronRight aria-hidden="true" />
         <span class="sr-only">账号与服务器</span>
       </RouterLink>
       <div role="navigation" class="settings-links" aria-label="个人设置">
@@ -236,17 +219,17 @@ const {
           :aria-current="current.id === page.id ? 'page' : 'false'"
           :class="{ chosen: current.id === page.id }"
         >
-          <component :is="page.icon" />{{ page.label }}
+          {{ page.label }}
           <span v-if="page.id === 'tmdb'" class="tmdb-summary">{{ tmdbSummary }}</span>
           <ChevronRight class="forward" />
         </RouterLink>
         <template v-if="canManage">
           <small>{{ session.admin ? '管理员' : '管理工具' }}</small>
           <RouterLink to="/manage"
-            ><SlidersHorizontal />管理与设置<ChevronRight class="forward"
+            >管理与设置<ChevronRight class="forward"
           /></RouterLink>
           <RouterLink v-if="canCheck" to="/operations"
-            ><Activity />{{ session.admin ? '运行与维护' : '服务检查' }}<ChevronRight class="forward"
+            >{{ session.admin ? '运行与维护' : '服务检查' }}<ChevronRight class="forward"
           /></RouterLink>
         </template>
       </div>
@@ -265,7 +248,7 @@ const {
         <p role="status" v-if="undoAppearance">
           已恢复默认外观。<button class="accent" @click="undoReset">撤销恢复</button>
         </p>
-        <h3>外观</h3>
+        <h3 v-if="mobile">外观</h3>
         <div class="scenes" role="group" aria-label="主题">
           <button
             v-for="(title, key) of themes"
@@ -283,15 +266,13 @@ const {
                 alt=""
               />
               <img v-if="key === 'auto'" :src="'/static/img/row9/horizon-light.webp'" class="half" alt="" />
-              <Check v-if="appearance.theme === key" aria-hidden="true" />
             </span>
-            {{ title }}
+            <b>{{ title }}<Check v-if="appearance.theme === key" aria-hidden="true" /></b>
           </button>
         </div>
         <h3>首页与浏览</h3>
         <SettingRow
           label="登录后打开"
-          :icon="House"
           :summary="home === 'default' ? '默认 · ' + pages[0].name : homePreview.name"
           :changed="home !== savedHome"
           :value="home"
@@ -314,7 +295,7 @@ const {
           /></RouterLink>
           <button class="primary" :disabled="pending" @click="saveHome">保存个人首页</button>
         </div>
-        <p v-if="homeStatus" role="status">{{ homeStatus }}</p>
+        <p v-if="homeStatus" :class="{ 'sr-only': home === savedHome }" role="status">{{ homeStatus }}</p>
         <div class="r9-entry">
           列表密度
           <div class="segments" role="group" aria-label="列表密度">
@@ -326,9 +307,9 @@ const {
           减少动态效果<span class="switch" />
         </button>
         <RouterLink class="r9-entry" to="/discover?customize=1" v-if="allowed('探索')"
-          ><LayoutGrid />定制首页<ChevronRight
+          >定制首页<ChevronRight
         /></RouterLink>
-        <SettingRow label="主题配色" :icon="Palette" :summary="family">
+        <SettingRow label="主题配色" :summary="family">
           <component :is="mobile ? 'div' : 'details'">
             <summary v-if="!mobile">
               主题配色<span>{{ family }}</span
@@ -348,7 +329,7 @@ const {
           </component>
         </SettingRow>
         <button v-if="allowed('探索')" class="r9-entry" @click="preview = true">
-          <Compass />在发现页预览<ChevronRight />
+          在发现页预览<ChevronRight />
         </button>
       </template>
       <template v-else-if="current.id === 'account'">
@@ -366,6 +347,7 @@ const {
         <button class="r9-entry accent" @click="logout = true"><LogOut />退出登录</button>
       </template>
       <TMDBSettings v-else-if="current.id === 'tmdb'" />
+      <AccountLinks v-else-if="current.id === 'connections'" @details="emit('details', $event)" />
       <template v-else-if="current.id === 'notifications'">
         <template v-if="session.watchedActivity">
           <h3>观影动态</h3>
@@ -388,9 +370,8 @@ const {
         <template v-if="allowed('资源搜索')">
           <h3>{{ current.id === 'viewing' ? '播放' : '资源选择' }}</h3>
           <SettingRow
-            v-if="mobile && ready"
+            v-if="current.id === 'viewing' && mobile && ready"
             label="播放设备"
-            :icon="TvMinimal"
             :summary="device"
             :disabled="saving"
             name="player"
@@ -404,14 +385,14 @@ const {
               @save="profile"
             />
           </SettingRow>
-          <button v-else-if="ready" class="r9-entry" @click="edit = true">
+          <button v-else-if="current.id === 'viewing' && ready" class="r9-entry" @click="edit = true">
             播放设备<small>{{ device }}</small
             ><ChevronRight />
           </button>
-          <button class="link" v-if="failed" @click="retry()">重新读取设备设置</button>
+          <button class="link" v-if="failed" @click="retry()">重新读取偏好</button>
           <template v-if="current.id === 'downloads'">
             <SettingRow v-if="ready && session.releasePreferences" label="选源偏好" name="sources"
-              :summary="sourceSummary" :icon="SlidersHorizontal" :disabled="saving">
+              :summary="sourceSummary" :disabled="saving">
               <SourcePreferenceEditor v-if="mobile && expanded === 'sources'" :value="preferences.release"
                 :busy="saving" :error="message" @close="closeSources" @save="saveSources" />
               <button v-else-if="!mobile" class="r9-entry" :disabled="saving" @click="editingSources = true">
@@ -422,7 +403,6 @@ const {
               v-if="ready"
               label="做种权重"
               :summary="preferences.weight + ' 分'"
-              :icon="ArrowDown"
               :disabled="saving"
             >
               <label :class="{ 'r9-entry': !mobile }"
@@ -449,7 +429,6 @@ const {
                 v-for="(label, key) of layouts"
                 :key="key"
                 :label="label"
-                :icon="Type"
                 :disabled="pending"
                 :summary="titles[key] === 'release' ? '完整发布名' : '解析规格'"
               >
@@ -474,19 +453,19 @@ const {
         <template v-if="current.id === 'downloads'">
           <h3>任务与管理</h3>
           <RouterLink class="r9-entry" to="/resources" v-if="allowed('资源搜索')"
-            ><History />资源搜索与历史<ChevronRight
+            >资源搜索与历史<ChevronRight
           /></RouterLink>
           <RouterLink class="r9-entry" to="/downloads" v-if="allowed('下载管理')"
-            ><Download />下载管理<ChevronRight
+            >下载管理<ChevronRight
           /></RouterLink>
           <RouterLink class="r9-entry" to="/files" v-if="allowed('媒体整理')"
-            ><Folder />文件与整理<ChevronRight
+            >文件与整理<ChevronRight
           /></RouterLink>
           <RouterLink
             class="r9-entry"
             to="/manage?item=download_setting"
             v-if="session.admin || allowed('系统设置')"
-            ><Settings />下载设置<ChevronRight
+            >下载设置<ChevronRight
           /></RouterLink>
         </template>
       </template>
@@ -583,46 +562,40 @@ const {
   opacity: 0.42;
 }
 .skin-list button[aria-pressed='true'] span {
-  outline: 2px solid var(--signal);
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 .skin-list button[aria-pressed='true'] {
-  color: var(--signal);
+  font-weight: 650;
 }
 .settings {
   display: grid;
-  grid-template-columns: clamp(230px, 25%, 310px) minmax(0, 1fr);
+  max-width: none;
+  grid-template-columns: clamp(230px, 25%, 310px) minmax(0, 900px);
   gap: clamp(38px, 5vw, 68px);
-  padding-block: 8px 68px;
+  padding-bottom: 48px;
 }
 .settings aside,
 .settings .detail {
   min-width: 0;
 }
 .settings h1 {
-  font-size: clamp(32px, 3.4vw, 42px);
-  margin-bottom: 22px;
+  margin-bottom: var(--section-gap);
 }
 .heading {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: max(44px, calc(var(--text-page) * 1.25));
 }
 .heading h2 {
-  font-size: clamp(26px, 2.6vw, 32px);
+  font-size: clamp(1.625rem, 2.4vw, 2rem);
   margin: 0;
 }
 .settings h3 {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 30px 0 10px;
-  font-size: 22px;
-}
-.settings h3:after {
-  content: '';
-  flex: 1;
-  border-top: 1px dashed var(--line);
+  margin: 28px 0 8px;
+  font-size: 1.25rem;
+  line-height: 1.4;
 }
 .settings svg {
   width: 18px;
@@ -640,33 +613,32 @@ const {
 .settings summary:hover {
   color: var(--signal);
 }
-.ticket {
-  width: 100%;
+.account-link {
   display: flex;
-  align-items: center;
+  gap: 12px;
   justify-content: flex-start;
-  gap: 10px;
-  min-height: 96px;
-  border-radius: 14px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--wash) 82%, var(--paper));
-  padding-left: 12px;
   text-align: left;
+  min-height: 68px;
 }
-.ticket img {
-  width: 23%;
-  align-self: flex-end;
-  flex: none;
+.account-link img {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.account-link svg {
+  margin-left: auto;
+  color: var(--quiet);
 }
 .owner {
   display: grid;
-  gap: 5px;
-  padding: 14px 0;
+  gap: 4px;
+  padding: 8px 0;
   min-width: 0;
 }
 .owner strong {
   font:
-    bold 24px/1.15 var(--latin),
+    bold 22px/1.15 var(--latin),
     var(--serif);
   text-overflow: ellipsis;
   overflow: hidden;
@@ -677,97 +649,29 @@ const {
   font-size: 14px;
   color: var(--quiet);
 }
-.stub {
-  display: grid;
-  align-content: center;
-  text-align: center;
-  align-self: stretch;
-  margin-left: auto;
-  position: relative;
-  width: 54px;
-  flex: none;
-  color: var(--signal);
-  font: 700 10px var(--mono);
-  letter-spacing: 1.5px;
-}
-.stub:before {
-  content: '';
-  position: absolute;
-  inset: 15px auto 15px 0;
-  border-left: 1px dashed var(--soft);
-}
-.ticket {
-  position: relative;
-}
-.ticket:after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 45px;
-  width: 18px;
-  background:
-    radial-gradient(circle at 50% 0, var(--paper) 9px, transparent 9.5px),
-    radial-gradient(circle at 50% 100%, var(--paper) 9px, transparent 9.5px);
-}
-.stub i {
-  font: italic bold 34px/1.15 var(--latin);
-}
-.stub:after {
-  content: '';
-  margin: 4px auto 0;
-  width: 30px;
-  height: 9px;
-  background: repeating-linear-gradient(
-    90deg,
-    currentColor 0 1px,
-    transparent 1px 3px,
-    currentColor 3px 5px,
-    transparent 5px 7px,
-    currentColor 7px 8px,
-    transparent 8px 12px
-  );
-}
 .settings-links {
   display: grid;
-  margin-top: 14px;
+  margin-top: var(--section-gap);
 }
 .settings-links a {
-  padding: 12px 16px;
-  min-height: 52px;
-  gap: 14px;
+  min-height: 48px;
+  gap: 12px;
   justify-content: flex-start;
-  font-size: 16px;
+  font-size: var(--text-title);
   color: var(--quiet);
   font-weight: 500;
-  border-radius: 12px;
 }
-.settings-links a:hover {
-  color: var(--ink);
-}
-.settings-links .chosen {
-  background: color-mix(in srgb, var(--wash) 80%, var(--paper));
-  color: var(--ink);
-  font-weight: 600;
-}
-.chosen svg,
-.ticket:hover .owner strong,
-.ticket[aria-current='page'] .owner strong {
+.settings-links a:hover,
+.account-link:hover .owner strong,
+.account-link[aria-current='page'] .owner strong {
   color: var(--signal);
 }
-.chosen:after {
-  content: '';
-  width: 7px;
-  height: 7px;
-  background: var(--signal);
-  border-radius: 50%;
-  margin-left: auto;
+.settings-links .chosen {
+  color: var(--ink);
+  font-weight: 650;
 }
 .settings-links small {
-  border-top: 1px dashed var(--line);
-  margin: 22px 0 6px;
-  padding: 20px 16px 0;
-  letter-spacing: 0.06em;
+  margin: 30px 0 6px;
   color: var(--quiet);
 }
 .tmdb-summary,
@@ -779,23 +683,24 @@ const {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: clamp(14px, 1.5vw, 22px);
-  margin: 18px 0 38px;
+  margin: var(--section-gap) 0 0;
 }
 .scenes button {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
-  font-size: 15px;
+  gap: 8px;
+  font-size: var(--text-body);
   font-weight: 500;
+  color: var(--quiet);
 }
 .scenes button[aria-pressed='true'] {
-  color: var(--signal);
+  color: var(--ink);
   font-weight: 600;
 }
 .scenes span {
   position: relative;
   display: block;
-  aspect-ratio: 1.64;
+  aspect-ratio: 2.18;
   background: var(--wash);
   border-radius: 11px;
   overflow: hidden;
@@ -810,28 +715,30 @@ const {
 .scenes .half {
   clip-path: polygon(0 0, 57% 0, 43% 100%, 0 100%);
 }
-.scenes button[aria-pressed='true'] span {
-  outline: 2px solid var(--signal);
-  outline-offset: 4px;
+.scenes b {
+  position: relative;
+  justify-self: center;
+  font-weight: inherit;
 }
 .scenes svg {
+  color: var(--signal);
   position: absolute;
-  bottom: 7px;
-  right: 7px;
-  width: 23px;
-  height: 23px;
-  padding: 2px;
-  color: white;
-  background: #bc401d;
-  border-radius: 50%;
-  border: 1px solid #fff9;
-  stroke-width: 3;
+  right: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  stroke-width: 2.5;
+}
+.settings :deep(.r9-entry),
+.settings :deep(.setting-row) {
+  border-bottom: 0;
 }
 .settings :deep(.r9-entry),
 .settings summary {
-  font-size: 16px;
-  min-height: 62px;
-  padding: 10px 0;
+  font-size: var(--text-title);
+  min-height: 56px;
+  padding: 8px 0;
   font-weight: 500;
 }
 .settings :deep(.r9-entry small) {
@@ -855,42 +762,33 @@ const {
   max-width: 58%;
   text-align-last: right;
 }
-.segments {
+:deep(.segments) {
   display: flex;
   padding: 4px;
   background: var(--wash);
   border-radius: 12px;
 }
-.segments button {
+:deep(.segments button) {
   padding: 5px 16px;
   border-radius: 9px;
   color: var(--quiet);
   font-size: 14px;
 }
-.segments [aria-pressed='true'] {
+:deep(.segments [aria-pressed='true']) {
   background: var(--panel);
-  box-shadow: 0 2px 5px #0001;
   color: var(--ink);
   font-weight: 600;
 }
-:deep(.switch) {
-  display: flex;
-  padding: 3px;
-  width: 48px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--ink) 22%, var(--paper));
-}
-:deep(.switch)::after {
-  content: '';
-  background: white;
-  width: 22px;
-  height: 22px;
-  box-shadow: 0 1px 5px #0002;
-  border-radius: 50%;
-}
-:deep([aria-checked='true'] .switch) {
-  background: var(--signal);
-  justify-content: flex-end;
+@media (forced-colors: active), (prefers-contrast: more) {
+  .settings-links .chosen,
+  .account-link[aria-current='page'] .owner strong {
+    text-decoration: underline;
+    text-underline-offset: .25em;
+  }
+  :deep(.segments [aria-pressed='true']:not(:focus-visible)) {
+    outline: 1px solid currentColor;
+    outline-offset: -1px;
+  }
 }
 .settings summary {
   display: flex;
@@ -907,18 +805,8 @@ const {
   color: var(--quiet);
   font-weight: 400;
 }
-.settings details {
-  border-bottom: 1px solid var(--line);
-}
 .settings details[open] summary svg {
   transform: rotate(90deg);
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
 }
 @media (max-width: 760px) {
   .settings {
@@ -926,12 +814,10 @@ const {
     position: relative;
   }
   .settings h1 {
-    margin-bottom: 16px;
-    font-size: 31px;
+    margin-bottom: 8px;
   }
   .settings h3 {
-    font-size: 20px;
-    margin-block: 24px 8px;
+    margin-block: 24px 4px;
   }
   .settings:not(.nested) h2,
   .settings.nested aside,
@@ -940,7 +826,7 @@ const {
   }
   .settings:not(.nested) .heading {
     position: absolute;
-    top: 5px;
+    top: 0;
     right: 0;
   }
   .settings-links {
@@ -957,21 +843,14 @@ const {
   .settings-links {
     order: 2;
   }
-  .settings-links a {
-    font-size: 16px;
-    padding-inline: 0;
-    min-height: 54px;
-    border-radius: 0;
-    border-bottom: 1px solid var(--line);
-    color: var(--ink);
-  }
-  .settings-links small {
-    padding-left: 0;
-    border: none;
-  }
+  .settings-links a { color: var(--ink); }
+  .settings-links a:hover { color: var(--signal) }
+  .settings-links small { margin-top: 24px }
   .settings :deep(.r9-entry),
-  .settings summary {
-    min-height: 54px;
+  .settings :deep(.setting-trigger),
+  .settings summary,
+  .settings-links a {
+    min-height: 52px;
   }
   .settings :deep(.r9-entry select) {
     font-size: 15px;
@@ -992,22 +871,13 @@ const {
   .tmdb-summary { display: inline; margin-left: auto; color: var(--quiet); font-size: 14px; }
   .tmdb-summary + .forward { margin-left: 0; }
   .scenes {
-    margin: 16px 0 25px;
-    gap: 14px;
+    margin: 12px 0 0;
+    gap: 12px;
   }
   .scenes button {
-    font-size: 13px;
-    gap: 9px;
+    font-size: var(--text-secondary);
   }
-  .scenes svg {
-    width: 19px;
-    height: 19px;
-    bottom: 4px;
-    right: 4px;
-  }
-  .ticket img {
-    max-width: 78px;
-  }
+  .scenes span { aspect-ratio: 1.7 }
   .skin-list span {
     padding: 8px;
   }

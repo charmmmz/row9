@@ -12,6 +12,17 @@ export function secret(field: SettingField) {
   return field.kind === 'secret' || field.kind === 'proxy'
 }
 
+// Match the affected credentials in studio.config_changes and studio_records.edit.
+export function needsCredential(section: string, field: SettingField, changes: Record<string, unknown>) {
+  if (field.kind !== 'secret' || !field.configured || changes[field.key]) return false
+  if (section === 'site') return field.key === 'COOKIE' && Object.hasOwn(changes, 'SIGNURL')
+  if (section === 'userdownloader') return field.key === 'PASSWORD' && ('HOST' in changes || 'PORT' in changes)
+  if (section === 'notification') return Object.keys(changes).some(key => /server|url|host|proxy/i.test(key))
+  if (section === 'tmdbcache') return 'app.tmdb_domain' in changes
+  return ['mediaserver', 'indexer', 'downloader', 'subtitle'].includes(section) &&
+    Object.keys(changes).some(key => /(?:host|port|base_url)$/.test(key) && !key.endsWith('web_host'))
+}
+
 export function addressSummary(value: string) {
   if (!value.trim()) return '未填写'
   // Never echo pasted credentials or signed parameters in a collapsed row.

@@ -5,7 +5,20 @@ import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { createSSRApp, h, ref } from 'vue'
 import { renderToString } from 'vue/server-renderer'
-import { addressSummary, fieldSummary } from '../src/settingsSummary.ts'
+import { addressSummary, fieldSummary, needsCredential } from '../src/settingsSummary.ts'
+
+test('credentials need reentry for a changed service endpoint, not a link or an unrelated field', () => {
+  const key = { key: 'jellyfin.api_key', kind: 'secret', configured: true }
+  const host = { 'jellyfin.host': 'https://new.example' }
+  assert.equal(needsCredential('mediaserver', key, {}), false)
+  assert.equal(needsCredential('mediaserver', key, { 'jellyfin.web_host': 'https://web.example' }), false)
+  assert.equal(needsCredential('mediaserver', key, host), true)
+  assert.equal(needsCredential('mediaserver', key, { ...host, [key.key]: 'replacement' }), false)
+  assert.equal(needsCredential('mediaserver', { ...key, configured: false }, host), false)
+  assert.equal(needsCredential('site', { ...key, key: 'COOKIE' }, { SIGNURL: 'https://new.example' }), true)
+  assert.equal(needsCredential('site', { ...key, key: 'RSSURL' }, { SIGNURL: 'https://new.example' }), false)
+  assert.equal(needsCredential('downloader', { ...key, key: 'qbittorrent.qbpassword' }, { 'qbittorrent.qbport': 8888 }), true)
+})
 
 test('summaries never include a typed credential or credentials embedded in a URL', () => {
   for (const kind of ['secret', 'proxy']) {
