@@ -51,7 +51,23 @@ export type DeliveryPlan = {
   directory?: string
   destination?: string
 }
+export type Ticket = {
+  pullEnabled?: boolean
+  imported?: boolean
+  personalStars?: number
+  checkedAt?: number
+  stars: number
+  note: string
+  version: number
+  sentStars?: number | null
+  sentAt?: number | null
+  number?: number
+  previous?: number
+  previousStars?: number
+  logo?: string
+}
 export type Activity = {
+  ticket?: Ticket
   canHandleMissing?: boolean
   formats?: Pick<Specs, 'resolution' | 'sound' | 'carrier' | 'enhanced'> & { effect?: string }
   plan?: DeliveryPlan
@@ -103,6 +119,7 @@ export function reviewLabel(result: ReviewOutcome) {
 }
 export type ReleaseAlert = { id: string; date: string; film: Film; unread: boolean }
 export type Inbox = {
+  ticketCount?: number
   releases?: ReleaseAlert[]
   releaseUnread?: string[]
   items: Activity[]

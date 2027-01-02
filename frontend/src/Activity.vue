@@ -15,11 +15,14 @@ import {
   Search,
   X,
   Undo2,
-  Inbox as InboxIcon,
   CircleCheck,
   CircleAlert,
   Clock3,
   FileVideo,
+  Ticket as TicketIcon,
+  ArrowDown,
+  ArrowUp,
+  List,
 } from '@lucide/vue'
 import { allowed, request, session, type Film } from './api'
 import { searchNotice } from './filmLookup'
@@ -36,11 +39,13 @@ import {
   reviewLabel,
   type ReviewOutcome,
   type Activity,
+  type Ticket,
   type Inbox,
   type ReleaseAlert,
   type Tab,
 } from './activity'
 import ActivityDetail from './ActivityDetail.vue'
+import MovieTicket from './MovieTicket.vue'
 import { useCoverPreload } from './useCoverPreload'
 import InlineReveal from './InlineReveal.vue'
 import { shortDay } from './following'
@@ -104,7 +109,12 @@ const undo = ref('')
 const message = ref('')
 const marking = ref(false)
 const phoneDetail = computed(() => !!route.query.task)
-const searchKey = computed(() => ['activity', filter.value, search.value] as const)
+const listMode = ref(false)
+const oldest = ref(false)
+const ticketTab = computed(() => filter.value === 'watched' && session.movieTickets)
+const gallery = computed(() => ticketTab.value && !listMode.value)
+const initialRating = ref<{id:number;stars:number}>()
+const searchKey = computed(() => ['activity', filter.value, search.value, ticketTab.value && oldest.value] as const)
 const results = useInfiniteQuery({
   queryKey: searchKey,
   initialPageParam: 0,
@@ -113,6 +123,7 @@ const results = useInfiniteQuery({
     const params = new URLSearchParams({ tab: queryKey[1], q: queryKey[2] })
     if (session.releaseAlerts) params.set('alerts', '1')
     if (session.watchedActivity) params.set('watched', '1')
+    if (queryKey[3]) params.set('oldest', '1')
     if (queryKey[1] === 'issues' && queryKey[2] && downloads && allowed('资源搜索') && allowed('我的媒体库'))
       params.set('queue', '1')
     if (pageParam) params.set('before', String(pageParam))
@@ -151,11 +162,12 @@ const shownFiles = computed(() => {
 const waiting = computed(() => results.isPending.value || (issueTab.value && (
   (canReviewFiles && unmatched.isPending.value) || (downloads && queue.query.isPending.value)
 )))
-const loadError = computed(() => results.error.value || (issueTab.value && (
+// A failed next page belongs to the existing pager, never to the first page.
+const loadError = computed(() => (!results.isFetchNextPageError.value && results.error.value) || (issueTab.value && (
   (canReviewFiles && unmatched.error.value) || (downloads && queue.query.error.value)
 )) || null)
 function retryInbox() {
-  if (results.error.value) void results.refetch()
+  if (results.error.value && !results.isFetchNextPageError.value) void results.refetch()
   if (issueTab.value && canReviewFiles && unmatched.error.value) void unmatched.refetch()
   if (issueTab.value && downloads && queue.query.error.value) void queue.query.refetch()
 }
@@ -189,6 +201,29 @@ function openDetails(film: Film) {
   // Keep the initial desktop selection even when a new task arrives behind the dialog.
   selected.value = current.value
   emit('details', film)
+}
+const ticketOpen = computed(() => phoneDetail.value && current.value?.ticket)
+const ticketIndex = computed(() => rows.value.findIndex(row => row.id === current.value?.id))
+function openTicket(item:Activity, stars?:number, replace=false) {
+  initialRating.value = stars ? {id:item.id,stars} : undefined
+  selected.value = item
+  if (item.unread) void mark('read', item)
+  const to = {path:route.path,query:{...route.query,task:item.id}}
+  if (replace) void router.replace(to)
+  else void router.push(to)
+}
+function ticketSaved(item:Activity,ticket:Ticket) {
+  if (selected.value?.id===item.id) selected.value={...selected.value,ticket}
+  if (initialRating.value?.id===item.id) initialRating.value=undefined
+  void cache.invalidateQueries({queryKey:['activity']})
+}
+async function nextTicket() {
+  const id = current.value?.id
+  if (!rows.value[ticketIndex.value+1] && results.hasNextPage.value)
+    await results.fetchNextPage()
+  const next = rows.value[ticketIndex.value+1]
+  if (next && ticketOpen.value && current.value?.id === id && ticketIndex.value >= 0)
+    openTicket(next,undefined,true)
 }
 const batchAvailable = computed(() => issueTab.value && canReviewFiles)
 const eligible=computed(()=>rows.value.filter(r=>r.review==='identify').map(reviewRef))
@@ -240,8 +275,14 @@ watch([() => route.path, () => route.query.tab], () => {
 const itemPath = (id: number) => 'activity?item=' + id + (session.watchedActivity ? '&watched=1' : '')
 watch(
   () => route.query.task,
-  async (id) => {
-    if (!id) return
+  async (id, previous) => {
+    if (!id) {
+      if (previous && !tools.value) {
+        await nextTick()
+        feed.value?.querySelector<HTMLButtonElement>('[data-entry="' + Number(previous) + '"]')?.focus({ preventScroll: true })
+      }
+      return
+    }
     const target = Number(id)
     if (selected.value?.id === target) return
     const data = await request<Inbox>(itemPath(target)).catch(() => null)
@@ -252,6 +293,7 @@ watch(
   { immediate: true },
 )
 function back() {
+  initialRating.value = undefined
   if (window.history.state?.back?.startsWith('/activity')) router.back()
   else router.replace({ path: route.path, query: { ...route.query, task: undefined } })
 }
@@ -311,6 +353,7 @@ async function acted(item: Activity) {
 }
 function select(item: Activity) {
   cancelIntent()
+  if (item.ticket) return openTicket(item)
   finished.value = false
   last.value = undefined
   deferred.value = deferred.value.filter((id) => id !== item.id)
@@ -404,7 +447,16 @@ async function advance(item: Activity, outcome?: ReviewOutcome) {
   }
 }
 const empty = computed(() => !rows.value.length && !releases.value.length && !shownFailures.value.length && !shownFiles.value.length)
-const hasOutstanding = computed(() => issueCount.value > 0 || waiting.value || !!loadError.value)
+const partialSearch = computed(() =>
+  finding.value && !!search.value && search.value === query.value.trim() &&
+  !waiting.value && !loadError.value ? searchNotice(summary.value) : '',
+)
+const hasOutstanding = computed(() => issueCount.value > 0 || waiting.value || !!loadError.value || results.isFetchNextPageError.value)
+const retrying = computed(() => !!(
+  (results.isRefetchError.value && results.isFetching.value) ||
+  (issueTab.value && ((unmatched.error.value && unmatched.isFetching.value) ||
+    (queue.query.error.value && queue.query.isFetching.value)))
+))
 const laterItems = computed(() => rows.value.filter((r) => deferred.value.includes(r.id)))
 const remaining = computed(() => rows.value.find((r) => r.review && !deferred.value.includes(r.id)))
 const reviewed = computed(() =>
@@ -426,7 +478,7 @@ const reviewed = computed(() =>
       v-else
       ref="feed"
       class="feed"
-      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping,
+      :class="{ 'on-detail': (phoneDetail && current) || finished || wrapping, 'ticket-tab': ticketTab || ticketOpen,
         'list-only': (issueTab || releases.length) && !current && !finished && !wrapping }"
       @keydown.esc="!$event.isComposing && (phoneDetail ? back() : finding && toggleSearch())"
     >
@@ -449,9 +501,19 @@ const reviewed = computed(() =>
             :to="toolsLink"
             class="tool"
             :aria-label="allowed('下载管理')?'下载管理':'整理记录'"
-            title="下载队列与整理记录"
+            :title="allowed('下载管理') ? '下载管理' : '整理记录'"
             ><ListChecks
           /></RouterLink>
+          <button
+            ref="searchTrigger"
+            class="tool inline-toggle"
+            aria-label="搜索动态"
+            title="搜索动态"
+            :aria-expanded="finding"
+            @click="toggleSearch"
+          >
+            <Search />
+          </button>
         </div>
         <div class="filters r9-section-tabs r9-list-tabs" role="group" aria-label="动态筛选">
           <button
@@ -464,17 +526,16 @@ const reviewed = computed(() =>
             {{ label }}<small v-if="key === 'unread' && summary?.unread">{{ summary.unread }}</small>
             <small v-if="key === 'issues' && issueCount" class="issue-count">{{ issueCount }}</small>
           </button>
-          <div class="r9-tab-tools">
-            <button
-              ref="searchTrigger"
-              class="inline-toggle"
-              aria-label="搜索动态"
-              title="搜索动态"
-              :aria-expanded="finding"
-              @click="toggleSearch"
-            >
-              <Search />
-            </button>
+        </div>
+        <div v-if="ticketTab && !ticketOpen" class="ticket-tools">
+          <h2>观影票根</h2><small v-if="summary?.ticketCount">{{ summary.ticketCount }} 张</small>
+          <span class="dash"></span>
+          <button class="order" @click="oldest=!oldest" :aria-label="oldest?'切换到最新在前':'切换到最早在前'">
+            观看时间<ArrowUp v-if="oldest"/><ArrowDown v-else/>
+          </button>
+          <div class="views">
+            <button :aria-pressed="!listMode" aria-label="票根" @click="listMode=false"><TicketIcon/><span>票根</span></button>
+            <button :aria-pressed="listMode" aria-label="列表" @click="listMode=true"><List/><span>列表</span></button>
           </div>
         </div>
         <InlineReveal :open="finding">
@@ -491,18 +552,7 @@ const reviewed = computed(() =>
             <button @click="toggleSearch" aria-label="关闭搜索"><X /></button>
           </div>
         </InlineReveal>
-        <p v-if="finding && search === query.trim() && !results.error.value && searchNotice(summary)" role="status">
-          {{ searchNotice(summary) }}
-        </p>
-        <Notice
-          loading-label="正在加载动态"
-          v-if="!wrapping && !results.isFetchingNextPage.value && (waiting || loadError)"
-          :busy="waiting"
-          :error="loadError"
-          @retry="retryInbox"
-        />
-        <div v-else-if="empty && !finished && !wrapping && !results.isFetchingNextPage.value" class="blank">
-          <InboxIcon />
+        <div v-if="empty && !partialSearch && !finished && !wrapping && !waiting && !loadError && !results.hasNextPage.value" class="notice" role="status">
           {{
             search
               ? '没有匹配的动态'
@@ -522,9 +572,6 @@ const reviewed = computed(() =>
           <RouterLink v-if="!search && filter === 'watched'" to="/settings?section=notifications" class="link">
             观影动态设置<ChevronRight />
           </RouterLink>
-          <RouterLink v-else-if="canManage && !search && filter === 'all'" :to="toolsLink" class="link"
-            >{{allowed('下载管理')?'下载管理':'整理记录'}} <ChevronRight
-          /></RouterLink>
         </div>
         <section v-if="releases.length" class="group" aria-label="热门上线">
           <h3>热门上线</h3>
@@ -558,6 +605,11 @@ const reviewed = computed(() =>
             <small>查看下载</small><ChevronRight class="next" />
           </RouterLink>
         </section>
+        <section v-if="gallery && !ticketOpen" class="ticket-grid" aria-label="观影票根">
+          <MovieTicket v-for="item in rows.filter(row=>row.ticket)" :key="item.id" :item="item" card
+            @open="openTicket(item,$event)" />
+        </section>
+        <template v-if="!gallery && !ticketOpen">
         <section v-for="([date, items], groupIndex) in groups" :key="date" class="group">
           <h3>{{ date }}</h3>
           <div v-if="batchAvailable && eligible.length && groupIndex === 0" class="batch-bar">
@@ -584,7 +636,7 @@ const reviewed = computed(() =>
             <Poster v-else :src="item.image" />
             <span class="copy">
               <span class="name"
-                ><strong :class="{ filename: item.review === 'identify' && item.directory }">{{
+                ><strong :title="item.title" :class="{ filename: item.review === 'identify' && item.directory }">{{
                   item.title
                 }}</strong
                 ><small>{{ item.episode || item.year }}</small>
@@ -600,23 +652,27 @@ const reviewed = computed(() =>
                 <DownloadRing v-if="item.state === 'running' && item.live" :task="task(item)" />
                 <component v-else :is="status[item.state][1]" />
                 <span>{{ activityLabel(item) }}</span>
+                <small v-if="item.ticket">· {{ time(item.events[0].time) }}</small>
                 <small v-if="item.state === 'awaiting'">· 等待开始</small>
                 <ActivityFormats :item="item" />
               </span>
             </span>
-            <time>{{ time(item.events[0].time) }}</time
+            <span v-if="item.ticket" class="view-ticket">查看票根</span>
+            <time v-else>{{ time(item.events[0].time) }}</time
             ><ChevronRight class="next" />
           </button>
           </div>
         </section>
+        </template>
         <button
-          v-if="results.hasNextPage.value"
+          v-if="results.hasNextPage.value && !ticketOpen && !wrapping"
           class="link"
           :disabled="results.isFetching.value"
           @click="results.fetchNextPage()"
         >
-          <LoadingStatus v-if="results.isFetchingNextPage.value && !wrapping" label="正在加载更多" />
-          <template v-else>更早的动态</template>
+          <LoadingStatus v-if="results.isFetchingNextPage.value" in-button label="正在加载更多" />
+          <span v-else-if="results.isFetchNextPageError.value" aria-live="polite">加载失败，重试</span>
+          <template v-else>{{ ticketTab && oldest ? '更晚的动态':'更早的动态' }}</template>
         </button>
         <section v-if="shownFiles.length" class="group">
           <h3>待确认文件</h3>
@@ -635,6 +691,11 @@ const reviewed = computed(() =>
             <small>核对</small><ChevronRight class="next" />
           </RouterLink>
         </section>
+        <Notice v-if="!wrapping && !finished && !ticketOpen && (waiting || loadError)"
+          :class="{ compact: !empty }" loading-label="正在加载动态"
+          :busy="waiting || retrying" :error="loadError" @retry="retryInbox" />
+        <p v-else-if="partialSearch && !results.isFetchingNextPage.value && !results.isFetchNextPageError.value"
+          class="notice compact" role="status">{{ partialSearch }}</p>
       </section>
       <aside v-if="wrapping" class="detail"><LoadingStatus label="正在核对下一条" /></aside>
       <aside v-else-if="finished" class="detail review-done" aria-live="polite">
@@ -687,8 +748,27 @@ const reviewed = computed(() =>
           @reload="reloadReview(current)"
         />
       </div>
+      <section v-else-if="current?.ticket && (ticketOpen || (!mobile && !ticketTab))" class="detail ticket-detail"
+        @focusin="selected = current">
+        <div v-if="ticketOpen" class="ticket-nav">
+          <button class="link" @click="back"><ChevronLeft />返回{{ ticketTab ? '观影票根' : '动态' }}</button>
+          <template v-if="ticketTab && ticketIndex>=0">
+            <span>{{ ticketIndex+1 }} / {{ summary?.ticketCount ?? rows.length }}</span>
+            <button :disabled="!ticketIndex" aria-label="上一张票根" @click="openTicket(rows[ticketIndex-1],undefined,true)"><ChevronLeft/></button>
+            <button :disabled="results.isFetchingNextPage.value || (ticketIndex+1>=rows.length && !results.hasNextPage.value)"
+              @click="nextTicket">
+              <LoadingStatus v-if="results.isFetchingNextPage.value" in-button label="正在加载更多" />
+              <span v-else-if="results.isFetchNextPageError.value && ticketIndex+1>=rows.length" aria-live="polite">加载失败，重试</span>
+              <template v-else><ChevronRight/><span class="sr-only">下一张票根</span></template>
+            </button>
+          </template>
+        </div>
+        <MovieTicket :key="current.id" :item="current" :marking="marking" :opened="!!ticketOpen"
+          :initial="initialRating?.id===current.id?initialRating.stars:undefined"
+          @details="openDetails" @saved="ticketSaved" @mark="mark(current.unread?'read':'unread',current)" />
+      </section>
       <ActivityDetail
-        v-else-if="current && !current.review && (!mobile || phoneDetail)"
+        v-else-if="!ticketTab && current && !current.review && (!mobile || phoneDetail)"
         :item="current"
         :marking="marking"
         :refresh="acted"
@@ -712,9 +792,8 @@ const reviewed = computed(() =>
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
   --muted: color-mix(in srgb, var(--ink) 72%, var(--paper));
-  --blue: light-dark(#286596, #94c5ee);
-  --green: light-dark(#257451, #8fcea7);
-  --issue: light-dark(#ad3731, #ff8d83);
+  --green: var(--success);
+  --issue: var(--danger);
 }
 .feed {
   display: grid;
@@ -725,36 +804,63 @@ const reviewed = computed(() =>
 .feed.list-only {
   grid-template-columns: minmax(0, 720px);
 }
+.feed.ticket-tab{grid-template-columns:minmax(0,1fr);gap:16px}
+.ticket-tab.on-detail .entries{display:none}
+.ticket-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,395px),1fr));gap:24px clamp(20px,2vw,35px)}
+.ticket-grid:has(> :only-child){grid-template-columns:minmax(0,760px)}
+.ticket-tools,.ticket-nav,.views{display:flex;align-items:center;gap:15px}
+.ticket-tools{margin:25px 0 18px}
+.ticket-tools h2{font:700 clamp(21px,2.1vw,32px)/1.3 var(--serif)}
+.ticket-tools small,.ticket-nav span,.order,.views button{font-size:14px;color:var(--quiet)}
+.ticket-tools .dash{flex:1;border-bottom:1px dashed var(--line)}
+.views{background:var(--wash);border-radius:12px;gap:4px;padding:3px}
+.views button{border-radius:9px;padding:8px 12px;gap:6px}
+.views button[aria-pressed=true]{background:var(--panel);color:var(--ink)}
+.ticket-tools svg,.ticket-nav svg{width:17px;height:17px}
+.ticket-nav{margin:0 0 16px;gap:8px}
+.ticket-nav button{min-height:44px;min-width:38px}
+.ticket-nav .link{margin-right:auto}
+.view-ticket{font-size:13px;white-space:nowrap;color:var(--signal)}
+@media(min-width:1260px){.ticket-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){
+  .ticket-tools{gap:8px;margin:18px 0 14px}
+  .views span{display:none}
+  .views button{padding:8px}
+  .order,.ticket-tools small,.view-ticket{font-size:12px}
+}
 .heading,
 .name,
-.event,
-.blank {
+.event {
   display: flex;
   align-items: center;
 }
 .heading {
-  gap: 3px;
+  gap: 0 4px;
+  flex-wrap: wrap;
 }
 .heading h1 {
-  font-size: 34px;
+  font: var(--page-heading);
   margin-right: auto;
 }
 .heading .mark-all,
 .tool {
-  font-size: 13px;
-  min-height: 40px;
+  font-size: var(--text-secondary);
+  min-height: 44px;
   color: var(--quiet);
   gap: 5px;
   white-space: nowrap;
 }
 .by-subscription {
-  color: var(--signal);
+  color: var(--quiet);
   width: 15px;
   height: 15px;
 }
 .tool {
-  width: 36px;
+  width: 44px;
   border-radius: 50%;
+}
+.tool[aria-expanded='true'] {
+  color: var(--signal);
 }
 .tool:hover,
 .mark-all.undo,
@@ -765,38 +871,39 @@ const reviewed = computed(() =>
   flex-wrap: wrap;
   row-gap: 0;
 }
-.entries.extended {
+.entries {
   container: activity-list / inline-size;
-  position: relative;
 }
-.extended .filters {
-  column-gap: clamp(6px, (100cqi - 318px) / 6, 24px);
-}
-@container activity-list (max-width: 340px) {
-  .heading { padding-right: 44px; }
-  .filters .r9-tab-tools { position: absolute; top: 0; right: 0; }
-  .extended .filters { justify-content: space-between; }
-  .filters > button { gap: 2px; }
-}
-@media (max-width: 365px), (min-width: 801px) and (max-width: 875px) {
-  .filters {
-    column-gap: 7px;
+@container activity-list (max-width: 400px) {
+  .extended .filters {
+    justify-content: space-between;
+    column-gap: 8px;
   }
-  .filters > button {
-    gap: 2px;
+  .filters > button { gap: 3px; }
+}
+@container activity-list (max-width: 20rem) {
+  .heading { column-gap: 0; }
+  .heading .mark-all { font-size: var(--text-meta); }
+  .extended .filters { column-gap: 6px; }
+  .filters > button { gap: 2px; font-size: var(--text-meta); }
+}
+@container activity-list (max-width: 17.5rem) {
+  .mark-all svg { display: none; }
+  .extended .filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    justify-items: start;
   }
+  .extended .filters button { white-space: normal; }
 }
 .filters > button:hover {
   color: var(--ink);
 }
 .group h3 {
-  font:
-    500 12px/18px 'Helvetica Neue',
-    Arial,
-    sans-serif;
+  font: 500 var(--text-secondary)/1.5 'Helvetica Neue', Arial, sans-serif;
   letter-spacing: normal;
   color: var(--quiet);
-  margin: 17px 0 7px;
+  margin: var(--section-gap) 0 4px;
 }
 .group + .group {
   border-top: 1px solid var(--line);
@@ -813,12 +920,12 @@ const reviewed = computed(() =>
 .release-row .subscribe, .release-more { color: var(--signal); font-size: 14px; min-width: 44px; min-height: 44px; }
 .entry-row {
   display: grid;
-  grid-template-columns: clamp(36px, 3vw, 46px) minmax(0, 1fr) auto;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
   align-items: center;
   position: relative;
-  gap: 13px;
+  gap: 12px;
   text-align: left;
-  padding: 10px 14px;
+  padding: 8px 14px;
   margin: 1px -14px;
   width: calc(100% + 28px);
   border-radius: 11px;
@@ -834,7 +941,10 @@ const reviewed = computed(() =>
   background: var(--wash);
 }
 .entry-row.chosen {
-  background: var(--warm);
+  background: var(--selected);
+}
+@media (min-width: 801px) {
+  .entry-row.chosen .name strong { font-weight: 700; }
 }
 .dot {
   position: absolute;
@@ -843,12 +953,9 @@ const reviewed = computed(() =>
   height: 6px;
   background: var(--red);
   border-radius: 50%;
-  transition:
-    transform var(--switch-motion),
-    opacity var(--switch-motion);
+  transition: opacity var(--switch-motion);
 }
 .dot[aria-hidden='true'] {
-  transform: scale(0.3);
   opacity: 0;
 }
 .name,
@@ -858,7 +965,28 @@ const reviewed = computed(() =>
   line-height: 1.5;
 }
 .name {
-  font-size: clamp(15px, 1.1vw, 18px);
+  font-size: var(--text-title);
+}
+.name strong {
+  font-weight: 600;
+}
+.entry-row .name:has(strong:not(.filename)) {
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+.entry-row .name strong:not(.filename) {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.name small:not(:empty) {
+  white-space: nowrap;
+}
+.name .by-subscription {
+  vertical-align: -2px;
 }
 .filename {
   display: -webkit-box;
@@ -877,7 +1005,7 @@ const reviewed = computed(() =>
   overflow: hidden;
 }
 .event {
-  font-size: 13px;
+  font-size: var(--text-secondary);
   color: var(--muted);
   margin-top: 4px;
   gap: 0 6px;
@@ -885,15 +1013,6 @@ const reviewed = computed(() =>
 .event svg {
   width: 15px;
   height: 15px;
-}
-.green svg {
-  color: var(--green);
-}
-.saved svg {
-  color: var(--signal);
-}
-.blue svg {
-  color: var(--blue);
 }
 .issue {
   color: var(--issue);
@@ -903,27 +1022,11 @@ const reviewed = computed(() =>
 }
 .entry-row time,
 .entry-row small {
-  font-size: 12px;
+  font-size: var(--text-meta);
   color: var(--quiet);
 }
 .entry-row time {
-  align-self: start;
-  margin-top: 6px;
-}
-.blank {
-  flex-direction: column;
-  justify-content: center;
-  gap: 12px;
-  color: var(--quiet);
-  min-height: 245px;
-}
-.blank svg {
-  width: 26px;
-  height: 26px;
-}
-.blank .link svg {
-  width: 16px;
-  height: 16px;
+  white-space: nowrap;
 }
 .error {
   grid-column: 1/-1;
@@ -932,18 +1035,18 @@ const reviewed = computed(() =>
 .review-done {
   min-width: 0;
 }
-.review,
-.pending-file,
-.filters .issue-count {
+.review {
   color: var(--signal);
 }
 .pending-file {
+  color: var(--quiet);
   display: grid;
   place-items: center;
   aspect-ratio: 2/3;
   border-radius: 6px;
   background: var(--wash);
 }
+.pending-file.issue { color: var(--issue); }
 .pending-file svg {
   width: 21px;
   height: 21px;
@@ -1012,10 +1115,6 @@ const reviewed = computed(() =>
     padding-inline: 14px;
     margin-inline: -14px;
   }
-  .entries {
-    max-width: 540px;
-    margin: auto;
-  }
   .on-detail .entries,
   .feed:not(.on-detail) :deep(.detail) {
     display: none;
@@ -1028,41 +1127,17 @@ const reviewed = computed(() =>
     gap: 10px;
     padding-right: 9px;
   }
-  .entry-row time {
-    align-self: center;
-    margin-top: 0;
-  }
   .next {
     display: block;
     color: var(--quiet);
     width: 14px;
-  }
-  .heading h1 {
-    font-size: 29px;
-  }
-  .tool,
-  .mark-all {
-    min-height: 44px;
-    width: auto;
-    min-width: 44px;
-  }
-  .event {
-    font-size: 13px;
   }
 }
 @media (max-width: 355px) {
   .entry-row {
     gap: 7px;
   }
-  .name {
-    font-size: 14px;
-  }
-  .entry-row small,
-  .entry-row time {
-    font-size: 11.5px;
-  }
-  .event {
-    font-size: 12px;
-  }
+  .name { font-size: var(--text-body); }
+  .event { font-size: var(--text-meta); }
 }
 </style>

@@ -68,6 +68,9 @@ export const session: {
   movieReleases?: boolean
   releaseAlerts?: boolean
   watchedActivity?: boolean
+  movieTickets?: boolean
+  personalDouban?: boolean
+  accountLinks?: boolean
   releasePreferences?: boolean
   subtitleCenter?: boolean
   permissions: string[]
