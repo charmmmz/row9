@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 import log
-from app import activity_titles, library_search, watched_movies
+from app import activity_titles, douban_connection, douban_personal, library_search, movie_tickets, watched_movies
 from app import row9_discovery
 from app.activity import ActivityLog, Task
 from app.activity_monitor import control_download, handle_missing, keep_both
@@ -158,6 +158,8 @@ def index(resource_id=None):
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "watchedActivity": _watched_access(allowed),
+            "movieTickets": _watched_access(allowed),
+            "personalDouban": _watched_access(allowed),
             "releasePreferences": SEARCH in allowed,
             "subtitleCenter": LIBRARY in allowed and ViewingProfiles().kind in ("jellyfin", "emby"),
         },
@@ -693,6 +695,8 @@ def companion_capabilities():
             "tmdbPreferences": tmdb_preferences(),
             "releaseAlerts": RELEASE_RIGHTS <= allowed,
             "watchedActivity": _watched_access(allowed),
+            "movieTickets": _watched_access(allowed),
+            "personalDouban": _watched_access(allowed),
             "releasePreferences": SEARCH in allowed,
             "calendarSnapshot": bool({FOLLOW, DISCOVER} & allowed),
             "watchableActivity": True, "watchLater": jellyfin, "libraryMetadata": jellyfin and LIBRARY in allowed}
@@ -1398,6 +1402,59 @@ def watched_preferences():
         return {"msg": str(error)}, 409
 
 
+@ui.route("/api/web/activity/watched/douban", methods=["GET", "POST"])
+@access(LIBRARY, mobile="activity/watched/douban", mobile_methods=("GET", "POST"))
+def douban_connection_settings():
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    try:
+        with Session(ActivityLog().engine) as db:
+            owner = movie_tickets.viewer(db, account_key())
+        changes = request.json if request.method == "POST" else None
+        status = douban_connection.manage(owner, changes)
+        if changes and changes.get("action") == "disconnect" and status["state"] == "disconnected":
+            douban_personal.forget(ActivityLog(), owner, changes["connection"])
+        return status
+    except movie_tickets.TicketError as error:
+        return {"msg": str(error)}, error.status
+
+
+@ui.route("/api/web/activity/watched/douban/library", methods=["GET", "POST"])
+@access(LIBRARY, mobile="activity/watched/douban/library", mobile_methods=("GET", "POST"))
+def personal_douban_library():
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    try:
+        return douban_personal.library(ActivityLog(), account_key(), request.json if request.method == "POST" else None)
+    except movie_tickets.TicketError as error:
+        return {"msg": str(error)}, error.status
+
+
+@ui.get("/api/web/activity/watched/douban/library/<int:subject>")
+@access(LIBRARY, mobile="activity/watched/douban/library/<int:subject>")
+def personal_douban_film(subject):
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    try:
+        return douban_personal.resolve(ActivityLog(), account_key(), str(subject))
+    except movie_tickets.TicketError as error:
+        return {"msg": str(error)}, error.status
+
+
+@ui.post("/api/web/activity/watched/<int:task_id>/<any(ticket,sync,pull):operation>")
+@access(LIBRARY, mobile="activity/watched/<int:task_id>/<any(ticket,sync,pull):operation>", mobile_methods=("POST",))
+def movie_ticket(task_id, operation):
+    if not account_key() or not _watched_access(permissions(request_user())):
+        return {"msg": "没有观影动态权限"}, 403
+    if not _activity_number(task_id):
+        return {"msg": "无效的动态编号"}, 400
+    try:
+        change = {"ticket": movie_tickets.save, "sync": movie_tickets.sync, "pull": douban_personal.pull}[operation]
+        return change(ActivityLog(), account_key(), task_id, request.json)
+    except movie_tickets.TicketError as error:
+        return {"msg": str(error)}, error.status
+
+
 @ui.get("/api/web/activity/watched/<int:task_id>/ratings")
 @access(LIBRARY, mobile="activity/watched/<int:task_id>/ratings")
 @localized
@@ -1450,6 +1507,7 @@ def activity():
         files=ORGANIZE in rights, item_id=int(item) if item else None, downloads=DOWNLOAD in rights,
         plans=DOWNLOAD in rights and bool(film or item), library=LIBRARY in rights,
         film=film.split(":") if film else None, watched=watched,
+        oldest=tab == "watched" and request.args.get("oldest") == "1",
         history=bool(film and request.args.get("history") == "1" and tab == "all"
                      and not (before or item or query or count_only)),
     )

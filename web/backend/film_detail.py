@@ -25,12 +25,11 @@ from web.backend.clearlogo import FILM_EXTRAS, tmdb_logo_path
 _FILE_SERVERS = ("Emby", "Jellyfin", "CloudDrive")
 
 
-def watched_ratings(movie):
-    """Resolve only the selected movie. A known destination remains useful without a score."""
+def _watched_identity(movie):
     mid = str(movie.get("tmdbid") or "")
     imdb = str(movie.get("imdb_id") or "")
     subject = str(movie.get("douban_id") or "")
-    vote = imdb_vote = douban_vote = None
+    vote = douban_vote = None
     if re.fullmatch("[1-9][0-9]{0,15}", mid):
         try:
             info = catalog("MOV", mid, ratings_only=True) or {}
@@ -53,6 +52,20 @@ def watched_ratings(movie):
                     subject, douban_vote = resolved, score
         except Exception as error:
             log.warn(f"【观影动态】豆瓣评分暂不可用：{type(error).__name__}")
+    return mid, imdb, subject, vote, douban_vote
+
+
+def douban_target(movie):
+    _, imdb, subject, _, _ = _watched_identity(movie)
+    if re.fullmatch(r"tt[0-9]{7,12}", imdb) and re.fullmatch(r"[1-9][0-9]{0,15}", subject):
+        return {"subject": subject, "imdb": imdb}
+
+
+def watched_ratings(movie):
+    """Resolve only the selected movie. A known destination remains useful without a score."""
+    mid, imdb, subject, vote, douban_vote = _watched_identity(movie)
+    imdb_vote = None
+    if re.fullmatch("tt[0-9]{7,12}", imdb):
         try:
             imdb_vote = next((r.get("value") for r in fetch_external_ratings(imdb, "MOV")
                               if r.get("source") == "imdb"), None)

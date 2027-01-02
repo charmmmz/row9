@@ -511,6 +511,44 @@ class ActivityTask(Base):
     conflict = Column(Text)
 
 
+class MovieTicket(Base):
+    """Personal notes follow the same viewing-profile revision as a completion."""
+    __tablename__ = "MOVIE_TICKET"
+
+    owner = Column(Text, primary_key=True)
+    task = Column(Integer, primary_key=True)
+    version = Column(Integer, nullable=False)
+    stars = Column(Integer, nullable=False)
+    note = Column(Text, nullable=False)
+    sent_stars = Column(Integer)
+    sent_at = Column(Integer)
+
+
+class DoubanShelf(Base):
+    """Opt-in personal reads, scoped to a single viewing profile and QR connection."""
+    __tablename__ = "DOUBAN_SHELF"
+
+    owner = Column(Text, primary_key=True)
+    connection = Column(Text, nullable=False)
+    account = Column(Text)
+    version = Column(Integer, nullable=False, default=0)
+    wishes = Column(Integer, nullable=False, default=0)
+    ratings = Column(Integer, nullable=False, default=0)
+    cards = Column(Text)
+    cursor = Column(Integer)
+    refreshed = Column(Integer)
+
+
+class DoubanTicketRating(Base):
+    __tablename__ = "DOUBAN_TICKET_RATING"
+
+    owner = Column(Text, primary_key=True)
+    task = Column(Integer, primary_key=True)
+    stars = Column(Integer, nullable=False)
+    checked = Column(Integer, nullable=False)
+    imported_version = Column(Integer)
+
+
 class DownloadOrder(Base):
     """Immutable instructions for a single confirmed search result."""
     __tablename__ = "DOWNLOAD_ORDER"

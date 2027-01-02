@@ -399,7 +399,7 @@ class ActivityLog:
 
     def inbox(self, owner, admin, *, count_only=False, tab="all", query="", film_keys=(), queue=False, limit=50, before=None,
               files=False, item_id=None, film=None, plans=False, library=False, downloads=False, history=False,
-              watched=False):
+              watched=False, oldest=False):
         from app.activity_specs import declared_formats, library_formats
 
         with Session(self.engine) as db:
@@ -455,12 +455,15 @@ class ActivityLog:
             # Late imports retain their original dates. Keep the event ID as the
             # public cursor and revision, even if the task has since advanced.
             tasks = tasks.join(Event, Event.id == Task.latest)
+            oldest = oldest and tab == "watched"
             if before:
                 stamp = (scope
                          .join(Event, Event.task == Task.id).filter(Event.id == before)
                          .with_entities(Event.time).scalar())
                 if stamp is None:
-                    tasks = tasks.filter(Task.latest < before)
+                    tasks = tasks.filter(Task.latest > before if oldest else Task.latest < before)
+                elif oldest:
+                    tasks = tasks.filter((Event.time > stamp) | ((Event.time == stamp) & (Task.latest > before)))
                 else:
                     tasks = tasks.filter((Event.time < stamp) | ((Event.time == stamp) & (Task.latest < before)))
             if query:
@@ -470,7 +473,10 @@ class ActivityLog:
                 if by_title is not None:
                     matches.append(by_title)
                 tasks = tasks.filter(or_(*matches))
-            rows = tasks.order_by(Event.time.desc(), Task.latest.desc()).limit(limit + 1).all()
+            if tab == "watched" and not before:
+                result["ticketCount"] = tasks.count()
+            order = (Event.time, Task.latest) if oldest else (Event.time.desc(), Task.latest.desc())
+            rows = tasks.order_by(*order).limit(limit + 1).all()
             result["more"] = len(rows) > limit
             rows = rows[:limit]
             timelines = {r.id: [] for r in rows}
@@ -514,6 +520,9 @@ class ActivityLog:
                         item["conflict"] = {key: os.path.basename(info[key]) for key in ("old", "new")}
                         item["conflict"].update(oldSize=info["oldSize"], newSize=info["newSize"])
                 items.append(item)
+            if watched and any(r.state == "watched" for r in rows):
+                from app.movie_tickets import attach_tickets
+                attach_tickets(db, owner, items)
         if destinations:
             optional(library_formats)(items, destinations)
         return {**result, "items": items}

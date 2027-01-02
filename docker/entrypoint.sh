@@ -94,7 +94,10 @@ echo "以PUID=${PUID}，PGID=${PGID}的身份启动程序..."
 
 mkdir -p /.local
 mkdir -p /.pm2
-chown -R "${PUID}":"${PGID}" "${WORKDIR}" /config /usr/lib/chromium /.local /.pm2
+chown -R "${PUID}":"${PGID}" "${WORKDIR}" /usr/lib/chromium /.local /.pm2
+chown "${PUID}:${PGID}" /config
+# Keep the isolated browser's private profiles under their own UID across restarts.
+find /config -mindepth 1 -maxdepth 1 ! -name .row9-douban -exec chown -R "${PUID}:${PGID}" {} +
 export PATH=${PATH}:/usr/lib/chromium
 umask "${UMASK}"
 exec su-exec "${PUID}":"${PGID}" "$(which dumb-init)" "$(which pm2-runtime)" start run.py -n NAStool --interpreter python3

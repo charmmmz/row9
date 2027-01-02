@@ -28,6 +28,7 @@ ENV LANG="C.UTF-8" \
     TZ="Asia/Shanghai" \
     NASTOOL_CONFIG="/config/config.yaml" \
     NASTOOL_AUTO_UPDATE=false \
+    ROW9_DOUBAN_ENABLED=true \
     NASTOOL_CN_UPDATE=true \
     NASTOOL_VERSION=${NASTOOL_VERSION} \
     PS1="\u@\h:\w \$ " \
