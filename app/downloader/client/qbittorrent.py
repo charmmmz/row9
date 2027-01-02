@@ -10,6 +10,7 @@ from pkg_resources import parse_version as v
 
 import log
 import qbittorrentapi
+from app.download_state import torrent_state
 from app.downloader.client._base import _IDownloadClient
 from app.downloader.qbittorrent_storage import qbit_access_path
 from app.utils import ExceptionUtils, StringUtils
@@ -185,6 +186,8 @@ class Qbittorrent(_IDownloadClient):
         torrents = self.get_completed_torrents(tag=tag)
         trans_tasks = []
         for torrent in torrents:
+            if torrent_state(torrent, qb=True).activity != "complete":
+                continue
             # 判断标签是否包含"已整理"
             if torrent.get("tags") and "已整理" in torrent.get("tags"):
                 continue

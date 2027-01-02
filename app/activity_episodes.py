@@ -5,6 +5,7 @@ import re
 from pathlib import PurePosixPath
 
 from app.activity import ACTIVE, Task, display_media_size
+from app.download_state import torrent_fields
 from app.torrent_recognition import video_members
 from app.utils.types import DownloaderType
 
@@ -14,11 +15,11 @@ def is_pack(media):
             and not re.fullmatch(r"S\d+E\d+", media.get("episode") or "", re.I))
 
 
-def _episode_files(client, task):
+def selected_files(client, kind, digest, source):
     """Use downloader bytes, never the apparent size of a preallocated hard link."""
-    if task.client == DownloaderType.TR.value:
-        torrent = client.trc.get_torrent(task.digest, arguments=["hashString", "files", "fileStats"])
-        if (torrent.get("hashString") or "").lower() != task.digest:
+    if kind == DownloaderType.TR.value:
+        torrent = torrent_fields(client.trc.get_torrent(digest, arguments=["hashString", "files", "fileStats"]))
+        if (torrent.get("hashString") or "").lower() != digest:
             return None
         stats = torrent.get("fileStats") or []
         rows = torrent.get("files") or []
@@ -27,17 +28,21 @@ def _episode_files(client, task):
         files = [(row, row.get("bytesCompleted") == row.get("length")) for row, stat in zip(rows, stats)
                  if stat.get("wanted")]
     else:
-        rows = client.get_files(task.digest) or []
+        rows = client.get_files(digest) or []
         files = [(row, row.get("progress") == 1) for row in rows if row.get("priority", 1)]
     members = video_members([row for row, _ in files])
     if not members:
         return None
     complete = {row["name"].replace("\\", "/") for row, done in files if done}
     selected = {}
-    root = PurePosixPath(task.source)
+    root = PurePosixPath(source)
     for member in members:
         relative = PurePosixPath(member.path)
-        if relative.parts[0] == root.name:
+        # A single-file qBittorrent job can report the file as content_path
+        # while the manifest still includes its enclosing release directory.
+        if len(members) == 1 and root.parts[-len(relative.parts):] == relative.parts:
+            relative = PurePosixPath(".")
+        elif relative.parts[0] == root.name:
             relative = relative.relative_to(root.name)
         selected[str(root / relative)] = member.size if member.path in complete else 0
     return selected
@@ -47,7 +52,7 @@ def split_episodes(store, task, entries, client=None):
     """One child per transferred file. Repeated polls and concurrent callbacks share the same writer."""
     if not entries:
         return []
-    finished = _episode_files(client, task) if client else None
+    finished = selected_files(client, task.client, task.digest, task.source) if client else None
     if task.state in ACTIVE and not finished:
         return []
     media = json.loads(task.media)

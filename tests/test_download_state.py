@@ -4,6 +4,12 @@ from app.download_state import DownloadState, torrent_state
 
 
 class DownloadStateTests(TestCase):
+    def test_remaining_bytes_and_missing_metadata_block_completion(self):
+        for qb, row in ((True, dict(state="forcedUP", progress=1, amount_left=1)),
+                        (False, dict(status=6, percentDone=1, leftUntilDone=10)),
+                        (False, dict(status=6, percentDone=1, metadataPercentComplete=.8))):
+            self.assertIsNone(torrent_state(row, qb=qb).activity)
+
     def test_qb_queue_controls_and_timeline_have_different_completion_rules(self):
         cases = [
             ("forcedMetaDL", 1, "Metadata", False, "running"),

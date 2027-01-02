@@ -134,8 +134,12 @@ class DirectoryActivityTest(TestCase):
         with self.store.writer() as db:
             db.add(DOWNLOADMEDIAIDENTITY(DOWNLOAD_ID=self.digest, TYPE="MOV", TMDBID="42"))
         with patch("app.torrent_metadata._roots", {self.source: {self.digest}}), \
-                patch("app.activity_monitor._snapshot", side_effect=ConnectionError):
+                patch("app.torrent_metadata.Config") as config, patch("app.downloader.Downloader") as dl:
+            config.return_value.get_config.return_value = {"qbhost": "configured"}
+            client = dl.return_value.activity_client.return_value
+            client.get_torrents.return_value = ([], True)
             self.transfer()
+            client.get_torrents.assert_called_once_with(ids=[self.digest])
         library_synced(self.server, [self.item])
         row, = self.feed()["items"]
         self.assertFalse(row["unread"] or row["watchable"])

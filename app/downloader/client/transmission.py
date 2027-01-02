@@ -6,6 +6,7 @@ from datetime import datetime
 import transmission_rpc
 
 import log
+from app.download_state import torrent_fields, torrent_state
 from app.utils import ExceptionUtils, StringUtils
 from app.utils.types import DownloaderType
 from config import Config
@@ -237,6 +238,9 @@ class Transmission(_IDownloadClient):
         torrents = self.get_completed_torrents(tag=tag)
         trans_tasks = []
         for torrent in torrents:
+            fields = torrent_fields(torrent)
+            if torrent_state(fields, qb=False).activity != "complete":
+                continue
             # 3.0版本以下的Transmission没有labels
             if not hasattr(torrent, "labels"):
                 log.error(f"【{self.client_type}】当前transmission版本可能过低，无labels属性，请安装3.0以上版本！")
@@ -251,7 +255,7 @@ class Transmission(_IDownloadClient):
                 'path': os.path.join(true_path, torrent.name).replace("\\", "/"),
                 'id': torrent.id,
                 'digest': torrent.hashString,
-                'added': torrent.get("addedDate"),
+                'added': fields.get("addedDate"),
                 'tags': torrent.labels
             })
         return trans_tasks

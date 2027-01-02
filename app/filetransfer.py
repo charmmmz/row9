@@ -833,7 +833,12 @@ class FileTransfer:
                     if file_exist_flag:
                         exist_filenum = exist_filenum + 1
                         if rmt_mode != RmtMode.SOFTLINK:
-                            if not prevent_overwrite and (media.size > os.path.getsize(ret_file_path) and self._filesize_cover or udf_flag):
+                            overwrite = not prevent_overwrite and (
+                                media.size > os.path.getsize(ret_file_path) and self._filesize_cover or udf_flag)
+                            if overwrite and in_from == SyncType.MON and rmt_mode == RmtMode.LINK:
+                                from app.torrent_metadata import pending_download
+                                overwrite = pending_download(file_item) is False
+                            if overwrite:
                                 ret_file_path, ret_file_ext = os.path.splitext(ret_file_path)
                                 new_file = "%s%s" % (ret_file_path, file_ext)
                                 old_file = "%s%s" % (ret_file_path, ret_file_ext)

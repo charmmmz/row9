@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from sqlalchemy.orm import Session
@@ -12,6 +12,7 @@ import log
 from app.activity import ActivityLog, Task, SHARED, hash_media, merge_media, optional
 from app.db.models import DOWNLOADMEDIAIDENTITY, DownloadFileIdentity
 from app.download_media_identity import info_hash, tmdb_key
+from app.download_state import torrent_fields, torrent_state
 from app.torrent_recognition import public_media, recognition_units, resolve, video_members
 from app.utils.types import DownloaderType, MediaType
 from config import Config
@@ -25,6 +26,12 @@ class Job:
     digest: str
     added: int
     name: str
+    root: str = ""
+    # Progress changes while TMDB responds. It is not part of the job's identity.
+    activity: str | None = field(default=None, compare=False)
+    progress: float = field(default=0, compare=False)
+    speed: int = field(default=0, compare=False)
+    finished: int = field(default=0, compare=False)
 
     @property
     def key(self):
@@ -36,7 +43,8 @@ def _jobs(client, kind, roots=None, lookup=None):
     rows, failed = client.get_torrents(ids=[lookup]) if qb and lookup else client.get_torrents()
     if failed:
         raise ConnectionError("下载器不可用")
-    for row in rows:
+    for torrent in rows:
+        row = torrent_fields(torrent)
         digest = info_hash(row.get("hash" if qb else "hashString"))
         added = int(row.get("added_on" if qb else "addedDate") or 0)
         if not digest or added <= 0:
@@ -44,14 +52,18 @@ def _jobs(client, kind, roots=None, lookup=None):
         name = str(row.get("name") or "")
         if "://" in name or "magnet:?" in name.lower() or "/" in name or "\\" in name:
             name = ""
-        job = Job(kind.value, digest, added, name)
-        if roots is not None and qb:
-            path = row.get("content_path")
-            if not path and row.get("save_path") and name and name not in (".", ".."):
-                path = os.path.join(row["save_path"], name)
-            root = client.get_replace_path(path) if path else None
-            if isinstance(root, str) and os.path.isabs(root):
-                roots.setdefault(os.path.normpath(root), set()).add(digest)
+        path = row.get("content_path") if qb else None
+        folder = row.get("save_path" if qb else "downloadDir")
+        if not path and folder and name and name not in (".", ".."):
+            path = os.path.join(folder, name)
+        mapped = client.get_replace_path(path) if path else None
+        root = os.path.normpath(mapped) if isinstance(mapped, str) and os.path.isabs(mapped) else ""
+        if roots is not None and root:
+            roots.setdefault(root, set()).add(digest)
+        status = torrent_state(row, qb=qb)
+        job = Job(kind.value, digest, added, name, root, status.activity, status.percent,
+                  int(row.get("dlspeed" if qb else "rateDownload") or 0),
+                  int(row.get("completion_on" if qb else "doneDate") or 0))
         if qb:
             ready = row.get("state") not in ("metaDL", "forcedMetaDL", "error", "missingFiles")
             size = row.get("total_size", row.get("size"))
@@ -64,7 +76,7 @@ def _jobs(client, kind, roots=None, lookup=None):
 
 def _members(client, job):
     if job.client == TR.value:
-        torrent = client.trc.get_torrent(job.digest, arguments=["hashString", "files"])
+        torrent = torrent_fields(client.trc.get_torrent(job.digest, arguments=["hashString", "files"]))
         if info_hash(torrent.get("hashString")) != job.digest:
             return None
         rows = torrent.get("files")
@@ -224,19 +236,58 @@ _due = {}
 _roots = {}
 
 
-def watch_matches(paths):
-    """The snapshot is just a hint. Require the client to confirm the exact live path."""
+def _watch_jobs(paths):
     from app.downloader import Downloader
-    from app.activity_monitor import _snapshot
     from app.confirmed_download import managed_path
 
-    roots = _roots
-    ids = {digest for path in paths if not managed_path(path) for digest in roots.get(path, ())}
-    if not ids:
+    if any(managed_path(path) for path in paths):
+        return
+    # Creation events can precede the first scheduled scan. Check the live
+    # paths, including competing jobs, without guessing from release names.
+    for kind, section, host in ((QB, "qbittorrent", "qbhost"), (TR, "transmission", "trhost")):
+        if not (Config().get_config(section) or {}).get(host):
+            continue
+        client = Downloader().activity_client(kind.value)
+        if not client:
+            continue
+        hints = {digest for path in paths for digest in _roots.get(path, ())} if kind == QB else set()
+        if len(hints) == 1:
+            live = [(job, ready) for job, ready in _jobs(client, kind, lookup=next(iter(hints)))
+                    if job.root in paths and job.digest in hints]
+            if live:
+                for job, ready in live:
+                    yield client, job, ready
+                continue
+        for job, ready in _jobs(client, kind):
+            if job.root in paths:
+                yield client, job, ready
+
+
+def watch_matches(paths, *, for_identity=False):
+    """A live source can supply metadata long before it proves completion."""
+    from app.activity_episodes import selected_files
+
+    jobs = list(_watch_jobs(paths))
+    if for_identity:
+        return {(job.root, job.digest) for _, job, ready in jobs if ready}
+    if len(jobs) != 1:
         return set()
-    rows = _snapshot(Downloader().activity_client(QB.value), QB.value, list(ids))
-    return {(row[2], digest) for digest, row in rows.items()
-            if row and row[0] == "complete" and row[2] in paths and digest in roots.get(row[2], ())}
+    client, job, ready = jobs[0]
+    if not ready or job.activity != "complete":
+        return set()
+    files = selected_files(client, job.client, job.digest, job.root) or {}
+    source = max(paths, key=len)
+    if not files.get(source) or files[source] != os.path.getsize(source):
+        return set()
+    return {(job.root, job.digest)}
+
+
+@optional
+def pending_download(source):
+    """A preallocated torrent must not replace a playable copy by apparent size."""
+    from app.activity_monitor import source_roots
+
+    return any(not ready or job.activity != "complete" for _, job, ready in _watch_jobs(source_roots(source)))
 
 
 def _inspect(store, client, job, category, done, pending, search):
@@ -277,6 +328,8 @@ def _inspect(store, client, job, category, done, pending, search):
 
 
 def scan_client(store, client, kind, search):
+    from app.activity_directory import monitor_links
+
     global _roots
     roots = {}
     snapshot = dict(_jobs(client, kind, roots))
@@ -287,6 +340,7 @@ def scan_client(store, client, kind, search):
         if key[0] == kind.value and key not in current:
             del _due[key]
     known, indexed, files = _context(store, snapshot)
+    optional(monitor_links)(store, client, kind, snapshot, indexed)
     pending = _pending(store, kind, current, known, files)
     now = time.monotonic()
     budget = 8

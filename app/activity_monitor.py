@@ -91,7 +91,7 @@ def task_matches(store, roots):
 def _watch_matches(store, source):
     from app.torrent_metadata import watch_matches
     roots = source_roots(source)
-    return task_matches(store, roots) | watch_matches(roots)
+    return task_matches(store, roots) | (optional(watch_matches)(roots, for_identity=True) or set())
 
 
 @optional
@@ -510,6 +510,15 @@ def _check_sorted(store):
     server = MediaServer().server
     mids = {str(key) for t in tasks if (key := json.loads(t.media).get("tmdbid"))}
     ids = MediaDb.activity_ids(server.server_type, mids)
+    # A just-indexed link may not be in the local library snapshot yet.
+    # Re-query its Jellyfin ID; confirm_library still checks TMDB and file path.
+    for task in tasks:
+        media = json.loads(task.media)
+        index = media.get("_index") or {}
+        item = index.get("item")
+        if (media.get("type") == "MOV" and index.get("server") == server.server_type
+                and isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9-]{1,128}", item) and item not in ids):
+            ids.append(item)
     items = []
     for offset in range(0, len(ids), 40):
         batch = ids[offset:offset + 40]

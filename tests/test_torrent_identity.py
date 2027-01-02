@@ -2,6 +2,7 @@
 import hashlib
 import inspect
 import json
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,12 +14,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from app.activity import ActivityLog, Task
-from app.activity_monitor import transfer_identity
+from app.activity_monitor import library_synced, transfer_identity
 from app.db.models import Base, DOWNLOADMEDIAIDENTITY, TRANSFERHISTORY
 from app.downloader import Downloader
 from app.filetransfer import FileTransfer
 from app.helper import DbHelper
 from app.media import Media
+from app.mobile_activity import MobileActivityFeed
+from app.torrent_metadata import QB, scan_client
 from app.utils.types import DownloaderType, MediaType, RmtMode, SyncType
 from web.action import media_for_download
 
@@ -104,6 +107,125 @@ class TorrentIdentityTest(TestCase):
             mtype=MediaType.MOVIE, tmdbid="1891", append_to_response="all")
         self.transfer.media.meta.get_meta_data_by_key.assert_not_called()
         self.transfer.media.save_rename_cache.assert_not_called()
+
+    def early_link(self, *, folder=False, nested=False):
+        self.add_identity()
+        base = self.folder if folder else self.video
+        self.row = dict(hash=self.digest, state="forcedDL", name=base.name,
+                        progress=.0045, added_on=int(time.time()) - 86400, content_path=str(base))
+        relative = self.video.relative_to(self.root if nested else base.parent)
+        self.member = dict(name=str(relative), size=7, progress=.0045, priority=1)
+        self.client.get_replace_path.side_effect = lambda p: p
+        self.client.get_torrents.return_value = ([self.row], False)
+        self.client.get_files.return_value = [self.member]
+        for name, value in (("_due", {}), ("_roots", {})):
+            scope = patch("app.torrent_metadata." + name, value)
+            scope.start()
+            self.addCleanup(scope.stop)
+        with patch("app.downloader.Downloader", return_value=self.dl), patch("app.torrent_metadata.Config") as config:
+            config.return_value.get_config.side_effect = lambda key: {"qbhost": "test"} if key == "qbittorrent" else {}
+            ok, detail = self.transfer.transfer_media(SyncType.MON, str(self.video), RmtMode.LINK)
+            self.assertTrue(ok, detail)
+        self.transfer.media.meta.get_meta_data_by_key.assert_not_called()
+        self.transfer.media.save_rename_cache.assert_not_called()
+        entry = self.session.query(TRANSFERHISTORY).one()
+        self.assertEqual(entry.TMDBID, 1891)
+        self.target = Path(entry.DEST_PATH) / entry.DEST_FILENAME
+        self.assertTrue(self.target.samefile(self.video))
+        self.item = dict(id="film", type="Movie", tmdbid="1891", path=str(self.target))
+        self.server = SimpleNamespace(server_type="Jellyfin")
+
+    def scan(self):
+        scan_client(self.store, self.client, QB, Mock())
+
+    def directory(self, tab="all"):
+        return self.store.inbox("admin", True, files=True, tab=tab)["items"]
+
+    def test_early_link_uses_bound_movie_before_first_scan_and_waits_for_verified_completion(self):
+        self.early_link()
+        user = SimpleNamespace(id=0, account_key="admin", pris="媒体整理,下载管理")
+        feed = MobileActivityFeed(self.store.engine, lambda name: user)
+        device = dict(user_name="admin", binding={"after": 0, "account": "admin"})
+        # This is also the upgrade case: Jellyfin indexed the link before the first scan.
+        library_synced(self.server, [self.item])
+        self.assertFalse(self.directory()[0]["watchable"])
+        self.scan()
+        early, = self.directory()
+        self.assertEqual(early["state"], "running")
+        self.assertEqual(early["tmdbid"], "1891")
+        self.assertNotIn(self.digest, json.dumps(early))
+        self.assertIsNone(feed.bind(user, early["id"]))
+        for state, fraction, left in (("forcedDL", 1, 0), ("checkingUP", 1, 0), ("forcedUP", .99999, 1),
+                                      ("forcedUP", 1, 1), ("forcedUP", 1, 0)):
+            self.row.update(state=state, progress=fraction, amount_left=left)
+            self.scan()
+            library_synced(self.server, [self.item])
+            self.assertEqual(self.directory("watchable"), [])
+            self.assertEqual(feed.pending(device)[0], [])
+        self.member["progress"] = 1
+        self.scan()
+        self.assertEqual(self.directory()[0]["state"], "sorted")
+        library_synced(self.server, [dict(self.item, path="/library/other.mkv")])
+        self.assertEqual(self.directory("watchable"), [])
+        for _ in range(2):
+            library_synced(self.server, [self.item])
+            self.scan()
+        ready, = self.directory("watchable")
+        self.assertEqual([e["kind"] for e in ready["events"]].count("complete"), 1)
+        self.assertEqual(ready["id"], early["id"])
+        alerts, cursor = feed.pending(device)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0][1]["status"], "可观看")
+        device["binding"]["after"] = cursor
+        self.assertEqual(feed.pending(device)[0], [])
+
+    def test_early_directory_link_cannot_inherit_another_job_or_unselected_file(self):
+        self.early_link(folder=True)
+        self.scan()
+        self.assertEqual(self.directory()[0]["state"], "running")
+        original = self.row["added_on"]
+        self.row.update(state="stalledUP", progress=1, added_on=original + 1)
+        self.member["progress"] = 1
+        self.scan()
+        self.assertEqual(self.directory()[0]["state"], "sorted")
+        self.row["added_on"] = original
+        self.member["priority"] = 0
+        self.scan()
+        self.member["priority"] = 1
+        self.target.unlink()
+        self.target.write_bytes(self.video.read_bytes())
+        self.scan()
+        library_synced(self.server, [self.item])
+        self.assertNotIn("complete", [event["kind"] for event in self.directory()[0]["events"]])
+        self.assertEqual(self.directory("watchable"), [])
+
+    def test_single_file_content_path_with_nested_torrent_member(self):
+        self.early_link(nested=True)
+        self.scan()
+        self.assertEqual(self.directory()[0]["state"], "running")
+        self.row.update(state="stoppedUP", progress=1)
+        self.member["progress"] = 1
+        self.scan()
+        library_synced(self.server, [self.item])
+        self.assertTrue(self.directory()[0]["watchable"])
+
+    def test_preallocated_larger_link_cannot_overwrite_an_existing_version(self):
+        self.add_identity()
+        folder = self.library / self.info["title"]
+        folder.mkdir()
+        existing = folder / (self.info["title"] + ".mkv")
+        existing.write_bytes(b"old")
+        self.transfer._filesize_cover = True
+        row = dict(hash=self.digest, state="forcedDL", progress=.0045, added_on=int(time.time()),
+                   name=self.video.name, content_path=str(self.video))
+        self.client.get_torrents.return_value = ([row], False)
+        self.client.get_replace_path.side_effect = lambda p: p
+        with patch("app.downloader.Downloader", return_value=self.dl), patch("app.torrent_metadata.Config") as config:
+            config.return_value.get_config.side_effect = lambda key: {"qbhost": "test"} if key == "qbittorrent" else {}
+            self.transfer.transfer_media(SyncType.MON, str(self.video), RmtMode.LINK)
+        self.assertEqual(existing.read_bytes(), b"old")
+        self.assertFalse(existing.samefile(self.video))
+        self.assertEqual(self.session.query(TRANSFERHISTORY).count(), 0)
 
     def test_transmission_uses_info_dictionary_not_queue_number_even_without_activity(self):
         del self.media._activity_subscription
@@ -211,8 +333,6 @@ class TorrentIdentityTest(TestCase):
                     self.transfer.media.get_tmdb_info.assert_not_called()
 
     def test_external_collection_reuses_each_member_id_during_transfer(self):
-        from app.torrent_metadata import scan_client
-
         self.video.unlink()
         files = {42: self.folder / "Arrival.2016.mkv", 7: self.folder / "Dune.2021.mkv"}
         films = {

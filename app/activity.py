@@ -183,6 +183,7 @@ def _watch_url(index):
 def _watchable(task, media, events, library):
     """Historical ready downloads already passed both checks. Directory-only imports did not."""
     index = media.pop("_index", None)
+    media.pop("_linkJob", None)
     media.pop("_episodes", None)
     media.pop("_selected", None)
     media.pop("_requestedEpisodes", None)
@@ -223,8 +224,15 @@ class ActivityLog:
 
     @staticmethod
     def append(db, task, kind, detail="", *, alert=True, at=None):
-        if task.state == kind or task.state == "ready":
+        if task.state == kind:
             return
+        if task.state == "ready":
+            # Older directory links could already be indexed while the source
+            # was downloading. Only a verified, unfinished link can resume.
+            if (task.owner != DIRECTORY or kind not in ACTIVE + ("complete",)
+                    or not json.loads(task.media).get("_linkJob")
+                    or db.query(Event.id).filter_by(task=task.id, kind="complete").first()):
+                return
         event = Event(task=task.id, kind=kind, detail=detail, time=int(time.time()) if at is None else at)
         db.add(event)
         db.flush()
@@ -366,7 +374,8 @@ class ActivityLog:
                     owner=task.owner, client=task.client, digest=task.digest, files=task.files, state="ready"
                 ).first()
                 # A directory link alone may still point at a growing download.
-                directory_only = task.owner == DIRECTORY and media.get("origin") == SyncType.MON.value and not (
+                directory_only = task.owner == DIRECTORY and (media.get("origin") == SyncType.MON.value
+                                                               or media.get("_linkJob")) and not (
                     db.query(Event.id).filter_by(task=task.id, kind="complete").first()
                 )
                 self.append(db, task, "ready", server, alert=not repeated and not directory_only)

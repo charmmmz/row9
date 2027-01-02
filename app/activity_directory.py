@@ -2,13 +2,16 @@
 import json
 import os
 import re
+import stat
 import time
 from collections import defaultdict
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 import log
-from app.activity import ActivityLog, DIRECTORY, Task, _image, hash_media, media_fields, optional
+from app.activity import ACTIVE, ActivityLog, DIRECTORY, Event, Task, _image, hash_media, media_fields, optional
+from app.activity_episodes import selected_files
 from app.activity_monitor import source_roots, task_matches
 from app.db import media_db
 from app.db.models import (DOWNLOADHISTORY, DOWNLOADMEDIAIDENTITY, MEDIASYNCITEMS, SYSTEMDICT,
@@ -92,6 +95,101 @@ def directory_transferred(source, target, identified):
     with store.writer() as db:
         _record(store, db, source, target, media, stamp, digests=digests,
                 confirmed=next(iter(digests)) if confirmed and len(matches) == 1 else None)
+
+
+def _linked_file(task):
+    targets = json.loads(task.files or "[]")
+    if len(targets) != 1:
+        return
+    try:
+        source, target = os.lstat(task.source), os.lstat(targets[0])
+    except OSError:
+        return
+    if stat.S_ISREG(source.st_mode) and os.path.samestat(source, target):
+        return source
+
+
+def monitor_links(store, client, kind, snapshot, indexed):
+    """Follow early hard links without giving directory records control of the torrent."""
+    roots = defaultdict(list)
+    for job in snapshot:
+        if job.root:
+            roots[job.root].append(job)
+    with Session(store.engine) as db:
+        completed = db.query(Event.id).filter(Event.task == Task.id, Event.kind == "complete").exists()
+        tasks = db.query(Task).filter(
+            Task.owner == DIRECTORY, Task.digest.is_(None), Task.source.isnot(None), Task.files.isnot(None),
+            Task.state.in_(ACTIVE + ("sorted", "ready")), ~completed).all()
+
+    now = int(time.time())
+    current_jobs = {job.key for job in snapshot}
+    manifests = {}
+    for task in tasks:
+        media = json.loads(task.media)
+        previous = media.get("_linkJob")
+        if previous and previous[0] != kind.value:
+            continue
+        if previous and tuple(previous[:3]) not in current_jobs:
+            # A removed torrent is not a completion signal. Keep the original
+            # binding so a replacement at this path cannot finish this record.
+            if task.state in ACTIVE:
+                with store.writer() as db:
+                    current = db.get(Task, task.id)
+                    if current and current.latest == task.latest:
+                        current.live = None
+                        store.append(db, current, "sorted", "已保留硬链接，下载任务已离开队列")
+            continue
+        matches = [job for path in source_roots(task.source) for job in roots.get(path, ())]
+        if len(matches) != 1:
+            continue
+        job, = matches
+        if (not snapshot[job] or job.activity not in ("running", "paused", "queued", "complete")
+                or job.added > task.created + 120 or indexed.get((job.client, job.digest))):
+            continue
+        done = job.activity == "complete"
+        # Don't send new alerts for an old, already finished library on upgrade.
+        if done and not previous and max(job.finished, task.created) < now - 120:
+            continue
+        if media.get("delivery") or (previous and tuple(previous[:3]) != job.key):
+            continue
+        live = dict(progress=job.progress, speed=job.speed, at=now)
+        last = json.loads(task.live or "{}")
+        if (previous and task.state == job.activity and job.progress == last.get("progress")
+                and job.speed == last.get("speed") and now - last.get("at", 0) < 60):
+            continue
+        source = _linked_file(task)
+        if not source:
+            continue
+        binding = [*job.key, job.root, source.st_ino]
+        if previous and previous != binding:
+            continue
+        # A folder can contain unrelated files and skipped torrent members.
+        # Membership and byte completion are checked separately from identity.
+        if not previous or done:
+            if job not in manifests:
+                manifests[job] = selected_files(client, job.client, job.digest, job.root) or {}
+            size = manifests[job].get(task.source)
+            if size is None or (done and (not size or size != source.st_size)):
+                continue
+        with store.writer() as db:
+            current = db.get(Task, task.id)
+            if (not current or current.latest != task.latest or current.source != task.source
+                    or current.files != task.files or current.digest or current.owner != DIRECTORY):
+                continue
+            saved = hash_media(db, job.digest)
+            fields = json.loads(current.media)
+            if not saved or (saved["type"], saved["tmdbid"]) != tmdb_key(fields.get("type"), fields.get("tmdbid")):
+                continue
+            fields["_linkJob"] = binding
+            current.media = json.dumps(fields, ensure_ascii=False)
+            current.live = None if done else json.dumps(live)
+            store.append(db, current, job.activity, fields.get("size", "") if done else job.client)
+            if done:
+                # Ask the media server to confirm the exact version again.
+                # Never treat an earlier index observation as download completion.
+                fields.pop("_linkJob")
+                current.media = json.dumps(fields, ensure_ascii=False)
+                store.record_files(db, current, json.loads(task.files))
 
 
 def _legacy_transfers(db):

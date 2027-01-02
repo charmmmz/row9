@@ -74,7 +74,8 @@ class MetadataTest(ReviewFixture):
         with patch("app.downloader.Downloader", return_value=self.dl), patch("app.torrent_metadata.Config") as cfg:
             cfg.return_value.get_config.return_value = {"qbhost": "configured"}
             metadata.scan_download_metadata()
-            self.assertIsNone(transfer_identity(self.source))
+            self.assertEqual(transfer_identity(self.source)[1:], ("MOV", "42"))
+            self.assertFalse(metadata.watch_matches({str(self.source)}))
             self.row.update(state="uploading", progress=1)
             self.assertEqual(transfer_identity(self.source)[1:], ("MOV", "42"))
             self.assertIsNone(transfer_identity(self.side))

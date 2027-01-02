@@ -74,4 +74,8 @@ def torrent_state(row, *, qb):
         activity = "running"
     else:
         activity = None
+    # A rounded 100% or stale upload state can precede the final bytes.
+    remaining = row.get("amount_left" if qb else "leftUntilDone")
+    if activity == "complete" and (metadata or (remaining is not None and int(remaining) != 0)):
+        activity = None
     return DownloadState(fraction, state, metadata, activity)
