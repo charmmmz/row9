@@ -75,46 +75,20 @@ class RequestUtils:
         except requests.exceptions.RequestException:
             return None
 
-    def get(self, url, params=None):
-        try:
-            if self._session:
-                r = self._session.get(url,
-                                      verify=False,
-                                      headers=self._headers,
-                                      proxies=self._proxies,
-                                      timeout=self._timeout,
-                                      params=params)
-            else:
-                r = requests.get(url,
-                                 verify=False,
-                                 headers=self._headers,
-                                 proxies=self._proxies,
-                                 timeout=self._timeout,
-                                 params=params)
-            return str(r.content, 'utf-8')
-        except requests.exceptions.RequestException:
+    def get(self, url, params=None, *, allow_redirects=True):
+        # A Cookie header copied from a browser has no domain metadata.
+        response = self.get_res(url, params=params, verify=True,
+                                allow_redirects=allow_redirects and not self._cookies)
+        if response is None or response.status_code != 200:
             return None
+        return response.content.decode("utf-8")
 
-    def get_res(self, url, params=None, allow_redirects=True):
+    def get_res(self, url, params=None, allow_redirects=True, *, verify=False):
         try:
-            if self._session:
-                return self._session.get(url,
-                                         params=params,
-                                         verify=False,
-                                         headers=self._headers,
-                                         proxies=self._proxies,
-                                         cookies=self._cookies,
-                                         timeout=self._timeout,
-                                         allow_redirects=allow_redirects)
-            else:
-                return requests.get(url,
-                                    params=params,
-                                    verify=False,
-                                    headers=self._headers,
-                                    proxies=self._proxies,
-                                    cookies=self._cookies,
-                                    timeout=self._timeout,
-                                    allow_redirects=allow_redirects)
+            client = self._session or requests
+            return client.get(url, params=params, verify=verify, headers=self._headers,
+                              proxies=self._proxies, cookies=self._cookies,
+                              timeout=self._timeout, allow_redirects=allow_redirects)
         except requests.exceptions.RequestException:
             return None
 
@@ -152,9 +126,9 @@ class RequestUtils:
         cookie_dict = {}
         cookies = cookies_str.split(';')
         for cookie in cookies:
-            cstr = cookie.split('=')
-            if len(cstr) > 1:
-                cookie_dict[cstr[0].strip()] = cstr[1].strip()
+            name, separator, value = cookie.partition('=')
+            if separator and name.strip():
+                cookie_dict[name.strip()] = value.strip()
         if array:
             cookiesList = []
             for cookieName, cookieValue in cookie_dict.items():

@@ -1,6 +1,5 @@
-from functools import lru_cache
+from urllib.parse import quote
 
-import requests
 from lxml import etree
 
 from app.utils import RequestUtils, ExceptionUtils
@@ -10,16 +9,14 @@ from app.utils.commons import singleton
 @singleton
 class DoubanWeb(object):
 
-    _session = requests.Session()
-
     _movie_base = "https://movie.douban.com"
     _search_base = "https://search.douban.com"
     _page_limit = 50
-    _timout = 5
+    _timeout = 5
 
     _weburls = {
         # 详情
-        "detail": f"{_movie_base}/subject/%s",
+        "detail": f"{_movie_base}/subject/%s/",
         # 正在热映
         "nowplaying": f"{_movie_base}/cinema/nowplaying",
         # 即将上映
@@ -134,26 +131,25 @@ class DoubanWeb(object):
         "variety_hot": f"{_movie_base}/j/search_subjects?type=tv&tag=综艺&page_limit={_page_limit}&page_start=%s",
     }
 
-    def __int__(self, cookie=None):
-        pass
-
     @classmethod
-    def __invoke_web(cls, url, cookie, *kwargs):
+    def __invoke_web(cls, url, cookie, *args):
         req_url = cls._weburls.get(url)
         if not req_url:
             return None
-        return RequestUtils(cookies=cookie,
-                            session=cls._session,
-                            timeout=cls._timout).get(url=req_url % kwargs)
+        # Keep login data on the movie origin and out of shared session jars.
+        if not req_url.startswith(cls._movie_base + "/"):
+            cookie = None
+        target = req_url % tuple(quote(str(arg), safe="") for arg in args)
+        return RequestUtils(cookies=cookie, timeout=cls._timeout).get(target, allow_redirects=False)
 
     @classmethod
     def __invoke_json(cls, url, *kwargs):
         req_url = cls._jsonurls.get(url)
         if not req_url:
             return None
-        req = RequestUtils(session=cls._session,
-                           timeout=cls._timout).get_res(url=req_url % kwargs)
-        return req.json() if req else None
+        req = RequestUtils(timeout=cls._timeout).get_res(
+            url=req_url % kwargs, verify=True, allow_redirects=False)
+        return req.json() if req is not None and req.status_code == 200 else None
 
     @staticmethod
     def __get_json(json):
@@ -200,7 +196,6 @@ class DoubanWeb(object):
         return obj
 
     @classmethod
-    @lru_cache(maxsize=256)
     def detail(cls, cookie, doubanid):
         """
         查询详情
@@ -208,7 +203,6 @@ class DoubanWeb(object):
         return cls.__get_obj("detail", cls.__invoke_web("detail", cookie, doubanid))
 
     @classmethod
-    @lru_cache(maxsize=10)
     def user(cls, cookie, userid):
         """
         查询用户信息

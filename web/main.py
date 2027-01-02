@@ -107,7 +107,8 @@ def douban_image():
     res = RequestUtils(headers={
         "User-Agent": Config().get_ua(),
         "Referer": "https://movie.douban.com/"
-    }, timeout=10).get_res(url=target)
+    }, timeout=10).get_res(url=parse.urlsplit(target)._replace(scheme="https").geturl(),
+                          verify=True, allow_redirects=False)
     if not res or res.status_code != 200 or not res.content:
         return make_response("", 404)
 

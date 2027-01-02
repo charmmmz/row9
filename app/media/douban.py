@@ -1,4 +1,5 @@
 import random
+import re
 from threading import Lock
 from time import sleep
 
@@ -11,15 +12,31 @@ import log
 from config import Config
 from app.media.doubanapi import DoubanApi, DoubanWeb
 from app.media.meta import MetaInfo
-from app.utils import RequestUtils
 from app.utils.types import MediaType
 
 lock = Lock()
 
 
+def douban_poster(item, *, detail=False):
+    """Keep the CDN's whole URL. Search thumbnails can require a signed query."""
+    pic = item.get("pic") if isinstance(item.get("pic"), dict) else {}
+    cover = item.get("cover")
+    image = cover.get("image") if isinstance(cover, dict) else None
+    large = image.get("large") if isinstance(image, dict) else None
+    large_url = large.get("url") if isinstance(large, dict) else large
+    candidates = [item.get("cover_url"), pic.get("large"), pic.get("normal")]
+    if detail:
+        candidates.insert(0, large_url)
+    else:
+        candidates.append(large_url)
+    for url in candidates:
+        if isinstance(url, str) and re.fullmatch(r"https?://[\w.-]+\.doubanio\.com/view/photo/[^\s#]+", url):
+            return url
+    return ""
+
+
 @singleton
 class DouBan:
-    cookie = None
     doubanapi = None
     doubanweb = None
     message = None
@@ -32,18 +49,11 @@ class DouBan:
     def init_config(self):
         self.doubanapi = DoubanApi()
         self.doubanweb = DoubanWeb()
-        douban = Config().get_config('douban')
-        if douban:
-            # Cookie
-            self.cookie = douban.get('cookie')
-            if not self.cookie:
-                try:
-                    res = RequestUtils(timeout=5).get_res("https://www.douban.com/")
-                    if res:
-                        self.cookie = StringUtils.str_from_cookiejar(res.cookies)
-                except Exception as err:
-                    ExceptionUtils.exception_traceback(err)
-                    log.warn(f"【Douban】获取cookie失败：{format(err)}")
+
+    @property
+    def cookie(self):
+        # The singleton outlives edits to the Douban settings.
+        return (Config().get_config("douban") or {}).get("cookie") or None
 
     def get_douban_detail(self, doubanid, mtype=None, wait=False):
         """
@@ -195,7 +205,7 @@ class DouBan:
             meta_info.tmdb_id = "DB:%s" % item.get("id")
             meta_info.douban_id = item.get("id")
             meta_info.overview = item.get("card_subtitle") or ""
-            meta_info.poster_path = item.get("cover_url").split('?')[0]
+            meta_info.poster_path = douban_poster(item)
             rating = item.get("rating", {}) or {}
             meta_info.vote_average = rating.get("value")
             if meta_info not in ret_medias:

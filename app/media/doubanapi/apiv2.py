@@ -168,11 +168,14 @@ class DoubanApi(object):
         params.update({'os_rom': 'android', 'apiKey': cls._api_key, '_ts': ts, '_sig': cls.__sign(url=req_url, ts=ts)})
 
         headers = {'User-Agent': choice(cls._user_agents)}
-        resp = RequestUtils(headers=headers, session=cls._session, timeout=_timeout).get_res(url=req_url, params=params)
+        resp = RequestUtils(headers=headers, session=cls._session, timeout=_timeout).get_res(
+            url=req_url, params=params, verify=True, allow_redirects=False)
+        return resp.json() if resp is not None and resp.status_code == 200 else None
 
-        return resp.json() if resp else None
-
-    def search(self, keyword, start=0, count=20, ts=datetime.strftime(datetime.now(), '%Y%m%d')):
+    def search(self, keyword, start=0, count=20, ts=None):
+        # Search results carry expiring CDN links. Don't keep a process-start cache key.
+        if ts is None:
+            ts = int(time()) // 900 * 900
         return self.__invoke(self._urls["search"], q=keyword, start=start, count=count, _ts=ts)
 
     def movie_search(self, keyword, start=0, count=20, ts=datetime.strftime(datetime.now(), '%Y%m%d')):

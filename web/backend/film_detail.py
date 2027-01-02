@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 import log
 from app.db.media_db import MediaDb
 from app.media import DouBan, Media
+from app.media.douban import douban_poster
 from app.media.douban_ratings import douban_ratings
 from app.media.ratings import RATING_LABELS, fetch_external_ratings, parse_rating_value
 from app.media.jellyfin_metadata import episode_metadata, film_metadata
@@ -134,22 +135,84 @@ def _credit(person, role, portraits):
     return entry
 
 
-def catalog(kind, mid, *, portraits=False, logo_only=False, ratings_only=False):
-    media_type = MediaType.MOVIE if kind == "MOV" else MediaType.TV
-    if mid.startswith("DB:"):
-        if logo_only:
-            return {"logo": None}
-        info = DouBan().get_douban_detail(doubanid=mid[3:], mtype=media_type)
-        if not info:
-            return None
-        return {
-            "title": info.get("title"), "original_title": info.get("original_title"),
-            "year": info.get("year"), "overview": info.get("intro"),
-            "countries": _names(info.get("countries"), 6), "languages": _names(info.get("languages"), 6),
-            "genres": _names(info.get("genres"), 3), "directors": _names(info.get("directors"), 3),
-            "cast": _names(info.get("actors"), 5), "vote": (info.get("rating") or {}).get("value"),
-        }
+def _douban_match(kind, subject, info, portraits):
+    """Resolve only an opened detail. A name and year alone never establish identity."""
+    movie = kind == "MOV"
+    category = "movie" if movie else "tv"
+    if str(info.get("id")) != subject or info.get("type", category) != category:
+        return None
     media = Media()
+    if not media.tmdb:
+        return None
+    imdb = info.get("imdb_id") or info.get("imdb")
+    year = str(info.get("year") or "")
+    if imdb:
+        if not re.fullmatch(r"tt[0-9]{7,12}", str(imdb)):
+            return None
+        found = media.find.find_by_imdbid(imdb) or {}
+        rows = found.get(category + "_results") or []
+    else:
+        title = (info.get("original_title") or info.get("title") or "").strip()
+        if not title or not re.fullmatch(r"[12][0-9]{3}", year):
+            return None
+        field = "title" if movie else "name"
+        date = "release_date" if movie else "first_air_date"
+        search = media.search.movies if movie else media.search.tv_shows
+        matches = search({"query": title, "year" if movie else "first_air_date_year": year})
+        rows = [row for row in matches or [] if (row.get(date) or "")[:4] == year
+                and any((row.get(key) or "").strip().casefold() == title.casefold()
+                        for key in (field, "original_" + field))]
+    if len(rows) != 1:
+        return None
+    tid = str(rows[0].get("id"))
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", tid):
+        return None
+    extra = _tmdb_catalog(media, kind, tid, portraits=portraits)
+    if not extra or not extra["imdb_id"] or (year and extra["year"] != year):
+        return None
+    if imdb:
+        if extra["imdb_id"] != imdb:
+            return None
+    elif douban_ratings().get(extra["imdb_id"], category)[0] != subject:
+        return None
+    vote = extra.pop("vote")
+    if isinstance(vote, (float, int)) and 0 < vote <= 10:
+        extra["tmdb_rating"] = dict(source="tmdb", label="TMDB", display=f"{vote:.1f}",
+                                    url=f"https://www.themoviedb.org/{category}/{tid}")
+    return extra
+
+
+def catalog(kind, mid, *, portraits=False, logo_only=False, ratings_only=False):
+    if not mid.startswith("DB:"):
+        return _tmdb_catalog(Media(), kind, mid, portraits=portraits, logo_only=logo_only, ratings_only=ratings_only)
+    subject = mid[3:]
+    info = DouBan().get_douban_detail(doubanid=subject, mtype=MediaType.MOVIE if kind == "MOV" else MediaType.TV)
+    if not info or str(info.get("id", subject)) != subject:
+        return None
+    base = {
+        "title": info.get("title"), "original_title": info.get("original_title"),
+        "year": info.get("year"), "overview": info.get("intro"), "image": douban_poster(info, detail=True),
+        "countries": _names(info.get("countries"), 6), "languages": _names(info.get("languages"), 6),
+        "genres": _names(info.get("genres"), 3), "directors": _names(info.get("directors"), 3),
+        "cast": _names(info.get("actors"), 5), "vote": (info.get("rating") or {}).get("value"),
+    }
+    try:
+        extra = _douban_match(kind, subject, info, portraits) or {}
+    except Exception as error:
+        log.debug(f"【豆瓣详情】补充资料暂不可用：{type(error).__name__}")
+        extra = {}
+    if logo_only:
+        return {"logo": extra.get("logo")}
+    # Keep the selected Douban identity, copy and score. Use TMDB credit names
+    # alongside their own portraits, never assign photos by position.
+    for key, value in base.items():
+        if not extra.get(key) or (value and key not in ("directors", "cast")):
+            extra[key] = value
+    return extra
+
+
+def _tmdb_catalog(media, kind, mid, *, portraits=False, logo_only=False, ratings_only=False):
+    media_type = MediaType.MOVIE if kind == "MOV" else MediaType.TV
     info = media.get_tmdb_info(mtype=media_type, tmdbid=mid, append_to_response=FILM_EXTRAS)
     if not info or str(info.get("id")) != mid:
         return None

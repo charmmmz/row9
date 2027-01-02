@@ -31,7 +31,17 @@ class DoubanImageProxyTest(TestCase):
         request_utils.assert_called_once()
         self.assertEqual(request_utils.call_args.kwargs["headers"]["Referer"],
                          "https://movie.douban.com/")
-        request_utils.return_value.get_res.assert_called_once_with(url=image_url)
+        request_utils.return_value.get_res.assert_called_once_with(
+            url=image_url, verify=True, allow_redirects=False)
+
+    def test_legacy_douban_poster_uses_https(self):
+        url = "http://img3.doubanio.com/view/photo/m_ratio_poster/public/test.webp"
+        with patch("web.main.RequestUtils") as request_utils:
+            request_utils.return_value.get_res.return_value = None
+            response = self.client.get("/douban/image", query_string={"url": url})
+        self.assertEqual(response.status_code, 404)
+        request_utils.return_value.get_res.assert_called_once_with(
+            url=url.replace("http:", "https:"), verify=True, allow_redirects=False)
 
     def test_douban_image_proxy_rejects_non_douban_hosts(self):
         image_url = "https://example.com/poster.webp"
